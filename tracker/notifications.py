@@ -24,7 +24,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from . import notification_prefs, push, selectors
-from .models import Notification, Profile, ReleaseSchedule, WatchEvent, WatchListItem, WatchProgress
+from .models import Notification, Profile, ReleaseSchedule, SyncLog, WatchEvent, WatchListItem, WatchProgress
 
 # How close to "now" a release has to be to notify on it at all - a
 # release more than a day past is stale news, one more than three days
@@ -302,7 +302,35 @@ def generate_watchlist_stale_notifications(now=None, labels_out=None):
     return created
 
 
-def notify_sync_failure(profile, provider, error_message):
+SYNC_FAILURES_BEFORE_ALERT = 3
+
+
+def sync_failure_needs_alert(log):
+    """True for exactly one failed run per outage: the one that makes it
+    SYNC_FAILURES_BEFORE_ALERT failures in a row for this profile, service
+    and direction. A one-off timeout or a short outage stays in Settings >
+    Logs without pinging anyone, and a long one pings once, not on every
+    scheduled run. Only finished runs count - a success ends the streak; a
+    run that is paused or still going says nothing either way."""
+    recent = list(
+        SyncLog.objects.filter(
+            profile_id=log.profile_id,
+            provider=log.provider,
+            direction=log.direction,
+            status__in=[SyncLog.Status.SUCCESS, SyncLog.Status.FAILED],
+        )
+        .order_by("-started_at", "-id")
+        .values_list("status", flat=True)[: SYNC_FAILURES_BEFORE_ALERT + 1]
+    )
+    streak = recent[:SYNC_FAILURES_BEFORE_ALERT]
+    if len(streak) < SYNC_FAILURES_BEFORE_ALERT or any(s != SyncLog.Status.FAILED for s in streak):
+        return False
+    # One further back must not be a failure too, or this streak was already
+    # reported.
+    return len(recent) == SYNC_FAILURES_BEFORE_ALERT or recent[-1] == SyncLog.Status.SUCCESS
+
+
+def notify_sync_failure(profile, provider, error_message, failures=None):
     """Called from tasks._run_sync's except block - event-driven, not
     part of the periodic scan above, since a failure is already a single
     concrete event with nothing to dedupe against. No-op (returns None)
@@ -310,7 +338,7 @@ def notify_sync_failure(profile, provider, error_message):
     note, _ = notify(
         profile,
         Notification.Kind.SYNC_FAILED,
-        message=f"{provider.title()} sync failed: {error_message[:200]}",
+        message=f"{provider.title()} sync failed{f' {failures} times in a row' if failures else ''}: {error_message[:200]}",
     )
     return note
 

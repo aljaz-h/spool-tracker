@@ -27,7 +27,7 @@
     openGroups: { personal: true, data: true, server: true },
     toggleGroup(g) { this.openGroups[g] = !this.openGroups[g]; },
   }"
-  class="max-w-[1280px]"
+  :class="tab === 'logs' ? 'max-w-[1900px]' : 'max-w-[1280px]'"
 >
 
   <div class="page-head">
@@ -177,7 +177,7 @@
       </div>
     </nav>
 
-    <div class="flex-1 min-w-0 w-full" :class="wideTabs.includes(tab) ? 's-wide' : 's-narrow'">
+    <div class="flex-1 min-w-0 w-full" :class="tab === 'logs' ? 's-xwide' : (wideTabs.includes(tab) ? 's-wide' : 's-narrow')">
 
       {# ==================== ACCOUNT ==================== #}
       <div x-show="tab === 'account'" x-cloak>

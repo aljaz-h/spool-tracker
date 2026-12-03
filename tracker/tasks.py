@@ -119,7 +119,10 @@ def _run_sync(profile, provider, fetch_and_upsert, direction="pull"):
         log.error_message = str(e)[:500]
         log.finished_at = timezone.now()
         log.save(update_fields=["status", "error_message", "finished_at"])
-        notifications.notify_sync_failure(profile, provider, log.error_message)
+        if notifications.sync_failure_needs_alert(log):
+            notifications.notify_sync_failure(
+                profile, provider, log.error_message, failures=notifications.SYNC_FAILURES_BEFORE_ALERT
+            )
         raise
     log.status = SyncLog.Status.SUCCESS
     log.item_count = created

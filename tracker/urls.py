@@ -238,6 +238,7 @@ urlpatterns = [
     path("admin-dashboard/manage-wrapped/", views.manage_wrapped, name="manage_wrapped"),
     path("settings/sync-log/", views.sync_log, name="sync_log"),
     path("settings/logs-table/", views.logs_table_partial, name="logs_table_partial"),
+    path("settings/logs-attention/dismiss/", views.logs_attention_dismiss, name="logs_attention_dismiss"),
     path("settings/log-retention/", views.save_log_retention, name="save_log_retention"),
     path("settings/profile/<int:profile_id>/reset-password/", views.admin_reset_password, name="admin_reset_password"),
     path("settings/maintenance/query-stats/", views.query_stats_partial, name="query_stats_partial"),

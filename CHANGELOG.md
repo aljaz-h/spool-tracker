@@ -8,6 +8,18 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.202.0] - 2026-12-03
+
+### Added
+- Settings > Logs: the "Needs attention" notice can be dismissed. What it lists is hidden for you; anything that goes wrong afterwards shows again, and the runs stay marked in the log.
+
+### Changed
+- A failing sync (Nuvio, Trakt, Simkl and the rest) now notifies you once per outage, on the third failure in a row, instead of on every failed run. One-off timeouts and short outages only show in Settings > Logs. For a sync that runs once a day this means the notification arrives on the third day.
+- Settings > Logs uses the full width of the screen; the other settings pages are unchanged.
+
+### Fixed
+- Nuvio sync retries brief failures (twice, after 2 and 5 seconds): when the server can't be reached at all, and when reading data times out. The sign-in refresh is not resent once it may have reached Nuvio, because Nuvio replaces the token on every use.
+
 ## [0.201.1] - 2026-11-28
 
 ### Fixed

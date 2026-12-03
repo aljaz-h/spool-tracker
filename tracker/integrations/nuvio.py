@@ -59,7 +59,18 @@ silently:
   (via tasks._run_sync) - visible in Settings -> Logs, not silent.
 """
 
+import logging
+import time
+
 import requests
+import urllib3
+
+logger = logging.getLogger(__name__)
+
+# Waits before the second and third attempt of a request that failed in a way
+# worth retrying (see _post) - long enough for a passing DNS or network blip.
+_RETRY_DELAYS = (2, 5)
+_TIMEOUT = 15
 
 DEFAULT_URL = "https://api.nuvio.tv"
 PUBLISHABLE_KEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN"
@@ -74,36 +85,65 @@ def _auth_headers(access_token):
     return {**_public_headers(), "Authorization": f"Bearer {access_token}"}
 
 
+def _never_connected(exc):
+    """True when the request certainly never reached Nuvio: the name didn't
+    resolve, or no connection could be opened. A connection that broke after
+    that is not counted - the request may have been acted on."""
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    if isinstance(exc, requests.ConnectionError) and exc.args:
+        reason = getattr(exc.args[0], "reason", None)
+        return isinstance(reason, urllib3.exceptions.NewConnectionError)  # NameResolutionError is one
+    return False
+
+
+def _post(url, read_only=False, **kwargs):
+    """requests.post with a couple of retries for brief failures. A request
+    that never connected is always safe to send again. One that connected and
+    then timed out is only retried when it just reads (read_only): the sign-in
+    refresh must not be, because Nuvio replaces the refresh token on every use
+    and the first try may already have spent it."""
+    for delay in (*_RETRY_DELAYS, None):
+        try:
+            return requests.post(url, timeout=_TIMEOUT, **kwargs)
+        except requests.RequestException as exc:
+            retryable = _never_connected(exc) or (read_only and isinstance(exc, requests.ReadTimeout))
+            if delay is None or not retryable:
+                raise
+            logger.warning("Nuvio request failed (%s), trying again in %ss", type(exc).__name__, delay)
+            time.sleep(delay)
+
+
 def sign_in(email, password):
-    resp = requests.post(
+    resp = _post(
         f"{DEFAULT_URL}/auth/v1/token",
         params={"grant_type": "password"},
         headers=_public_headers(),
         json={"email": email, "password": password},
-        timeout=15,
     )
     resp.raise_for_status()
     return resp.json()
 
 
 def refresh_access_token(refresh_token):
-    resp = requests.post(
+    resp = _post(
         f"{DEFAULT_URL}/auth/v1/token",
         params={"grant_type": "refresh_token"},
         headers=_public_headers(),
         json={"refresh_token": refresh_token},
-        timeout=15,
     )
     resp.raise_for_status()
     return resp.json()
 
 
 def _rpc(function_name, access_token, params=None):
-    resp = requests.post(
+    # Every function Spool calls is a sync_pull_* read, so a timed-out one can
+    # be asked again.
+    resp = _post(
         f"{DEFAULT_URL}/rest/v1/rpc/{function_name}",
+        read_only=function_name.startswith("sync_pull_"),
         headers=_auth_headers(access_token),
         json=params or {},
-        timeout=15,
     )
     resp.raise_for_status()
     data = resp.json()

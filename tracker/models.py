@@ -203,6 +203,9 @@ class Profile(models.Model):
     # encrypted - these are live webhook/bot-token credentials, same
     # sensitivity class as encrypted_access_token above, not something
     # to leave in plaintext in a DB dump/backup.
+    # When this profile last dismissed Settings > Logs' "Needs attention"
+    # strip: only problems newer than this are listed in it again.
+    logs_attention_dismissed_at = models.DateTimeField(null=True, blank=True)
     encrypted_push_notification_urls = models.TextField(blank=True, default="")
     push_notifications_enabled = models.BooleanField(default=False)
     # Settings → Security - optional per-profile TOTP two-factor auth

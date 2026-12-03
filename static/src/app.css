@@ -4265,6 +4265,11 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   .s-wide {
     max-width: 1040px;
   }
+  /* The Logs tables have many columns and long error text: they take all the
+     room beside the settings nav. */
+  .s-xwide {
+    max-width: none;
+  }
   .s-section {
     margin-top: 2rem;
   }

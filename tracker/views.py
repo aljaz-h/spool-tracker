@@ -5148,6 +5148,7 @@ def _logs_tab_context(request):
             page_size=LOGS_GROUPS_PER_PAGE,
             category=log_params["log_category"] or None,
             covered_syncs={(streak["profile_id"], streak["provider"]) for streak in failure_streaks},
+            dismissed_at=Profile.objects.filter(user=request.user).values_list("logs_attention_dismissed_at", flat=True).first(),
             **filters,
         )
         entries_on_page = [entry for group in logs_page.object_list for entry in group["entries"]]
@@ -5504,6 +5505,20 @@ def logs_table_partial(request):
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None or not profile.is_owner:
         raise Http404
+    return render(request, "tracker/partials/settings_logs_table.html", _logs_tab_context(request))
+
+
+@login_required
+@require_POST
+def logs_attention_dismiss(request):
+    """"Dismiss" on the Logs tab's "Needs attention" strip: what is listed now
+    is hidden for this profile; anything that goes wrong later shows again.
+    The runs themselves stay in the log, still marked."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None or not profile.is_owner:
+        raise Http404
+    profile.logs_attention_dismissed_at = timezone.now()
+    profile.save(update_fields=["logs_attention_dismissed_at"])
     return render(request, "tracker/partials/settings_logs_table.html", _logs_tab_context(request))
 
 

@@ -6708,8 +6708,10 @@ class SyncLogTests(TestCase):
         import requests
 
         mock_fetch.side_effect = requests.RequestException("network broke")
-        with self.assertRaises(requests.RequestException):
-            tasks.sync_trakt_history(self.profile.id)
+        for run in range(notifications.SYNC_FAILURES_BEFORE_ALERT):
+            self.assertFalse(Notification.objects.exists(), run)  # not before the streak is long enough
+            with self.assertRaises(requests.RequestException):
+                tasks.sync_trakt_history(self.profile.id)
         n = Notification.objects.get(profile=self.profile)
         self.assertEqual(n.kind, Notification.Kind.SYNC_FAILED)
         self.assertIn("network broke", n.message)
@@ -10781,13 +10783,15 @@ class SettingsBuildingBlocksTests(TestCase):
         for bad in ("Connected Apps", "Import &amp; Export", "API &amp; Sharing", "Activity Log", "Danger Zone", "Server Integrations"):
             self.assertNotIn(bad, html)
 
-    def test_only_two_widths_and_the_wide_pages_are_the_listed_ones(self):
+    def test_two_widths_plus_a_full_width_logs_page(self):
         html = self._html()
         self.assertIn("wideTabs: ['account', 'notifications', 'connected_apps', 'data', 'logs', 'query_performance']", html)
-        self.assertIn(":class=\"wideTabs.includes(tab) ? 's-wide' : 's-narrow'\"", html)
+        self.assertIn(":class=\"tab === 'logs' ? 's-xwide' : (wideTabs.includes(tab) ? 's-wide' : 's-narrow')\"", html)
         css = open(os.path.join(os.path.dirname(__file__), "..", "static", "src", "app.css"), encoding="utf-8").read()
         self.assertIn(".s-narrow {\n    max-width: 720px;", css.replace("\r\n", "\n"))
         self.assertIn(".s-wide {\n    max-width: 1040px;", css.replace("\r\n", "\n"))
+        # Logs alone takes all the room: its tables have many columns.
+        self.assertIn(".s-xwide {\n    max-width: none;", css.replace("\r\n", "\n"))
 
     def test_no_page_has_more_than_one_amber_primary_button(self):
         import re
@@ -39440,3 +39444,188 @@ class ServiceWorkerPushTests(TestCase):
         self.assertIn("showNotification", source)  # required for a userVisibleOnly subscription
         self.assertIn('addEventListener("notificationclick"', source)
         self.assertIn("self.location.origin", source)  # clicks only open this site
+
+class SyncFailureAlertTests(TestCase):
+    """A failed sync pings once per outage: on the third failure in a row."""
+
+    def setUp(self):
+        self.profile = Profile.objects.create(user=User.objects.create_user("alertuser", password="pass12345"), display_name="Alert")
+
+    def run_sync(self, ok=False, provider="nuvio", direction="pull"):
+        def fetch():
+            if ok:
+                return 0, []
+            raise RuntimeError("Temporary failure in name resolution")
+
+        if ok:
+            tasks._run_sync(self.profile, provider, fetch, direction=direction)
+        else:
+            with self.assertRaises(RuntimeError):
+                tasks._run_sync(self.profile, provider, fetch, direction=direction)
+
+    def alerts(self):
+        return Notification.objects.filter(profile=self.profile, kind=Notification.Kind.SYNC_FAILED)
+
+    def test_a_one_off_failure_or_two_stays_quiet(self):
+        self.run_sync()
+        self.run_sync()
+        self.assertEqual(self.alerts().count(), 0)
+
+    def test_the_third_failure_alerts_once_and_the_rest_of_the_outage_is_quiet(self):
+        for _ in range(8):
+            self.run_sync()
+        self.assertEqual(self.alerts().count(), 1)
+        self.assertIn("3 times in a row", self.alerts().get().message)
+        self.assertIn("name resolution", self.alerts().get().message)
+        self.assertEqual(SyncLog.objects.filter(status=SyncLog.Status.FAILED).count(), 8)  # every run is still logged
+
+    def test_a_success_ends_the_streak_so_the_next_outage_alerts_again(self):
+        for _ in range(3):
+            self.run_sync()
+        self.run_sync(ok=True)
+        self.run_sync()
+        self.run_sync()
+        self.assertEqual(self.alerts().count(), 1)
+        self.run_sync()
+        self.assertEqual(self.alerts().count(), 2)
+
+    def test_a_success_in_between_resets_the_count(self):
+        self.run_sync()
+        self.run_sync()
+        self.run_sync(ok=True)
+        self.run_sync()
+        self.run_sync()
+        self.assertEqual(self.alerts().count(), 0)
+
+    def test_a_paused_run_neither_counts_nor_resets(self):
+        self.run_sync()
+        self.run_sync()
+        SyncLog.objects.create(profile=self.profile, provider="nuvio", direction="pull", status=SyncLog.Status.PAUSED)
+        self.run_sync()
+        self.assertEqual(self.alerts().count(), 1)
+
+    def test_each_service_and_direction_has_its_own_streak(self):
+        self.run_sync(provider="nuvio")
+        self.run_sync(provider="trakt")
+        self.run_sync(provider="nuvio", direction="push")
+        self.run_sync(provider="nuvio")
+        self.assertEqual(self.alerts().count(), 0)
+        self.run_sync(provider="nuvio")
+        self.assertEqual(self.alerts().count(), 1)
+
+
+class NuvioRetryTests(TestCase):
+    def never_connected(self):
+        import urllib3
+
+        reason = urllib3.exceptions.NewConnectionError(None, "Failed to resolve 'api.nuvio.tv'")
+        return requests.ConnectionError(urllib3.exceptions.MaxRetryError(None, "/auth/v1/token", reason))
+
+    def ok(self, data):
+        resp = Mock()
+        resp.json.return_value = data
+        resp.raise_for_status = Mock()
+        return resp
+
+    @patch("tracker.integrations.nuvio.time.sleep")
+    @patch("tracker.integrations.nuvio.requests.post")
+    def test_a_name_that_does_not_resolve_is_tried_again(self, post, sleep):
+        post.side_effect = [self.never_connected(), self.ok({"refresh_token": "r"})]
+        self.assertEqual(nuvio.refresh_access_token("t"), {"refresh_token": "r"})
+        self.assertEqual(post.call_count, 2)
+        sleep.assert_called_once_with(nuvio._RETRY_DELAYS[0])
+
+    @patch("tracker.integrations.nuvio.time.sleep")
+    @patch("tracker.integrations.nuvio.requests.post")
+    def test_it_gives_up_after_three_tries(self, post, sleep):
+        post.side_effect = self.never_connected()
+        with self.assertRaises(requests.ConnectionError):
+            nuvio.refresh_access_token("t")
+        self.assertEqual(post.call_count, 3)
+
+    @patch("tracker.integrations.nuvio.time.sleep")
+    @patch("tracker.integrations.nuvio.requests.post")
+    def test_a_connect_timeout_is_tried_again(self, post, sleep):
+        post.side_effect = [requests.ConnectTimeout("slow"), self.ok({"refresh_token": "r"})]
+        nuvio.refresh_access_token("t")
+        self.assertEqual(post.call_count, 2)
+
+    @patch("tracker.integrations.nuvio.time.sleep")
+    @patch("tracker.integrations.nuvio.requests.post")
+    def test_the_token_refresh_is_never_resent_after_it_may_have_arrived(self, post, sleep):
+        # Nuvio rotates the refresh token on use: a blind retry could lock the
+        # account out.
+        for exc in (requests.ReadTimeout("read timed out"), requests.ConnectionError("Connection aborted.")):
+            post.reset_mock()
+            post.side_effect = exc
+            with self.assertRaises(type(exc)):
+                nuvio.refresh_access_token("t")
+            self.assertEqual(post.call_count, 1)
+
+    @patch("tracker.integrations.nuvio.time.sleep")
+    @patch("tracker.integrations.nuvio.requests.post")
+    def test_a_read_that_timed_out_is_asked_again(self, post, sleep):
+        post.side_effect = [requests.ReadTimeout("read timed out"), self.ok([{"id": 1}])]
+        self.assertEqual(nuvio.fetch_watch_progress("a", 1), [{"id": 1}])
+        self.assertEqual(post.call_count, 2)
+
+    @patch("tracker.integrations.nuvio.time.sleep")
+    @patch("tracker.integrations.nuvio.requests.post")
+    def test_an_answer_with_an_error_status_is_not_retried(self, post, sleep):
+        resp = Mock()
+        resp.raise_for_status.side_effect = requests.HTTPError("401")
+        post.return_value = resp
+        with self.assertRaises(requests.HTTPError):
+            nuvio.refresh_access_token("t")
+        self.assertEqual(post.call_count, 1)
+        sleep.assert_not_called()
+
+
+class LogsAttentionDismissTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user("logsowner", password="pass12345", is_superuser=True)
+        self.profile = Profile.objects.create(user=user, display_name="Owner")
+        self.client.login(username="logsowner", password="pass12345")
+
+    def failed_run(self, minutes_ago=5, provider="nuvio"):
+        from django.utils import timezone
+
+        log = SyncLog.objects.create(profile=self.profile, provider=provider, direction="pull", status=SyncLog.Status.FAILED, error_message="boom")
+        started = timezone.now() - timedelta(minutes=minutes_ago)
+        SyncLog.objects.filter(pk=log.pk).update(started_at=started, finished_at=started)
+        ok = SyncLog.objects.create(profile=self.profile, provider=provider, direction="pull", status=SyncLog.Status.SUCCESS)
+        SyncLog.objects.filter(pk=ok.pk).update(started_at=started + timedelta(seconds=30), finished_at=started + timedelta(seconds=40))
+
+    def table(self):
+        return self.client.get(reverse("logs_table_partial"))
+
+    def test_dismissing_hides_the_strip_but_keeps_the_runs(self):
+        self.failed_run()
+        before = self.table()
+        self.assertContains(before, "Needs attention.")
+        self.assertContains(before, ">Dismiss</button>")
+        after = self.client.post(reverse("logs_attention_dismiss"))
+        self.assertNotContains(after, "Needs attention.")
+        self.assertNotContains(self.table(), "Needs attention.")
+        self.assertContains(after, "1 failed")  # still marked in the list
+        self.profile.refresh_from_db()
+        self.assertIsNotNone(self.profile.logs_attention_dismissed_at)
+
+    def test_something_that_goes_wrong_afterwards_shows_again(self):
+        self.failed_run()
+        self.client.post(reverse("logs_attention_dismiss"))
+        self.failed_run(minutes_ago=-1, provider="trakt")
+        resp = self.table()
+        self.assertContains(resp, "Needs attention.")
+        sentences = " ".join(resp.context["logs_summary"]["problem_sentences"])
+        self.assertIn("Trakt", sentences)
+        self.assertNotIn("Nuvio", sentences)
+
+    def test_only_the_owner_can_dismiss_and_only_by_post(self):
+        self.assertEqual(self.client.get(reverse("logs_attention_dismiss")).status_code, 405)
+        Profile.objects.create(user=User.objects.create_user("logsmember", password="pass12345"), display_name="Member")
+        self.client.login(username="logsmember", password="pass12345")
+        self.assertEqual(self.client.post(reverse("logs_attention_dismiss")).status_code, 404)
+
+    def test_the_logs_tab_uses_the_full_width(self):
+        self.assertContains(self.client.get(reverse("settings")), "tab === 'logs' ? 's-xwide'")

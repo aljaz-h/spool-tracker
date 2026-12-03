@@ -55,7 +55,12 @@
         {% for sentence in logs_summary.problem_sentences %}<span class="mr-3">{{ sentence }}</span>{% empty %}<span>{{ logs_summary.problem_count }} run{{ logs_summary.problem_count|pluralize }} need{{ logs_summary.problem_count|pluralize:"s," }} a look, marked in red below.</span>{% endfor %}
         {% if logs_summary.problem_more %}<span>+{{ logs_summary.problem_more }} more</span>{% endif %}
       </div>
-      <button type="button" class="s-btn shrink-0" @click="onlyProblems = !onlyProblems" x-text="onlyProblems ? 'Show all' : 'Show problems'">Show problems</button>
+      <div class="flex gap-2 shrink-0">
+        <button type="button" class="s-btn px-4" @click="onlyProblems = !onlyProblems" x-text="onlyProblems ? 'Show all' : 'Show problems'">Show problems</button>
+        <button type="button" class="s-btn px-4"
+          hx-post="{% url 'logs_attention_dismiss' %}?{{ logs_query_string }}" hx-target="#logs-table-region" hx-swap="outerHTML"
+          aria-label="Dismiss the needs attention notice">Dismiss</button>
+      </div>
     </div>
   {% endif %}
 

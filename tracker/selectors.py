@@ -1588,12 +1588,22 @@ def _problem_sentence(group):
     return f"{group['title']} on {when}: {group['note']}."
 
 
+def _latest_problem_at(group):
+    """When the newest thing wrong in a log group happened: a failed run's own
+    time, or for a job that did not run, the moment it counted as missing."""
+    times = [e["timestamp"] for e in group["entries"] if e["status"] == "failed" and e["timestamp"]]
+    if any(e["status"] == "not_run" for e in group["entries"]):
+        times.append(timezone.make_aware(datetime.combine(group["day"], NIGHTLY_GRACE)))
+    return max(times, default=group["latest"])
+
+
 def combined_log_groups(
     page_number,
     page_size=10,
     category=None,
     now=None,
     covered_syncs=(),
+    dismissed_at=None,
     **filters,
 ):
     """The grouped Logs view: _log_entries() folded into one collapsible run
@@ -1700,6 +1710,8 @@ def combined_log_groups(
         groups = [g for g in groups if g["category"] == category]
     groups.sort(key=lambda g: (g["day"], g["latest"]), reverse=not oldest_first)
     problems = [g for g in sorted(groups, key=lambda g: g["latest"], reverse=True) if g["problem"]]
+    if dismissed_at:
+        problems = [g for g in problems if _latest_problem_at(g) > dismissed_at]
     sentenced = [g for g in problems if not (g["category"] == "syncs" and g["pair"] in covered_syncs)]
     summary = {
         "category_counts": counts,
