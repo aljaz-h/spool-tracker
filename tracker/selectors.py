@@ -1297,6 +1297,15 @@ def calendar_releases(profile, media_type=None, source="all", start=None, end=No
     return qs
 
 
+def _brief_profile():
+    """Defers every Profile column but the name and id for a log query that
+    joins the profile. Settings > Logs loads up to a thousand rows from each
+    log table and only ever shows who it was, yet each row used to bring the
+    whole profile record (some fifty columns) along. Built from the model, so
+    a column added later is left out automatically."""
+    return tuple(f"profile__{f.name}" for f in Profile._meta.concrete_fields if f.name not in ("id", "display_name"))
+
+
 def sync_failure_streaks():
     """Sync Log's alert banner - flags each (profile, provider) whose most
     recent syncs are consecutively failed, so a dead integration reads as
@@ -1316,6 +1325,7 @@ def sync_failure_streaks():
 
     recent = (
         SyncLog.objects.select_related("profile")
+        .defer("imported_titles", *_brief_profile())
         .exclude(status=SyncLog.Status.RUNNING)
         .order_by("-started_at")[:200]
     )
@@ -1382,8 +1392,8 @@ def _log_entries(
     hand-edit."""
     from .models import SyncLog
 
-    sync_logs = SyncLog.objects.select_related("profile").order_by("-started_at")
-    data_logs = DataLog.objects.select_related("profile").order_by("-created_at")
+    sync_logs = SyncLog.objects.select_related("profile").defer(*_brief_profile()).order_by("-started_at")
+    data_logs = DataLog.objects.select_related("profile").defer(*_brief_profile()).order_by("-created_at")
     if profile_id:
         sync_logs = sync_logs.filter(profile_id=profile_id)
         data_logs = data_logs.filter(profile_id=profile_id)

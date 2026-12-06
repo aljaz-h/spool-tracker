@@ -8,6 +8,11 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.202.1] - 2026-12-06
+
+### Changed
+- Settings > Logs loads about twice as fast: each of the (up to 1,000) log rows used to bring a copy of the whole profile record with it, and now only the name and id. The failure banners above the log get the same treatment.
+
 ## [0.202.0] - 2026-12-03
 
 ### Added

@@ -39629,3 +39629,41 @@ class LogsAttentionDismissTests(TestCase):
 
     def test_the_logs_tab_uses_the_full_width(self):
         self.assertContains(self.client.get(reverse("settings")), "tab === 'logs' ? 's-xwide'")
+
+
+class LogQueriesAreLightTests(TestCase):
+    """Settings > Logs loads up to 1,000 rows from each log table; each used to
+    carry the whole profile record (some fifty columns) just to show a name."""
+
+    def setUp(self):
+        self.profile = Profile.objects.create(user=User.objects.create_user("lightlogs", password="pass12345"), display_name="Light")
+        SyncLog.objects.create(profile=self.profile, provider="nuvio", direction="pull", status=SyncLog.Status.FAILED, error_message="boom")
+        DataLog.objects.create(profile=self.profile, action="import", status="success")
+
+    def test_the_log_entries_only_join_the_profiles_name_and_id(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as queries:
+            entries = selectors._log_entries()
+        sql = " ".join(q["sql"] for q in queries.captured_queries)
+        self.assertIn("display_name", sql)
+        for heavy in ("totp_secret", "wrapped_template", "encrypted_push_notification_urls", "totp_backup_codes"):
+            self.assertNotIn(heavy, sql)
+        self.assertEqual(len(entries), 2)
+        with self.assertNumQueries(0):  # what the page reads is there, nothing is fetched later
+            for entry in entries:
+                self.assertEqual((entry["profile"].display_name, entry["profile"].pk), ("Light", self.profile.pk))
+
+    def test_the_failure_banners_are_light_too(self):
+        for _ in range(2):
+            SyncLog.objects.create(profile=self.profile, provider="nuvio", direction="pull", status=SyncLog.Status.FAILED, error_message="boom")
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as queries:
+            streaks = selectors.sync_failure_streaks()
+        self.assertNotIn("totp_secret", " ".join(q["sql"] for q in queries.captured_queries))
+        with self.assertNumQueries(0):
+            self.assertEqual(streaks[0]["profile"].display_name, "Light")
+            self.assertGreaterEqual(streaks[0]["count"], 2)
