@@ -32,10 +32,11 @@ def active_profile(request):
         profile = Profile.objects.select_related("user", "watching_title").filter(user=request.user).first()
         if profile is not None:
             unread_notification_count = Notification.objects.filter(profile=profile, in_app=True, read=False).count()
-            # Badges catch up on the next full page after the history moved (a
-            # partial response, e.g. a mark-watched swap, stays fast).
+            # Badges catch up after the history moved: a full page queues the
+            # rebuild for a worker rather than waiting on it (a partial
+            # response, e.g. a mark-watched swap, does not even do that).
             if not request.headers.get("HX-Request"):
-                badges.ensure_fresh(profile)
+                badges.ensure_fresh_in_background(profile)
             if profile.is_owner:
                 latest_available_version = update_check.available_version()
     all_profiles = Profile.objects.all()

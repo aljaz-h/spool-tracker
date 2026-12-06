@@ -8,6 +8,11 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.202.2] - 2026-12-06
+
+### Changed
+- Pages no longer pause while your badges are recounted. After you watch something, the recount used to run inside the next full page load; it now runs in the background worker, and the badges and level update a moment later. The Badges page itself still recounts on the spot, so it is always right.
+
 ## [0.202.1] - 2026-12-06
 
 ### Changed

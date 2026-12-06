@@ -1218,6 +1218,22 @@ def run_backfill_completion(data_log_id):
 
 
 @shared_task
+def rebuild_badges(profile_id):
+    """Recount one profile's badges off the request path: queued by
+    badges.ensure_fresh_in_background when a full page finds them out of date.
+    Rechecks first - another run, or the badges page itself, may have got there
+    before this one started."""
+    from . import badges
+
+    try:
+        profile = Profile.objects.filter(pk=profile_id).first()
+        if profile is not None:
+            badges.ensure_fresh(profile)
+    finally:
+        badges.release_rebuild_slot(profile_id)
+
+
+@shared_task
 def run_due_backups():
     """Hourly beat job (see bootstrap_periodic_tasks.py) - queues a
     run_scheduled_backup for every enabled BackupDestination whose next

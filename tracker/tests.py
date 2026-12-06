@@ -38079,6 +38079,76 @@ class BadgeEngineTests(TestCase):
         with mock_patch("tracker.badges.rebuild", side_effect=RuntimeError("boom")):
             self.assertIsNone(badges.ensure_fresh(self.profile))
 
+    def test_a_full_page_queues_the_rebuild_instead_of_running_it(self):
+        from unittest.mock import patch as mock_patch
+
+        from django.test import override_settings
+
+        from tracker import badges
+
+        self.assertTrue(badges.needs_rebuild(self.profile))
+        with override_settings(BADGE_REBUILD_IN_BACKGROUND=True), mock_patch(
+            "tracker.tasks.rebuild_badges.apply_async"
+        ) as queued, mock_patch("tracker.badges.rebuild") as rebuild:
+            badges.ensure_fresh_in_background(self.profile)
+        rebuild.assert_not_called()
+        queued.assert_called_once_with(args=[self.profile.pk], retry=False)
+
+    def test_only_one_rebuild_is_queued_at_a_time(self):
+        from unittest.mock import patch as mock_patch
+
+        from django.test import override_settings
+
+        from tracker import badges
+
+        with override_settings(BADGE_REBUILD_IN_BACKGROUND=True), mock_patch("tracker.badges.cache") as fake_cache, mock_patch(
+            "tracker.tasks.rebuild_badges.apply_async"
+        ) as queued:
+            fake_cache.add.return_value = False  # one is already waiting
+            badges.ensure_fresh_in_background(self.profile)
+        queued.assert_not_called()
+
+    def test_a_broker_failure_never_breaks_the_page_and_frees_the_slot(self):
+        from unittest.mock import patch as mock_patch
+
+        from django.test import override_settings
+
+        from tracker import badges
+
+        with override_settings(BADGE_REBUILD_IN_BACKGROUND=True), mock_patch("tracker.badges.cache") as fake_cache, mock_patch(
+            "tracker.tasks.rebuild_badges.apply_async", side_effect=OSError("no broker")
+        ):
+            fake_cache.add.return_value = True
+            badges.ensure_fresh_in_background(self.profile)  # does not raise
+        fake_cache.delete.assert_called_once_with(badges.rebuild_queued_key(self.profile.pk))
+
+    def test_nothing_is_queued_when_the_badges_are_fresh(self):
+        from unittest.mock import patch as mock_patch
+
+        from django.test import override_settings
+
+        from tracker import badges
+
+        badges.rebuild(self.profile)
+        self.profile.refresh_from_db()
+        with override_settings(BADGE_REBUILD_IN_BACKGROUND=True), mock_patch(
+            "tracker.tasks.rebuild_badges.apply_async"
+        ) as queued:
+            badges.ensure_fresh_in_background(self.profile)
+        queued.assert_not_called()
+
+    def test_the_rebuild_task_rebuilds_and_frees_the_slot(self):
+        from unittest.mock import patch as mock_patch
+
+        from tracker import badges, tasks
+
+        with mock_patch("tracker.badges.cache") as fake_cache:
+            tasks.rebuild_badges(self.profile.pk)
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.badges_stale)
+        self.assertGreater(self.profile.badge_level_seen, 0)
+        fake_cache.delete.assert_called_once_with(badges.rebuild_queued_key(self.profile.pk))
+
     def test_cards_mask_hidden_badges_until_earned(self):
         from tracker import badges
 

@@ -11,7 +11,7 @@ pays 1.5x. XP adds up to a level (Newcomer ... Legend).
 `rebuild(profile)` recounts everything and awards what is newly reached. It is
 cheap enough to run on demand, so the history signals only mark the profile
 stale (`mark_stale`) and `ensure_fresh` rebuilds on the next page that needs a
-level. The first rebuild of a profile backfills silently: no toasts for a
+level (full pages only queue it, `ensure_fresh_in_background`). The first rebuild of a profile backfills silently: no toasts for a
 history that already existed.
 """
 
@@ -21,6 +21,8 @@ from collections import Counter, defaultdict, namedtuple
 from dataclasses import dataclass
 from functools import cached_property
 
+from django.conf import settings
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import Count
 from django.utils import timezone
@@ -559,6 +561,48 @@ def ensure_fresh(profile):
     except Exception:
         logger.exception("Rebuilding badges for profile %s failed", profile.pk)
         return None
+
+
+# How long a queued rebuild keeps further page loads from queueing another.
+REBUILD_QUEUED_SECONDS = 120
+
+
+def rebuild_queued_key(profile_id):
+    return f"badges-rebuild-queued:{profile_id}"
+
+
+def release_rebuild_slot(profile_id):
+    try:
+        cache.delete(rebuild_queued_key(profile_id))
+    except Exception:
+        logger.warning("Could not clear the queued-rebuild marker for profile %s", profile_id)
+
+
+def ensure_fresh_in_background(profile):
+    """What every full page calls: when the badges are out of date, queue the
+    rebuild (tasks.rebuild_badges) instead of making this request wait for it.
+    The page shows the badges as they were; the next one has the new ones. One
+    queued rebuild per profile at a time. Never raises. With
+    BADGE_REBUILD_IN_BACKGROUND off (the test suite, which has no broker) it
+    just rebuilds on the spot like ensure_fresh."""
+    if profile is None or not needs_rebuild(profile):
+        return
+    if not getattr(settings, "BADGE_REBUILD_IN_BACKGROUND", True):
+        ensure_fresh(profile)
+        return
+    key = rebuild_queued_key(profile.pk)
+    try:
+        if not cache.add(key, 1, REBUILD_QUEUED_SECONDS):
+            return
+        try:
+            from .tasks import rebuild_badges
+
+            rebuild_badges.apply_async(args=[profile.pk], retry=False)
+        except Exception:
+            release_rebuild_slot(profile.pk)
+            raise
+    except Exception:
+        logger.exception("Queueing a badge rebuild for profile %s failed", profile.pk)
 
 
 # --- what the pages show ----------------------------------------------------

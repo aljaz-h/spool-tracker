@@ -324,6 +324,10 @@ if "test" in sys.argv:
 # would otherwise stall for up to a real second waiting for the throttle
 # window to roll over. Disabled here the same way CACHES is swapped above.
 TENRAI_THROTTLE_ENABLED = "test" not in sys.argv
+# Full pages queue the badge rebuild for a Celery worker instead of running it
+# in the request (badges.ensure_fresh_in_background). The test suite has no
+# broker, so there it rebuilds on the spot as it always did.
+BADGE_REBUILD_IN_BACKGROUND = "test" not in sys.argv
 # Same reasoning as TENRAI_THROTTLE_ENABLED above, for tvmaze.py's own
 # _throttle - a release_sync test that touches several TV titles in one
 # go has no real TVmaze API to protect either.
