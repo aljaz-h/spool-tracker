@@ -41542,6 +41542,23 @@ class BackgroundExportTests(ExportsBase):
         _exports.prune_expired()
         self.assertFalse(os.path.exists(stray))
 
+    def test_a_path_that_climbs_out_and_back_in_cannot_reach_a_private_file_that_exists(self):
+        from django.http import Http404
+
+        from spool.urls import serve_media
+
+        root = os.path.join(tempfile.mkdtemp(), "media")
+        os.makedirs(os.path.join(root, "exports"))
+        os.makedirs(os.path.join(root, "avatars"))
+        for name in ("exports/x.zip", "avatars/a.png"):
+            with open(os.path.join(root, name), "wb") as f:
+                f.write(b"data")
+        request = RequestFactory().get("/media/x")
+        for path in ("../media/exports/x.zip", "..%2fmedia/exports/x.zip", "./exports/x.zip", "a/../exports/x.zip", "exports\\x.zip"):
+            with self.assertRaises(Http404, msg=path):
+                serve_media(request, path, document_root=root)
+        self.assertEqual(serve_media(request, "avatars/a.png", document_root=root).status_code, 200)
+
     def test_the_media_route_does_not_serve_the_private_folders_however_the_path_is_written(self):
         os.makedirs(self.dir, exist_ok=True)
         for path in ("exports/x.zip", "./exports/x.zip", "a/../exports/x.zip", "Exports/x.zip", "csv_imports/y.zip"):

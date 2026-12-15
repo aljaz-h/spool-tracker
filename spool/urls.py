@@ -44,12 +44,14 @@ PRIVATE_MEDIA_FOLDERS = {"exports", "csv_imports"}
 
 def serve_media(request, path, document_root=None):
     """Django's static serve for MEDIA_ROOT, minus the private folders. The
-    path is normalized first so ./exports, a//exports or exports/../exports
-    cannot get round the check."""
+    path is normalized first (a leading .. cannot climb out of the root), and
+    the normalized path is both what is checked and what is served, so
+    ./exports, a//exports, exports/../exports or ../media/exports cannot
+    get round the check."""
     parts = [p for p in posixpath.normpath("/" + str(path).replace("\\", "/")).split("/") if p]
     if parts and parts[0].lower() in PRIVATE_MEDIA_FOLDERS:
         raise Http404
-    return serve_static(request, path, document_root=document_root)
+    return serve_static(request, "/".join(parts), document_root=document_root)
 
 
 urlpatterns = [

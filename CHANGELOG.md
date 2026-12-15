@@ -8,6 +8,11 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.206.2] - 2026-12-15
+
+### Fixed
+- The `/media/` block on private folders (export files, temporary import files) could be got round with a path such as `../media/exports/...`. The path is now cleaned once and that same path is both checked and served.
+
 ## [0.206.1] - 2026-12-15
 
 ### Fixed
