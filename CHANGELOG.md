@@ -8,6 +8,13 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.205.0] - 2026-12-15
+
+### Added
+- Three new exports in Settings > Import and export > **Export for another service**: a Trakt ZIP (the file names and shapes of Trakt's own export: history with rewatches, watched totals, ratings, watchlist and lists), a Letterboxd ZIP (diary and watchlist, movies only, ratings as stars) and an IMDb ZIP (ratings, watchlist and one file per list). Each opens a preview first: "X of Y kinds of data will be exported", with what goes in and its real count, what goes in only partly and why, and what the format cannot hold and why. The counts come from the same code that writes the file. The older exports are unchanged.
+- Spool's Letterboxd import now also reads a `diary.csv` in Letterboxd's import layout (what the new Letterboxd export writes) and a `Title` column in the watchlist, so the file imports back. A `diary.csv` from Letterboxd's own account export is still ignored, as its films are already in `watched.csv`.
+- These layouts are written from the formats as documented and from a real Trakt export; they have not been tried on the services themselves yet.
+
 ## [0.204.1] - 2026-12-15
 
 ### Fixed

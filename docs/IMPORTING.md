@@ -349,6 +349,30 @@ export has one for a row, name+year otherwise — Liberator also exports a
 TVDB id, but Spool has nothing to match a TVDB id against, so that column
 is unused.
 
+## Exporting for another service
+
+Settings > Import and export > **Export for another service** has a card for Trakt, Letterboxd and IMDb. **Export** opens a preview first: "X of Y kinds of data will be exported", with what goes in (with real counts), what is only partly in (and why) and what the format cannot hold (and why). Kinds you have none of are not counted against the format. **Download** then builds the ZIP and logs it in Settings > Logs. The preview and the file come out of the same code, so their counts agree. Everything is per profile. The older exports (Spool CSV, Trakt JSON, full backup) are unchanged.
+
+All three files are written from the layouts described below; **none has been tried on the real service yet** (Letterboxd's and IMDb's exact columns could not be checked against their own pages), so treat a first import as a test.
+
+| | Trakt ZIP | Letterboxd ZIP | IMDb ZIP |
+|---|---|---|---|
+| Watch history | Yes | Movies only | No |
+| Rewatches | Yes | Movies (a Rewatch column) | No |
+| Watch dates | Yes | Yes | No (only the date a rating was given) |
+| Movie ratings | Yes | Yes (1 to 10 halved to stars) | Yes |
+| Show ratings | Yes | No | Yes |
+| Season ratings | Yes | No | No |
+| Episode ratings | No | No | No |
+| Watchlist | Yes | Movies only | Yes |
+| Lists | Yes | No | Yes |
+| TV and anime series | Yes | No | Ratings and lists only |
+
+- **Trakt ZIP** copies the names and shapes of Trakt's own "Export now" ZIP (checked against a real export): `watched-history-N.json` (250 plays a file, a rewatch is its own entry), `watched-movies-N.json`, `watched-shows.json`, `ratings-movies/shows/seasons/episodes.json`, `lists-watchlist.json`, `lists-lists.json` and `lists-list-<id>-<name>.json`. Ratings files follow Trakt's API shapes (the real export checked had none). Account, social, playback, collection and hidden-item files are left out. A show watched as a whole (no episodes) has nothing to write as a play and is left out. Spool's own Trakt ZIP import reads it back.
+- **Letterboxd ZIP** holds `diary.csv` (Title, Year, imdbID, tmdbID, WatchedDate, Rating, Rewatch, Tags) and `watchlist.csv` (Title, Year, imdbID, tmdbID). Films only; an anime film counts as a film. WatchedDate is the day in your profile's time zone. Spool's Letterboxd import now also reads a `diary.csv` in this import layout (the `diary.csv` in Letterboxd's own account export is still ignored: its films are in `watched.csv`) and a `Title` column in the watchlist, so the file round-trips.
+- **IMDb ZIP** holds `ratings.csv`, `watchlist.csv` and one CSV per list, in IMDb's own export columns. Only titles with an IMDb ID can go in; the rest are skipped and counted in the preview. Runtime, genres and directors come from what Spool has; IMDb Rating, Num Votes and Release Date are left blank. Spool's IMDb import reads the movie ratings and the watchlist back (it does not take a series rating, as before).
+- **A show's rating.** Spool keeps a show's rating on its latest rated watch, so a show gets one rating (the latest) and episodes are not rated one by one.
+
 ## Posters
 
 Trakt's (and WeTrakr's) API doesn't serve poster images at all, and CSV

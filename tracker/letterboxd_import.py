@@ -123,6 +123,61 @@ def parse_zip(path):
                         }
                     )
 
+        if "diary.csv" in names:
+            # Letterboxd's own import layout (Spool's Letterboxd export writes
+            # it): one row per watch, a star rating, a rewatch flag and
+            # imdbID/tmdbID. Read after watched.csv; both can be in one zip.
+            _check_member_size(zf, names["diary.csv"])
+            with zf.open(names["diary.csv"]) as f:
+                reader = _reader(f)
+                fields = set(reader.fieldnames or [])
+                # Letterboxd's own account export also has a diary.csv (Date,
+                # Name, Year, Letterboxd URI, ..., Watched Date), whose films
+                # are already in watched.csv: only the import layout, with
+                # WatchedDate and no Letterboxd URI, is read here.
+                rows_iter = enumerate(reader, start=2) if "WatchedDate" in fields and "Letterboxd URI" not in fields else ()
+                for i, row in rows_iter:
+                    if i - 1 > _MAX_ROWS:
+                        raise ValueError("diary.csv has more rows than this import can handle.")
+                    name = (row.get("Title") or "").strip()
+                    year_raw = (row.get("Year") or "").strip()
+                    date_raw = (row.get("WatchedDate") or "").strip()
+                    error = None if name else "missing title"
+                    watched_at = None
+                    if not error:
+                        d = parse_date(date_raw)
+                        if d is None:
+                            error = f'unrecognized date "{date_raw}"'
+                        else:
+                            watched_at = _aware_midnight(d)
+                    rating = None
+                    try:
+                        value = round(float((row.get("Rating") or "").strip()) * _RATING_SCALE)
+                        rating = value if 1 <= value <= 10 else None
+                    except ValueError:
+                        pass
+                    ids = {}
+                    imdb = (row.get("imdbID") or "").strip()
+                    tmdb = (row.get("tmdbID") or "").strip()
+                    if imdb.startswith("tt"):
+                        ids["imdb"] = imdb
+                    if tmdb.isdigit():
+                        ids["tmdb"] = tmdb
+                    normalized.append(
+                        {
+                            "media_type": MediaType.MOVIE,
+                            "title_name": name or f"Row {i}",
+                            "year": int(year_raw) if year_raw.isdigit() else None,
+                            "season": None,
+                            "episode": None,
+                            "watched_at": watched_at,
+                            "rating": rating,
+                            "source_external_ids": ids,
+                            "source_row": i,
+                            "error": error,
+                        }
+                    )
+
         watchlist_entry = None
         if "watchlist.csv" in names:
             _check_member_size(zf, names["watchlist.csv"])
@@ -131,7 +186,7 @@ def parse_zip(path):
                 for pos, row in enumerate(_reader(f), start=1):
                     if pos > _MAX_ROWS:
                         raise ValueError("watchlist.csv has more rows than this import can handle.")
-                    name = (row.get("Name") or "").strip()
+                    name = (row.get("Name") or row.get("Title") or "").strip()
                     year_raw = (row.get("Year") or "").strip()
                     if not name:
                         continue

@@ -41014,3 +41014,335 @@ class WetrakrPushOptionTaskTests(WetrakrPushBase):
             tasks.push_wetrakr_history(self.profile.id)
         mock_ratings.assert_called_once()
         self.assertEqual(record.call_count, 1)
+
+
+# --- SPL-55: exports in Trakt, Letterboxd and IMDb layouts -------------------
+import datetime as _dt  # noqa: E402
+import io as _io  # noqa: E402
+import csv as _csv  # noqa: E402
+import zipfile as _zipfile  # noqa: E402
+
+from tracker import exports as _exports  # noqa: E402
+from tracker.models import Genre as _Genre  # noqa: E402
+
+
+class ExportsBase(TestCase):
+    def setUp(self):
+        user = User.objects.create_user("exporter", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Exporter")
+        self.client.force_login(user)
+        self.movie = Title.objects.create(
+            media_type=MediaType.MOVIE, name="Fathom", year=2020, runtime_minutes=101,
+            external_ids={"tmdb": "99", "imdb": "tt0000099", "tmdb_kind": "movie"}, directors=["A. Director"],
+        )
+        self.bare = Title.objects.create(media_type=MediaType.MOVIE, name="No Ids", year=2019)
+        self.show = Title.objects.create(
+            media_type=MediaType.TV, name="Silo", year=2023, external_ids={"tmdb": "125988", "imdb": "tt0000125"}
+        )
+        self.anime_film = Title.objects.create(
+            media_type=MediaType.ANIME, name="Paprika", year=2006, external_ids={"tmdb": "4977", "tmdb_kind": "movie", "imdb": "tt0851578"}
+        )
+        self.when = timezone.now().replace(microsecond=0) - timedelta(days=10)
+
+    def watch(self, title=None, days=0, rating=None, rewatch=False, episode=None):
+        return WatchEvent.objects.create(
+            profile=self.profile, title=title or self.movie, episode=episode,
+            watched_at=self.when + timedelta(days=days), user_rating=rating, is_rewatch=rewatch,
+        )
+
+    def episode(self, number, season=1):
+        return Episode.objects.get_or_create(title=self.show, season=season, episode=number, defaults={"name": f"E{number}"})[0]
+
+    def zip_of(self, fmt):
+        handle, summary, result = _exports.build_zip(self.profile, fmt)
+        with handle:
+            zf = _zipfile.ZipFile(_io.BytesIO(handle.read()))
+        return zf, summary, result
+
+    @staticmethod
+    def rows_of(zf, name):
+        return list(_csv.reader(_io.StringIO(zf.read(name).decode("utf-8"))))
+
+    def full_library(self):
+        self.watch(rating=8)
+        self.watch(days=3, rewatch=True)
+        self.watch(self.anime_film, days=1)
+        self.watch(self.bare, days=2)
+        for n in (1, 2, 3):
+            self.watch(self.show, days=n, episode=self.episode(n), rating=9 if n == 3 else None)
+        SeasonRating.objects.create(profile=self.profile, title=self.show, season=1, rating=7)
+        wl = ensure_watchlist(self.profile)
+        WatchListItem.objects.create(watchlist=wl, title=self.show)
+        WatchListItem.objects.create(watchlist=wl, title=self.bare)
+        mine = WatchList.objects.create(profile=self.profile, name="Weekend")
+        WatchListItem.objects.create(watchlist=mine, title=self.movie)
+        WatchListItem.objects.create(watchlist=mine, title=self.show)
+
+
+class TraktExportTests(ExportsBase):
+    def test_the_zip_uses_the_names_of_a_real_trakt_export(self):
+        self.full_library()
+        zf, _s, _r = self.zip_of("trakt")
+        names = set(zf.namelist())
+        for expected in ("watched-history-1.json", "watched-movies-1.json", "watched-shows.json", "ratings-movies.json",
+                         "ratings-shows.json", "ratings-seasons.json", "ratings-episodes.json", "lists-watchlist.json",
+                         "lists-lists.json"):
+            self.assertIn(expected, names)
+        self.assertTrue(any(n.startswith("lists-list-") and n.endswith("-weekend.json") for n in names))
+
+    def test_history_is_one_entry_per_play_rewatches_included_in_parts_of_250(self):
+        for n in range(251):
+            self.watch(days=0, rewatch=n > 0).watched_at  # noqa: B018
+        zf, _s, result = self.zip_of("trakt")
+        first = json.loads(zf.read("watched-history-1.json"))
+        second = json.loads(zf.read("watched-history-2.json"))
+        self.assertEqual((len(first), len(second)), (250, 1))
+        self.assertEqual(first[0]["type"], "movie")
+        self.assertEqual(first[0]["movie"]["ids"], {"imdb": "tt0000099", "tmdb": 99})
+        self.assertTrue(first[0]["watched_at"].endswith(".000Z"))
+        self.assertEqual((result.exported["history"], result.exported["rewatches"]), (1, 250))
+
+    def test_an_episode_play_names_its_show_and_episode(self):
+        self.watch(self.show, episode=self.episode(2))
+        zf, _s, _r = self.zip_of("trakt")
+        entry = json.loads(zf.read("watched-history-1.json"))[0]
+        self.assertEqual(entry["type"], "episode")
+        self.assertEqual((entry["episode"]["season"], entry["episode"]["number"]), (1, 2))
+        self.assertEqual(entry["show"]["title"], "Silo")
+
+    def test_a_show_rating_is_the_latest_rated_watch_and_episodes_are_not_rated_one_by_one(self):
+        self.watch(self.show, days=1, episode=self.episode(1), rating=5)
+        self.watch(self.show, days=2, episode=self.episode(2), rating=9)
+        SeasonRating.objects.create(profile=self.profile, title=self.show, season=1, rating=7)
+        zf, summary, result = self.zip_of("trakt")
+        shows = json.loads(zf.read("ratings-shows.json"))
+        self.assertEqual([(r["rating"], r["type"]) for r in shows], [(9, "show")])
+        self.assertEqual(json.loads(zf.read("ratings-episodes.json")), [])
+        seasons = json.loads(zf.read("ratings-seasons.json"))
+        self.assertEqual((seasons[0]["season"]["number"], seasons[0]["rating"]), (1, 7))
+        episode_row = next(i for i in summary["items"] if i["kind"] == "episode_ratings")
+        self.assertEqual(episode_row["status"], "no")
+
+    def test_a_whole_show_watch_cannot_be_written_and_is_reported(self):
+        WatchEvent.objects.create(profile=self.profile, title=self.show, watched_at=self.when)
+        zf, summary, _r = self.zip_of("trakt")
+        self.assertNotIn("watched-history-1.json", zf.namelist())
+        history = next(i for i in summary["items"] if i["kind"] == "history")
+        self.assertEqual(history["status"], "no")
+
+    def test_spools_own_trakt_importer_reads_the_zip_back_with_matching_counts(self):
+        self.full_library()
+        handle, _s, _r = _exports.build_zip(self.profile, "trakt")
+        path = os.path.join(tempfile.mkdtemp(), "export.zip")
+        with handle, open(path, "wb") as out:
+            out.write(handle.read())
+        rows, errors = csv_import.parse_zip_file(path)
+        plays = WatchEvent.objects.filter(profile=self.profile, episode__isnull=False).count() + \
+            WatchEvent.objects.filter(profile=self.profile, episode__isnull=True).count()
+        self.assertEqual(len(rows), plays)
+        self.assertEqual(errors, [])
+
+    def test_an_empty_profile_still_makes_a_valid_zip(self):
+        zf, summary, _r = self.zip_of("trakt")
+        self.assertIn("lists-watchlist.json", zf.namelist())
+        self.assertEqual((summary["done"], summary["counted"]), (0, 0))
+
+
+class LetterboxdExportTests(ExportsBase):
+    def test_diary_rows_are_films_only_with_halved_ratings_and_the_rewatch_flag(self):
+        self.full_library()
+        zf, _s, result = self.zip_of("letterboxd")
+        rows = self.rows_of(zf, "diary.csv")
+        self.assertEqual(rows[0], ["Title", "Year", "imdbID", "tmdbID", "WatchedDate", "Rating", "Rewatch", "Tags"])
+        titles = [r[0] for r in rows[1:]]
+        self.assertNotIn("Silo", titles)
+        self.assertIn("Paprika", titles)  # an anime film is a film
+        fathom = [r for r in rows[1:] if r[0] == "Fathom"]
+        self.assertEqual([r[5] for r in fathom], ["4", ""])  # 8 of 10 -> 4 stars; unrated stays blank
+        self.assertEqual([r[6] for r in fathom], ["", "true"])
+        self.assertEqual(fathom[0][2:4], ["tt0000099", "99"])
+        self.assertEqual((result.exported["history"], result.exported["rewatches"]), (3, 1))
+
+    def test_odd_ratings_become_half_stars(self):
+        from tracker.exports.letterboxd import stars
+
+        self.assertEqual([stars(r) for r in (1, 7, 8, 10)], ["0.5", "3.5", "4", "5"])
+
+    def test_the_watched_date_is_in_the_profiles_time_zone(self):
+        self.profile.timezone = "Pacific/Auckland"
+        self.profile.save()
+        event = self.watch()
+        WatchEvent.objects.filter(pk=event.pk).update(watched_at=_dt.datetime(2025, 3, 1, 23, 30, tzinfo=_dt.timezone.utc))
+        zf, _s, _r = self.zip_of("letterboxd")
+        self.assertEqual(self.rows_of(zf, "diary.csv")[1][4], "2025-03-02")  # already the next day in Auckland
+
+    def test_the_watchlist_holds_movies_only_and_a_title_starting_with_equals_is_safe(self):
+        self.full_library()
+        evil = Title.objects.create(media_type=MediaType.MOVIE, name="=HYPERLINK(1)", year=2000)
+        WatchListItem.objects.create(watchlist=ensure_watchlist(self.profile), title=evil)
+        zf, summary, _r = self.zip_of("letterboxd")
+        rows = self.rows_of(zf, "watchlist.csv")
+        self.assertEqual(sorted(r[0] for r in rows[1:]), ["'=HYPERLINK(1)", "No Ids"])
+        row = next(i for i in summary["items"] if i["kind"] == "watchlist")
+        self.assertEqual(row["status"], "partly")
+        self.assertIn("1 series left out", row["reason"])
+
+    def test_spools_own_letterboxd_importer_reads_the_diary_back(self):
+        self.full_library()
+        handle, _s, _r = _exports.build_zip(self.profile, "letterboxd")
+        path = os.path.join(tempfile.mkdtemp(), "lb.zip")
+        with handle, open(path, "wb") as out:
+            out.write(handle.read())
+        normalized, watchlist = letterboxd_import.parse_zip(path)
+        self.assertEqual(len(normalized), 4)
+        self.assertEqual([n["error"] for n in normalized], [None] * 4)
+        self.assertIn(8, [n["rating"] for n in normalized])
+        self.assertEqual({n["source_external_ids"].get("tmdb") for n in normalized} - {None}, {"99", "4977"})
+        self.assertEqual([i["title"] for i in watchlist["items"]], ["No Ids"])
+
+
+class LetterboxdOwnExportImportTests(TestCase):
+    def test_a_diary_csv_from_letterboxds_own_export_is_not_read_twice(self):
+        path = os.path.join(tempfile.mkdtemp(), "own.zip")
+        with _zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("watched.csv", "Date,Name,Year,Letterboxd URI\n2024-01-05,Fathom,2020,https://boxd.it/a\n")
+            zf.writestr(
+                "diary.csv",
+                "Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date\n"
+                "2024-02-01,Fathom,2020,https://boxd.it/b,4,,,2024-01-05\n",
+            )
+        normalized, _watchlist = letterboxd_import.parse_zip(path)
+        self.assertEqual([n["title_name"] for n in normalized], ["Fathom"])
+
+
+class ImdbExportTests(ExportsBase):
+    def test_ratings_csv_has_the_imdb_columns_and_skips_titles_without_an_imdb_id(self):
+        self.watch(rating=8)
+        self.watch(self.bare, days=1, rating=6)
+        self.watch(self.show, days=2, episode=self.episode(1), rating=9)
+        zf, summary, result = self.zip_of("imdb")
+        rows = self.rows_of(zf, "ratings.csv")
+        self.assertEqual(rows[0][:3], ["Const", "Your Rating", "Date Rated"])
+        by_const = {r[0]: r for r in rows[1:]}
+        self.assertEqual(set(by_const), {"tt0000099", "tt0000125"})
+        self.assertEqual(by_const["tt0000099"][1], "8")
+        self.assertEqual(by_const["tt0000099"][5], "Movie")
+        self.assertEqual(by_const["tt0000125"][5], "TV Series")
+        self.assertEqual(result.missing_ids["movie_ratings"], 1)
+        movies = next(i for i in summary["items"] if i["kind"] == "movie_ratings")
+        self.assertEqual(movies["status"], "partly")
+        self.assertIn("1 have no IMDb ID", movies["reason"])
+
+    def test_runtime_genres_and_directors_come_from_what_spool_has(self):
+        self.movie.genres.add(_Genre.objects.create(name="Drama"), _Genre.objects.create(name="Thriller"))
+        self.watch(rating=7)
+        zf, _s, _r = self.zip_of("imdb")
+        row = self.rows_of(zf, "ratings.csv")[1]
+        header = self.rows_of(zf, "ratings.csv")[0]
+        self.assertEqual(row[header.index("Runtime (mins)")], "101")
+        self.assertEqual(row[header.index("Genres")], "Drama, Thriller")
+        self.assertEqual(row[header.index("Directors")], "A. Director")
+        self.assertEqual(row[header.index("URL")], "https://www.imdb.com/title/tt0000099/")
+
+    def test_list_files_get_safe_unique_names(self):
+        for name in ("../../etc/passwd", "watchlist", "Same", "same", "///"):
+            wl = WatchList.objects.create(profile=self.profile, name=name)
+            WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        zf, _s, _r = self.zip_of("imdb")
+        names = zf.namelist()
+        self.assertEqual(len(names), len({n.lower() for n in names}))
+        for name in names:
+            self.assertNotIn("/", name)
+            self.assertNotIn("..", name)
+            self.assertTrue(name.endswith(".csv"))
+        self.assertEqual(len(names), 2 + 5)  # ratings, watchlist, five lists
+
+    def test_spools_own_imdb_importer_reads_the_ratings_back(self):
+        self.watch(rating=8)
+        self.watch(self.show, days=1, episode=self.episode(1), rating=9)
+        zf, _s, _r = self.zip_of("imdb")
+        normalized = imdb_import.parse_ratings(_io.BytesIO(zf.read("ratings.csv")))
+        movie = [n for n in normalized if n["title_name"] == "Fathom"][0]
+        self.assertEqual((movie["rating"], movie["error"]), (8, None))
+        self.assertEqual(movie["source_external_ids"], {"imdb": "tt0000099"})
+        wl = ensure_watchlist(self.profile)
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        zf, _s, _r = self.zip_of("imdb")
+        entry = imdb_import.parse_watchlist(_io.BytesIO(zf.read("watchlist.csv")))
+        self.assertEqual([i["title"] for i in entry["items"]], ["Fathom"])
+
+
+class ExportSummaryTests(ExportsBase):
+    def test_the_preview_counts_are_what_the_file_holds_for_every_format(self):
+        self.full_library()
+        for fmt in _exports.FORMATS:
+            summary, preview_result, _data = _exports.preview(self.profile, fmt)
+            zf, built_summary, built = self.zip_of(fmt)
+            self.assertEqual(preview_result.exported, built.exported, fmt)
+            self.assertEqual(preview_result.missing_ids, built.missing_ids, fmt)
+            self.assertEqual(summary, built_summary, fmt)
+            self.assertEqual(preview_result.writer.files, built.writer.files, fmt)
+            # And the files really contain that many rows.
+            for name, rows in built.writer.files.items():
+                if name.endswith(".csv"):
+                    self.assertEqual(len(self.rows_of(zf, name)) - 1, rows, name)
+                else:
+                    self.assertEqual(len(json.loads(zf.read(name))), rows, name)
+
+    def test_kinds_the_profile_has_none_of_are_not_counted_against_a_format(self):
+        self.watch(rating=8)
+        summary, _r, _d = _exports.preview(self.profile, "letterboxd")
+        statuses = {i["kind"]: i["status"] for i in summary["items"]}
+        self.assertEqual(statuses["show_ratings"], "nothing")
+        self.assertEqual(statuses["movie_ratings"], "yes")
+        self.assertEqual((summary["done"], summary["counted"]), (3, 3))  # history, watch dates, movie ratings
+
+    def test_what_a_format_cannot_carry_is_listed_with_a_reason(self):
+        self.full_library()
+        summary, _r, _d = _exports.preview(self.profile, "imdb")
+        by_kind = {i["kind"]: i for i in summary["items"]}
+        self.assertEqual(by_kind["watch_dates"]["status"], "no")
+        self.assertIn("none", by_kind["watch_dates"]["reason"])
+        self.assertEqual(by_kind["season_ratings"]["status"], "no")
+        self.assertEqual(by_kind["history"]["status"], "no")
+
+    def test_only_this_profiles_data_is_exported(self):
+        other_user = User.objects.create_user("someone", password="pass12345")
+        other = Profile.objects.create(user=other_user, display_name="Other")
+        WatchEvent.objects.create(profile=other, title=self.anime_film, watched_at=self.when, user_rating=10)
+        self.watch(rating=8)
+        zf, _s, _r = self.zip_of("letterboxd")
+        self.assertEqual([r[0] for r in self.rows_of(zf, "diary.csv")[1:]], ["Fathom"])
+
+
+class ExportViewTests(ExportsBase):
+    def test_the_preview_page_shows_the_kinds_before_anything_downloads(self):
+        self.full_library()
+        resp = self.client.get(reverse("export_format_preview", args=["letterboxd"]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "of")
+        self.assertContains(resp, "Will be exported")
+        self.assertContains(resp, "Won't be exported")
+        self.assertContains(resp, reverse("export_format_download", args=["letterboxd"]))
+
+    def test_download_is_a_post_that_returns_a_zip_and_is_logged(self):
+        self.watch(rating=8)
+        url = reverse("export_format_download", args=["trakt"])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        resp = self.client.post(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("attachment", resp["Content-Disposition"])
+        zf = _zipfile.ZipFile(_io.BytesIO(b"".join(resp.streaming_content)))
+        self.assertIn("watched-history-1.json", zf.namelist())
+        log = DataLog.objects.get(profile=self.profile, action=DataLog.Action.EXPORT)
+        self.assertIn("Trakt ZIP", log.detail)
+
+    def test_an_unknown_format_and_a_signed_out_visitor_are_refused(self):
+        self.assertEqual(self.client.get(reverse("export_format_preview", args=["nope"])).status_code, 404)
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("export_format_preview", args=["imdb"])).status_code, 302)
+
+    def test_settings_has_a_card_for_each_format(self):
+        resp = self.client.get(reverse("settings") + "?tab=data")
+        for fmt in ("trakt", "letterboxd", "imdb"):
+            self.assertContains(resp, reverse("export_format_preview", args=[fmt]))

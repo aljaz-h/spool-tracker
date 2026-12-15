@@ -34,7 +34,7 @@ from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Q
 from django.db.models.functions import TruncDate
-from django.http import Http404, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -6958,6 +6958,51 @@ def export_spool_backup(request):
     )
     return response
 
+@login_required
+def export_format_preview(request, fmt):
+    """What an export in another service's layout would hold, before it is
+    downloaded: each kind of data as exported, partly exported or left out."""
+    from tracker import exports
+
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None or fmt not in exports.FORMATS:
+        raise Http404
+    result_summary, _result, _data = exports.preview(profile, fmt)
+    return render(
+        request,
+        "tracker/export_preview.html",
+        {
+            "fmt": fmt,
+            "fmt_label": exports.FORMAT_LABELS[fmt],
+            "blurb": exports.BLURBS[fmt],
+            "summary": result_summary,
+            "will": [i for i in result_summary["items"] if i["status"] == "yes"],
+            "partly": [i for i in result_summary["items"] if i["status"] == "partly"],
+            "wont": [i for i in result_summary["items"] if i["status"] == "no"],
+            "nothing": [i for i in result_summary["items"] if i["status"] == "nothing"],
+            "percent": round(100 * result_summary["done"] / result_summary["counted"]) if result_summary["counted"] else 0,
+        },
+    )
+
+
+@login_required
+@require_POST
+def export_format_download(request, fmt):
+    from tracker import exports
+
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None or fmt not in exports.FORMATS:
+        raise Http404
+    handle, result_summary, result = exports.build_zip(profile, fmt)
+    DataLog.objects.create(
+        profile=profile, action=DataLog.Action.EXPORT, status=DataLog.Status.SUCCESS,
+        item_count=sum(result.exported.get(k, 0) for k in ("history", "rewatches", "movie_ratings", "show_ratings", "season_ratings", "watchlist", "lists")),
+        detail=f"{exports.FORMAT_LABELS[fmt]} ZIP ({result_summary['done']} of {result_summary['counted']} kinds of data)",
+    )
+    filename = f"{exports.FILE_STEMS[fmt]}-{timezone.localdate().isoformat()}.zip"
+    return FileResponse(handle, as_attachment=True, filename=filename, content_type="application/zip")
+
+
 PROVIDER_MODULES = {"trakt": trakt, "simkl": simkl}
 SYNC_TASKS = {
     "trakt": tasks.sync_trakt_history, "simkl": tasks.sync_simkl_history, "nuvio": tasks.sync_nuvio_history,
@@ -8217,7 +8262,7 @@ def import_letterboxd_upload(request):
         os.remove(path)
         messages.error(request, f'"{upload.name}" doesn\'t look like a valid zip file.')
         return redirect("settings")
-    if not ({"watched.csv", "ratings.csv", "watchlist.csv"} & names):
+    if not ({"watched.csv", "ratings.csv", "watchlist.csv", "diary.csv"} & names):
         os.remove(path)
         messages.error(request, f'"{upload.name}" doesn\'t look like a Letterboxd export — no watched.csv, ratings.csv, or watchlist.csv found inside.')
         return redirect("settings")

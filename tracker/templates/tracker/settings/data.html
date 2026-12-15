@@ -43,6 +43,29 @@
         </div>
       </div>
     </div>
+    <div class="s-card mt-3">
+      <div class="p-5">
+        <div class="text-[15px] font-semibold">Export for another service</div>
+        <p class="text-[13px] text-ink-dim mt-1">A file in the layout another app already reads. You see exactly what it holds, and what it leaves out, before it downloads.</p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
+          <div>
+            <div class="text-[14px] font-semibold">Trakt</div>
+            <p class="text-[12.5px] text-ink-dim mt-1">Everything: history, rewatches, ratings, watchlist and lists.</p>
+            <a href="{% url 'export_format_preview' 'trakt' %}" class="s-btn mt-3">Export</a>
+          </div>
+          <div>
+            <div class="text-[14px] font-semibold">Letterboxd</div>
+            <p class="text-[12.5px] text-ink-dim mt-1">Movies only. TV and anime series are left out.</p>
+            <a href="{% url 'export_format_preview' 'letterboxd' %}" class="s-btn mt-3">Export</a>
+          </div>
+          <div>
+            <div class="text-[14px] font-semibold">IMDb</div>
+            <p class="text-[12.5px] text-ink-dim mt-1">Rated titles, your watchlist and lists. IMDb's format has no watch dates.</p>
+            <a href="{% url 'export_format_preview' 'imdb' %}" class="s-btn mt-3">Export</a>
+          </div>
+        </div>
+      </div>
+    </div>
     <p class="text-[13px] text-ink-dim mt-3">Want this to happen on its own? Set up <a href="?tab=backups" class="s-link">automatic backups</a>.</p>
   </section>
 </div>
