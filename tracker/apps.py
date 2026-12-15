@@ -109,3 +109,16 @@ class TrackerConfig(AppConfig):
             sender=Notification,
             dispatch_uid="notification_push_dispatch",
         )
+
+        # An export's ZIP holds a person's history: whenever its job goes (a
+        # deleted profile cascades too), the file goes with it.
+        from .models import ExportJob
+
+        post_delete.connect(on_export_job_deleted, sender=ExportJob, dispatch_uid="export_job_file_cleanup")
+
+
+def on_export_job_deleted(sender, instance, **kwargs):
+    """Module-level, not a closure: a signal receiver is weakly referenced."""
+    from .exports import remove_job_file
+
+    remove_job_file(instance)

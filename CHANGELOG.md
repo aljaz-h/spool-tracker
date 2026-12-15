@@ -8,6 +8,12 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.206.1] - 2026-12-15
+
+### Fixed
+- Big export files (and the temporary files of file imports) can no longer be fetched through the public `/media/` address; they are only served by the download link, which checks that the file is yours.
+- An export's file is now removed when its job or profile is deleted or when its build fails, and files nothing points at any more are swept after the 7 days.
+
 ## [0.206.0] - 2026-12-15
 
 ### Added

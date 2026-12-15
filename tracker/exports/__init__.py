@@ -62,9 +62,15 @@ def build_to_file(profile, fmt):
     """Builds the ZIP into EXPORT_DIR. Returns (file_name, summary, result)."""
     os.makedirs(EXPORT_DIR, exist_ok=True)
     name = f"{uuid.uuid4().hex}.zip"
+    path = os.path.join(EXPORT_DIR, name)
     data = ProfileData(profile)
-    with open(os.path.join(EXPORT_DIR, name), "wb") as handle, open_zip(handle) as zf:
-        result = BUILDERS[fmt](data, Writer(zf))
+    try:
+        with open(path, "wb") as handle, open_zip(handle) as zf:
+            result = BUILDERS[fmt](data, Writer(zf))
+    except BaseException:
+        if os.path.exists(path):
+            os.remove(path)  # no half-written file of someone's history left behind
+        raise
     return name, summary(fmt, data.totals(), result), result
 
 
@@ -97,7 +103,35 @@ def prune_expired():
         job.error = "Expired"
         job.save(update_fields=["file_name", "status", "error"])
         removed += 1
+    removed += _sweep_orphans(cutoff)
     return removed
+
+
+def _sweep_orphans(cutoff):
+    """Removes ZIPs in EXPORT_DIR that no job points at any more (a deleted
+    profile, a crashed build) once they are older than the keep time."""
+    from tracker.models import ExportJob
+
+    if not os.path.isdir(EXPORT_DIR):
+        return 0
+    known = set(ExportJob.objects.exclude(file_name="").values_list("file_name", flat=True))
+    removed = 0
+    for name in os.listdir(EXPORT_DIR):
+        path = os.path.join(EXPORT_DIR, name)
+        if name in known or not os.path.isfile(path):
+            continue
+        if os.path.getmtime(path) < cutoff.timestamp():
+            os.remove(path)
+            removed += 1
+    return removed
+
+
+def remove_job_file(job):
+    if job.file_name and os.path.basename(job.file_name) == job.file_name:
+        try:
+            os.remove(os.path.join(EXPORT_DIR, job.file_name))
+        except FileNotFoundError:
+            pass
 
 
 def left_out_text(result_summary):

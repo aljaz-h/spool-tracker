@@ -41516,6 +41516,37 @@ class BackgroundExportTests(ExportsBase):
         self.assertEqual(DataLog.objects.get(action=DataLog.Action.EXPORT).status, "failed")
         self.assertIn("could not be built", _Notification.objects.get(kind="export_status").message)
 
+    def test_deleting_a_job_or_its_profile_removes_the_file_and_a_failed_build_leaves_none(self):
+        self.start()
+        job = _ExportJob.objects.get()
+        tasks.build_export(job.id)
+        job.refresh_from_db()
+        self.assertEqual(len(os.listdir(self.dir)), 1)
+        self.profile.delete()  # cascades to the job
+        self.assertEqual(os.listdir(self.dir), [])
+        with patch("tracker.exports.letterboxd.build", side_effect=RuntimeError("boom")), patch.dict(_exports.BUILDERS, {"letterboxd": Mock(side_effect=RuntimeError("boom"))}):
+            user2 = User.objects.create_user("again", password="pass12345")
+            profile2 = Profile.objects.create(user=user2, display_name="Again")
+            with self.assertRaises(RuntimeError):
+                _exports.build_to_file(profile2, "letterboxd")
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_a_file_no_job_points_at_is_swept_once_old(self):
+        os.makedirs(self.dir, exist_ok=True)
+        stray = os.path.join(self.dir, "stray.zip")
+        open(stray, "wb").close()
+        _exports.prune_expired()
+        self.assertTrue(os.path.exists(stray))  # new: could be a build in progress
+        old = (timezone.now() - timedelta(days=9)).timestamp()
+        os.utime(stray, (old, old))
+        _exports.prune_expired()
+        self.assertFalse(os.path.exists(stray))
+
+    def test_the_media_route_does_not_serve_the_private_folders_however_the_path_is_written(self):
+        os.makedirs(self.dir, exist_ok=True)
+        for path in ("exports/x.zip", "./exports/x.zip", "a/../exports/x.zip", "Exports/x.zip", "csv_imports/y.zip"):
+            self.assertEqual(self.client.get("/media/" + path).status_code, 404, path)
+
     def test_a_small_library_still_downloads_straight_away(self):
         with patch("tracker.exports.INLINE_LIMIT", 100):
             resp = self.client.post(reverse("export_format_download", args=["letterboxd"]))
