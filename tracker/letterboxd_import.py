@@ -22,6 +22,7 @@ documents for sources with no native id at all.
 
 import csv
 import io
+import re
 import zipfile
 
 from django.utils import timezone
@@ -156,13 +157,15 @@ def parse_zip(path):
                         rating = value if 1 <= value <= 10 else None
                     except ValueError:
                         pass
+                    # One id from the file, strictly checked: a TMDB id if it has
+                    # one, else an IMDb id - never one vouching for the other.
                     ids = {}
                     imdb = (row.get("imdbID") or "").strip()
                     tmdb = (row.get("tmdbID") or "").strip()
-                    if imdb.startswith("tt"):
-                        ids["imdb"] = imdb
-                    if tmdb.isdigit():
+                    if re.fullmatch(r"[0-9]{1,10}", tmdb):
                         ids["tmdb"] = tmdb
+                    elif re.fullmatch(r"tt[0-9]{7,10}", imdb):
+                        ids["imdb"] = imdb
                     normalized.append(
                         {
                             "media_type": MediaType.MOVIE,

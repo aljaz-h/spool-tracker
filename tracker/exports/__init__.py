@@ -34,3 +34,73 @@ def build_zip(profile, fmt):
         result = BUILDERS[fmt](data, Writer(zf))
     handle.seek(0)
     return handle, summary(fmt, data.totals(), result), result
+
+
+# --- big exports are built in the background -------------------------------
+
+import os  # noqa: E402
+import uuid  # noqa: E402
+from datetime import timedelta  # noqa: E402
+
+from django.conf import settings  # noqa: E402
+from django.utils import timezone  # noqa: E402
+
+INLINE_LIMIT = 5000  # plays plus list rows; above this a download is built by a worker
+KEEP_DAYS = 7
+EXPORT_DIR = os.path.join(settings.MEDIA_ROOT, "exports")
+
+
+def is_large(profile):
+    from tracker.models import WatchEvent, WatchListItem
+
+    rows = WatchEvent.objects.filter(profile=profile).count()
+    rows += WatchListItem.objects.filter(watchlist__profile=profile).count()
+    return rows > INLINE_LIMIT
+
+
+def build_to_file(profile, fmt):
+    """Builds the ZIP into EXPORT_DIR. Returns (file_name, summary, result)."""
+    os.makedirs(EXPORT_DIR, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.zip"
+    data = ProfileData(profile)
+    with open(os.path.join(EXPORT_DIR, name), "wb") as handle, open_zip(handle) as zf:
+        result = BUILDERS[fmt](data, Writer(zf))
+    return name, summary(fmt, data.totals(), result), result
+
+
+def job_path(job):
+    """The file of a ready job, or None (not ready, expired, or the name is not a plain file name)."""
+    if job.status != job.Status.READY or not job.file_name or os.path.basename(job.file_name) != job.file_name:
+        return None
+    path = os.path.join(EXPORT_DIR, job.file_name)
+    return path if os.path.isfile(path) else None
+
+
+def is_expired(job):
+    return bool(job.finished_at) and job.finished_at < timezone.now() - timedelta(days=KEEP_DAYS)
+
+
+def prune_expired():
+    """Deletes the files of jobs older than KEEP_DAYS and marks them gone."""
+    from tracker.models import ExportJob
+
+    removed = 0
+    cutoff = timezone.now() - timedelta(days=KEEP_DAYS)
+    for job in ExportJob.objects.filter(status=ExportJob.Status.READY, finished_at__lt=cutoff):
+        if job.file_name and os.path.basename(job.file_name) == job.file_name:
+            try:
+                os.remove(os.path.join(EXPORT_DIR, job.file_name))
+            except FileNotFoundError:
+                pass
+        job.file_name = ""
+        job.status = ExportJob.Status.FAILED
+        job.error = "Expired"
+        job.save(update_fields=["file_name", "status", "error"])
+        removed += 1
+    return removed
+
+
+def left_out_text(result_summary):
+    """A short "what was left out" for a notification."""
+    names = [i["label"].lower() for i in result_summary["items"] if i["status"] == "no"]
+    return ("Left out: " + ", ".join(names) + ".") if names else "Nothing left out."

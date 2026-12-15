@@ -152,6 +152,7 @@ LOG_ACTION_TYPES = [
     ("disconnect", "Disconnect", [DataLog.Action.DISCONNECT]),
     ("import", "Import", [DataLog.Action.IMPORT]),
     ("export", "Export", [DataLog.Action.EXPORT]),
+    ("fill_imdb_ids", "Fill IMDb IDs", [DataLog.Action.FILL_IMDB_IDS]),
     ("backup", "Automatic Backup", [DataLog.Action.BACKUP]),
     ("merge_duplicates", "Merge Duplicates", [DataLog.Action.MERGE_DUPLICATES]),
     ("backfill_posters", "Backfill Posters", [DataLog.Action.BACKFILL_POSTERS]),

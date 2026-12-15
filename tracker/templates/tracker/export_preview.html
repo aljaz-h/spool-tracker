@@ -55,6 +55,27 @@
       <p class="text-[12.5px] text-ink-dim mt-5">Nothing to export (you have none): {% for item in nothing %}{{ item.label|lower }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
     {% endif %}
 
+    {% if imdb_missing %}
+      <div class="surface p-4 mt-5">
+        <div class="text-[13.5px] font-semibold">{{ imdb_missing }} title{{ imdb_missing|pluralize }} {{ imdb_missing|pluralize:"has,have" }} no IMDb ID</div>
+        {% if filling %}
+          <p class="text-[12.5px] text-ink-dim mt-1">Looking them up on TMDB now. Reload this page in a bit to see the new numbers.</p>
+        {% elif imdb_fillable %}
+          <p class="text-[12.5px] text-ink-dim mt-1">{{ imdb_fillable }} can be looked up on TMDB, one request each, once.{% if fmt == 'imdb' %} Titles without one are skipped in this file.{% else %} Letterboxd matches the rest by TMDB ID or title and year.{% endif %}</p>
+          <form method="post" action="{% url 'export_fill_imdb_ids' fmt %}" class="mt-3">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-soft btn-sm">Fill in missing IDs</button>
+          </form>
+        {% else %}
+          <p class="text-[12.5px] text-ink-dim mt-1">TMDB has none for the rest, or they have no TMDB ID.{% if fmt == 'imdb' %} They are skipped in this file.{% endif %}</p>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    {% if background %}
+      <p class="text-[12.5px] text-ink-dim mt-5">Your library is big, so the file is built in the background. You will get a notification with the download link, and it also shows under Activity on the Import and export page for {{ keep_days }} days.</p>
+    {% endif %}
+
     <form method="post" action="{% url 'export_format_download' fmt %}" class="flex items-center gap-3 mt-6">
       {% csrf_token %}
       <button type="submit" class="btn btn-primary btn-sm">{% icon "download" "w-4 h-4" %}Download</button>

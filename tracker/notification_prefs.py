@@ -76,6 +76,11 @@ SETTINGS = (
         GROUP_SYSTEM, ("backup_status",), push=False,
     ),
     Setting(
+        "export_status", "Exports",
+        "A large export (Trakt, Letterboxd or IMDb layout) is ready to download.",
+        GROUP_SYSTEM, ("export_status",), push=False,
+    ),
+    Setting(
         "import_status", "Imports",
         "An import is ready to review, finishes or fails.",
         GROUP_SYSTEM, ("import_status",), push=False,

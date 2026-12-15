@@ -39,14 +39,24 @@ def external(title, key):
     return str(value) if value not in (None, "") else ""
 
 
+_NUMERIC_ID = re.compile(r"[0-9]{1,10}")
+_IMDB_ID = re.compile(r"tt[0-9]{7,10}")
+
+
+def numeric_id(title, key):
+    """A numeric id as plain ASCII digits, or "" - str.isdigit() also accepts
+    digits such as a superscript two, which int() then refuses."""
+    value = external(title, key)
+    return value if _NUMERIC_ID.fullmatch(value) else ""
+
+
 def imdb_id(title):
     value = external(title, "imdb")
-    return value if value.startswith("tt") else ""
+    return value if _IMDB_ID.fullmatch(value) else ""
 
 
 def tmdb_id(title):
-    value = external(title, "tmdb")
-    return value if value.isdigit() else ""
+    return numeric_id(title, "tmdb")
 
 
 def profile_zone(profile):

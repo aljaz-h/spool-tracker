@@ -4,7 +4,7 @@
   id="transfer-activity" class="contents"
   {% if transfer_polling %}hx-get="{% url 'transfer_activity' %}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}
 >
-  {% if transfer_sessions or running_backups %}
+  {% if transfer_sessions or running_backups or export_jobs %}
     <section class="s-section">
       <div class="flex items-center justify-between gap-3 mb-3">
         <h3 class="s-section-title !mb-0">Activity</h3>
@@ -21,6 +21,20 @@
             <span class="text-xs text-ink-dim flex-none">Running</span>
           </div>
           <div class="progress-track mt-2 overflow-hidden"><div class="progress-fill w-1/3 animate-pulse"></div></div>
+        </div>
+      {% endfor %}
+
+      {% for j in export_jobs %}
+        <div class="px-5 py-3.5 border-b border-line last:border-b-0">
+          <div class="flex items-center gap-3">
+            <span class="flex-none {% if j.status == 'failed' %}text-error{% elif j.status == 'ready' %}text-success{% else %}text-primary{% endif %}">{% if j.status == 'ready' %}{% icon "check" "w-4 h-4" %}{% elif j.status == 'failed' %}{% icon "triangle-alert" "w-4 h-4" %}{% else %}{% icon "download" "w-4 h-4" %}{% endif %}</span>
+            <div class="flex-1 min-w-0">
+              <div class="text-sm font-semibold truncate">{{ j.label }}</div>
+              <div class="text-xs {% if j.status == 'failed' %}text-error{% else %}text-ink-dim{% endif %} truncate">{% if j.status == 'ready' %}{{ j.summary.done }} of {{ j.summary.counted }} kinds of data. {{ j.summary.left_out }}{% elif j.status == 'failed' %}Could not be built{% else %}Building{% endif %} &middot; started {{ j.created_at|timesince }} ago</div>
+            </div>
+            {% if j.status == 'ready' %}<a href="{% url 'export_job_download' j.id %}" class="s-btn flex-none">Download</a>{% endif %}
+          </div>
+          {% if j.status == 'queued' or j.status == 'running' %}<div class="progress-track mt-2 overflow-hidden"><div class="progress-fill w-1/3 animate-pulse"></div></div>{% endif %}
         </div>
       {% endfor %}
 

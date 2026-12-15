@@ -6,15 +6,15 @@ left out: they are not tracking data Spool has."""
 
 from django.utils.text import slugify
 
-from .common import Result, external, imdb_id, is_movie, tmdb_id, utc_iso
+from .common import Result, imdb_id, is_movie, numeric_id, tmdb_id, utc_iso
 
 PART_SIZE = 250
 
 
 def _ids(title):
     ids = {}
-    trakt = external(title, "trakt")
-    if trakt.isdigit():
+    trakt = numeric_id(title, "trakt")
+    if trakt:
         ids["trakt"] = int(trakt)
     imdb = imdb_id(title)
     if imdb:
@@ -22,8 +22,8 @@ def _ids(title):
     tmdb = tmdb_id(title)
     if tmdb:
         ids["tmdb"] = int(tmdb)
-    tvdb = external(title, "tvdb")
-    if tvdb.isdigit():
+    tvdb = numeric_id(title, "tvdb")
+    if tvdb:
         ids["tvdb"] = int(tvdb)
     return ids
 

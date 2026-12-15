@@ -202,6 +202,25 @@ def get_tv_external_ids(tmdb_id):
     return {"tvdb_id": data.get("tvdb_id"), "imdb_id": data.get("imdb_id")}
 
 
+def get_external_ids(kind, tmdb_id):
+    """/movie|tv/{id}/external_ids for the IMDb-id fill-in (SPL-55). Unlike
+    get_tv_external_ids, a failed lookup is told apart from "TMDB has no
+    IMDb id": None means it could not be checked (no key, network, HTTP
+    error), a dict (imdb_id may be None) means TMDB answered."""
+    api_key = _api_key()
+    if not api_key or not tmdb_id or kind not in ("movie", "tv"):
+        return None
+    try:
+        resp = requests.get(f"{API_BASE}/{kind}/{tmdb_id}/external_ids", params={"api_key": api_key}, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+    except (requests.RequestException, ValueError) as e:
+        status = getattr(getattr(e, "response", None), "status_code", None)  # no traceback: the URL has the key
+        logger.warning("TMDB external_ids lookup failed for %s:%s (HTTP %s, %s)", kind, tmdb_id, status, type(e).__name__)
+        return None
+    return {"tvdb_id": data.get("tvdb_id"), "imdb_id": data.get("imdb_id")}
+
+
 def get_movie_details(tmdb_id):
     """Returns {"runtime": int|None} or None on failure. Routed through
     _list_request (same 6h cache as every other TMDB lookup here) since

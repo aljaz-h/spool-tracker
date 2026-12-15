@@ -41142,6 +41142,14 @@ class TraktExportTests(ExportsBase):
         self.assertEqual(len(rows), plays)
         self.assertEqual(errors, [])
 
+    def test_an_odd_id_in_the_data_is_left_out_instead_of_breaking_the_export(self):
+        weird = Title.objects.create(
+            media_type=MediaType.MOVIE, name="Odd", year=2001, external_ids={"tmdb": "\u00b2", "trakt": "\u0663", "tvdb": "x"}
+        )
+        self.watch(weird)
+        zf, _s, _r = self.zip_of("trakt")
+        self.assertEqual(json.loads(zf.read("watched-history-1.json"))[0]["movie"]["ids"], {})
+
     def test_an_empty_profile_still_makes_a_valid_zip(self):
         zf, summary, _r = self.zip_of("trakt")
         self.assertIn("lists-watchlist.json", zf.namelist())
@@ -41346,3 +41354,178 @@ class ExportViewTests(ExportsBase):
         resp = self.client.get(reverse("settings") + "?tab=data")
         for fmt in ("trakt", "letterboxd", "imdb"):
             self.assertContains(resp, reverse("export_format_preview", args=[fmt]))
+
+
+from tracker.exports import imdb_ids as _imdb_ids  # noqa: E402
+from tracker.models import ExportJob as _ExportJob  # noqa: E402
+from tracker.models import Notification as _Notification  # noqa: E402
+
+
+class FillImdbIdsTests(ExportsBase):
+    def setUp(self):
+        super().setUp()
+        self.plain = Title.objects.create(media_type=MediaType.MOVIE, name="Plain", year=2010, external_ids={"tmdb": "500", "tmdb_kind": "movie"})
+        self.silent = Title.objects.create(media_type=MediaType.TV, name="Silent", year=2011, external_ids={"tmdb": "501", "tmdb_kind": "tv"})
+        self.untied = Title.objects.create(media_type=MediaType.MOVIE, name="Untied", year=2012)
+        for title in (self.plain, self.silent, self.untied):
+            self.watch(title)
+
+    def test_counts_what_has_no_imdb_id_and_what_can_still_be_looked_up(self):
+        without, fillable = _imdb_ids.missing(self.profile)
+        self.assertEqual((without, fillable), (3, 2))  # Untied has no TMDB id to look up
+
+    @patch("tracker.integrations.tmdb.get_external_ids")
+    def test_each_title_is_looked_up_once_and_a_title_with_none_is_marked_checked(self, lookup):
+        lookup.side_effect = lambda kind, tid: {"imdb_id": "tt0000500", "tvdb_id": None} if tid == "500" else {"imdb_id": None, "tvdb_id": 77}
+        counts = _imdb_ids.fill(self.profile, sleep=lambda s: None)
+        self.assertEqual((counts["found"], counts["none"], counts["failed"]), (1, 1, 0))
+        self.plain.refresh_from_db()
+        self.silent.refresh_from_db()
+        self.assertEqual(self.plain.external_ids["imdb"], "tt0000500")
+        self.assertTrue(self.silent.external_ids["imdb_checked"])
+        self.assertEqual(self.silent.external_ids["tvdb"], 77)
+        lookup.reset_mock()
+        _imdb_ids.fill(self.profile, sleep=lambda s: None)
+        lookup.assert_not_called()  # done once
+        self.assertEqual(_imdb_ids.missing(self.profile), (2, 0))
+
+    @patch("tracker.integrations.tmdb.get_external_ids", return_value=None)
+    def test_a_failed_lookup_is_not_marked_checked_and_repeated_failures_stop_the_run(self, lookup):
+        for n in range(6):
+            Title.objects.create(media_type=MediaType.MOVIE, name=f"More {n}", year=2000 + n, external_ids={"tmdb": str(600 + n), "tmdb_kind": "movie"})
+            self.watch(Title.objects.get(name=f"More {n}"))
+        counts = _imdb_ids.fill(self.profile, sleep=lambda s: None)
+        self.assertTrue(counts["stopped"])
+        self.assertEqual(lookup.call_count, 5)
+        self.plain.refresh_from_db()
+        self.assertNotIn("imdb_checked", self.plain.external_ids)
+
+    @patch("tracker.integrations.tmdb.get_external_ids", return_value={"imdb_id": "tt0000501", "tvdb_id": None})
+    def test_only_this_profiles_titles_are_looked_up(self, lookup):
+        stranger = Title.objects.create(media_type=MediaType.MOVIE, name="Stranger", year=2015, external_ids={"tmdb": "900", "tmdb_kind": "movie"})
+        _imdb_ids.fill(self.profile, sleep=lambda s: None)
+        self.assertNotIn(("movie", "900"), [c.args for c in lookup.call_args_list])
+        stranger.refresh_from_db()
+        self.assertNotIn("imdb", stranger.external_ids)
+
+    @patch("tracker.integrations.tmdb._api_key", return_value="secret-key")
+    @patch("tracker.integrations.tmdb.requests.get")
+    def test_the_tmdb_call_tells_a_failure_from_nothing_and_never_logs_the_key(self, get, _key):
+        from tracker.integrations import tmdb
+
+        get.return_value = Mock(status_code=200, json=lambda: {"imdb_id": None, "tvdb_id": None}, raise_for_status=lambda: None)
+        self.assertEqual(tmdb.get_external_ids("movie", "5"), {"tvdb_id": None, "imdb_id": None})
+        get.side_effect = requests.ConnectionError("https://api.themoviedb.org/3/movie/5?api_key=secret-key")
+        with self.assertLogs("tracker.integrations.tmdb", level="WARNING") as logs:
+            self.assertIsNone(tmdb.get_external_ids("movie", "5"))
+        self.assertNotIn("secret-key", "".join(logs.output))
+        self.assertIsNone(tmdb.get_external_ids("person", "5"))
+
+    @patch("tracker.views._dispatch_sync_task_safely")
+    def test_the_fill_button_starts_one_job_and_a_second_press_is_ignored(self, dispatch):
+        url = reverse("export_fill_imdb_ids", args=["imdb"])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.client.post(url)
+        self.client.post(url)
+        self.assertEqual(DataLog.objects.filter(action=DataLog.Action.FILL_IMDB_IDS, status=DataLog.Status.RUNNING).count(), 1)
+        self.assertEqual(dispatch.call_count, 1)
+
+    def test_the_task_records_the_outcome(self):
+        log = DataLog.objects.create(profile=self.profile, action=DataLog.Action.FILL_IMDB_IDS, status=DataLog.Status.RUNNING)
+        with patch("tracker.integrations.tmdb.get_external_ids", return_value={"imdb_id": "tt0000500", "tvdb_id": None}):
+            tasks.fill_imdb_ids(self.profile.id, log.id)
+        log.refresh_from_db()
+        self.assertEqual(log.status, "success")
+        self.assertIn("2 found", log.detail)
+
+    def test_the_preview_offers_the_fill_in_when_ids_are_missing(self):
+        resp = self.client.get(reverse("export_format_preview", args=["imdb"]))
+        self.assertContains(resp, "Fill in missing IDs")
+        self.assertContains(resp, "3 titles have no IMDb ID")
+        resp = self.client.get(reverse("export_format_preview", args=["trakt"]))
+        self.assertNotContains(resp, "Fill in missing IDs")
+
+
+class BackgroundExportTests(ExportsBase):
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp()
+        for target, value in (("tracker.exports.EXPORT_DIR", self.dir), ("tracker.exports.INLINE_LIMIT", 2)):
+            patcher = patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.watch(rating=8)
+        self.watch(days=1)
+        self.watch(self.anime_film, days=2)
+
+    def start(self, fmt="letterboxd"):
+        with patch("tracker.views._dispatch_sync_task_safely") as dispatch:
+            resp = self.client.post(reverse("export_format_download", args=[fmt]))
+        return resp, dispatch
+
+    def test_a_big_library_is_queued_with_a_log_row_and_a_notification(self):
+        resp, dispatch = self.start()
+        self.assertEqual(resp.status_code, 302)
+        job = _ExportJob.objects.get()
+        self.assertEqual(job.status, "queued")
+        dispatch.assert_called_once()
+        self.assertEqual(DataLog.objects.get(action=DataLog.Action.EXPORT).status, "running")
+        self.assertEqual(_Notification.objects.get(kind="export_status").profile, self.profile)
+
+    def test_the_worker_builds_the_file_and_the_notification_carries_the_summary_and_link(self):
+        self.watch(self.show, days=3, episode=self.episode(1), rating=9)
+        self.start()
+        job = _ExportJob.objects.get()
+        tasks.build_export(job.id)
+        job.refresh_from_db()
+        self.assertEqual(job.status, "ready")
+        self.assertTrue(os.path.isfile(os.path.join(self.dir, job.file_name)))
+        self.assertEqual(DataLog.objects.get(action=DataLog.Action.EXPORT).status, "success")
+        note = _Notification.objects.get(kind="export_status")
+        self.assertIn("is ready", note.message)
+        self.assertIn("Left out:", note.message)
+        self.assertEqual(note.link, reverse("export_job_download", args=[job.id]))
+        resp = self.client.get(note.link)
+        self.assertEqual(resp.status_code, 200)
+        zf = _zipfile.ZipFile(_io.BytesIO(b"".join(resp.streaming_content)))
+        self.assertEqual(len(self.rows_of(zf, "diary.csv")) - 1, 3)
+
+    def test_only_the_owner_can_download_and_an_expired_file_is_gone(self):
+        self.start()
+        job = _ExportJob.objects.get()
+        tasks.build_export(job.id)
+        job.refresh_from_db()
+        stranger = User.objects.create_user("stranger", password="pass12345")
+        Profile.objects.create(user=stranger, display_name="Stranger")
+        other = self.client_class()
+        other.force_login(stranger)
+        self.assertEqual(other.get(reverse("export_job_download", args=[job.id])).status_code, 404)
+        _ExportJob.objects.filter(pk=job.pk).update(finished_at=timezone.now() - timedelta(days=8))
+        self.assertEqual(_exports.prune_expired(), 1)
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertEqual(self.client.get(reverse("export_job_download", args=[job.id])).status_code, 302)
+
+    def test_a_failed_build_is_recorded_and_the_person_told(self):
+        self.start()
+        job = _ExportJob.objects.get()
+        with patch("tracker.exports.build_to_file", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                tasks.build_export(job.id)
+        job.refresh_from_db()
+        self.assertEqual(job.status, "failed")
+        self.assertEqual(DataLog.objects.get(action=DataLog.Action.EXPORT).status, "failed")
+        self.assertIn("could not be built", _Notification.objects.get(kind="export_status").message)
+
+    def test_a_small_library_still_downloads_straight_away(self):
+        with patch("tracker.exports.INLINE_LIMIT", 100):
+            resp = self.client.post(reverse("export_format_download", args=["letterboxd"]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(_ExportJob.objects.exists())
+
+    def test_the_import_and_export_page_lists_the_job_with_its_download(self):
+        self.start()
+        job = _ExportJob.objects.get()
+        tasks.build_export(job.id)
+        resp = self.client.get(reverse("transfer_activity"))
+        self.assertContains(resp, "Letterboxd export")
+        self.assertContains(resp, reverse("export_job_download", args=[job.id]))

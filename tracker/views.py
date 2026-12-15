@@ -55,6 +55,7 @@ from . import (
     instance_config,
     letterboxd_import,
     notification_prefs,
+    notifications,
     planner,
     push,
     ratelimit,
@@ -82,6 +83,7 @@ from .models import (
     BackupDestination,
     DataLog,
     Episode,
+    ExportJob,
     ExternalAccount,
     ExternalRating,
     IMPORTED_TITLES_LOG_CAP,
@@ -6963,11 +6965,15 @@ def export_format_preview(request, fmt):
     """What an export in another service's layout would hold, before it is
     downloaded: each kind of data as exported, partly exported or left out."""
     from tracker import exports
+    from tracker.exports import imdb_ids
 
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None or fmt not in exports.FORMATS:
         raise Http404
-    result_summary, _result, _data = exports.preview(profile, fmt)
+    result_summary, _result, data = exports.preview(profile, fmt)
+    imdb_missing = imdb_fillable = 0
+    if fmt in ("letterboxd", "imdb"):
+        imdb_missing, imdb_fillable = imdb_ids.missing(profile, data)
     return render(
         request,
         "tracker/export_preview.html",
@@ -6981,6 +6987,13 @@ def export_format_preview(request, fmt):
             "wont": [i for i in result_summary["items"] if i["status"] == "no"],
             "nothing": [i for i in result_summary["items"] if i["status"] == "nothing"],
             "percent": round(100 * result_summary["done"] / result_summary["counted"]) if result_summary["counted"] else 0,
+            "imdb_missing": imdb_missing,
+            "imdb_fillable": imdb_fillable,
+            "filling": DataLog.objects.filter(
+                profile=profile, action=DataLog.Action.FILL_IMDB_IDS, status=DataLog.Status.RUNNING
+            ).exists(),
+            "background": exports.is_large(profile),
+            "keep_days": exports.KEEP_DAYS,
         },
     )
 
@@ -6993,6 +7006,8 @@ def export_format_download(request, fmt):
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None or fmt not in exports.FORMATS:
         raise Http404
+    if exports.is_large(profile):
+        return _start_background_export(request, profile, fmt)
     handle, result_summary, result = exports.build_zip(profile, fmt)
     DataLog.objects.create(
         profile=profile, action=DataLog.Action.EXPORT, status=DataLog.Status.SUCCESS,
@@ -7001,6 +7016,62 @@ def export_format_download(request, fmt):
     )
     filename = f"{exports.FILE_STEMS[fmt]}-{timezone.localdate().isoformat()}.zip"
     return FileResponse(handle, as_attachment=True, filename=filename, content_type="application/zip")
+
+
+def _start_background_export(request, profile, fmt):
+    """A big library is built by a worker: a job, a Logs row and a notification
+    that turns into the download link."""
+    from tracker import exports
+
+    label = exports.FORMAT_LABELS[fmt]
+    job = ExportJob.objects.create(profile=profile, fmt=fmt)
+    log = DataLog.objects.create(
+        profile=profile, action=DataLog.Action.EXPORT, status=DataLog.Status.RUNNING, detail=f"{label} ZIP (building)"
+    )
+    note, _ = notifications.notify(
+        profile, Notification.Kind.EXPORT_STATUS, lookup={"link": f"{reverse('settings')}?tab=data&export={job.id}"},
+        message=f"Preparing your {label} export…", read=True,
+    )
+    job.data_log, job.notification = log, note
+    job.save(update_fields=["data_log", "notification"])
+    _dispatch_sync_task_safely(tasks.build_export, [job.id])
+    messages.success(request, f"Your {label} export is being built. You will get a notification when it is ready.")
+    return redirect(f"{reverse('settings')}?tab=data")
+
+
+@login_required
+def export_job_download(request, pk):
+    from tracker import exports
+
+    job = get_object_or_404(ExportJob, pk=pk, profile__user=request.user)
+    path = exports.job_path(job)
+    if path is None or exports.is_expired(job):
+        messages.error(request, "That export is no longer available. Export again to get a fresh file.")
+        return redirect(f"{reverse('settings')}?tab=data")
+    filename = f"{exports.FILE_STEMS[job.fmt]}-{timezone.localdate(job.finished_at).isoformat()}.zip"
+    return FileResponse(open(path, "rb"), as_attachment=True, filename=filename, content_type="application/zip")
+
+
+@login_required
+@require_POST
+def export_fill_imdb_ids(request, fmt):
+    """Starts the IMDb-id fill-in for this profile (a worker; one request to
+    TMDB per title, once)."""
+    from tracker import exports
+
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None or fmt not in exports.FORMATS:
+        raise Http404
+    if DataLog.objects.filter(profile=profile, action=DataLog.Action.FILL_IMDB_IDS, status=DataLog.Status.RUNNING).exists():
+        messages.info(request, "Already filling in IMDb IDs.")
+    else:
+        log = DataLog.objects.create(
+            profile=profile, action=DataLog.Action.FILL_IMDB_IDS, provider="tmdb", status=DataLog.Status.RUNNING,
+            detail="Looking up missing IMDb IDs",
+        )
+        _dispatch_sync_task_safely(tasks.fill_imdb_ids, [profile.id, log.id])
+        messages.success(request, "Looking up the missing IMDb IDs. Reload this page in a bit.")
+    return redirect("export_format_preview", fmt=fmt)
 
 
 PROVIDER_MODULES = {"trakt": trakt, "simkl": simkl}
@@ -8744,10 +8815,23 @@ def _transfer_activity_context(profile):
         session.progress_pct, session.progress_text = _session_progress(session)
         session.label = session.source_filename or f"{session.get_source_display()} import"
     running_backups = list(BackupDestination.objects.filter(profile=profile, in_progress=True))
+    from tracker import exports
+
+    exports.prune_expired()
+    export_jobs = list(
+        ExportJob.objects.filter(profile=profile)
+        .filter(Q(status__in=(ExportJob.Status.QUEUED, ExportJob.Status.RUNNING)) | Q(created_at__gte=since))
+        .exclude(status=ExportJob.Status.FAILED, error="Expired")[:5]
+    )
+    for job in export_jobs:
+        job.label = f"{exports.FORMAT_LABELS.get(job.fmt, job.fmt)} export"
     working = running_backups or any(
         s.status in (ImportSession.Status.SCANNING, ImportSession.Status.IMPORTING) for s in sessions
-    )
-    return {"transfer_sessions": sessions, "running_backups": running_backups, "transfer_polling": bool(working)}
+    ) or any(j.status in (ExportJob.Status.QUEUED, ExportJob.Status.RUNNING) for j in export_jobs)
+    return {
+        "transfer_sessions": sessions, "running_backups": running_backups, "export_jobs": export_jobs,
+        "transfer_polling": bool(working),
+    }
 
 
 @login_required

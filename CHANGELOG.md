@@ -8,6 +8,15 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.206.0] - 2026-12-15
+
+### Added
+- The Letterboxd and IMDb export previews now say how many titles have no IMDb ID and offer **Fill in missing IDs**: a background job that asks TMDB for each title's IMDb ID, one request per title and only once, for the titles in your own library. It appears in Settings > Logs as Fill IMDb IDs.
+- A big export (over 5,000 plays and list rows) is now built in the background: a notification and an Activity card on Import and export show what was exported and left out, with a download link that lasts 7 days and only works for your own profile. Smaller exports still download straight away. A new database table (migration 0101) tracks these.
+
+### Fixed
+- An odd id such as a superscript digit in a title's TMDB, Trakt or TVDB id could stop the Trakt export for the whole profile; such ids are now left out instead. The Letterboxd importer also checks the ids in a diary file strictly and keeps only one of them per row.
+
 ## [0.205.0] - 2026-12-15
 
 ### Added

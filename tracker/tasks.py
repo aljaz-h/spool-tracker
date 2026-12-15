@@ -8,6 +8,7 @@ from celery import shared_task
 from celery.utils.log import get_task_logger
 from django.conf import settings as django_settings
 from django.core.management import call_command
+from django.urls import reverse
 from django.utils import timezone
 
 from . import (
@@ -1244,6 +1245,83 @@ def run_backfill_genres(data_log_id):
 @shared_task
 def run_backfill_completion(data_log_id):
     _run_backfill_command(data_log_id, "backfill_completion")
+
+
+@shared_task
+def fill_imdb_ids(profile_id, data_log_id):
+    """Looks up the missing IMDb ids of one profile's titles on TMDB (SPL-55),
+    off the request: one request per title, each title once."""
+    from .exports import imdb_ids
+    from .models import DataLog, Profile
+
+    log = DataLog.objects.filter(id=data_log_id).first()
+    profile = Profile.objects.filter(id=profile_id).first()
+    if log is None or profile is None:
+        return
+    try:
+        counts = imdb_ids.fill(profile)
+    except Exception as exc:
+        DataLog.objects.filter(id=log.id).update(
+            status=DataLog.Status.FAILED, error_message=f"{exc.__class__.__name__}: {exc}"[:500], finished_at=timezone.now()
+        )
+        raise
+    detail = f"{counts['found']} found, {counts['none']} with none on TMDB"
+    if counts["failed"]:
+        detail += f", {counts['failed']} could not be checked"
+    DataLog.objects.filter(id=log.id).update(
+        status=DataLog.Status.FAILED if counts["stopped"] else DataLog.Status.SUCCESS,
+        detail=detail[:255],
+        error_message="TMDB did not answer; try again later." if counts["stopped"] else "",
+        finished_at=timezone.now(),
+    )
+
+
+@shared_task
+def build_export(job_id):
+    """Builds one large export (an ExportJob) and tells the person where it
+    is, with what it holds and what it leaves out."""
+    from . import exports, notifications
+    from .models import DataLog, ExportJob, Notification
+
+    job = ExportJob.objects.select_related("profile").filter(id=job_id).first()
+    if job is None or job.status != ExportJob.Status.QUEUED:
+        return
+    job.status = ExportJob.Status.RUNNING
+    job.save(update_fields=["status"])
+    label = exports.FORMAT_LABELS[job.fmt]
+    try:
+        name, result_summary, result = exports.build_to_file(job.profile, job.fmt)
+    except Exception as exc:
+        job.status, job.error, job.finished_at = ExportJob.Status.FAILED, exc.__class__.__name__, timezone.now()
+        job.save(update_fields=["status", "error", "finished_at"])
+        DataLog.objects.filter(id=job.data_log_id).update(
+            status=DataLog.Status.FAILED, error_message=f"{exc.__class__.__name__}: {exc}"[:500], finished_at=timezone.now()
+        )
+        text = f"Your {label} export could not be built."
+        link = None
+        raise
+    else:
+        done, counted = result_summary["done"], result_summary["counted"]
+        job.status, job.file_name, job.finished_at = ExportJob.Status.READY, name, timezone.now()
+        job.summary = {"done": done, "counted": counted, "left_out": exports.left_out_text(result_summary)}
+        job.save(update_fields=["status", "file_name", "finished_at", "summary"])
+        DataLog.objects.filter(id=job.data_log_id).update(
+            status=DataLog.Status.SUCCESS,
+            item_count=sum(result.exported.get(k, 0) for k in ("history", "rewatches", "movie_ratings", "show_ratings", "season_ratings", "watchlist", "lists")),
+            detail=f"{label} ZIP ({done} of {counted} kinds of data)"[:255],
+            finished_at=timezone.now(),
+        )
+        text = f"Your {label} export is ready: {done} of {counted} kinds of data. {job.summary['left_out']}"
+        link = reverse("export_job_download", args=[job.id])
+    finally:
+        exports.prune_expired()
+        note = Notification.objects.filter(id=job.notification_id).first() if job.notification_id else None
+        if note is not None:
+            update = {"message": text[:255], "read": not note.in_app, "created_at": timezone.now()}
+            if link:
+                update["link"] = link
+            Notification.objects.filter(id=note.id).update(**update)
+            notifications.dispatch_push(Notification.objects.get(id=note.id))
 
 
 @shared_task
