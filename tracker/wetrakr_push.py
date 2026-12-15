@@ -552,8 +552,9 @@ def resolve_ids(plan):
     for title_id, title in titles.items():
         try:
             match = tmdb.find_exact_match(title.media_type, title.name, title.year)
-        except requests.RequestException:
-            logger.warning("WeTrakr send: TMDB lookup failed for %r", title.name, exc_info=True)
+        except requests.RequestException as exc:
+            # No traceback: a requests error's text carries the request URL, which has the API key.
+            logger.warning("WeTrakr send: TMDB lookup failed for %r (%s)", title.name, type(exc).__name__)
             deferred.add(title_id)
             continue
         if not match:
@@ -960,18 +961,26 @@ def _send_extras(profile, options, post, api, spend, totals):
 def _send_lists(profile, api, spend, totals):
     done = totals["extras"]
     lists_ledger = _ledger(profile, PushedItem.Kind.LIST)
-    remote_by_name = None  # fetched once, only if a list has to be made
-    for wl, items in _pending_lists(profile):
+    pending = _pending_lists(profile)
+    if not pending:
+        return
+    if not spend():
+        return
+    # The lists this account has now: a stored list id is only used if it is
+    # still one of them (it may belong to an account that was disconnected),
+    # and only a private list of the same name is adopted - never a public one.
+    remote_ids, remote_by_name = set(), {}
+    for existing in api.get_lists() or []:
+        if isinstance(existing, dict) and existing.get("id") and existing.get("name"):
+            remote_ids.add(str(existing["id"]))
+            if existing.get("privacy") == "private":
+                remote_by_name.setdefault(existing["name"], existing["id"])
+    for wl, items in pending:
         row = lists_ledger.get(f"list:{wl.id}")
         remote_id = row.value if row is not None and row.status == PushRecord.Status.SENT and row.value else ""
+        if remote_id and remote_id not in remote_ids:
+            remote_id = ""
         if not remote_id:
-            if remote_by_name is None:
-                if not spend():
-                    return
-                remote_by_name = {}
-                for existing in api.get_lists() or []:
-                    if isinstance(existing, dict) and existing.get("id") and existing.get("name"):
-                        remote_by_name.setdefault(existing["name"], existing["id"])
             name = wl.name[:100]
             remote_id = remote_by_name.get(name)
             if remote_id is None:

@@ -8,6 +8,13 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.204.1] - 2026-12-15
+
+### Fixed
+- Sending lists to WeTrakr only adopts an existing list of the same name if it is private, so private titles are never added to a public list; otherwise Spool makes its own private list.
+- A list id Spool kept from an earlier WeTrakr account is no longer trusted: it is only used if the connected account still has that list.
+- A failed TMDB id lookup during a WeTrakr send no longer writes the request's address (which includes the TMDB key) to the log.
+
 ## [0.204.0] - 2026-12-15
 
 ### Added

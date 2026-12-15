@@ -40754,7 +40754,7 @@ class WetrakrPushLedgerTests(WetrakrPushBase):
     def test_a_list_that_exists_on_wetrakr_by_name_is_adopted_not_copied(self):
         wl = WatchList.objects.create(profile=self.profile, name="Weekend")
         WatchListItem.objects.create(watchlist=wl, title=self.movie)
-        self.api.get_lists.return_value = [{"id": 9, "name": "Other"}, {"id": 77, "name": "Weekend"}]
+        self.api.get_lists.return_value = [{"id": 9, "name": "Other", "privacy": "private"}, {"id": 77, "name": "Weekend", "privacy": "private"}]
         self.go({"lists"})
         self.api.create_list.assert_not_called()
         self.assertEqual(self.api.add_list_items.call_args.args[0], 77)
@@ -40767,10 +40767,26 @@ class WetrakrPushLedgerTests(WetrakrPushBase):
         self.assertEqual(totals["errors"], 1)
         self.api.add_list_items.assert_not_called()
         self.assertFalse(PushedItem.objects.filter(kind="list").exists())
-        self.api.get_lists.return_value = [{"id": 88, "name": "Weekend"}]  # the first create did land
+        self.api.get_lists.return_value = [{"id": 88, "name": "Weekend", "privacy": "private"}]  # the first create did land
         self.go({"lists"})
         self.assertEqual(self.api.create_list.call_count, 1)  # only the first try
         self.assertEqual(self.api.add_list_items.call_args.args[0], 88)
+
+    def test_a_public_list_of_the_same_name_is_not_adopted_and_a_stale_id_is_not_used(self):
+        wl = WatchList.objects.create(profile=self.profile, name="Weekend")
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        self.api.get_lists.return_value = [{"id": 5, "name": "Weekend", "privacy": "public"}]
+        self.go({"lists"})
+        self.api.create_list.assert_called_once()  # made its own, private
+        self.assertEqual(self.api.add_list_items.call_args.args[0], 321)
+        # A later account that has no list 321: the stored id is not trusted.
+        PushedItem.objects.filter(kind="list_item").delete()
+        self.api.create_list.reset_mock()
+        self.api.create_list.return_value = {"id": 654}
+        self.api.get_lists.return_value = []
+        self.go({"lists"})
+        self.api.create_list.assert_called_once()
+        self.assertEqual(self.api.add_list_items.call_args.args[0], 654)
 
     def test_a_full_plan_of_lists_is_recorded_once_and_not_asked_again(self):
         wl = WatchList.objects.create(profile=self.profile, name="Weekend")
