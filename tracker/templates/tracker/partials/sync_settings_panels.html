@@ -56,6 +56,31 @@
   </div>
 {% endif %}
 
+{% if provider|can_push and account|pushes %}
+  {% push_status account as pstat %}
+  {% if pstat.uncertain %}
+    <div class="s-strip">
+      <div class="text-[13px] text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed. {{ pstat.uncertain|pluralize:"It was,They were" }} not retried automatically, because that could count {{ pstat.uncertain|pluralize:"it,them" }} twice.</div>
+      <form method="post" action="{% url 'push_retry_uncertain' provider %}" onsubmit="return confirm('Retry the rewatches that were not confirmed? Any that WeTrakr did log will be counted twice.');">
+        {% csrf_token %}
+        <button type="submit" class="s-btn">Retry anyway</button>
+      </form>
+    </div>
+  {% endif %}
+  {% if pstat.unreviewed and account.push_confirmed_at %}
+    <div class="s-strip">
+      <div class="text-[13px] text-warning">New options are waiting for your review. They are not used until you confirm them.</div>
+      <a href="{% url 'push_preview' provider %}" class="s-btn">Review</a>
+    </div>
+  {% endif %}
+  {% if pstat.no_id_titles %}
+    <div class="s-strip">
+      <div class="text-[13px] text-ink-dim">{{ pstat.no_id_titles|length }} title{{ pstat.no_id_titles|length|pluralize }} {{ account.get_provider_display }} cannot identify, so {{ pstat.no_id_titles|length|pluralize:"its watches are,their watches are" }} not sent.</div>
+      <a href="{% url 'push_preview' provider %}" class="s-btn">See which</a>
+    </div>
+  {% endif %}
+{% endif %}
+
 {% if account|pulls %}
   {% sync_is_stale account as stale %}
   <div class="s-strip{% if stale %} is-stale{% endif %}">

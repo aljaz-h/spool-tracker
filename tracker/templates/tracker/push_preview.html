@@ -1,13 +1,33 @@
 {% extends "tracker/base.html" %}
 {% block title %}Send to {{ provider_name }} · Spool{% endblock %}
 {% block content %}
-  {# context: provider, provider_name, preview (wetrakr_push.preview()), confirmed, direction. What a send to a service would do, before anything is sent. #}
+  {# context: provider, provider_name, preview (wetrakr_push.preview()), status (wetrakr_push.status()), options [(key, label, help, on, reviewed)], confirmed, needs_review, direction. What a send to a service would do, before anything is sent. #}
   <div class="max-w-xl mx-auto py-6">
     <div class="sch-eyebrow">{{ provider_name }}</div>
     <h1 class="text-2xl font-semibold mt-1">What will be sent</h1>
     <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">
       Nothing has left Spool yet. This is exactly what the first send would do, worked out from your watch history{% if confirmed %}; sending is already on, so this is what is still waiting{% endif %}.
     </p>
+
+    {% if options %}
+      <form method="post" action="{% url 'push_options' provider %}" class="surface p-5 mt-5">
+        {% csrf_token %}
+        <div class="font-semibold text-[13.5px]">Send more than first watches</div>
+        <p class="text-[12.5px] text-ink-dim mt-1">All off by default. Switching one on adds it to the list below; it is only used once you confirm.</p>
+        <div class="flex flex-col gap-2.5 mt-3">
+          {% for key, label, help_text, on, reviewed in options %}
+            <label class="flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" name="option" value="{{ key }}" class="checkbox checkbox-primary checkbox-sm mt-0.5" {% if on %}checked{% endif %}>
+              <span class="text-[13.5px] leading-snug">
+                {{ label }}{% if on and not reviewed %} <span class="text-warning text-[12px]">(waiting for your review)</span>{% endif %}
+                <span class="block text-[12.5px] text-ink-dim">{{ help_text }}</span>
+              </span>
+            </label>
+          {% endfor %}
+        </div>
+        <button type="submit" class="btn btn-soft btn-sm mt-4">Update what is included</button>
+      </form>
+    {% endif %}
 
     <div class="surface p-5 mt-5">
       <div class="grid grid-cols-3 gap-3 text-center">
@@ -20,7 +40,7 @@
         <ul class="text-[13px] text-ink-dim flex flex-col gap-0.5">
           {% for name in preview.samples %}<li class="truncate">{{ name }}</li>{% endfor %}
         </ul>
-      {% else %}
+      {% elif not preview.to_send %}
         <p class="text-[13px] text-ink-dim mt-4">There is nothing waiting to be sent right now. Turning sending on means new watches are sent from now on.</p>
       {% endif %}
     </div>
@@ -30,17 +50,45 @@
       <div>&bull; Anything your {{ provider_name }} account has already watched is left alone, so nothing is counted twice.</div>
       <div>&bull; Watches that came from {{ provider_name }} are never sent back to it.</div>
       <div>&bull; Each watch is sent once; the daily send only carries what is new.</div>
-      {% if preview.rewatches %}<div>&bull; {{ preview.rewatches }} rewatch{{ preview.rewatches|pluralize:",es" }} will not be sent ({{ provider_name }} logs a title once).</div>{% endif %}
+      <div>&bull; Nothing is ever deleted or changed on {{ provider_name }}.</div>
+      {% if preview.rewatches_to_send %}<div class="text-base-content">&bull; {{ preview.rewatches_to_send }} rewatch{{ preview.rewatches_to_send|pluralize:",es" }} will be sent as extra plays, after the first watches. If {{ provider_name }} cannot confirm one was logged, it is marked "not confirmed" and never retried by itself, because that could count it twice.</div>{% endif %}
+      {% if preview.whole_shows %}<div class="text-base-content">&bull; {{ preview.whole_shows }} whole-show watch{{ preview.whole_shows|pluralize:",es" }} will be sent as their known episodes (included in the episode count above).</div>{% endif %}
+      {% if preview.lookups %}<div class="text-base-content">&bull; {{ preview.lookups }} title{{ preview.lookups|pluralize }} without an id will be looked up on TMDB, and used only if the name, year and type match exactly.</div>{% endif %}
+      {% if preview.ratings %}<div class="text-base-content">&bull; {{ preview.ratings }} rating{{ preview.ratings|pluralize }} will be sent (same 1 to 10 scale).</div>{% endif %}
+      {% if preview.watchlist %}<div class="text-base-content">&bull; {{ preview.watchlist }} Watchlist title{{ preview.watchlist|pluralize }} you have not watched will be added to {{ provider_name }}'s planning list.</div>{% endif %}
+      {% if preview.lists %}<div class="text-base-content">&bull; {{ preview.list_items }} title{{ preview.list_items|pluralize }} in {{ preview.lists }} list{{ preview.lists|pluralize }} will be sent, as private lists with the same names.</div>{% endif %}
+      {% if preview.rewatches %}<div>&bull; {{ preview.rewatches }} rewatch{{ preview.rewatches|pluralize:",es" }} will not be sent ({{ provider_name }} logs a title once). Turn on "Include rewatches" to send them.</div>{% endif %}
       {% if preview.no_ids %}<div>&bull; {{ preview.no_ids }} watch{{ preview.no_ids|pluralize:",es" }} cannot be sent because {{ provider_name }} cannot identify the title.</div>{% endif %}
       {% if preview.other_skipped %}<div>&bull; {{ preview.other_skipped }} whole-show watch{{ preview.other_skipped|pluralize:",es" }} will not be sent.</div>{% endif %}
       {% if preview.sent_before %}<div>&bull; {{ preview.sent_before }} watch{{ preview.sent_before|pluralize:",es" }} {{ preview.sent_before|pluralize:"has,have" }} already been sent.</div>{% endif %}
       {% if preview.failed %}<div class="text-warning">&bull; {{ preview.failed }} watch{{ preview.failed|pluralize:",es" }} failed repeatedly and {{ preview.failed|pluralize:"was,were" }} given up on.</div>{% endif %}
     </div>
 
-    {% if not confirmed %}
+    {% if status.uncertain %}
+      <div class="surface p-5 mt-4 text-[13px] leading-relaxed border border-warning/40">
+        <div class="font-semibold text-warning text-[13.5px]">{{ status.uncertain }} rewatch{{ status.uncertain|pluralize:",es" }} not confirmed</div>
+        <p class="text-ink-dim mt-1">{{ provider_name }} did not give an answer that settles whether {{ status.uncertain|pluralize:"it was,they were" }} logged. {{ status.uncertain|pluralize:"It is,They are" }} not retried by themselves. If you retry and {{ provider_name }} did log {{ status.uncertain|pluralize:"it,them" }}, the play{{ status.uncertain|pluralize }} will be counted twice.</p>
+        <form method="post" action="{% url 'push_retry_uncertain' provider %}" class="mt-3" onsubmit="return confirm('Retry the rewatches that were not confirmed? Any that WeTrakr did log will be counted twice.');">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-warning btn-soft btn-sm">Retry anyway</button>
+        </form>
+      </div>
+    {% endif %}
+
+    {% if status.no_id_titles %}
+      <div class="surface p-5 mt-4 text-[13px] leading-relaxed">
+        <div class="font-semibold text-[13.5px]">Titles {{ provider_name }} cannot identify</div>
+        <p class="text-ink-dim mt-1">These have no TMDB or IMDb id Spool can send. Open one and fix it by hand (search for it again, or add its id) and its watches go out next time.</p>
+        <ul class="mt-2 flex flex-col gap-0.5">
+          {% for title_id, name in status.no_id_titles %}<li class="truncate"><a class="link link-hover" href="{% url 'title_detail' title_id %}">{{ name }}</a></li>{% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    {% if needs_review %}
       <form method="post" action="{% url 'push_preview' provider %}" class="flex items-center gap-3 mt-5">
         {% csrf_token %}
-        <button type="submit" class="btn btn-primary btn-sm">{% if preview.to_send %}Send to {{ provider_name }}{% else %}Turn on sending{% endif %}</button>
+        <button type="submit" class="btn btn-primary btn-sm">{% if preview.to_send %}{% if confirmed %}Confirm and send{% else %}Send to {{ provider_name }}{% endif %}{% else %}{% if confirmed %}Confirm{% else %}Turn on sending{% endif %}{% endif %}</button>
         <a href="{% url 'settings' %}?tab=connected_apps" class="text-[13px] text-ink-dim hover:text-base-content">Not now</a>
       </form>
     {% else %}

@@ -40343,3 +40343,658 @@ class WrappedInsightsDbTests(TestCase):
         )
         self._watch(self.show, "2024-06-01T20:00:00Z")
         self.assertEqual(self.client.get(reverse("wrapped_year", args=[2024])).status_code, 200)
+from .models import PushedItem, SeasonRating  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# SPL-54: sending more of Spool's data to WeTrakr (tracker/wetrakr_push.py)
+# ---------------------------------------------------------------------------
+
+
+def _plays(*events):
+    """The answer WeTrakr gives to a write that logged these events: added.plays."""
+    return {
+        "added": {
+            "plays": [
+                {
+                    "type": "movie" if e.episode_id is None else "episode", "id": 1, "play_id": f"p{n}",
+                    "watched_at": _wp._iso(e.watched_at),
+                }
+                for n, e in enumerate(events)
+            ]
+        }
+    }
+
+
+class WetrakrPushOptionsPlanTests(WetrakrPushBase):
+    """The plan and the first-watch path with the options off (as before) and on."""
+
+    def test_with_every_option_off_rewatches_and_whole_shows_are_skipped_as_before(self):
+        self.watch_movie()
+        self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
+        whole = WatchEvent.objects.create(profile=self.profile, title=self.show, watched_at=self.when)
+        totals, bodies = self.run_push()
+        self.assertEqual(len(bodies), 1)
+        self.assertFalse(bodies[0]["allow_rewatch"])
+        self.assertEqual(totals["skipped"], 2)
+        self.assertEqual(_PushRecord.objects.get(watch_event=whole).detail, "whole show")
+
+    def test_rewatches_are_sent_after_the_first_watch_with_allow_rewatch_true(self):
+        first = self.watch_movie()
+        again = self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
+        responses = [{}, _plays(again)]
+        totals, bodies = self.run_push(post=lambda body: responses.pop(0), options={"rewatches"})
+        self.assertEqual([b["allow_rewatch"] for b in bodies], [False, True])  # the first watch goes first
+        self.assertEqual(len(bodies[1]["movies"]), 1)
+        self.assertEqual(bodies[1]["movies"][0]["tracked_at"], _wp._iso(again.watched_at))
+        self.assertEqual((self.status_of(first), self.status_of(again)), ("sent", "sent"))
+        self.assertEqual(totals["uncertain"], 0)
+
+    def test_a_whole_show_rewatch_is_not_expanded_unless_whole_shows_is_on(self):
+        Episode.objects.create(title=self.show, season=1, episode=1)
+        again = WatchEvent.objects.create(profile=self.profile, title=self.show, watched_at=self.when, is_rewatch=True)
+        totals, bodies = self.run_push(options={"rewatches"})
+        self.assertEqual(bodies, [])
+        self.assertEqual(_PushRecord.objects.get(watch_event=again).detail, "whole show")
+        # Rewatches off as well: skipped as a rewatch, as before.
+        again.refresh_from_db()
+        _PushRecord.objects.all().delete()
+        self.run_push()
+        self.assertEqual(_PushRecord.objects.get(watch_event=again).detail, "rewatch")
+        # Turning whole shows on reopens it, as a first watch.
+        totals, bodies = self.run_push(options={"whole_shows"})
+        self.assertEqual(len(bodies), 1)
+        self.assertFalse(bodies[0]["allow_rewatch"])
+
+    def test_a_rewatch_is_matched_at_whole_seconds(self):
+        self.watch_movie()
+        when = self.when.replace(microsecond=0) + timedelta(days=1, milliseconds=600)
+        again = self.watch_movie(rewatch=True, when=when)
+        echo = {"added": {"plays": [{"type": "movie", "id": 1, "play_id": "p", "watched_at": _wp._iso(when.replace(microsecond=0))}]}}
+        responses = [{}, echo]
+        self.run_push(post=lambda body: responses.pop(0), options={"rewatches"})
+        self.assertEqual(self.status_of(again), "sent")
+
+    def test_an_answer_that_does_not_name_the_play_leaves_the_rewatch_uncertain_and_never_retried(self):
+        self.watch_movie()
+        again = self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
+        totals, bodies = self.run_push(options={"rewatches"})  # every answer is {}
+        self.assertEqual(self.status_of(again), "uncertain")
+        self.assertEqual(totals["uncertain"], 1)
+        # A second run does not touch it.
+        totals2, bodies2 = self.run_push(options={"rewatches"})
+        self.assertEqual(bodies2, [])
+        self.assertEqual(self.status_of(again), "uncertain")
+
+    def test_a_timeout_or_a_5xx_marks_the_whole_request_uncertain_and_stops(self):
+        errors = (
+            requests.Timeout("slow"),
+            requests.ConnectionError("gone"),
+            requests.HTTPError("bad gateway", response=Mock(status_code=502)),
+        )
+        for error in errors:
+            _PushRecord.objects.all().delete()
+            WatchEvent.objects.all().delete()
+            self.watch_movie()
+            again = self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
+
+            def post(body, error=error):
+                if body["allow_rewatch"]:
+                    raise error
+                return {}
+
+            with self.assertRaises(_wp.PushInterrupted) as caught:
+                self.run_push(post=post, options={"rewatches"})
+            self.assertIn("1 rewatch not confirmed", str(caught.exception))
+            self.assertEqual(self.status_of(again), "uncertain", type(error).__name__)
+
+    def test_a_refusal_or_a_quota_leaves_the_rewatch_pending_not_uncertain(self):
+        again = self.watch_movie(rewatch=True)
+
+        def refused(body):
+            raise requests.HTTPError("bad request", response=Mock(status_code=400))
+
+        with self.assertRaises(requests.HTTPError):
+            self.run_push(post=refused, options={"rewatches"})
+        self.assertFalse(_PushRecord.objects.filter(watch_event=again).exists())
+
+        def quota(body):
+            raise wetrakr.WeTrakrQuotaError("QUOTA_EXCEEDED", "limit")
+
+        with self.assertRaises(wetrakr.WeTrakrQuotaError):
+            self.run_push(post=quota, options={"rewatches"})
+        self.assertFalse(_PushRecord.objects.filter(watch_event=again).exists())
+        # ...so it goes out once the quota is back.
+        self.run_push(post=lambda body: _plays(again), options={"rewatches"})
+        self.assertEqual(self.status_of(again), "sent")
+
+    def test_already_added_within_the_hour_is_already_not_uncertain(self):
+        again = self.watch_movie(rewatch=True)
+
+        def post(body):
+            error = "Already added! A play within the hour counts as the same watch"
+            return {"errored": {"movies": [{"ids": {"tmdb": 99}, "error": error}]}}
+
+        self.run_push(post=post, options={"rewatches"})
+        self.assertEqual(self.status_of(again), "already")
+
+    def test_episode_rewatches_are_confirmed_by_their_own_play_times(self):
+        first, second = self.watch_episode(1, rewatch=True), self.watch_episode(2, rewatch=True)
+        totals, bodies = self.run_push(post=lambda body: _plays(first), options={"rewatches"})
+        self.assertTrue(bodies[0]["allow_rewatch"])
+        self.assertEqual(self.status_of(first), "sent")
+        self.assertEqual(self.status_of(second), "uncertain")  # the answer named only one play
+
+    def test_two_rewatches_at_the_same_instant_need_two_plays_in_the_answer(self):
+        a = self.watch_movie(rewatch=True)
+        other = Title.objects.create(media_type=MediaType.MOVIE, name="Other", year=2021, external_ids={"tmdb": "7"})
+        b = self.watch_movie(title=other, rewatch=True)
+        self.run_push(post=lambda body: _plays(a), options={"rewatches"})
+        self.assertEqual(sorted([self.status_of(a), self.status_of(b)]), ["sent", "uncertain"])
+
+    def test_retrying_by_hand_forgets_the_uncertain_records_so_they_are_sent_again(self):
+        again = self.watch_movie(rewatch=True)
+        self.run_push(options={"rewatches"})
+        self.assertEqual(self.status_of(again), "uncertain")
+        self.assertEqual(_wp.status(self.profile)["uncertain"], 1)
+        self.assertEqual(_wp.retry_uncertain(self.profile), 1)
+        totals, bodies = self.run_push(post=lambda body: _plays(again), options={"rewatches"})
+        self.assertEqual(len(bodies), 1)
+        self.assertEqual(self.status_of(again), "sent")
+
+    def test_switching_rewatches_on_reopens_skipped_ones_and_off_stops_new_ones(self):
+        self.watch_movie()
+        again = self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
+        self.run_push()  # options off: the rewatch is recorded as skipped
+        self.assertEqual(self.status_of(again), "skipped")
+        self.run_push(post=lambda body: _plays(again), options={"rewatches"})
+        self.assertEqual(self.status_of(again), "sent")
+        later = self.watch_movie(rewatch=True, when=self.when + timedelta(days=2))
+        self.run_push()  # off again: only skipped, nothing sent, nothing undone
+        self.assertEqual(self.status_of(later), "skipped")
+        self.assertEqual(self.status_of(again), "sent")
+
+    def test_a_watch_from_wetrakr_is_still_never_sent_back_even_as_a_rewatch(self):
+        self.watch_movie(source="wetrakr", rewatch=True)
+        totals, bodies = self.run_push(options=set(_wp.OPTION_KEYS))
+        self.assertEqual(bodies, [])
+
+    def test_a_whole_show_watch_is_sent_as_its_episodes_as_a_first_watch(self):
+        for number in (1, 2):
+            Episode.objects.create(title=self.show, season=1, episode=number)
+        Episode.objects.create(title=self.show, season=0, episode=1)  # a special: not part of "the whole show"
+        whole = WatchEvent.objects.create(profile=self.profile, title=self.show, watched_at=self.when, is_rewatch=True)
+        totals, bodies = self.run_push(options={"whole_shows"})
+        self.assertFalse(bodies[0]["allow_rewatch"])  # a first watch, even though flagged as a rewatch
+        seasons = bodies[0]["shows"][0]["seasons"]
+        self.assertEqual([(s["number"], [e["number"] for e in s["episodes"]]) for s in seasons], [(1, [1, 2])])
+        self.assertTrue(all(e["tracked_at"] == _wp._iso(self.when) for e in seasons[0]["episodes"]))
+        self.assertEqual(self.status_of(whole), "sent")
+        self.assertEqual(totals["sent"], 1)  # one event, however many episodes
+
+    def test_a_whole_show_without_a_known_episode_list_is_skipped_and_previewed(self):
+        whole = WatchEvent.objects.create(profile=self.profile, title=self.show, watched_at=self.when)
+        counts = _wp.preview(self.profile, {"whole_shows"})
+        self.assertEqual((counts["whole_shows"], counts["episodes"]), (0, 0))
+        self.run_push(options={"whole_shows"})
+        self.assertEqual(_PushRecord.objects.get(watch_event=whole).detail, "whole show, no episode list")
+
+    def test_switching_whole_shows_on_reopens_the_ones_skipped_before(self):
+        whole = WatchEvent.objects.create(profile=self.profile, title=self.show, watched_at=self.when)
+        Episode.objects.create(title=self.show, season=1, episode=1)
+        self.run_push()
+        self.assertEqual(self.status_of(whole), "skipped")
+        self.run_push(options={"whole_shows"})
+        self.assertEqual(self.status_of(whole), "sent")
+
+    def test_the_preview_counts_each_enabled_option_separately(self):
+        self.watch_movie()
+        self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
+        for number in (1, 2, 3):
+            Episode.objects.create(title=self.show, season=1, episode=number)
+        WatchEvent.objects.create(profile=self.profile, title=self.show, watched_at=self.when)
+        nameless = Title.objects.create(media_type=MediaType.MOVIE, name="Nameless", year=2001)
+        WatchEvent.objects.create(profile=self.profile, title=nameless, watched_at=self.when)
+        off = _wp.preview(self.profile)
+        self.assertEqual((off["rewatches"], off["rewatches_to_send"], off["whole_shows"], off["lookups"]), (1, 0, 0, 0))
+        on = _wp.preview(self.profile, {"rewatches", "whole_shows", "find_ids"})
+        self.assertEqual((on["rewatches"], on["rewatches_to_send"], on["whole_shows"], on["lookups"]), (0, 1, 1, 1))
+        self.assertEqual((on["movies"], on["episodes"]), (1, 3))
+        self.assertEqual(on["to_send"], 1 + 3 + 1)
+        self.assertEqual(_PushRecord.objects.count(), 0)  # a preview writes nothing
+
+
+class WetrakrPushIdLookupTests(WetrakrPushBase):
+    def setUp(self):
+        super().setUp()
+        self.nameless = Title.objects.create(media_type=MediaType.MOVIE, name="Nameless", year=2001)
+        self.event = WatchEvent.objects.create(profile=self.profile, title=self.nameless, watched_at=self.when)
+
+    @patch("tracker.integrations.tmdb._api_key", return_value="key")
+    @patch("tracker.integrations.tmdb.find_exact_match", return_value={"id": 4242, "kind": "movie"})
+    def test_a_found_id_is_kept_on_the_title_and_the_watch_is_sent_as_a_first_watch(self, _find, _key):
+        totals, bodies = self.run_push(options={"find_ids"})
+        self.nameless.refresh_from_db()
+        self.assertEqual(self.nameless.external_ids["tmdb"], 4242)
+        self.assertEqual(bodies[0]["movies"][0]["ids"], {"tmdb": 4242})
+        self.assertFalse(bodies[0]["allow_rewatch"])
+        self.assertEqual(self.status_of(self.event), "sent")
+
+    @patch("tracker.integrations.tmdb._api_key", return_value="key")
+    @patch("tracker.integrations.tmdb.find_exact_match", return_value={"id": 99, "kind": "movie"})
+    def test_an_id_another_title_already_has_is_not_given_to_a_second_title(self, _find, _key):
+        totals, bodies = self.run_push(options={"find_ids"})  # self.movie already has tmdb 99
+        self.nameless.refresh_from_db()
+        self.assertNotIn("tmdb", self.nameless.external_ids or {})
+        self.assertEqual(bodies, [])
+        self.assertEqual(self.status_of(self.event), "no_ids")
+
+    @patch("tracker.integrations.tmdb._api_key", return_value="key")
+    @patch("tracker.integrations.tmdb.find_exact_match", return_value=None)
+    def test_no_exact_match_gives_up_for_good_and_lists_the_title(self, find, _key):
+        totals, bodies = self.run_push(options={"find_ids"})
+        self.assertEqual(bodies, [])
+        record = _PushRecord.objects.get(watch_event=self.event)
+        self.assertEqual((record.status, record.detail), ("no_ids", _wp.NO_IDS_LOOKED_UP))
+        self.run_push(options={"find_ids"})  # not looked up again
+        self.assertEqual(find.call_count, 1)
+        self.assertEqual(_wp.status(self.profile)["no_id_titles"], [(self.nameless.pk, "Nameless")])
+
+    @patch("tracker.integrations.tmdb._api_key", return_value="key")
+    @patch("tracker.integrations.tmdb.find_exact_match", side_effect=requests.ConnectionError("down"))
+    def test_a_failed_lookup_is_not_held_against_the_title(self, _find, _key):
+        self.run_push(options={"find_ids"})
+        # Still pending, so it is tried again next time.
+        self.assertFalse(_PushRecord.objects.filter(watch_event=self.event).exists())
+
+    @patch("tracker.integrations.tmdb._api_key", return_value="")
+    def test_without_a_tmdb_key_nothing_is_looked_up_or_recorded(self, _key):
+        self.run_push(options={"find_ids"})
+        self.assertFalse(_PushRecord.objects.filter(watch_event=self.event).exists())
+
+    @patch("tracker.integrations.tmdb.find_exact_match")
+    def test_titles_given_up_on_before_are_looked_up_once_the_option_is_on(self, find):
+        self.run_push()  # option off: the old behaviour, a plain no-id record
+        self.assertEqual(_PushRecord.objects.get(watch_event=self.event).detail, _wp.NO_IDS_DETAIL)
+        find.return_value = {"id": 7, "kind": "movie"}
+        with patch("tracker.integrations.tmdb._api_key", return_value="key"):
+            self.run_push(options={"find_ids"})
+        self.assertEqual(self.status_of(self.event), "sent")
+
+    @patch("tracker.integrations.tmdb.requests.get")
+    @patch("tracker.integrations.tmdb._api_key", return_value="key")
+    def test_the_tmdb_search_accepts_only_an_exact_name_year_and_kind(self, _key, mock_get):
+        def results(items):
+            mock_get.return_value = Mock(json=lambda: {"results": items}, raise_for_status=lambda: None)
+
+        results([
+            {"id": 1, "title": "Nameless 2", "release_date": "2001-01-01"},
+            {"id": 2, "title": "Nameless", "release_date": "2002-01-01"},
+            {"id": 3, "title": " nameless ", "release_date": "2001-05-05"},
+        ])
+        self.assertEqual(tmdb.find_exact_match("movie", "Nameless", 2001), {"id": 3, "kind": "movie"})
+        results([{"id": 1, "title": "Nameless 2", "release_date": "2001-01-01"}])
+        self.assertIsNone(tmdb.find_exact_match("movie", "Nameless", 2001))
+        self.assertIsNone(tmdb.find_exact_match("movie", "Nameless", None))  # a year is required
+        results([{"id": 5, "name": "Silo", "first_air_date": "2023-05-05"}])
+        self.assertEqual(tmdb.find_exact_match("tv", "Silo", 2023), {"id": 5, "kind": "tv"})
+        mock_get.side_effect = requests.ConnectionError("down")
+        with self.assertRaises(requests.RequestException):
+            tmdb.find_exact_match("movie", "Nameless", 2001)
+
+
+class WetrakrPushLedgerTests(WetrakrPushBase):
+    """Ratings, the Watchlist and lists."""
+
+    def setUp(self):
+        super().setUp()
+        self.api = Mock()
+        self.api.post_ratings.return_value = {}
+        self.api.get_lists.return_value = []
+        self.api.create_list.return_value = {"id": 321, "name": "Weekend"}
+        self.api.add_list_items.return_value = {}
+
+    def go(self, options, post=None, **kwargs):
+        bodies = []
+
+        def tracked(body):
+            bodies.append(body)
+            return post(body) if post else {}
+
+        totals = _wp.run(self.profile, tracked, sleep=lambda s: None, options=options, api=self.api, **kwargs)
+        return totals, bodies
+
+    def rate(self, event, rating):
+        WatchEvent.objects.filter(pk=event.pk).update(user_rating=rating)
+
+    def test_ratings_go_out_once_on_the_same_scale_and_again_only_when_changed(self):
+        movie_event = self.watch_movie()
+        self.rate(movie_event, 8)
+        self.rate(self.watch_episode(2), 9)
+        SeasonRating.objects.create(profile=self.profile, title=self.show, season=1, rating=7)
+        self.go({"ratings"})
+        body = self.api.post_ratings.call_args.args[0]
+        self.assertEqual(body["movies"], [{"ids": {"tmdb": 99}, "rating": 8}])
+        self.assertEqual(
+            body["shows"],
+            # The episode's score is the show's (the title page shows it so);
+            # WeTrakr rates a nested show's seasons only, so they go separately.
+            [{"ids": {"tmdb": 125988}, "rating": 9}, {"ids": {"tmdb": 125988}, "seasons": [{"number": 1, "rating": 7}]}],
+        )
+        self.api.post_ratings.reset_mock()
+        self.go({"ratings"})
+        self.api.post_ratings.assert_not_called()  # nothing changed
+        self.rate(movie_event, 10)
+        self.go({"ratings"})
+        self.assertEqual(self.api.post_ratings.call_args.args[0]["movies"][0]["rating"], 10)
+        self.assertEqual(PushedItem.objects.get(kind="rating", key=f"movie:{self.movie.pk}").value, "10")
+
+    def test_ratings_of_watches_that_came_from_wetrakr_are_not_sent_back(self):
+        self.rate(self.watch_movie(source="wetrakr"), 8)
+        self.go({"ratings"})
+        self.api.post_ratings.assert_not_called()
+
+    def test_the_latest_rating_wins_and_a_title_without_ids_is_recorded_not_sent(self):
+        old = self.watch_movie(when=self.when - timedelta(days=5))
+        new = self.watch_movie(rewatch=True)
+        self.rate(old, 3)
+        self.rate(new, 9)
+        nameless = Title.objects.create(media_type=MediaType.MOVIE, name="Nameless", year=2001)
+        WatchEvent.objects.create(profile=self.profile, title=nameless, watched_at=self.when, user_rating=6)
+        self.go({"ratings"})
+        self.assertEqual(self.api.post_ratings.call_args.args[0]["movies"], [{"ids": {"tmdb": 99}, "rating": 9}])
+        self.assertEqual(PushedItem.objects.get(kind="rating", key=f"movie:{nameless.pk}").status, "no_ids")
+
+    def test_a_refused_rating_is_retried_a_few_times_then_given_up_on(self):
+        self.rate(self.watch_movie(), 8)
+        self.api.post_ratings.return_value = {"errored": {"movies": [{"ids": {"tmdb": 99}, "error": "nope"}]}}
+        for _ in range(4):
+            self.go({"ratings"})
+        row = PushedItem.objects.get(kind="rating")
+        self.assertEqual((row.status, row.attempts), ("failed", 3))
+        self.assertEqual(self.api.post_ratings.call_count, 3)
+
+    def test_the_watchlist_goes_out_as_planning_but_never_a_title_spool_has_a_watch_of(self):
+        wl = ensure_watchlist(self.profile)
+        later = Title.objects.create(media_type=MediaType.TV, name="Later", year=2024, external_ids={"tmdb": "55"})
+        soon = Title.objects.create(media_type=MediaType.MOVIE, name="Soon", year=2024, external_ids={"tmdb": "56"})
+        for title in (later, soon, self.movie):
+            WatchListItem.objects.create(watchlist=wl, title=title)
+        self.watch_movie()  # self.movie has been watched: moving it to planning could undo that on WeTrakr
+        totals, bodies = self.go({"watchlist"})
+        planning = bodies[-1]
+        self.assertEqual(planning["shows"], [{"ids": {"tmdb": 55}, "status": "planning"}])
+        self.assertEqual(planning["movies"], [{"ids": {"tmdb": 56}, "status": "planning"}])
+        self.assertEqual(totals["extras"]["watchlist"], 2)
+        # Once is enough.
+        totals, bodies = self.go({"watchlist"})
+        self.assertEqual([b for b in bodies if b.get("shows") or b.get("movies")], [])
+
+    def test_lists_are_created_private_once_and_their_items_added_once(self):
+        wl = WatchList.objects.create(profile=self.profile, name="Weekend")
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        WatchListItem.objects.create(watchlist=wl, title=self.show)
+        totals, _ = self.go({"lists"})
+        self.api.create_list.assert_called_once_with({"name": "Weekend", "privacy": "private"})
+        remote_id, body = self.api.add_list_items.call_args.args
+        self.assertEqual(remote_id, 321)
+        self.assertEqual(body, {"movies": [{"ids": {"tmdb": 99}}], "shows": [{"ids": {"tmdb": 125988}}]})
+        self.assertEqual(totals["extras"], {"ratings": 0, "watchlist": 0, "lists": 1, "list_items": 2})
+        for mock in (self.api.create_list, self.api.add_list_items, self.api.get_lists):
+            mock.reset_mock()
+        self.go({"lists"})
+        self.api.create_list.assert_not_called()
+        self.api.add_list_items.assert_not_called()
+        # A title added later goes alone.
+        extra = Title.objects.create(media_type=MediaType.MOVIE, name="More", year=2022, external_ids={"tmdb": "70"})
+        WatchListItem.objects.create(watchlist=wl, title=extra)
+        self.go({"lists"})
+        self.assertEqual(self.api.add_list_items.call_args.args[1], {"movies": [{"ids": {"tmdb": 70}}]})
+
+    def test_a_list_that_exists_on_wetrakr_by_name_is_adopted_not_copied(self):
+        wl = WatchList.objects.create(profile=self.profile, name="Weekend")
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        self.api.get_lists.return_value = [{"id": 9, "name": "Other"}, {"id": 77, "name": "Weekend"}]
+        self.go({"lists"})
+        self.api.create_list.assert_not_called()
+        self.assertEqual(self.api.add_list_items.call_args.args[0], 77)
+
+    def test_a_create_that_gives_no_id_is_left_to_be_found_by_name_next_time(self):
+        wl = WatchList.objects.create(profile=self.profile, name="Weekend")
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        self.api.create_list.return_value = {}
+        totals, _ = self.go({"lists"})
+        self.assertEqual(totals["errors"], 1)
+        self.api.add_list_items.assert_not_called()
+        self.assertFalse(PushedItem.objects.filter(kind="list").exists())
+        self.api.get_lists.return_value = [{"id": 88, "name": "Weekend"}]  # the first create did land
+        self.go({"lists"})
+        self.assertEqual(self.api.create_list.call_count, 1)  # only the first try
+        self.assertEqual(self.api.add_list_items.call_args.args[0], 88)
+
+    def test_a_full_plan_of_lists_is_recorded_once_and_not_asked_again(self):
+        wl = WatchList.objects.create(profile=self.profile, name="Weekend")
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        self.api.create_list.side_effect = requests.HTTPError("limit", response=Mock(status_code=420))
+        totals, _ = self.go({"lists"})
+        self.assertEqual(PushedItem.objects.get(kind="list").status, "failed")
+        self.api.add_list_items.assert_not_called()
+        self.assertEqual(totals["errors"], 0)
+        self.go({"lists"})
+        self.assertEqual(self.api.create_list.call_count, 1)
+
+    def test_ratings_of_a_show_collapse_to_the_latest_one_not_one_per_episode(self):
+        self.rate(self.watch_episode(1), 6)
+        self.rate(self.watch_episode(2), 9)
+        self.go({"ratings"})
+        self.assertEqual(self.api.post_ratings.call_args.args[0]["shows"], [{"ids": {"tmdb": 125988}, "rating": 9}])
+
+    def test_a_full_list_on_the_plan_is_recorded_and_the_rest_carries_on(self):
+        wl = WatchList.objects.create(profile=self.profile, name="Weekend")
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        self.api.add_list_items.side_effect = requests.HTTPError("limit", response=Mock(status_code=420))
+        self.go({"lists"})
+        row = PushedItem.objects.get(kind="list_item")
+        self.assertEqual((row.status, row.detail), ("failed", "WeTrakr's plan limit for this list"))
+
+    def test_the_watchlist_is_not_sent_as_a_list_and_nothing_is_sent_with_options_off(self):
+        wl = ensure_watchlist(self.profile)
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        custom = WatchList.objects.create(profile=self.profile, name="Weekend")
+        WatchListItem.objects.create(watchlist=custom, title=self.movie)
+        self.go(frozenset())
+        self.api.create_list.assert_not_called()
+        self.api.post_ratings.assert_not_called()
+        self.go({"lists"})
+        self.assertEqual(self.api.create_list.call_count, 1)  # Weekend only, not the Watchlist
+
+    def test_the_daily_quota_pauses_a_send_with_everything_on_and_the_next_one_resumes(self):
+        for n in range(3):
+            title = Title.objects.create(media_type=MediaType.MOVIE, name=f"M{n}", year=2020, external_ids={"tmdb": str(200 + n)})
+            self.rate(self.watch_movie(title=title, when=self.when + timedelta(minutes=n)), 7)
+        wl = ensure_watchlist(self.profile)
+        later = Title.objects.create(media_type=MediaType.MOVIE, name="Later", year=2025, external_ids={"tmdb": "9"})
+        WatchListItem.objects.create(watchlist=wl, title=later)
+        calls = []
+
+        def post(body):
+            calls.append(body)
+            if len(calls) == 1:
+                return {}
+            raise wetrakr.WeTrakrQuotaError("QUOTA_EXCEEDED", "limit")
+
+        with self.assertRaises(wetrakr.WeTrakrQuotaError):
+            self.go({"ratings", "watchlist"}, post=post)
+        self.assertEqual(_PushRecord.objects.filter(status="sent").count(), 3)  # saved before the stop
+        self.assertEqual(self.api.post_ratings.call_count, 1)  # ratings went first and were saved
+        self.assertFalse(PushedItem.objects.filter(kind="watchlist").exists())  # the Watchlist is still to do
+        self.go({"ratings", "watchlist"})  # the next day
+        self.assertEqual(self.api.post_ratings.call_count, 1)  # not repeated
+        self.assertEqual(PushedItem.objects.get(kind="watchlist").status, "sent")
+
+    def test_max_requests_stops_extras_cleanly(self):
+        for n in range(2):
+            title = Title.objects.create(media_type=MediaType.MOVIE, name=f"M{n}", year=2020, external_ids={"tmdb": str(300 + n)})
+            self.rate(self.watch_movie(title=title, when=self.when + timedelta(minutes=n)), 7)
+        totals, _ = self.go({"ratings"}, max_requests=1)  # the watches use the one request
+        self.api.post_ratings.assert_not_called()
+        self.assertEqual(totals["requests"], 1)
+
+
+class WetrakrPushOptionViewTests(WetrakrPushBase):
+    def setUp(self):
+        super().setUp()
+        self.account = ExternalAccount.objects.create(
+            profile=self.profile, provider="wetrakr", sync_direction="push", push_confirmed_at=timezone.now()
+        )
+        self.account.set_access_token("tok")
+        self.account.save()
+        self.client.login(username="pushuser", password="pass12345")
+
+    def test_active_options_are_only_those_switched_on_and_reviewed(self):
+        self.account.push_options = ["rewatches", "ratings", "bogus"]
+        self.account.push_options_confirmed = ["rewatches", "lists"]
+        self.assertEqual(_wp.active_options(self.account), {"rewatches"})
+        self.assertEqual(_wp.wanted_options(self.account), {"rewatches", "ratings"})
+
+    def test_switching_an_option_on_needs_a_review_and_does_not_stop_the_normal_send(self):
+        self.watch_movie(rewatch=True)
+        resp = self.client.post(reverse("push_options", args=["wetrakr"]), {"option": ["rewatches"]})
+        self.assertRedirects(resp, reverse("push_preview", args=["wetrakr"]))
+        self.account.refresh_from_db()
+        self.assertEqual((self.account.push_options, self.account.push_options_confirmed), (["rewatches"], []))
+        self.assertIsNotNone(self.account.push_confirmed_at)  # the daily send of first watches carries on
+        self.assertEqual(_wp.active_options(self.account), frozenset())
+        page = self.client.get(reverse("push_preview", args=["wetrakr"]))
+        self.assertContains(page, "waiting for your review")
+        self.assertContains(page, "Confirm and send")
+
+    @patch("tracker.views._dispatch_sync_task_safely")
+    def test_confirming_reviews_the_options_switched_on_and_switching_off_removes_them(self, dispatch):
+        self.account.push_options = ["rewatches", "ratings"]
+        self.account.save()
+        self.client.post(reverse("push_preview", args=["wetrakr"]))
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.push_options_confirmed, ["ratings", "rewatches"])
+        dispatch.assert_called_once()
+        self.client.post(reverse("push_options", args=["wetrakr"]), {"option": ["ratings"]})
+        self.account.refresh_from_db()
+        self.assertEqual((self.account.push_options, self.account.push_options_confirmed), (["ratings"], ["ratings"]))
+
+    def test_the_preview_shows_what_each_enabled_option_will_send(self):
+        self.watch_movie(rewatch=True)
+        self.account.push_options = ["rewatches"]
+        self.account.save()
+        page = self.client.get(reverse("push_preview", args=["wetrakr"]))
+        self.assertContains(page, "1 rewatch will be sent as extra plays")
+        self.assertNotContains(page, "will not be sent (WeTrakr logs a title once)")
+
+    def test_unconfirmed_rewatches_show_on_the_card_and_the_preview_with_a_warning_button(self):
+        again = self.watch_movie(rewatch=True)
+        _PushRecord.objects.create(
+            profile=self.profile, provider="wetrakr", watch_event=again, status="uncertain", detail="timeout"
+        )
+        page = self.client.get(reverse("push_preview", args=["wetrakr"]))
+        self.assertContains(page, "1 rewatch not confirmed")
+        self.assertContains(page, "Retry anyway")
+        self.assertContains(page, "counted twice")
+        card = self.client.get(reverse("settings") + "?tab=connected_apps")
+        self.assertContains(card, "1 rewatch not confirmed")
+        self.assertContains(card, reverse("push_retry_uncertain", args=["wetrakr"]))
+
+    def test_titles_wetrakr_cannot_identify_are_listed_so_they_can_be_fixed_by_hand(self):
+        nameless = Title.objects.create(media_type=MediaType.MOVIE, name="Nameless", year=2001)
+        event = WatchEvent.objects.create(profile=self.profile, title=nameless, watched_at=self.when)
+        _PushRecord.objects.create(profile=self.profile, provider="wetrakr", watch_event=event, status="no_ids")
+        page = self.client.get(reverse("push_preview", args=["wetrakr"]))
+        self.assertContains(page, "Nameless")
+        self.assertContains(page, reverse("title_detail", args=[nameless.pk]))
+        card = self.client.get(reverse("settings") + "?tab=connected_apps")
+        self.assertContains(card, "1 title WeTrakr cannot identify")
+
+    @patch("tracker.views._dispatch_sync_task_safely")
+    def test_retry_anyway_needs_the_rewatch_option_then_clears_the_records_and_warns(self, dispatch):
+        again = self.watch_movie(rewatch=True)
+        _PushRecord.objects.create(profile=self.profile, provider="wetrakr", watch_event=again, status="uncertain")
+        url = reverse("push_retry_uncertain", args=["wetrakr"])
+        self.client.post(url)
+        self.assertEqual(_PushRecord.objects.filter(status="uncertain").count(), 1)  # the option is not on
+        dispatch.assert_not_called()
+        self.account.push_options = self.account.push_options_confirmed = ["rewatches"]
+        self.account.save()
+        resp = self.client.post(url)
+        self.assertEqual(_PushRecord.objects.filter(status="uncertain").count(), 0)
+        dispatch.assert_called_once()
+        self.assertIn("will count twice", " ".join(str(m) for m in get_messages(resp.wsgi_request)))
+        self.assertEqual(self.client.get(url).status_code, 405)  # a link can never trigger it
+
+    def test_turning_sending_off_forgets_the_reviews_too(self):
+        self.account.push_options = self.account.push_options_confirmed = ["ratings"]
+        self.account.sync_direction = "pull"
+        from tracker.views import _forget_push_confirmation
+
+        _forget_push_confirmation(self.account)
+        self.assertEqual((self.account.push_confirmed_at, self.account.push_options_confirmed), (None, []))
+
+    def test_options_cannot_be_changed_for_a_connection_that_does_not_send(self):
+        self.account.sync_direction = "pull"
+        self.account.save()
+        resp = self.client.post(reverse("push_options", args=["wetrakr"]), {"option": ["ratings"]})
+        self.assertEqual(resp.status_code, 404)
+
+
+class WetrakrPushOptionTaskTests(WetrakrPushBase):
+    def setUp(self):
+        super().setUp()
+        self.account = ExternalAccount.objects.create(
+            profile=self.profile, provider="wetrakr", sync_direction="push", push_confirmed_at=timezone.now(),
+            push_options=["rewatches"], push_options_confirmed=["rewatches"],
+        )
+        self.account.set_access_token("tok")
+        self.account.save()
+
+    @patch("tracker.integrations.wetrakr.post_tracking", return_value={})
+    def test_an_unconfirmed_rewatch_leaves_a_note_on_the_log_entry(self, mock_post):
+        self.watch_movie()
+        self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
+        tasks.push_wetrakr_history(self.profile.id)
+        log = SyncLog.objects.get(profile=self.profile)
+        self.assertEqual(log.status, "success")
+        self.assertIn("1 rewatch not confirmed", log.error_message)
+        self.assertEqual([c.args[2]["allow_rewatch"] for c in mock_post.call_args_list], [False, True])
+
+    @patch("tracker.integrations.wetrakr.post_tracking")
+    def test_an_interrupted_rewatch_request_fails_the_log_with_the_count(self, mock_post):
+        self.watch_movie(rewatch=True)
+        mock_post.side_effect = requests.Timeout("slow")
+        with self.assertRaises(_wp.PushInterrupted):
+            tasks.push_wetrakr_history(self.profile.id)
+        log = SyncLog.objects.get(profile=self.profile)
+        self.assertEqual(log.status, "failed")
+        self.assertIn("1 rewatch not confirmed", log.error_message)
+
+    @patch("tracker.integrations.wetrakr.post_tracking", return_value={})
+    def test_an_option_that_is_not_reviewed_is_not_used(self, mock_post):
+        self.account.push_options_confirmed = []
+        self.account.save()
+        self.watch_movie(rewatch=True)
+        tasks.push_wetrakr_history(self.profile.id)
+        mock_post.assert_not_called()
+
+    @patch("tracker.integrations.wetrakr.post_ratings")
+    @patch("tracker.integrations.wetrakr.post_tracking", return_value={})
+    def test_ratings_are_counted_like_every_other_request(self, _tracking, mock_ratings):
+        self.account.push_options = self.account.push_options_confirmed = ["ratings"]
+        self.account.save()
+        event = self.watch_movie()
+        WatchEvent.objects.filter(pk=event.pk).update(user_rating=8)
+
+        def post_ratings(token, client_id, body, on_request=None):
+            on_request()
+            return {}
+
+        mock_ratings.side_effect = post_ratings
+        with patch("tracker.tasks._record_wetrakr_request") as record:
+            tasks.push_wetrakr_history(self.profile.id)
+        mock_ratings.assert_called_once()
+        self.assertEqual(record.call_count, 1)

@@ -1278,6 +1278,12 @@ class ExternalAccount(models.Model):
     # the next time asks again. last_pushed_at is when a send last ran.
     push_confirmed_at = models.DateTimeField(null=True, blank=True)
     last_pushed_at = models.DateTimeField(null=True, blank=True)
+    # What else to send besides first watches (wetrakr_push.OPTIONS): the
+    # options the person has switched on, and the subset of them they have
+    # reviewed in the preview. Only an option that is in both is used by a
+    # send, so switching one on never sends anything until it is confirmed.
+    push_options = models.JSONField(default=list, blank=True)
+    push_options_confirmed = models.JSONField(default=list, blank=True)
     # Trakt only for now (see trakt.py's fetch_lists/upsert_lists) - Simkl's
     # list-equivalent endpoints are additional unverified surface on top of
     # an already-unverified integration, not worth layering on yet.
@@ -2239,6 +2245,11 @@ class PushRecord(models.Model):
         SKIPPED = "skipped", "Not sent"
         ERROR = "error", "Error"
         FAILED = "failed", "Gave up"
+        # A rewatch whose outcome WeTrakr's answer did not settle (a timeout, a
+        # 5xx, or a response that does not name the play). It may or may not be
+        # there, and sending it again could count it twice, so it is never
+        # retried automatically - only by hand ("Retry anyway").
+        UNCERTAIN = "uncertain", "Not confirmed"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="push_records")
     provider = models.CharField(max_length=10)
@@ -2256,6 +2267,39 @@ class PushRecord(models.Model):
 
     def __str__(self):
         return f"{self.provider} {self.status}: {self.watch_event_id}"
+
+
+class PushedItem(models.Model):
+    """The ledger for what is sent to a service besides watches (ratings, the
+    Watchlist, lists - tracker/wetrakr_push.py), so each is sent once and a
+    rating is sent again only when it changes. `key` names the thing
+    ("movie:12", "title:7", "list:3", "55:7"); `value` is what was sent (the
+    rating, or the list's id on the service)."""
+
+    class Kind(models.TextChoices):
+        RATING = "rating", "Rating"
+        WATCHLIST = "watchlist", "Watchlist"
+        LIST = "list", "List"
+        LIST_ITEM = "list_item", "List item"
+
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="pushed_items")
+    provider = models.CharField(max_length=10)
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    key = models.CharField(max_length=60)
+    value = models.CharField(max_length=60, blank=True)
+    status = models.CharField(max_length=10, choices=PushRecord.Status.choices)
+    detail = models.CharField(max_length=255, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "provider", "kind", "key"], name="one_pushed_item_per_key")
+        ]
+        indexes = [models.Index(fields=["profile", "provider", "kind", "status"])]
+
+    def __str__(self):
+        return f"{self.provider} {self.kind} {self.key}: {self.status}"
 
 
 class SeasonRating(models.Model):

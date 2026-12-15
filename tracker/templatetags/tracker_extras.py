@@ -255,6 +255,21 @@ def pushes(connection):
     return sync_direction.allows_push(connection)
 
 
+@register.simple_tag
+def push_status(connection):
+    """What the send card shows beyond the totals (rewatches that could not be
+    confirmed, titles the service cannot identify, options waiting for review);
+    empty for a service with nothing extra."""
+    from tracker import wetrakr_push
+
+    if getattr(connection, "provider", "") != wetrakr_push.PROVIDER:
+        return {}
+    return {
+        **wetrakr_push.status(connection.profile),
+        "unreviewed": sorted(wetrakr_push.wanted_options(connection) - set(connection.push_options_confirmed or [])),
+    }
+
+
 @register.filter
 def pulls(connection):
     """True when a connection reads from its service into Spool."""

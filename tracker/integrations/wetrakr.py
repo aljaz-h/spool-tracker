@@ -253,6 +253,39 @@ def post_tracking(access_token, client_id, body, on_request=None):
     return resp.json()
 
 
+def post_ratings(access_token, client_id, body, on_request=None):
+    """POST /sync/ratings - rate movies, shows (and, nested in a show by
+    number, its seasons and episodes), many at once. Ratings are 0 to 10; rating
+    again replaces the earlier value, so a repeat is harmless. Answers with the
+    same counts-plus-notFound/errored shape as a Tracking Update."""
+    resp = _request("POST", "/sync/ratings", access_token, client_id, on_request=on_request, json=body)
+    return resp.json()
+
+
+def get_lists(access_token, client_id, on_request=None):
+    """GET /sync/lists - every list the account owns (each with its id and
+    name)."""
+    resp = _request("GET", "/sync/lists", access_token, client_id, on_request=on_request)
+    return resp.json()
+
+
+def create_list(access_token, client_id, body, on_request=None):
+    """POST /sync/lists - create an empty list ({"name", "description",
+    "privacy"}); answers with the new list, including its id. A free account
+    can own 5 lists (a 420 PLAN_LIMIT_REACHED beyond that)."""
+    resp = _request("POST", "/sync/lists", access_token, client_id, on_request=on_request, json=body)
+    return resp.json()
+
+
+def add_list_items(access_token, client_id, list_id, body, on_request=None):
+    """POST /sync/lists/{id}/items - add movies/shows ({"movies": [...],
+    "shows": [...]}, each by id or ids) to a list. A free account's list holds
+    250 items (a 420 PLAN_LIMIT_REACHED beyond that). Answers with counts plus
+    notFound/errored."""
+    resp = _request("POST", f"/sync/lists/{list_id}/items", access_token, client_id, on_request=on_request, json=body)
+    return resp.json()
+
+
 def _parse_watched_at(item):
     from django.utils.dateparse import parse_datetime
 

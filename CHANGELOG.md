@@ -8,6 +8,15 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.204.0] - 2026-12-15
+
+### Added
+- Sending to WeTrakr can now include more of your data. On the WeTrakr send preview there are six switches, all off until you turn them on and review what they would send: **Include rewatches** (each one becomes an extra play on WeTrakr), **Send whole-show watches** (sent as the show's known episodes), **Look up missing IDs** (a TMDB id is found for titles WeTrakr cannot identify, exact name, year and type only), **Send ratings**, **Send Watchlist** (as WeTrakr's planning list, never for a title you have watched) and **Send lists** (as private lists with the same names). With all of them off a send behaves exactly as before, and nothing already on WeTrakr is ever deleted or changed.
+- A rewatch only counts as sent when WeTrakr says which play it made. If WeTrakr's answer cannot settle that (a timeout, a server error, an answer without the play), the rewatch is shown as "not confirmed" on the card, in Settings > Logs and on the preview. It is never retried by itself, because that could count it twice; **Retry anyway** sends it again after a warning.
+- The preview page lists the titles WeTrakr cannot identify, so they can be fixed by hand, and the Connected apps card says how many there are.
+- Ratings are sent per movie, per show and per season. Spool cannot tell a show's rating from an episode's (it lives on the latest rated watch), so a show gets one rating, the latest, and episodes are not rated one by one. WeTrakr replaces a rating it already has, and a Watchlist title you already track on WeTrakr moves to its planning list; both are spelled out next to the switches. A list WeTrakr's plan has no room for is skipped and not asked again, and a TMDB id another title already has is not given to a second title.
+- A new database table (migration 0100) keeps track of what has been sent besides watches (ratings, Watchlist, lists), so each is sent once.
+
 ## [0.203.0] - 2026-12-15
 
 ### Added

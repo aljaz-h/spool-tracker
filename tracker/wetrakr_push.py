@@ -1,17 +1,38 @@
-"""Sending Spool's watch history to WeTrakr (POST /sync/tracking).
+"""Sending Spool's data to WeTrakr (POST /sync/tracking and friends).
 
-What goes out: this profile's WatchEvents - movies, and episodes grouped
-under their show - except
+What goes out by default: this profile's WatchEvents - movies, and episodes
+grouped under their show - except
 
 - events that came FROM WeTrakr (source = wetrakr): they are already there,
-  and sending them back would be an echo;
+  and sending them back would be an echo (this never changes);
 - rewatches (is_rewatch) and whole-show events: WeTrakr is asked to log a
-  title once. Every write carries allow_rewatch=false, which is WeTrakr's
-  documented mode for re-sending a library: anything the account has
-  already watched comes back as "Already watched!" and nothing is written,
+  title once. Every first-watch write carries allow_rewatch=false, which is
+  WeTrakr's documented mode for re-sending a library: anything the account
+  has already watched comes back as "Already watched!" and nothing is written,
   so a full send can never inflate anyone's counters;
 - titles Spool has no usable id for (WeTrakr matches on its own id, or on
   tmdb/imdb ids).
+
+Optional extras (OPTIONS, all off until switched on AND reviewed - see
+ExternalAccount.push_options / push_options_confirmed):
+
+- rewatches: each one is sent with allow_rewatch=true, in requests of their own
+  and after the first watches. Writing a play twice would count it twice, so a
+  rewatch is only called sent when WeTrakr's answer names the play it created
+  (added.plays); an answer that cannot say - a timeout, a 5xx, a response
+  without the play - makes it UNCERTAIN, which is never retried by itself
+  (retry_uncertain is the by-hand "Retry anyway");
+- whole_shows: a "watched the whole show" event is expanded into the show's
+  episodes Spool knows (specials excluded), all at the event's time, and sent
+  as a first watch;
+- find_ids: a title with no usable id is looked up on TMDB (an exact name, year
+  and kind match only) and the id kept, before it is given up on;
+- ratings, watchlist, lists: sent once each (PushedItem is the ledger; a rating
+  again only when it changes). The Watchlist goes out as WeTrakr's "planning"
+  list, and only for titles Spool has no watch of (moving a title between
+  WeTrakr's tracking lists takes it out of the old one). Lists are created
+  private, found by exact name first so a repeat never makes a copy.
+Nothing is ever deleted or changed on WeTrakr.
 
 Every event gets a PushRecord saying what happened, and an event with a
 terminal record is never sent again - so the daily send carries only what
@@ -22,35 +43,104 @@ the next run. A first send needs the person's confirmation after a preview
 Checked against WeTrakr's API reference (a Tracking Update answers with
 added/removed/notFound/errored); the parts of a response that name WHICH
 item was refused are read defensively - anything that cannot be attributed
-is recorded as an error and retried, never assumed sent.
+is recorded as an error and retried, never assumed sent (a rewatch: never
+assumed sent, and not retried either).
 """
 
+import logging
 import time
+from collections import Counter
+from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
-from .models import MediaType, PushRecord, WatchEvent
+import requests
+from django.db.models import Q
+
+from .integrations import tmdb, wetrakr
+from .models import (
+    Episode,
+    MediaType,
+    PushedItem,
+    PushRecord,
+    SeasonRating,
+    Title,
+    WatchEvent,
+    WatchList,
+    WatchListItem,
+)
+
+logger = logging.getLogger(__name__)
 
 PROVIDER = "wetrakr"
 
 MOVIE_BATCH = 100
 SHOW_BATCH = 20
 EPISODES_PER_REQUEST = 400
+# Rewatches go in smaller requests: when an answer cannot be read, everything
+# in that request becomes Uncertain, so a small request keeps that small.
+REWATCH_MOVIE_BATCH = 25
+REWATCH_SHOW_BATCH = 10
+REWATCH_EPISODES_PER_REQUEST = 100
+RATING_BATCH = 100
+LIST_ITEM_BATCH = 100
 # WeTrakr allows 60 writes a minute and 2 at once per user.
 SECONDS_BETWEEN_WRITES = 1.1
 MAX_ATTEMPTS = 3
 PREVIEW_SAMPLE = 8
 
+# The extra things a person can switch on (key, label, help).
+OPTIONS = (
+    ("rewatches", "Include rewatches", "Each rewatch adds a play on WeTrakr. Sent after the first watches."),
+    ("whole_shows", "Send whole-show watches", "A show marked watched as a whole is sent as all its known episodes."),
+    ("find_ids", "Look up missing IDs", "Find a TMDB id for titles WeTrakr cannot identify (exact name and year only)."),
+    ("ratings", "Send ratings", "Your ratings of movies, shows and seasons (the same 1 to 10 scale). WeTrakr replaces a rating it already has."),
+    ("watchlist", "Send Watchlist", "Unwatched Watchlist titles, as WeTrakr's planning list. A title already on another WeTrakr list moves to planning."),
+    ("lists", "Send lists", "Your own lists, as private lists with the same name."),
+)
+OPTION_KEYS = tuple(key for key, _label, _help in OPTIONS)
+
+# Why an event was not sent (PushRecord.detail), where the reason matters.
+SKIP_REWATCH = "rewatch"
+SKIP_WHOLE_SHOW = "whole show"
+SKIP_WHOLE_SHOW_NO_EPISODES = "whole show, no episode list"
+NO_IDS_DETAIL = "no id WeTrakr understands"
+NO_IDS_LOOKED_UP = "no id WeTrakr understands (looked up, no exact match)"
+
 # Records after which an event is never looked at again. ERROR is not one of
-# them: it is retried (until MAX_ATTEMPTS turns it into FAILED).
+# them: it is retried (until MAX_ATTEMPTS turns it into FAILED). UNCERTAIN is:
+# an unconfirmed rewatch is never sent again by itself.
 TERMINAL = (
     PushRecord.Status.SENT, PushRecord.Status.ALREADY, PushRecord.Status.NOT_FOUND,
     PushRecord.Status.NO_IDS, PushRecord.Status.SKIPPED, PushRecord.Status.FAILED,
+    PushRecord.Status.UNCERTAIN,
 )
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
+
+
+class PushInterrupted(Exception):
+    """A send stopped on something that left rewatches' outcome unknown."""
+
+
+def active_options(account):
+    """The extras a send may use: switched on and reviewed."""
+    wanted = set(account.push_options or []) & set(account.push_options_confirmed or [])
+    return frozenset(wanted & set(OPTION_KEYS))
+
+
+def wanted_options(account):
+    """The extras switched on, reviewed or not (what a preview shows)."""
+    return frozenset(set(account.push_options or []) & set(OPTION_KEYS))
 
 
 def _iso(moment):
     moment = moment.astimezone(dt_timezone.utc)
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+
+def _second(moment):
+    """Whole seconds since the epoch: WeTrakr matches plays to the second."""
+    return int((moment.astimezone(dt_timezone.utc) - _EPOCH).total_seconds() // 1)
 
 
 def title_ref(title):
@@ -61,9 +151,9 @@ def title_ref(title):
     if wetrakr_id.isdigit():
         return {"id": int(wetrakr_id)}
     ids = {}
-    tmdb = str(external.get("tmdb") or "")
-    if tmdb.isdigit():
-        ids["tmdb"] = int(tmdb)
+    tmdb_id = str(external.get("tmdb") or "")
+    if tmdb_id.isdigit():
+        ids["tmdb"] = int(tmdb_id)
     imdb = str(external.get("imdb") or "")
     if imdb.startswith("tt"):
         ids["imdb"] = imdb
@@ -92,11 +182,15 @@ def _entry_keys(entry):
     return keys
 
 
+def _title_is_movie(title):
+    external = title.external_ids or {}
+    return title.media_type == MediaType.MOVIE or external.get("tmdb_kind") == "movie"
+
+
 def _is_movie(event):
     if event.episode_id is not None:
         return False
-    external = event.title.external_ids or {}
-    return event.title.media_type == MediaType.MOVIE or external.get("tmdb_kind") == "movie"
+    return _title_is_movie(event.title)
 
 
 def label(event):
@@ -105,77 +199,186 @@ def label(event):
     return event.title.name
 
 
-def pending_events(profile):
+def pending_events(profile, options=frozenset()):
     """Events still to be looked at: not from WeTrakr, and without a terminal
-    record."""
+    record. A record that only says "not sent, because that option was off" is
+    not final once the option is on: rewatches, whole shows and titles with no
+    id come up again."""
+    done = PushRecord.objects.filter(provider=PROVIDER, status__in=TERMINAL)
+    reopened = Q()
+    if "rewatches" in options:
+        reopened |= Q(status=PushRecord.Status.SKIPPED, detail=SKIP_REWATCH)
+    if "whole_shows" in options:
+        reopened |= Q(status=PushRecord.Status.SKIPPED, detail=SKIP_WHOLE_SHOW)
+        reopened |= Q(
+            status=PushRecord.Status.SKIPPED, detail=SKIP_REWATCH, watch_event__episode__isnull=True
+        )
+    if "find_ids" in options:
+        reopened |= Q(status=PushRecord.Status.NO_IDS, detail=NO_IDS_DETAIL)
+    if reopened:
+        done = done.exclude(reopened)
     return (
         WatchEvent.objects.filter(profile=profile)
         .exclude(source=WatchEvent.Source.WETRAKR)
-        .exclude(push_records__provider=PROVIDER, push_records__status__in=TERMINAL)
+        .exclude(id__in=done.values("watch_event_id"))
         .select_related("title", "episode")
         .order_by("watched_at", "id")
     )
 
 
+def _new_group(target, event, ref):
+    return target.setdefault(event.title_id, {"ref": ref, "title": event.title, "events": [], "entries": []})
+
+
 class Plan:
     """What the pending events turn into: movies to send, episodes grouped
-    by show, and the ones that will not be sent (with why)."""
+    by show, the same for rewatches (a separate request, allow_rewatch=true),
+    the events that wait for an id lookup, and the ones that will not be sent
+    (with why)."""
 
     def __init__(self):
         self.movies = []  # [(event, ref)]
-        self.shows = {}  # show title id -> {"ref", "title", "events": [event]}
+        self.shows = {}  # show title id -> {"ref", "title", "events": [event], "entries": [(event, episode)]}
+        self.rewatch_movies = []
+        self.rewatch_shows = {}
+        self.unresolved = []  # events whose title has no id yet (find_ids)
         self.skipped = []  # [(event, status, detail)]
+        self.whole_show_events = 0
 
     @property
     def episode_count(self):
-        return sum(len(group["events"]) for group in self.shows.values())
+        return sum(len(group["entries"]) for group in self.shows.values())
+
+    @property
+    def rewatch_count(self):
+        return len(self.rewatch_movies) + sum(len(g["entries"]) for g in self.rewatch_shows.values())
 
     def counts(self):
         by_status = {}
         for _event, status, _detail in self.skipped:
             by_status[status] = by_status.get(status, 0) + 1
+        lookup_titles = {e.title_id for e in self.unresolved}
         return {
             "movies": len(self.movies),
             "episodes": self.episode_count,
             "shows": len(self.shows),
-            "rewatches": sum(1 for _e, _s, d in self.skipped if d == "rewatch"),
+            "rewatches": sum(1 for _e, _s, d in self.skipped if d == SKIP_REWATCH),
+            "rewatches_to_send": self.rewatch_count,
+            "whole_shows": self.whole_show_events,
+            "lookups": len(lookup_titles),
             "no_ids": by_status.get(PushRecord.Status.NO_IDS, 0),
-            "other_skipped": sum(1 for _e, s, d in self.skipped if s == PushRecord.Status.SKIPPED and d != "rewatch"),
+            "other_skipped": sum(1 for _e, s, d in self.skipped if s == PushRecord.Status.SKIPPED and d != SKIP_REWATCH),
         }
 
 
-def build_plan(profile):
+def build_plan(profile, options=frozenset(), lookups=True, no_match=frozenset(), deferred=frozenset()):
+    """Sorts the pending events into what is sent and what is not.
+    lookups=False: stop expecting an id lookup - a title in `no_match` is
+    given up on (NO_IDS, looked up); one in `deferred` is left pending."""
+    options = frozenset(options or ())
     plan = Plan()
-    for event in pending_events(profile):
-        if event.is_rewatch:
-            plan.skipped.append((event, PushRecord.Status.SKIPPED, "rewatch"))
-            continue
-        ref = title_ref(event.title)
-        if event.episode_id is None and not _is_movie(event):
-            plan.skipped.append((event, PushRecord.Status.SKIPPED, "whole show"))
-        elif ref is None:
-            plan.skipped.append((event, PushRecord.Status.NO_IDS, "no id WeTrakr understands"))
-        elif event.episode_id is None:
-            plan.movies.append((event, ref))
+    for event in pending_events(profile, options):
+        whole_show = event.episode_id is None and not _is_movie(event)
+        if whole_show:
+            if "whole_shows" not in options:
+                # Not expanded, so never sent as a rewatch either.
+                detail = SKIP_REWATCH if event.is_rewatch and "rewatches" not in options else SKIP_WHOLE_SHOW
+                plan.skipped.append((event, PushRecord.Status.SKIPPED, detail))
+                continue
+            rewatch = False  # a whole-show watch always counts as a first watch
+        elif event.is_rewatch:
+            if "rewatches" not in options:
+                plan.skipped.append((event, PushRecord.Status.SKIPPED, SKIP_REWATCH))
+                continue
+            rewatch = True
         else:
-            group = plan.shows.setdefault(event.title_id, {"ref": ref, "title": event.title, "events": []})
+            rewatch = False
+
+        ref = title_ref(event.title)
+        if ref is None:
+            if event.title_id in deferred:
+                continue  # the lookup could not run: try again next time
+            if "find_ids" in options and lookups:
+                plan.unresolved.append(event)
+            elif event.title_id in no_match:
+                plan.skipped.append((event, PushRecord.Status.NO_IDS, NO_IDS_LOOKED_UP))
+            else:
+                plan.skipped.append((event, PushRecord.Status.NO_IDS, NO_IDS_DETAIL))
+            continue
+
+        if whole_show:
+            episodes = list(Episode.objects.filter(title=event.title, season__gt=0).order_by("season", "episode"))
+            if not episodes:
+                plan.skipped.append((event, PushRecord.Status.SKIPPED, SKIP_WHOLE_SHOW_NO_EPISODES))
+                continue
+            group = _new_group(plan.shows, event, ref)
             group["events"].append(event)
+            group["entries"] += [(event, episode) for episode in episodes]
+            plan.whole_show_events += 1
+        elif event.episode_id is None:
+            (plan.rewatch_movies if rewatch else plan.movies).append((event, ref))
+        else:
+            group = _new_group(plan.rewatch_shows if rewatch else plan.shows, event, ref)
+            group["events"].append(event)
+            group["entries"].append((event, event.episode))
     return plan
 
 
-def preview(profile):
+def preview(profile, options=frozenset()):
     """What a send would do, from the database alone: counts and a few
     examples, plus what has already gone."""
-    plan = build_plan(profile)
+    options = frozenset(options or ())
+    plan = build_plan(profile, options)
     records = PushRecord.objects.filter(profile=profile, provider=PROVIDER)
+    counts = plan.counts()
+    extras = {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0}
+    if "ratings" in options:
+        extras["ratings"] = len(_pending_ratings(profile))
+    if "watchlist" in options:
+        extras["watchlist"] = len(_pending_watchlist(profile))
+    if "lists" in options:
+        pending_lists = _pending_lists(profile)
+        extras["lists"] = len(pending_lists)
+        extras["list_items"] = sum(len(items) for _list, items in pending_lists)
+    to_send = (
+        len(plan.movies) + plan.episode_count + plan.rewatch_count
+        + extras["ratings"] + extras["watchlist"] + extras["list_items"]
+    )
     return {
-        **plan.counts(),
-        "to_send": len(plan.movies) + plan.episode_count,
+        **counts,
+        **extras,
+        "to_send": to_send,
         "samples": [label(e) for e, _r in plan.movies[:PREVIEW_SAMPLE]]
-        + [label(e) for g in list(plan.shows.values())[:PREVIEW_SAMPLE] for e in g["events"][:1]],
+        + [label(g["events"][0]) for g in list(plan.shows.values())[:PREVIEW_SAMPLE]],
         "sent_before": records.filter(status__in=(PushRecord.Status.SENT, PushRecord.Status.ALREADY)).count(),
         "failed": records.filter(status=PushRecord.Status.FAILED).count(),
+        "uncertain": records.filter(status=PushRecord.Status.UNCERTAIN).count(),
+        "options": sorted(options),
     }
+
+
+def status(profile):
+    """What the card shows beyond the totals: rewatches nobody could confirm,
+    and the titles WeTrakr cannot identify (so they can be fixed by hand)."""
+    records = PushRecord.objects.filter(profile=profile, provider=PROVIDER)
+    no_ids = (
+        records.filter(status=PushRecord.Status.NO_IDS)
+        .values_list("watch_event__title_id", "watch_event__title__name")
+        .distinct()
+        .order_by("watch_event__title__name")
+    )
+    titles = [(pk, name) for pk, name in no_ids[:200]]
+    return {"uncertain": records.filter(status=PushRecord.Status.UNCERTAIN).count(), "no_id_titles": titles}
+
+
+def retry_uncertain(profile):
+    """The by-hand "Retry anyway": forgets the unconfirmed rewatches so the
+    next send tries them again. This can count a rewatch twice if WeTrakr did
+    write it - which is why it is never done automatically. Returns how many."""
+    deleted, _ = PushRecord.objects.filter(
+        profile=profile, provider=PROVIDER, status=PushRecord.Status.UNCERTAIN
+    ).delete()
+    return deleted
 
 
 # --- payloads ---------------------------------------------------------------
@@ -185,11 +388,12 @@ def movie_item(event, ref):
     return {**ref, "status": "watched", "tracked_at": _iso(event.watched_at)}
 
 
-def show_item(group, events):
+def show_item(group, events=None):
+    entries = group.get("entries") or [(event, event.episode) for event in events or group["events"]]
     seasons = {}
-    for event in events:
-        seasons.setdefault(event.episode.season, []).append(
-            {"number": event.episode.episode, "status": "watched", "tracked_at": _iso(event.watched_at)}
+    for event, episode in entries:
+        seasons.setdefault(episode.season, []).append(
+            {"number": episode.episode, "status": "watched", "tracked_at": _iso(event.watched_at)}
         )
     return {
         **group["ref"],
@@ -277,6 +481,52 @@ def apply_show_response(profile, groups, response):
     return _save(profile, [e for _g, events in groups for e in events], outcome)
 
 
+def _played(response):
+    """How many plays the answer says it created, by (kind, time): from
+    added.plays, which names every play a write made."""
+    plays = Counter()
+    added = response.get("added") if isinstance(response, dict) else None
+    for play in (added or {}).get("plays") or []:
+        if not isinstance(play, dict):
+            continue
+        try:
+            when = datetime.fromisoformat(str(play.get("watched_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=dt_timezone.utc)
+        plays[(play.get("type"), _second(when))] += 1
+    return plays
+
+
+def apply_rewatch_response(profile, units, response):
+    """units: [(event, ref)] - one per rewatch in a request that was sent with
+    allow_rewatch=true. An event is SENT only when the answer names the play
+    it made; a refusal WeTrakr attributes to it is NOT_FOUND / ALREADY / ERROR
+    (nothing was written); anything else is UNCERTAIN."""
+    plays = _played(response)
+    by_key = {}
+    for event, ref in units:
+        for key in _ref_keys(ref):
+            by_key.setdefault(key, []).append(event)
+    refused = {}
+    for entry, status, detail in _failures(response):
+        for key in _entry_keys(entry):
+            for event in by_key.get(key, []):
+                refused[event.id] = (status, detail)
+    outcome = {}
+    for event, _ref in units:
+        play = ("movie" if _is_movie(event) else "episode", _second(event.watched_at))
+        if plays[play] > 0:
+            plays[play] -= 1
+            outcome[event.id] = (PushRecord.Status.SENT, "")
+        elif event.id in refused:
+            outcome[event.id] = refused[event.id]
+        else:
+            outcome[event.id] = (PushRecord.Status.UNCERTAIN, "WeTrakr's answer did not name this play")
+    return _save(profile, [e for e, _r in units], outcome)
+
+
 def _save(profile, events, outcome):
     counts = {}
     for event in events:
@@ -284,6 +534,222 @@ def _save(profile, events, outcome):
         final = _record(profile, event, status, detail)
         counts[final] = counts.get(final, 0) + 1
     return counts
+
+
+# --- id lookups -------------------------------------------------------------
+
+
+def resolve_ids(plan):
+    """Looks up a TMDB id for each title in plan.unresolved and keeps it on
+    the title (exact name, year and kind only). Returns (resolved, no_match,
+    deferred) as sets of title ids: found; searched without an exact match;
+    could not be searched (no TMDB key, or TMDB unreachable) - left to try
+    again."""
+    resolved, no_match, deferred = set(), set(), set()
+    titles = {event.title_id: event.title for event in plan.unresolved}
+    if titles and not tmdb._api_key():
+        return resolved, no_match, set(titles)
+    for title_id, title in titles.items():
+        try:
+            match = tmdb.find_exact_match(title.media_type, title.name, title.year)
+        except requests.RequestException:
+            logger.warning("WeTrakr send: TMDB lookup failed for %r", title.name, exc_info=True)
+            deferred.add(title_id)
+            continue
+        if not match:
+            no_match.add(title_id)
+            continue
+        if Title.objects.exclude(pk=title.pk).filter(
+            Q(external_ids__tmdb=match["id"]) | Q(external_ids__tmdb=str(match["id"]))
+        ).exists():
+            # Another title already has that id: it is a duplicate to merge by
+            # hand, not something to give a second copy of the id.
+            no_match.add(title_id)
+            continue
+        external = dict(title.external_ids or {})
+        external["tmdb"] = match["id"]
+        external["tmdb_kind"] = match["kind"]
+        title.external_ids = external
+        title.save(update_fields=["external_ids"])
+        resolved.add(title_id)
+    return resolved, no_match, deferred
+
+
+# --- ratings, the Watchlist, lists (the ledger) -----------------------------
+
+
+def _ledger(profile, kind):
+    return {
+        item.key: item
+        for item in PushedItem.objects.filter(profile=profile, provider=PROVIDER, kind=kind)
+    }
+
+
+def _needs_sending(row, value):
+    """Not sent yet, changed since it was sent, or a failure still worth
+    another try. Anything else (sent, not found, given up on) is final for
+    that value."""
+    if row is None or row.value != value:
+        return True
+    return row.status == PushRecord.Status.ERROR
+
+
+def _ledger_save(profile, kind, key, value, status, detail="", previous=None):
+    attempts = previous.attempts if previous is not None and previous.value == value else 0
+    if status == PushRecord.Status.ERROR:
+        attempts += 1
+        if attempts >= MAX_ATTEMPTS:
+            status = PushRecord.Status.FAILED
+    PushedItem.objects.update_or_create(
+        profile=profile, provider=PROVIDER, kind=kind, key=key,
+        defaults={"value": value[:60], "status": status, "detail": detail[:255], "attempts": attempts},
+    )
+    return status
+
+
+def _rating_targets(profile):
+    """The latest rating of each movie and of each show, and each season rating. Ratings that came from WeTrakr are not sent back."""
+    targets = {}
+    events = (
+        WatchEvent.objects.filter(profile=profile, user_rating__isnull=False)
+        .exclude(source=WatchEvent.Source.WETRAKR)
+        .select_related("title", "episode")
+        .order_by("watched_at", "id")
+    )
+    for event in events:  # oldest first, so the latest rating wins
+        # Spool keeps a show's own rating on its latest rated watch, which is
+        # usually an episode, so it cannot tell that from an episode rating:
+        # like the title page, a show gets the latest score of any of its
+        # watches, as one show rating. Episodes are not rated one by one.
+        if _title_is_movie(event.title):
+            key, kind = f"movie:{event.title_id}", "movie"
+        else:
+            key, kind = f"show:{event.title_id}", "show"
+        targets[key] = {
+            "key": key, "kind": kind, "title": event.title, "rating": event.user_rating,
+            "season": None, "episode": None,
+        }
+    for rating in SeasonRating.objects.filter(profile=profile).select_related("title"):
+        key = f"season:{rating.title_id}:{rating.season}"
+        targets[key] = {
+            "key": key, "kind": "season", "title": rating.title, "rating": rating.rating,
+            "season": rating.season, "episode": None,
+        }
+    return list(targets.values())
+
+
+def _pending_ratings(profile):
+    ledger = _ledger(profile, PushedItem.Kind.RATING)
+    return [t for t in _rating_targets(profile) if _needs_sending(ledger.get(t["key"]), str(t["rating"]))]
+
+
+def _rating_body(batch):
+    """The /sync/ratings body for targets that all have a ref: movies and
+    whole shows by themselves, seasons and episodes nested in their show by
+    number (a show item then rates only what is nested in it)."""
+    movies, shows, nested = [], [], {}
+    for target in batch:
+        ref, rating = target["ref"], target["rating"]
+        if target["kind"] == "movie":
+            movies.append({**ref, "rating": rating})
+        elif target["kind"] == "show":
+            shows.append({**ref, "rating": rating})
+        else:
+            show = nested.setdefault(target["title"].id, {"ref": ref, "seasons": {}})
+            season = show["seasons"].setdefault(target["season"], {"rating": None, "episodes": []})
+            if target["kind"] == "season":
+                season["rating"] = rating
+            else:
+                season["episodes"].append({"number": target["episode"], "rating": rating})
+    for show in nested.values():
+        seasons = []
+        for number, season in sorted(show["seasons"].items()):
+            item = {"number": number}
+            if season["rating"] is not None:
+                item["rating"] = season["rating"]
+            if season["episodes"]:
+                item["episodes"] = season["episodes"]
+            seasons.append(item)
+        shows.append({**show["ref"], "seasons": seasons})
+    body = {}
+    if movies:
+        body["movies"] = movies
+    if shows:
+        body["shows"] = shows
+    return body
+
+
+def _apply_extra(profile, kind, batch, response):
+    """batch: [{"key", "value", "ref"}] sent in one request that is safe to
+    repeat (a rating replaces, the planning list and a list add are no-ops the
+    second time). Marks each from the answer's notFound/errored."""
+    by_key = {}
+    for item in batch:
+        for key in _ref_keys(item["ref"]):
+            by_key.setdefault(key, []).append(item)
+    outcome = {item["key"]: (PushRecord.Status.SENT, "") for item in batch}
+    unattributed = []
+    for entry, status, detail in _failures(response if isinstance(response, dict) else {}):
+        matched = False
+        for key in _entry_keys(entry):
+            for item in by_key.get(key, []):
+                outcome[item["key"]] = (status, detail)
+                matched = True
+        if not matched:
+            unattributed.append(detail)
+    if unattributed:
+        for item in batch:
+            if outcome[item["key"]][0] == PushRecord.Status.SENT:
+                outcome[item["key"]] = (PushRecord.Status.ERROR, ("unmatched: " + unattributed[0])[:255])
+    ledger = _ledger(profile, kind)
+    counts = {}
+    for item in batch:
+        status, detail = outcome[item["key"]]
+        final = _ledger_save(profile, kind, item["key"], item["value"], status, detail, ledger.get(item["key"]))
+        counts[final] = counts.get(final, 0) + 1
+    return counts
+
+
+def _watchlist_titles(profile):
+    """Titles on the Watchlist that Spool has no watch of at all."""
+    watched = WatchEvent.objects.filter(profile=profile).values("title_id")
+    items = (
+        WatchListItem.objects.filter(watchlist__profile=profile, watchlist__is_watchlist=True)
+        .exclude(title_id__in=watched)
+        .select_related("title")
+        .order_by("added_at", "id")
+    )
+    seen, titles = set(), []
+    for item in items:
+        if item.title_id not in seen:
+            seen.add(item.title_id)
+            titles.append(item.title)
+    return titles
+
+
+def _pending_watchlist(profile):
+    ledger = _ledger(profile, PushedItem.Kind.WATCHLIST)
+    return [t for t in _watchlist_titles(profile) if _needs_sending(ledger.get(f"title:{t.id}"), "planning")]
+
+
+def _pending_lists(profile):
+    """[(WatchList, [WatchListItem])] - the profile's own lists (not the
+    Watchlist) with the items not yet on WeTrakr."""
+    ledger = _ledger(profile, PushedItem.Kind.LIST)
+    sent = _ledger(profile, PushedItem.Kind.LIST_ITEM)
+    pending = []
+    for wl in WatchList.objects.filter(profile=profile, is_watchlist=False).order_by("id"):
+        remote = ledger.get(f"list:{wl.id}")
+        if remote is not None and remote.status == PushRecord.Status.FAILED:
+            continue  # WeTrakr refused to make it (plan limit): not asked again
+        remote_id = remote.value if remote is not None and remote.status == PushRecord.Status.SENT else ""
+        items = [
+            item for item in wl.items.select_related("title")
+            if _needs_sending(sent.get(f"{wl.id}:{item.title_id}"), remote_id or "new")
+        ]
+        if items:
+            pending.append((wl, items))
+    return pending
 
 
 # --- the send ---------------------------------------------------------------
@@ -294,13 +760,13 @@ def _chunks(items, size):
         yield items[start : start + size]
 
 
-def _show_requests(plan):
-    """Shows grouped into requests of at most SHOW_BATCH shows and
-    EPISODES_PER_REQUEST episodes."""
+def _show_requests(plan_shows, show_batch=SHOW_BATCH, episodes_per_request=EPISODES_PER_REQUEST):
+    """Shows grouped into requests of at most show_batch shows and
+    episodes_per_request episodes (a single show with more is sent whole)."""
     current, episodes = [], 0
-    for group in plan.shows.values():
-        size = len(group["events"])
-        if current and (len(current) >= SHOW_BATCH or episodes + size > EPISODES_PER_REQUEST):
+    for group in plan_shows.values():
+        size = len(group["entries"])
+        if current and (len(current) >= show_batch or episodes + size > episodes_per_request):
             yield current
             current, episodes = [], 0
         current.append((group, group["events"]))
@@ -309,14 +775,30 @@ def _show_requests(plan):
         yield current
 
 
-def run(profile, post, sleep=time.sleep, max_requests=None):
+def _http_status(exc):
+    response = getattr(exc, "response", None)
+    return getattr(response, "status_code", None)
+
+
+def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(), api=None):
     """Sends everything pending. post(body) -> the Tracking Update dict; it
     may raise (a daily quota, a network failure) - what was already saved
     stays saved and the rest is simply still pending next time.
-    Returns {"sent", "already", "not_found", "errors", "skipped", "requests",
-    "labels"}."""
-    plan = build_plan(profile)
-    totals = {"sent": 0, "already": 0, "not_found": 0, "errors": 0, "skipped": 0, "requests": 0, "labels": []}
+    `options`: the extras in use (OPTIONS keys). `api`: an object with
+    post_ratings(body), get_lists(), create_list(body) and add_list_items(
+    list_id, body), needed for ratings and lists (the Watchlist uses `post`).
+    Returns {"sent", "already", "not_found", "errors", "skipped", "uncertain",
+    "requests", "labels", "extras"}."""
+    options = frozenset(options or ())
+    plan = build_plan(profile, options)
+    totals = {
+        "sent": 0, "already": 0, "not_found": 0, "errors": 0, "skipped": 0, "uncertain": 0,
+        "requests": 0, "labels": [], "extras": {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0},
+    }
+
+    if plan.unresolved:
+        _resolved, no_match, deferred = resolve_ids(plan)
+        plan = build_plan(profile, options, lookups=False, no_match=no_match, deferred=deferred)
 
     for event, status, detail in plan.skipped:
         _record(profile, event, status, detail)
@@ -327,15 +809,23 @@ def run(profile, post, sleep=time.sleep, max_requests=None):
         totals["already"] += counts.get(PushRecord.Status.ALREADY, 0)
         totals["not_found"] += counts.get(PushRecord.Status.NOT_FOUND, 0)
         totals["errors"] += counts.get(PushRecord.Status.ERROR, 0) + counts.get(PushRecord.Status.FAILED, 0)
+        totals["uncertain"] += counts.get(PushRecord.Status.UNCERTAIN, 0)
 
-    def send(body):
+    def spend():
+        """True when another request may go out (and counts it)."""
         if max_requests is not None and totals["requests"] >= max_requests:
-            return None
+            return False
         if totals["requests"]:
             sleep(SECONDS_BETWEEN_WRITES)
         totals["requests"] += 1
-        return post({**body, "allow_rewatch": False})
+        return True
 
+    def send(body, allow_rewatch=False):
+        if not spend():
+            return None
+        return post({**body, "allow_rewatch": allow_rewatch})
+
+    # First watches, exactly as before.
     for batch in _chunks(plan.movies, MOVIE_BATCH):
         response = send({"movies": [movie_item(e, r) for e, r in batch]})
         if response is None:
@@ -343,10 +833,194 @@ def run(profile, post, sleep=time.sleep, max_requests=None):
         add(apply_movie_response(profile, batch, response))
         totals["labels"] += [label(e) for e, _r in batch][: PREVIEW_SAMPLE * 4]
 
-    for groups in _show_requests(plan):
-        response = send({"shows": [show_item(group, events) for group, events in groups]})
+    for groups in _show_requests(plan.shows):
+        response = send({"shows": [show_item(group) for group, _events in groups]})
         if response is None:
             return totals
         add(apply_show_response(profile, groups, response))
         totals["labels"] += [label(events[0]) for _g, events in groups]
+
+    # Rewatches: after every first watch, in requests of their own.
+    if plan.rewatch_movies or plan.rewatch_shows:
+        if not _send_rewatches(profile, plan, send, add, totals):
+            return totals
+
+    if options & {"ratings", "watchlist", "lists"}:
+        _send_extras(profile, options, post, api, spend, totals)
     return totals
+
+
+def _send_rewatches(profile, plan, send, add, totals):
+    """False when the run was cut short by max_requests."""
+
+    def attempt(body, units):
+        """One rewatch request. units: [(event, ref)]. An answer that cannot
+        settle what was written leaves the events UNCERTAIN, never retried."""
+        try:
+            response = send(body, allow_rewatch=True)
+        except wetrakr.WeTrakrQuotaError:
+            raise  # refused before anything was written: still pending
+        except requests.HTTPError as exc:
+            code = _http_status(exc)
+            if code is not None and 400 <= code < 500:
+                raise  # refused outright: nothing was written, still pending
+            _mark_uncertain(profile, units, exc, totals)
+            raise PushInterrupted(_uncertain_message(units, exc)) from exc
+        except Exception as exc:  # a timeout, a dropped connection, anything unreadable
+            _mark_uncertain(profile, units, exc, totals)
+            raise PushInterrupted(_uncertain_message(units, exc)) from exc
+        if response is None:
+            return None
+        if not isinstance(response, dict):
+            response = {}
+        return apply_rewatch_response(profile, units, response)
+
+    for batch in _chunks(plan.rewatch_movies, REWATCH_MOVIE_BATCH):
+        counts = attempt({"movies": [movie_item(e, r) for e, r in batch]}, batch)
+        if counts is None:
+            return False
+        add(counts)
+        totals["labels"] += [label(e) + " (rewatch)" for e, _r in batch][: PREVIEW_SAMPLE * 4]
+
+    for groups in _show_requests(plan.rewatch_shows, REWATCH_SHOW_BATCH, REWATCH_EPISODES_PER_REQUEST):
+        units = [(event, group["ref"]) for group, events in groups for event in events]
+        counts = attempt({"shows": [show_item(group) for group, _events in groups]}, units)
+        if counts is None:
+            return False
+        add(counts)
+        totals["labels"] += [label(events[0]) + " (rewatch)" for _g, events in groups]
+    return True
+
+
+def _mark_uncertain(profile, units, exc, totals):
+    detail = f"no answer WeTrakr could confirm ({type(exc).__name__})"
+    for event, _ref in units:
+        _record(profile, event, PushRecord.Status.UNCERTAIN, detail)
+    totals["uncertain"] += len(units)
+
+
+def _uncertain_message(units, exc):
+    n = len(units)
+    return f"{n} rewatch{'' if n == 1 else 'es'} not confirmed - WeTrakr may or may not have logged them: {exc}"[:500]
+
+
+def _send_extras(profile, options, post, api, spend, totals):
+    """Ratings, the Watchlist and lists, in that order. Stops quietly when
+    max_requests is reached; a quota or network error propagates (what was
+    saved to the ledger stays)."""
+    done = totals["extras"]
+
+    if "ratings" in options and api is not None:
+        pending = _pending_ratings(profile)
+        ledger = _ledger(profile, PushedItem.Kind.RATING)
+        sendable = []
+        for target in pending:
+            ref = title_ref(target["title"])
+            if ref is None:
+                _ledger_save(profile, PushedItem.Kind.RATING, target["key"], str(target["rating"]),
+                             PushRecord.Status.NO_IDS, NO_IDS_DETAIL, ledger.get(target["key"]))
+            else:
+                sendable.append({**target, "ref": ref, "value": str(target["rating"])})
+        for batch in _chunks(sendable, RATING_BATCH):
+            if not spend():
+                return
+            response = api.post_ratings(_rating_body(batch))
+            counts = _apply_extra(profile, PushedItem.Kind.RATING, batch, response)
+            done["ratings"] += counts.get(PushRecord.Status.SENT, 0)
+
+    if "watchlist" in options:
+        ledger = _ledger(profile, PushedItem.Kind.WATCHLIST)
+        sendable = []
+        for title in _pending_watchlist(profile):
+            ref = title_ref(title)
+            key = f"title:{title.id}"
+            if ref is None:
+                _ledger_save(profile, PushedItem.Kind.WATCHLIST, key, "planning",
+                             PushRecord.Status.NO_IDS, NO_IDS_DETAIL, ledger.get(key))
+            else:
+                sendable.append({"key": key, "value": "planning", "ref": ref, "movie": _title_is_movie(title)})
+        for batch in _chunks(sendable, MOVIE_BATCH):
+            if not spend():
+                return
+            body = {"allow_rewatch": False}
+            movies = [{**i["ref"], "status": "planning"} for i in batch if i["movie"]]
+            shows = [{**i["ref"], "status": "planning"} for i in batch if not i["movie"]]
+            if movies:
+                body["movies"] = movies
+            if shows:
+                body["shows"] = shows
+            response = post(body)
+            counts = _apply_extra(profile, PushedItem.Kind.WATCHLIST, batch, response)
+            done["watchlist"] += counts.get(PushRecord.Status.SENT, 0)
+
+    if "lists" in options and api is not None:
+        _send_lists(profile, api, spend, totals)
+
+
+def _send_lists(profile, api, spend, totals):
+    done = totals["extras"]
+    lists_ledger = _ledger(profile, PushedItem.Kind.LIST)
+    remote_by_name = None  # fetched once, only if a list has to be made
+    for wl, items in _pending_lists(profile):
+        row = lists_ledger.get(f"list:{wl.id}")
+        remote_id = row.value if row is not None and row.status == PushRecord.Status.SENT and row.value else ""
+        if not remote_id:
+            if remote_by_name is None:
+                if not spend():
+                    return
+                remote_by_name = {}
+                for existing in api.get_lists() or []:
+                    if isinstance(existing, dict) and existing.get("id") and existing.get("name"):
+                        remote_by_name.setdefault(existing["name"], existing["id"])
+            name = wl.name[:100]
+            remote_id = remote_by_name.get(name)
+            if remote_id is None:
+                if not spend():
+                    return
+                try:
+                    created = api.create_list({"name": name, "privacy": "private"})
+                except requests.HTTPError as exc:
+                    if _http_status(exc) != 420:  # 420: the plan's number of lists is reached
+                        raise
+                    _ledger_save(profile, PushedItem.Kind.LIST, f"list:{wl.id}", "", PushRecord.Status.FAILED,
+                                 "WeTrakr's plan limit for lists", row)
+                    continue
+                remote_id = created.get("id") if isinstance(created, dict) else None
+                if remote_id is None:
+                    # Not confirmed: leave it. The next send looks the list up
+                    # by name first, so nothing is made twice.
+                    totals["errors"] += 1
+                    continue
+                remote_by_name[name] = remote_id
+                done["lists"] += 1
+            _ledger_save(profile, PushedItem.Kind.LIST, f"list:{wl.id}", str(remote_id), PushRecord.Status.SENT,
+                         previous=row)
+        sent = _ledger(profile, PushedItem.Kind.LIST_ITEM)
+        sendable = []
+        for item in items:
+            ref = title_ref(item.title)
+            key = f"{wl.id}:{item.title_id}"
+            if ref is None:
+                _ledger_save(profile, PushedItem.Kind.LIST_ITEM, key, str(remote_id),
+                             PushRecord.Status.NO_IDS, NO_IDS_DETAIL, sent.get(key))
+            else:
+                sendable.append({"key": key, "value": str(remote_id), "ref": ref, "movie": _title_is_movie(item.title)})
+        for batch in _chunks(sendable, LIST_ITEM_BATCH):
+            if not spend():
+                return
+            body = {
+                "movies": [i["ref"] for i in batch if i["movie"]],
+                "shows": [i["ref"] for i in batch if not i["movie"]],
+            }
+            body = {key: value for key, value in body.items() if value}
+            try:
+                response = api.add_list_items(remote_id, body)
+            except requests.HTTPError as exc:
+                if _http_status(exc) != 420:  # 420: the plan's list size is reached
+                    raise
+                for entry in batch:
+                    _ledger_save(profile, PushedItem.Kind.LIST_ITEM, entry["key"], entry["value"],
+                                 PushRecord.Status.FAILED, "WeTrakr's plan limit for this list", sent.get(entry["key"]))
+                break
+            counts = _apply_extra(profile, PushedItem.Kind.LIST_ITEM, batch, response)
+            done["list_items"] += counts.get(PushRecord.Status.SENT, 0)

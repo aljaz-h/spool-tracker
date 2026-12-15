@@ -91,6 +91,33 @@ def find_match(media_type, name, year):
     return None
 
 
+def find_exact_match(media_type, name, year):
+    """The TMDB id of the title called exactly `name` (ignoring case and
+    surrounding space) that came out in exactly `year`, among the search
+    results for the same kind of title (a movie for a movie, a series for a
+    show or anime). {"id": int, "kind": "movie"|"tv"} or None: a close but not
+    exact match is no match, so nothing wrong is ever filled in. Needs a year.
+    Raises requests.RequestException when TMDB cannot be reached."""
+    api_key = _api_key()
+    if not api_key or not name or not year:
+        return None
+    wanted = name.strip().casefold()
+    for path, year_param, kind in _SEARCH_PATHS.get(media_type, []):
+        if media_type == "anime" and kind != "tv":
+            continue  # an anime is looked up as a series only
+        resp = requests.get(
+            f"{API_BASE}/{path}", params={"api_key": api_key, "query": name, year_param: year}, timeout=10
+        )
+        resp.raise_for_status()  # a failed search raises: it must not read as "no match"
+        title_key, date_key = ("title", "release_date") if kind == "movie" else ("name", "first_air_date")
+        for result in resp.json().get("results") or []:
+            same_name = (result.get(title_key) or "").strip().casefold() == wanted
+            same_year = str(result.get(date_key) or "")[:4] == str(year)
+            if same_name and same_year and result.get("id"):
+                return {"id": result["id"], "kind": kind}
+    return None
+
+
 _FIND_RESULT_KEYS = {
     "movie": [("movie_results", "movie")],
     "tv": [("tv_results", "tv")],

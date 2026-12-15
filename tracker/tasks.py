@@ -1,6 +1,7 @@
 import os
 from datetime import date, timedelta
 from io import StringIO
+from types import SimpleNamespace
 
 import requests
 from celery import shared_task
@@ -98,7 +99,11 @@ def _run_sync(profile, provider, fetch_and_upsert, direction="pull"):
     in Celery's own tracking/logs too, not just silently swallowed."""
     log = SyncLog.objects.create(profile=profile, provider=provider, direction=direction)
     try:
-        created, labels = fetch_and_upsert()
+        result = fetch_and_upsert()
+        created, labels = result[0], result[1]
+        # An optional third element is a note to keep with a successful run
+        # (a send's "N rewatches not confirmed").
+        note = result[2] if len(result) > 2 else ""
     except wetrakr.WeTrakrQuotaError as e:
         # Not a failure - WeTrakr's daily quota was reached mid-sync.
         # PAUSED instead of FAILED so Settings -> Logs doesn't alarm the
@@ -128,7 +133,11 @@ def _run_sync(profile, provider, fetch_and_upsert, direction="pull"):
     log.item_count = created
     log.imported_titles = labels[:IMPORTED_TITLES_LOG_CAP]
     log.finished_at = timezone.now()
-    log.save(update_fields=["status", "item_count", "imported_titles", "finished_at"])
+    fields = ["status", "item_count", "imported_titles", "finished_at"]
+    if note:
+        log.error_message = note[:500]
+        fields.append("error_message")
+    log.save(update_fields=fields)
     if created:
         from . import badges
 
@@ -338,19 +347,39 @@ def _push_wetrakr(account):
     client_id, client_secret = instance_config.get_wetrakr_credentials()
     cfg = InstanceConfig.load()
 
-    def post(body):
+    def request(fn, *args):
+        """One WeTrakr call, budget-checked and counted like every other."""
         _ensure_wetrakr_budget(account, cfg)
 
         def call():
-            return wetrakr.post_tracking(
-                account.get_access_token(), client_id, body, on_request=lambda: _record_wetrakr_request(account, cfg)
+            return fn(
+                account.get_access_token(), client_id, *args, on_request=lambda: _record_wetrakr_request(account, cfg)
             )
 
         return _call_with_refresh(account, wetrakr, client_id, client_secret, call)
 
+    def post(body):
+        return request(wetrakr.post_tracking, body)
+
+    api = SimpleNamespace(
+        post_ratings=lambda body: request(wetrakr.post_ratings, body),
+        get_lists=lambda: request(wetrakr.get_lists),
+        create_list=lambda body: request(wetrakr.create_list, body),
+        add_list_items=lambda list_id, body: request(wetrakr.add_list_items, list_id, body),
+    )
+    options = wetrakr_push.active_options(account)
+
     def send():
-        totals = wetrakr_push.run(account.profile, post)
-        return totals["sent"], totals["labels"]
+        totals = wetrakr_push.run(account.profile, post, options=options, api=api)
+        extra = sum(totals["extras"].values())
+        note = ""
+        if totals["uncertain"]:
+            n = totals["uncertain"]
+            note = (
+                f"{n} rewatch{'' if n == 1 else 'es'} not confirmed - WeTrakr may or may not have logged "
+                "them. They are not retried by themselves; see Settings > Connected apps."
+            )
+        return totals["sent"] + extra, totals["labels"], note
 
     try:
         sent = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, send, direction="push")

@@ -7663,6 +7663,9 @@ def _forget_push_confirmation(connection):
     time to be reviewed again."""
     if hasattr(connection, "push_confirmed_at") and not sync_direction.allows_push(connection):
         connection.push_confirmed_at = None
+        # The extras were reviewed along with it; they are reviewed again too.
+        if hasattr(connection, "push_options_confirmed"):
+            connection.push_options_confirmed = []
 
 
 PUSH_MODULES = {"wetrakr": wetrakr_push}
@@ -7676,35 +7679,95 @@ def _push_connection(request, provider):
     return profile, get_object_or_404(ExternalAccount, profile=profile, provider=provider)
 
 
+def _push_options_state(provider, account):
+    """The switches on a send's preview page: [(key, label, help, on,
+    reviewed)]. Only WeTrakr has any."""
+    if provider != "wetrakr":
+        return []
+    wanted = wetrakr_push.wanted_options(account)
+    confirmed = set(account.push_options_confirmed or [])
+    return [(key, label, help_text, key in wanted, key in confirmed) for key, label, help_text in wetrakr_push.OPTIONS]
+
+
 @login_required
 def push_preview(request, provider):
     """What would be sent to a service, before anything is: counts and a few
     examples, worked out from the database alone. Confirming turns the send
-    on (and runs the first one); nothing has left Spool until then."""
+    on (and runs the first one); nothing has left Spool until then. Options
+    switched on later are reviewed here the same way: they are used only
+    once confirmed."""
     profile, account = _push_connection(request, provider)
     if not sync_direction.allows_push(account):
         messages.error(request, f"{_provider_name(provider)} is not set to send data from Spool.")
         return redirect(f"{reverse('settings')}?tab=connected_apps")
+    module = PUSH_MODULES[provider]
+    wanted = module.wanted_options(account)
     if request.method == "POST":
         account.push_confirmed_at = timezone.now()
-        account.save(update_fields=["push_confirmed_at"])
+        account.push_options_confirmed = sorted(wanted)
+        account.save(update_fields=["push_confirmed_at", "push_options_confirmed"])
         scheduling.ensure_periodic_task(account)
         _dispatch_sync_task_safely(PUSH_TASKS[provider], [profile.id])
         messages.success(
             request, f"Sending to {_provider_name(provider)} started. New watches follow on the daily schedule."
         )
         return redirect(f"{reverse('settings')}?tab=connected_apps")
+    reviewed = set(account.push_options_confirmed or [])
     return render(
         request,
         "tracker/push_preview.html",
         {
             "provider": provider,
             "provider_name": _provider_name(provider),
-            "preview": PUSH_MODULES[provider].preview(profile),
+            "preview": module.preview(profile, wanted),
+            "status": module.status(profile),
+            "options": _push_options_state(provider, account),
             "confirmed": account.push_confirmed_at is not None,
+            "needs_review": account.push_confirmed_at is None or bool(wanted - reviewed),
             "direction": account.sync_direction,
         },
     )
+
+
+@login_required
+@require_POST
+def push_options(request, provider):
+    """Switches the extras a send can include on or off. Switching one on
+    clears its review, so the preview page (where this returns) has to be
+    confirmed before it is used; switching one off stops it at once. Nothing
+    already sent is touched."""
+    profile, account = _push_connection(request, provider)
+    if provider != "wetrakr" or not sync_direction.allows_push(account):
+        raise Http404
+    chosen = {key for key in request.POST.getlist("option") if key in wetrakr_push.OPTION_KEYS}
+    account.push_options = sorted(chosen)
+    account.push_options_confirmed = sorted(set(account.push_options_confirmed or []) & chosen)
+    account.save(update_fields=["push_options", "push_options_confirmed"])
+    return redirect("push_preview", provider=provider)
+
+
+@login_required
+@require_POST
+def push_retry_uncertain(request, provider):
+    """"Retry anyway": forgets the rewatches WeTrakr's answer could not
+    confirm and sends them again. If WeTrakr did log one, it now has two
+    plays - which is why this only ever happens when asked for."""
+    profile, account = _push_connection(request, provider)
+    if provider != "wetrakr":
+        raise Http404
+    if not sync_direction.allows_push(account) or account.push_confirmed_at is None:
+        messages.error(request, "Review what will be sent to WeTrakr first.")
+        return redirect("push_preview", provider=provider)
+    if "rewatches" not in wetrakr_push.active_options(account):
+        messages.error(request, "Turn on and review \"Include rewatches\" before retrying them.")
+        return redirect("push_preview", provider=provider)
+    retried = wetrakr_push.retry_uncertain(profile)
+    _dispatch_sync_task_safely(PUSH_TASKS[provider], [profile.id])
+    messages.warning(
+        request,
+        f"Retrying {retried} rewatch{'' if retried == 1 else 'es'} on WeTrakr. Any that were already logged will count twice.",
+    )
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 
 @login_required

@@ -68,14 +68,70 @@ watch history is what is sent, and these rules keep it safe:
   WeTrakr's "do not re-count" mode), so a full re-send can never inflate your
   counts.
 - Watches that came *from* WeTrakr are never sent back to it.
-- Each watch is sent once - Spool remembers what it sent. Rewatches and
-  whole-show watches are not sent (WeTrakr logs a title once), and a title
-  WeTrakr cannot identify from its ids is skipped.
+- Each watch is sent once - Spool remembers what it sent. By default,
+  rewatches and whole-show watches are not sent (WeTrakr logs a title once),
+  and a title WeTrakr cannot identify from its ids is skipped. The options
+  below change that, one at a time.
+- Nothing is ever deleted or changed on WeTrakr: removing something in Spool
+  does not remove it there.
 - A send that hits WeTrakr's daily request limit simply carries on the next
   day. Sends are logged in Settings -> Logs as "Send · WeTrakr".
 
-Turning sending off clears the go-ahead, so turning it on again asks to review
-first.
+Turning sending off clears the go-ahead (and the review of the options below),
+so turning it on again asks to review first.
+
+**Sending more than first watches.** The preview page has a switch for each of
+these, all **off by default** - with all of them off a send behaves exactly as
+described above. Switching one on adds it to the preview (which then shows how
+much it would send) and it is used only after you confirm it there; the daily
+send of first watches carries on meanwhile. Switching one off stops it at once,
+and what was already sent stays on WeTrakr.
+
+- **Include rewatches.** Each rewatch is sent as an extra play (WeTrakr's
+  `allow_rewatch=true`), in requests of their own after all first watches.
+  Sending a play twice would count it twice, so a rewatch counts as sent only
+  when WeTrakr's answer names the play it created. If the answer cannot say - a
+  timeout, a server error, or a reply without the play - the rewatch is marked
+  **not confirmed**: it is never retried automatically, the Logs entry and the
+  card say "N rewatches not confirmed", and a **Retry anyway** button (with a
+  warning that it may count twice) sends them again by hand. A play WeTrakr
+  already holds within the hour comes back as "already there". Turning this on
+  for an account that already sent its history re-reads the rewatches Spool
+  skipped before and previews how many would go.
+- **Send whole-show watches.** A show marked watched as a whole (no episodes
+  logged) is sent as all the episodes Spool knows for it (not specials), at the
+  time of that watch, as a first watch. WeTrakr also accepts a show-level
+  "watched" write, but that records the status without plays, so it would not
+  bring the counts level; Spool sends the episodes instead. A show Spool has no
+  episode list for is not sent.
+- **Look up missing IDs.** Before a title is given up on, Spool searches TMDB
+  for its name and year and keeps the id on the title if the name, year and
+  type match **exactly**; anything less stays unidentified. Titles that still
+  cannot be identified are listed on the preview page (and counted on the card)
+  so they can be fixed by hand.
+- **Send ratings.** Your ratings of movies, shows and seasons. Spool keeps a
+  show's rating on its latest rated watch (usually an episode) and cannot tell
+  it from an episode rating, so a show gets one rating, the latest of its
+  watches, and episodes are not rated one by one. WeTrakr rates 0 to 10 and
+  Spool 1 to 10, so ratings go as they are. A rating is sent once and again
+  only if you change it. **WeTrakr replaces a rating it already has**, so a
+  rating you gave on WeTrakr itself is overwritten. Ratings that came from WeTrakr are not sent back.
+- **Send Watchlist.** Titles on your Watchlist go to WeTrakr's "planning" list.
+  Moving a title between WeTrakr's tracking lists takes it out of the old one,
+  so a title Spool has any watch of is never sent, to be sure a watched title
+  is never moved back to planning. Spool cannot see
+  WeTrakr's own lists in push-only mode, so a title you already track on
+  WeTrakr (watching, on hold, dropped) and that Spool has no watch of **does
+  move to planning**; that is why this option is off by default.
+- **Send lists.** Each of your own lists (not the Watchlist) becomes a
+  **private** list on WeTrakr with the same name, and its titles are added. A
+  list is looked up by exact name first, so a repeat never makes a copy.
+  WeTrakr's free plan allows 5 lists of 250 items; beyond that the items are
+  marked as not sent (the same goes for a sixth list on the
+  free plan: it is skipped and not asked for again).
+
+All of these use the same daily request budget as everything else, and carry on
+the next day if it runs out. They are one-way and additive.
 
 Accounts connected before this setting existed keep importing exactly as
 before. Switching a service to "not syncing" stops its scheduled sync and
