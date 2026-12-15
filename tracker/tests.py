@@ -36264,7 +36264,7 @@ class WrappedTests(TestCase):
         self.assertContains(resp, "Wrapped Show")
         self.assertContains(resp, "Download PNG")
         data = resp.context["chart_data"]
-        self.assertEqual(list(data), ["shows"])
+        self.assertEqual(list(data), ["shows", "extras"])  # the page sections plus the heatmap grid
         self.assertEqual(len(data["shows"]["monthly"]), 12)
         self.assertEqual(sum(w["plays"] for w in data["shows"]["weekly"]), 3)
 
@@ -39737,3 +39737,609 @@ class LogQueriesAreLightTests(TestCase):
         with self.assertNumQueries(0):
             self.assertEqual(streaks[0]["profile"].display_name, "Light")
             self.assertGreaterEqual(streaks[0]["count"], 2)
+
+
+# ---------------------------------------------------------------------------
+# SPL-53: the extra Wrapped stats (tracker/wrapped/insights.py, extras.py)
+# ---------------------------------------------------------------------------
+
+
+import re  # noqa: E402
+from collections import Counter  # noqa: E402
+from datetime import date  # noqa: E402
+
+from .models import WatchlistClearing  # noqa: E402
+
+
+def _entry(title="Show", kind="tv", when="2025-03-03T20:00:00+00:00", genres=(), minutes=30, rewatch=False,
+           episode="1x01", country=None, directors=()):
+    from tracker.wrapped.entries import HistoryEntry
+
+    return HistoryEntry(
+        title=title, type=kind, genres=list(genres), rating=None, watched_at=when, runtime_minutes=minutes,
+        country=country, directors=list(directors), episode_label=episode if kind != "movie" else "",
+        is_rewatch=rewatch,
+    )
+
+
+class WrappedInsightsPureTests(SimpleTestCase):
+    """The pure number-crunching: no database."""
+
+    UTC = _ZoneInfo("UTC")
+
+    def test_rewatches_share_of_time_and_most_rewatched_title(self):
+        from tracker.wrapped import insights as ins
+
+        entries = [_entry("Fresh", "movie", minutes=90)] + [
+            _entry("The Office", "movie", f"2025-03-0{d}T20:00:00+00:00", minutes=30, rewatch=True) for d in (1, 2, 3)
+        ] + [_entry("Other", "movie", "2025-03-05T20:00:00+00:00", minutes=30, rewatch=True)]
+        card = ins.rewatches(entries)
+        self.assertEqual(card.headline, "57% of your time was rewatches")  # 120 of 210 minutes
+        self.assertIn("The Office (3×)", card.detail)
+
+    def test_rewatches_count_passes_through_a_show_not_episode_plays(self):
+        from tracker.wrapped import insights as ins
+
+        # 40 episodes watched once again is one pass; a movie rewatched twice beats it.
+        show = [_entry("Long Show", "tv", f"2025-03-01T{h:02d}:00:00+00:00", episode=f"1x{h:02d}", rewatch=True) for h in range(1, 21)]
+        movie = [_entry("Film", "movie", f"2025-03-0{d}T20:00:00+00:00", rewatch=True) for d in (2, 3)]
+        self.assertIn("Film (2×)", ins.rewatches(show + movie).detail)
+        self.assertIn("Long Show (1×)", ins.rewatches(show).detail)
+
+    def test_rewatches_hidden_without_any_rewatch(self):
+        from tracker.wrapped import insights as ins
+
+        self.assertIsNone(ins.rewatches([_entry()]))
+        self.assertIsNone(ins.rewatches([]))
+
+    def test_streak_runs_and_needs_two_days(self):
+        from tracker.wrapped import insights as ins
+
+        days = ["2025-03-03", "2025-03-04", "2025-03-05", "2025-03-09", "2025-03-10"]
+        card = ins.streak([_entry(when=f"{d}T20:00:00+00:00") for d in days], self.UTC)
+        self.assertEqual(card.headline, "3-day streak")
+        self.assertEqual(card.detail, "Mar 3 to Mar 5.")
+        self.assertIsNone(ins.streak([_entry(when="2025-03-03T20:00:00+00:00")], self.UTC))
+        self.assertIsNone(ins.streak([_entry(when="2025-03-03T20:00:00+00:00"), _entry(when="2025-03-09T20:00:00+00:00")], self.UTC))
+
+    def test_streak_days_are_local_days_in_the_profile_time_zone(self):
+        from tracker.wrapped import insights as ins
+
+        late = [_entry(when="2025-03-10T23:30:00+00:00"), _entry(when="2025-03-11T00:30:00+00:00")]
+        self.assertEqual(ins.streak(late, self.UTC).headline, "2-day streak")
+        # In Auckland (UTC+13 in March) both are on the 11th: one day, no streak.
+        self.assertIsNone(ins.streak(late, _ZoneInfo("Pacific/Auckland")))
+
+    def test_top_genre_counts_titles_and_breaks_ties_alphabetically(self):
+        from tracker.wrapped import insights as ins
+
+        entries = [
+            _entry("A", genres=["Drama"]), _entry("A", genres=["Drama"], episode="1x02"),
+            _entry("B", genres=["Drama", "Comedy"]), _entry("C", genres=["Comedy"]),
+        ]
+        card = ins.top_genre(entries)
+        # Drama and Comedy both cover two titles; Drama has more plays (3 against 2).
+        self.assertEqual((card.headline, card.detail), ("Drama", "2 titles."))
+        self.assertIsNone(ins.top_genre([_entry(genres=[])]))
+
+    def test_binge_finds_the_most_episodes_of_one_show_in_one_local_day(self):
+        from tracker.wrapped import insights as ins
+
+        eps = [_entry("Severance", when=f"2025-02-08T{h:02d}:00:00+00:00", episode=f"1x{h:02d}") for h in range(8, 17)]
+        other = [_entry("Other", when="2025-02-09T10:00:00+00:00", episode=f"1x0{n}") for n in range(1, 4)]
+        card = ins.binge(eps + other, self.UTC)
+        self.assertEqual((card.title, card.headline, card.detail), ("Biggest binge", "9 episodes of Severance", "On Feb 8."))
+
+    def test_binge_groups_by_local_day(self):
+        from tracker.wrapped import insights as ins
+
+        # 5 episodes at 22:00-02:00 UTC straddle two UTC days but one local day in Tokyo (UTC+9: 07:00-11:00 on the 2nd).
+        eps = [_entry("Night Show", when=w, episode=f"1x0{i}") for i, w in enumerate(
+            ["2025-04-01T22:00:00+00:00", "2025-04-01T23:00:00+00:00", "2025-04-02T00:00:00+00:00",
+             "2025-04-02T01:00:00+00:00", "2025-04-02T02:00:00+00:00"], start=1)]
+        self.assertEqual(ins.binge(eps, _ZoneInfo("Asia/Tokyo")).headline, "5 episodes of Night Show")
+        self.assertEqual(ins.binge(eps, self.UTC).headline, "3 episodes of Night Show")
+
+    def test_binge_falls_back_to_the_busiest_day_and_hides_when_nothing_stands_out(self):
+        from tracker.wrapped import insights as ins
+
+        two_movies = [_entry("M1", "movie", "2025-05-05T18:00:00+00:00", minutes=100), _entry("M2", "movie", "2025-05-05T21:00:00+00:00", minutes=100)]
+        card = ins.binge(two_movies + [_entry("M3", "movie", "2025-05-06T18:00:00+00:00")], self.UTC)
+        self.assertEqual((card.title, card.headline), ("Busiest day", "2 plays on May 5"))
+        self.assertIsNone(ins.binge([_entry("M", "movie")], self.UTC))
+        self.assertIsNone(ins.binge([], self.UTC))
+
+    def test_heatmap_is_weekday_by_hour_in_local_time_with_a_summary(self):
+        from tracker.wrapped import insights as ins
+
+        # 2025-03-09 is a Sunday.
+        entries = [_entry(when=f"2025-03-09T{h}:00:00+00:00") for h in ("22", "23")] + [_entry(when="2025-03-11T10:00:00+00:00")]
+        heat = ins.heatmap(entries, self.UTC)
+        self.assertEqual(heat.grid[6][22], 1)
+        self.assertEqual(heat.grid[6][23], 1)
+        self.assertEqual(heat.grid[1][10], 1)
+        self.assertEqual(heat.total, 3)
+        self.assertEqual(heat.summary, "You're a Sunday-night watcher.")
+        # In Tokyo the Sunday 22:00/23:00 plays are Monday 07:00/08:00.
+        tokyo = ins.heatmap(entries, _ZoneInfo("Asia/Tokyo"))
+        self.assertEqual(tokyo.grid[0][7], 1)
+        self.assertEqual(tokyo.summary, "You're a Monday-morning watcher.")
+        self.assertIsNone(ins.heatmap([], self.UTC))
+
+    def test_daypart_boundaries(self):
+        from tracker.wrapped import insights as ins
+
+        self.assertEqual([ins.daypart(h) for h in (4, 5, 11, 12, 16, 17, 20, 21, 0)],
+                         ["night", "morning", "morning", "afternoon", "afternoon", "evening", "evening", "night", "night"])
+
+    def test_compare_shows_changes_and_hides_without_history_or_change(self):
+        from tracker.wrapped import insights as ins
+
+        now = [_entry(f"T{i}", genres=["Drama", "Horror"], minutes=100) for i in range(4)] + [_entry("T4", genres=["Horror"], minutes=100)]
+        before = [_entry("Old", genres=["Drama"], minutes=100), _entry("Old2", genres=["Drama"], minutes=100)]
+        card = ins.compare(now, before, "last year")
+        self.assertEqual(card.headline, "+150% hours, +3 titles, 1 new genre")
+        self.assertEqual(card.title, "Compared to last year")
+        self.assertIsNone(ins.compare(now, [], "last year"))  # first year: nothing to compare with
+        self.assertIsNone(ins.compare([], before, "last year"))
+        same = [_entry("A", genres=["Drama"], minutes=100)]
+        self.assertIsNone(ins.compare(same, [_entry("B", genres=["Drama"], minutes=100)], "last month"))  # no 0% cards
+
+    def test_compare_drops_the_percentage_when_the_previous_period_had_no_runtime(self):
+        from tracker.wrapped import insights as ins
+
+        card = ins.compare([_entry("A", minutes=50), _entry("B", minutes=50)], [_entry("C", minutes=0)], "last month")
+        self.assertEqual(card.headline, "+1 title")
+
+    def test_discoveries_are_things_not_seen_before_and_need_earlier_history(self):
+        from tracker.wrapped import insights as ins
+
+        entries = [
+            _entry("Oldboy", "movie", "2025-03-02T20:00:00+00:00", genres=["Thriller", "Drama"], country="South Korea", directors=["Park"]),
+            _entry("Again", "tv", "2025-03-03T20:00:00+00:00", genres=["Drama"], country="France", directors=["Known"]),
+        ]
+        prior = ins.Prior(frozenset({"Drama"}), frozenset({"France"}), frozenset({"Known"}), True)
+        found = ins.find_discoveries(entries, prior)
+        self.assertEqual((found.genres, found.countries, found.directors), (["Thriller"], ["South Korea"], ["Park"]))
+        card = ins.discoveries_card(found, "this year")
+        self.assertEqual(card.headline, "New this year: 1 genre, 1 country, 1 director")
+        self.assertEqual(card.detail, "Including your first film from South Korea.")
+        self.assertIsNone(ins.find_discoveries(entries, ins.Prior()))  # no earlier history: everything would be "new"
+        self.assertIsNone(ins.find_discoveries(entries[1:], prior))  # nothing new
+
+    def test_habit_entries_drop_bulk_marked_plays_but_keep_real_ones(self):
+        from tracker.wrapped import insights as ins
+
+        same_minute = [_entry("Season Marked", when="2025-03-01T10:00:00+00:00", episode=f"1x{i:02d}") for i in range(1, 31)]
+        rapid = [_entry("Imported", when=f"2025-03-02T09:09:{i:02d}+00:00", episode=f"1x{i:02d}") for i in range(1, 31)]  # a second apart
+        spaced = [_entry("Real Binge", when=f"2025-03-03T{10 + i}:00:00+00:00", episode=f"1x{i:02d}") for i in range(5)]
+        other = [_entry("Other Show", when="2025-03-01T10:00:00+00:00")]  # same minute as another TITLE: fine
+        kept = ins.habit_entries(same_minute + rapid + spaced + other)
+        titles = Counter(e.title for e in kept)
+        self.assertEqual(titles, Counter({"Season Marked": 1, "Imported": 1, "Real Binge": 5, "Other Show": 1}))
+
+    def test_habit_entries_threshold_is_two_minutes(self):
+        from tracker.wrapped import insights as ins
+
+        a = _entry("X", when="2025-03-01T10:00:00+00:00")
+        just_under = _entry("X", when="2025-03-01T10:01:59+00:00", episode="1x02")
+        just_over = _entry("X", when="2025-03-01T10:04:00+00:00", episode="1x03")  # 2:01 after the one before
+        self.assertEqual(ins.habit_entries([a, just_under, just_over]), [a, just_over])
+
+    def test_a_bulk_marked_show_is_not_a_binge_in_the_personality_numbers(self):
+        from tracker.wrapped import insights as ins
+
+        bulk = [_entry("Bleach", when="2025-07-31T09:09:00+00:00", episode=f"1x{i:03d}") for i in range(1, 204)]
+        real = [_entry("Show", when=f"2025-08-0{d}T20:00:00+00:00", episode="1x01") for d in range(1, 6)]
+        m = ins.personality_metrics(bulk + real, self.UTC)
+        self.assertEqual(m.binge_episodes, 1)
+        self.assertNotEqual(ins.personality(m).headline, "The Binger")
+
+    def test_top_genre_is_one_rule_for_the_card_and_the_highlight(self):
+        from tracker.wrapped import insights as ins
+        from tracker.wrapped.stats import compute_stats
+
+        # Action: one title with many plays. Drama: three titles, one play each.
+        entries = [_entry("Long Action", genres=["Action"], episode=f"1x{i:02d}") for i in range(1, 9)] + [
+            _entry(f"Drama {n}", "movie", genres=["Drama"]) for n in range(3)
+        ]
+        self.assertEqual(compute_stats(entries).top_genre, "Drama")
+        self.assertEqual(ins.top_genre(entries).headline, "Drama")
+
+    def _metrics(self, **kw):
+        from tracker.wrapped import insights as ins
+
+        return ins.Metrics(plays=kw.pop("plays", 50), **kw)
+
+    def test_personality_rules_in_priority_order_with_a_fallback(self):
+        from tracker.wrapped import insights as ins
+
+        cases = [
+            (dict(binge_episodes=9, binge_title="Severance", finished_shows=9), "The Binger"),
+            (dict(finished_shows=6), "The Completionist"),
+            (dict(rewatch_share=0.3, movie_share=0.9), "The Rewatcher"),
+            (dict(new_genres=3, new_countries=2), "The Explorer"),
+            (dict(night_share=0.5, movie_share=0.9), "Night Owl"),
+            (dict(movie_share=0.7), "Movie Buff"),
+            (dict(), "The All-Rounder"),
+        ]
+        for kwargs, label in cases:
+            card = ins.personality(self._metrics(**kwargs))
+            self.assertEqual(card.headline, label, kwargs)
+            self.assertTrue(card.detail, kwargs)
+
+    def test_personality_needs_enough_plays_and_thresholds_live_in_one_place(self):
+        from tracker.wrapped import insights as ins
+
+        self.assertIsNone(ins.personality(self._metrics(plays=ins.MIN_PLAYS_FOR_PERSONALITY - 1, movie_share=1)))
+        just_under = ins.THRESHOLDS["movie_buff_share"] - 0.01
+        self.assertEqual(ins.personality(self._metrics(movie_share=just_under)).headline, "The All-Rounder")
+        self.assertEqual(ins.personality(self._metrics(movie_share=ins.THRESHOLDS["movie_buff_share"])).headline, "Movie Buff")
+
+    def test_personality_metrics_from_entries(self):
+        from tracker.wrapped import insights as ins
+
+        late = [_entry("Night", "movie", f"2025-03-0{d}T23:30:00+00:00", minutes=100) for d in range(1, 7)]
+        m = ins.personality_metrics(late, self.UTC)
+        self.assertEqual((m.plays, m.movie_share, m.night_share), (6, 1.0, 1.0))
+        self.assertEqual(ins.personality(m).headline, "Night Owl")
+        # The profile's own clock decides what counts as late: 23:30 UTC is 08:30 in Tokyo.
+        self.assertEqual(ins.personality_metrics(late, _ZoneInfo("Asia/Tokyo")).night_share, 0.0)
+
+
+class WrappedInsightsDbTests(TestCase):
+    """The database-backed extras: badges, the Watchlist, earlier history, and
+    how the stats reach the card, the pages and the settings."""
+
+    def setUp(self):
+        user = User.objects.create_user("insightfan", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="InsightFan", wrapped_recaps_enabled=True, timezone="UTC")
+        self.client.login(username="insightfan", password="pass12345")
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Binge Show", year=2020, runtime_minutes=40, country="United States")
+        self.movie = Title.objects.create(media_type=MediaType.MOVIE, name="One Film", year=2019, runtime_minutes=100, country="South Korea", directors=["Bong"])
+        self.drama = Genre.objects.create(name="Drama")
+        self.thriller = Genre.objects.create(name="Thriller")
+        self.show.genres.add(self.drama)
+        self.movie.genres.add(self.thriller)
+
+    def _watch(self, title, when, episode=None, rewatch=False):
+        return WatchEvent.objects.create(profile=self.profile, title=title, episode=episode, watched_at=when, is_rewatch=rewatch)
+
+    def _binge(self, year, month, day, n=7):
+        for i in range(1, n + 1):
+            ep = Episode.objects.get_or_create(title=self.show, season=year % 100, episode=i, defaults={"runtime_minutes": 40})[0]
+            self._watch(self.show, f"{year}-{month:02d}-{day:02d}T{10 + i}:00:00Z", ep)
+
+    # ---- badges ----------------------------------------------------------
+
+    def test_badges_this_period_counts_dated_tiers_xp_and_level_ups_only_inside_the_period(self):
+        from tracker.wrapped import extras
+
+        def tier(key, n, xp, when):
+            return ProfileBadgeTier.objects.create(profile=self.profile, badge_key=key, tier=n, xp=xp, earned_at=when)
+
+        tier("projectionist", 1, 5, "2025-03-05T12:00:00Z")
+        tier("projectionist", 2, 10, "2025-03-20T12:00:00Z")
+        tier("epic_length", 1, 5, "2025-04-02T12:00:00Z")  # next month
+        tier("double_bill", 1, 5, None)  # backfilled: real date unknown
+        up = ProfileLevelUp.objects.create(profile=self.profile, level=2, xp_total=120)
+        ProfileLevelUp.objects.filter(pk=up.pk).update(reached_at="2025-03-20T12:00:00Z")
+
+        card = extras.badges_card(self.profile, date(2025, 3, 1), date(2025, 4, 1))
+        self.assertEqual(card.headline, "2 badge tiers unlocked, +15 XP")
+        self.assertIn("Reached Level 2", card.detail)
+        self.assertEqual(card.items, ["Projectionist, tier 1", "Projectionist, tier 2"])
+        self.assertEqual(card.chip, "2 unlocked · +15 XP · Level 2")
+        # All time: every dated tier, still never the undated one.
+        everything = extras.badges_card(self.profile)
+        self.assertEqual(everything.headline, "3 badge tiers unlocked, +20 XP")
+        # Nothing in January: no card at all, not an empty one.
+        self.assertIsNone(extras.badges_card(self.profile, date(2025, 1, 1), date(2025, 2, 1)))
+
+    def test_badges_card_with_only_a_level_up(self):
+        from tracker.wrapped import extras
+
+        up = ProfileLevelUp.objects.create(profile=self.profile, level=3, xp_total=400)
+        ProfileLevelUp.objects.filter(pk=up.pk).update(reached_at="2025-06-01T12:00:00Z")
+        card = extras.badges_card(self.profile, date(2025, 6, 1), date(2025, 7, 1))
+        self.assertEqual(card.headline, "Reached Level 3")
+
+    # ---- Watchlist -------------------------------------------------------
+
+    def test_finishing_a_watchlist_title_records_the_clearing_but_a_manual_remove_does_not(self):
+        wl = ensure_watchlist(self.profile)
+        extra = Title.objects.create(media_type=MediaType.MOVIE, name="Pending", year=2021, runtime_minutes=90)
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        WatchListItem.objects.create(watchlist=wl, title=extra)
+        self._watch(self.movie, "2025-03-03T20:00:00Z")
+        completion.sync_watchlist_removal(self.profile, self.movie)
+        self.assertEqual(WatchlistClearing.objects.filter(profile=self.profile).count(), 1)
+        self.assertFalse(WatchListItem.objects.filter(watchlist=wl, title=self.movie).exists())
+        # Syncing again (nothing left to remove) doesn't pile up rows.
+        completion.sync_watchlist_removal(self.profile, self.movie)
+        self.assertEqual(WatchlistClearing.objects.filter(profile=self.profile).count(), 1)
+        # Taking a title off by hand isn't a clearing.
+        self.client.post(reverse("remove_from_list", args=[wl.pk]), {"title_id": extra.pk})
+        self.assertFalse(WatchListItem.objects.filter(watchlist=wl, title=extra).exists())
+        self.assertEqual(WatchlistClearing.objects.filter(profile=self.profile).count(), 1)
+
+    def test_a_custom_list_is_never_recorded_as_cleared(self):
+        custom = WatchList.objects.create(profile=self.profile, name="Weekend")
+        WatchListItem.objects.create(watchlist=custom, title=self.movie)
+        self._watch(self.movie, "2025-03-03T20:00:00Z")
+        completion.sync_watchlist_removal(self.profile, self.movie)
+        self.assertTrue(WatchListItem.objects.filter(watchlist=custom, title=self.movie).exists())
+        self.assertEqual(WatchlistClearing.objects.count(), 0)
+
+    def test_watchlist_progress_counts_additions_and_clearings_in_the_period(self):
+        from tracker.wrapped import extras
+
+        wl = ensure_watchlist(self.profile)
+        item = WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        WatchListItem.objects.filter(pk=item.pk).update(added_at="2025-03-02T10:00:00Z")
+        old = WatchListItem.objects.create(watchlist=wl, title=self.show)
+        WatchListItem.objects.filter(pk=old.pk).update(added_at="2025-01-02T10:00:00Z")
+        march = (date(2025, 3, 1), date(2025, 4, 1))
+        self.assertEqual(extras.watchlist_card(self.profile, *march).headline, "1 title added to your Watchlist")
+        clearing = WatchlistClearing.objects.create(profile=self.profile, title=self.show)
+        WatchlistClearing.objects.filter(pk=clearing.pk).update(cleared_at="2025-03-15T10:00:00Z")
+        card = extras.watchlist_card(self.profile, *march)
+        self.assertEqual((card.headline, card.detail), ("1 title added to your Watchlist", "1 title watched and cleared off it."))
+        only_cleared = extras.watchlist_card(self.profile, date(2025, 3, 10), date(2025, 3, 20))
+        self.assertEqual(only_cleared.headline, "1 title watched and cleared off your Watchlist")
+        self.assertIsNone(extras.watchlist_card(self.profile, date(2025, 8, 1), date(2025, 9, 1)))
+
+    # ---- periods ---------------------------------------------------------
+
+    def test_previous_range_is_last_month_or_last_year_and_a_partial_period_is_trimmed(self):
+        from tracker.wrapped import service
+
+        Kind = WrappedReport.Kind
+        since, until = service.period_bounds(Kind.MONTHLY, 2025, 1)
+        self.assertEqual(service.previous_range(Kind.MONTHLY, 2025, 1, since, until, today=date(2025, 6, 1)),
+                         (date(2024, 12, 1), date(2025, 1, 1), "last month"))
+        since, until = service.period_bounds(Kind.YEARLY, 2025)
+        self.assertEqual(service.previous_range(Kind.YEARLY, 2025, None, since, until, today=date(2026, 2, 1)),
+                         (date(2024, 1, 1), date(2025, 1, 1), "last year"))
+        # Mid-year: Jan 1 - Mar 10 of this year against Jan 1 - Mar 10 of the last, not the whole of it.
+        prev_since, prev_until, label = service.previous_range(Kind.YEARLY, 2025, None, since, until, today=date(2025, 3, 10))
+        self.assertEqual((prev_since, prev_until, label), (date(2024, 1, 1), date(2024, 3, 11), "last year"))
+        # A month in progress is trimmed to the same number of days of the one before.
+        m_since, m_until = service.period_bounds(Kind.MONTHLY, 2025, 3)
+        self.assertEqual(service.previous_range(Kind.MONTHLY, 2025, 3, m_since, m_until, today=date(2025, 3, 10)),
+                         (date(2025, 2, 1), date(2025, 2, 11), "last month"))
+
+    def test_prior_catalog_is_everything_before_the_period(self):
+        from tracker.wrapped import extras
+
+        self._watch(self.show, "2024-12-31T20:00:00Z")
+        self._watch(self.movie, "2025-01-01T20:00:00Z")
+        prior = extras.prior_catalog(self.profile, date(2025, 1, 1))
+        self.assertTrue(prior.has_history)
+        self.assertEqual((prior.genres, prior.countries, prior.directors), (frozenset({"Drama"}), frozenset({"United States"}), frozenset()))
+        self.assertFalse(extras.prior_catalog(self.profile, date(2024, 12, 31)).has_history)
+
+    def test_finished_shows_are_counted_in_the_period_they_were_finished(self):
+        from tracker.wrapped import extras
+
+        WatchProgress.objects.create(profile=self.profile, title=self.show, status=WatchProgress.Status.COMPLETED)
+        WatchProgress.objects.filter(profile=self.profile).update(last_activity_at="2025-03-10T12:00:00Z")
+        self.assertEqual(extras.finished_shows(self.profile, date(2025, 3, 1), date(2025, 4, 1)), 1)
+        self.assertEqual(extras.finished_shows(self.profile, date(2025, 4, 1), date(2025, 5, 1)), 0)
+
+    # ---- insights per surface --------------------------------------------
+
+    def _year(self):
+        # 2024: a quiet year (so 2025 has something to compare with and a first-time genre).
+        self._watch(self.show, "2024-06-01T20:00:00Z", rewatch=False)
+        # 2025: a binge, a movie, a rewatch.
+        self._binge(2025, 3, 8)
+        self._watch(self.movie, "2025-03-09T20:00:00Z")
+        self._watch(self.movie, "2025-03-10T20:00:00Z", rewatch=True)
+
+    def test_each_surface_gets_only_its_own_stats(self):
+        from tracker.wrapped import service
+
+        self._year()
+        Kind = WrappedReport.Kind
+        review = service.year_in_review_page_context(self.profile, 2025)["insights"]
+        self.assertIsNotNone(review.heatmap)
+        self.assertIsNotNone(review.discoveries)
+        self.assertEqual(review.compare.title, "Compared to last year")
+        self.assertEqual(review.binge.headline, "7 episodes of Binge Show")
+        card_ctx, _ = service.card_context(self.profile, Kind.MONTHLY, 2025, 3, with_images=False)
+        monthly = card_ctx["insights"]
+        self.assertIsNone(monthly.heatmap)  # not on the card or monthly page
+        self.assertIsNone(monthly.discoveries)
+        self.assertIsNone(monthly.personality)
+        self.assertIsNone(monthly.compare)  # nothing in February to compare with
+        alltime = service.all_time_context(self.profile)["insights"]
+        self.assertIsNotNone(alltime.heatmap)
+        self.assertIsNone(alltime.compare)  # All Time has no previous period
+        self.assertIsNone(alltime.discoveries)
+        self.assertIsNone(alltime.watchlist)
+
+    def test_first_year_hides_the_comparison_and_discoveries(self):
+        from tracker.wrapped import service
+
+        self._binge(2025, 3, 8)
+        review = service.year_in_review_page_context(self.profile, 2025)["insights"]
+        self.assertIsNone(review.compare)
+        self.assertIsNone(review.discoveries)
+
+    def test_empty_period_has_no_insights_at_all(self):
+        from tracker.wrapped import extras
+
+        out = extras.compute_insights(self.profile, "yearly", [], date(2025, 1, 1), date(2026, 1, 1))
+        self.assertEqual(out.cards(("rewatches", "streak", "binge", "compare", "badges", "personality")), [])
+
+    def test_binge_and_heatmap_follow_the_profile_time_zone(self):
+        from tracker.wrapped import service
+
+        # Seven episodes between 20:00 and 02:00 UTC: two UTC days, but one day in Tokyo.
+        for i, when in enumerate(["2025-03-08T20:00:00Z", "2025-03-08T21:00:00Z", "2025-03-08T22:00:00Z",
+                                  "2025-03-08T23:00:00Z", "2025-03-09T00:00:00Z", "2025-03-09T01:00:00Z"], start=1):
+            ep = Episode.objects.create(title=self.show, season=1, episode=i, runtime_minutes=40)
+            self._watch(self.show, when, ep)
+        self.assertEqual(service.year_in_review_page_context(self.profile, 2025)["insights"].binge.headline, "4 episodes of Binge Show")
+        self.profile.timezone = "Asia/Tokyo"
+        self.profile.save()
+        review = service.year_in_review_page_context(self.profile, 2025)["insights"]
+        self.assertEqual(review.binge.headline, "6 episodes of Binge Show")
+        # 2025-03-09 is a Sunday; 05:00-10:00 in Tokyo is the morning.
+        self.assertEqual(review.heatmap.summary, "You're a Sunday-morning watcher.")
+
+    def test_bulk_marked_plays_never_make_a_binge_or_the_heatmap_but_still_count_in_the_totals(self):
+        from tracker.wrapped import service
+
+        # An imported history: 40 episodes all stamped the same minute, plus one real evening.
+        for i in range(1, 41):
+            ep = Episode.objects.create(title=self.show, season=1, episode=i, runtime_minutes=40)
+            self._watch(self.show, "2025-03-08T09:09:00Z", ep)
+        self._watch(self.movie, "2025-03-09T21:00:00Z")
+        ctx = service.year_in_review_page_context(self.profile, 2025)
+        review = ctx["insights"]
+        self.assertIsNone(review.binge)  # one real play that day, nothing busy
+        self.assertEqual(review.heatmap.total, 2)  # one of the bulk plays plus the movie
+        self.assertEqual(ctx["stats"].total_plays, 41)  # the totals still have every play
+        self.assertEqual(ctx["stats"].total_minutes, 40 * 40 + 100)
+
+    def test_card_and_highlight_agree_on_the_top_genre(self):
+        from tracker.wrapped import service
+
+        for i in range(1, 7):
+            ep = Episode.objects.create(title=self.show, season=1, episode=i, runtime_minutes=40)
+            self._watch(self.show, f"2025-03-0{i}T20:00:00Z", ep)  # Drama: 6 plays, 1 title
+        for n in range(3):
+            movie = Title.objects.create(media_type=MediaType.MOVIE, name=f"Thriller {n}", year=2020, runtime_minutes=90)
+            movie.genres.add(self.thriller)
+            self._watch(movie, f"2025-03-1{n}T20:00:00Z")  # Thriller: 3 plays, 3 titles
+        ctx, _ = service.card_context(self.profile, WrappedReport.Kind.YEARLY, 2025, with_images=False)
+        self.assertEqual(ctx["stats"].top_genre, "Thriller")
+        self.assertEqual(ctx["insights"].top_genre.headline, "Thriller")
+        self.assertEqual(service.year_in_review_page_context(self.profile, 2025)["insights"].top_genre.headline, "Thriller")
+
+    def test_merging_duplicate_titles_keeps_the_watchlist_clearing(self):
+        from tracker.management.commands.merge_duplicate_titles import _merge_title
+
+        dupe = Title.objects.create(media_type=MediaType.MOVIE, name="One Film (dupe)", year=2019, runtime_minutes=100)
+        WatchlistClearing.objects.create(profile=self.profile, title=dupe)
+        _merge_title(self.movie, dupe)
+        self.assertEqual(WatchlistClearing.objects.filter(profile=self.profile, title=self.movie).count(), 1)
+
+    # ---- the card ----------------------------------------------------------
+
+    def test_card_chips_follow_the_hidden_stats_and_fall_back_when_empty(self):
+        from tracker.wrapped import service
+
+        self._year()
+        ctx, _ = service.card_context(self.profile, WrappedReport.Kind.YEARLY, 2025, with_images=False)
+        self.assertEqual([c.key for c in ctx["chips"]], ["compare", "personality", "rewatches", "binge"])
+        self.assertTrue(ctx["dense"])
+        hidden = {"compare", "binge"}
+        ctx, _ = service.card_context(self.profile, WrappedReport.Kind.YEARLY, 2025, hidden=hidden, with_images=False)
+        self.assertEqual([c.key for c in ctx["chips"]], ["personality", "rewatches"])
+        self.assertFalse(ctx["show_compare"])
+        ctx, _ = service.card_context(
+            self.profile, WrappedReport.Kind.YEARLY, 2025, hidden={k for k, _l in service.CARD_STATS}, with_images=False
+        )
+        self.assertEqual(ctx["chips"], [])
+        self.assertFalse(ctx["dense"])
+
+    def test_the_monthly_streak_pill_is_the_streak_row_and_gives_way_to_plays_when_hidden(self):
+        from tracker.wrapped import service
+
+        for day in (3, 4, 5):
+            self._watch(self.show, f"2025-03-{day:02d}T20:00:00Z")
+        ctx, _ = service.card_context(self.profile, WrappedReport.Kind.MONTHLY, 2025, 3, with_images=False)
+        self.assertEqual(ctx["pills"][2], ("3", "day streak"))
+        ctx, _ = service.card_context(self.profile, WrappedReport.Kind.MONTHLY, 2025, 3, hidden={"streak"}, with_images=False)
+        self.assertEqual(ctx["pills"][2], ("3", "plays"))
+
+    def test_every_new_card_row_has_a_toggle_and_the_card_renders_with_all_on_or_all_off(self):
+        from tracker.wrapped import render, service
+
+        self._year()
+        keys = {k for k, _label in service.CARD_STATS}
+        self.assertTrue({"top_genre", "streak", "rewatches", "binge", "compare", "badges", "personality"} <= keys)
+        for fmt in render.FORMATS:
+            for hidden in (set(), keys):
+                ctx, _ = service.card_context(self.profile, WrappedReport.Kind.YEARLY, 2025, fmt=fmt, hidden=hidden, with_images=False)
+                _w, height = render.format_size(fmt)
+                html = render.render_html("card", {**ctx, "height": height})
+                self.assertEqual("Biggest" in html or "Binge" in html, not hidden, (fmt, bool(hidden)))
+                self.assertEqual("Top genre:" in html, not hidden, (fmt, bool(hidden)))
+
+    def test_top_genre_and_streak_text_on_the_card_obey_their_own_toggles(self):
+        from tracker.wrapped import render, service
+
+        for day in (3, 4, 5):
+            self._watch(self.show, f"2025-03-{day:02d}T20:00:00Z")
+        keys = {k for k, _label in service.CARD_STATS}
+
+        def html(hidden):
+            ctx, _ = service.card_context(self.profile, WrappedReport.Kind.YEARLY, 2025, hidden=hidden, with_images=False)
+            return render.render_html("card", {**ctx, "height": 1350})
+
+        self.assertIn("Top genre: Drama", html(set()))
+        self.assertIn("Best streak 3 days", html(set()))
+        only_genre = html(keys - {"top_genre"})
+        self.assertIn("Top genre: Drama", only_genre)
+        self.assertNotIn("Best streak", only_genre)
+        self.assertNotIn("Top genre", html({"top_genre"}))
+
+    # ---- pages -------------------------------------------------------------
+
+    def test_pages_show_the_new_sections_and_hide_them_when_there_is_nothing(self):
+        self._year()
+        review = self.client.get(reverse("wrapped_review", args=[2025]))
+        self.assertContains(review, "Highlights")
+        self.assertContains(review, 'data-chart="heatmap"')
+        self.assertContains(review, "Discoveries")
+        self.assertContains(review, "7 episodes of Binge Show")
+        alltime = self.client.get(reverse("wrapped_all_time"))
+        self.assertContains(alltime, "Highlights")
+        self.assertContains(alltime, 'data-chart="heatmap"')
+        self.assertNotContains(alltime, "Discoveries")
+        monthly = self.client.get(reverse("wrapped_month", args=[2025, 3]))
+        self.assertContains(monthly, "This month")
+        self.assertNotContains(monthly, 'data-chart="heatmap"')
+        # A month with no watches: the empty state, with none of the new panels.
+        empty = self.client.get(reverse("wrapped_month", args=[2025, 7]))
+        self.assertContains(empty, "Nothing watched")
+        self.assertNotContains(empty, "yr-insights")
+
+    def test_page_data_includes_the_heatmap_grid(self):
+        self._year()
+        resp = self.client.get(reverse("wrapped_review", args=[2025]))
+        extras = json.loads(re.search(r'<script id="yr-data"[^>]*>(.*?)</script>', resp.content.decode(), re.S).group(1))["extras"]
+        self.assertEqual(len(extras["heatmap"]), 7)
+        self.assertTrue(all(len(row) == 24 for row in extras["heatmap"]))
+        self.assertEqual(sum(map(sum, extras["heatmap"])), 9)  # the 2025 plays only: 7 episodes and 2 movies
+
+    def test_the_image_export_still_renders_with_the_new_sections(self):
+        from tracker.wrapped import export, service
+
+        self._year()
+        html = export.review_document(service.year_in_review_page_context(self.profile, 2025))
+        self.assertIn("yr-insights", html)
+        self.assertIn('data-chart="heatmap"', html)
+        html = export.review_document(service.all_time_context(self.profile), export.ALL_TIME_BODY)
+        self.assertIn("yr-insights", html)
+
+    def test_settings_lists_and_saves_every_card_row(self):
+        resp = self.client.get(reverse("settings") + "?tab=wrapped")
+        for label in ("Rewatches", "Biggest binge", "Compared to the last period", "Badges earned", "Watch personality", "Top genre", "Longest streak"):
+            self.assertContains(resp, label)
+        self.client.post(reverse("save_appearance"), {"wrapped_settings_submitted": "1", "wrapped_show_rewatches": "on"})
+        self.profile.refresh_from_db()
+        self.assertNotIn("rewatches", self.profile.wrapped_hidden_stats)
+        self.assertIn("binge", self.profile.wrapped_hidden_stats)
+
+    def test_saved_recaps_from_before_still_open(self):
+        WrappedReport.objects.create(
+            profile=self.profile, kind=WrappedReport.Kind.YEARLY, period_label="2024", since=date(2024, 1, 1),
+            until=date(2025, 1, 1), token="", status=WrappedReport.Status.SUCCESS,
+        )
+        self._watch(self.show, "2024-06-01T20:00:00Z")
+        self.assertEqual(self.client.get(reverse("wrapped_year", args=[2024])).status_code, 200)

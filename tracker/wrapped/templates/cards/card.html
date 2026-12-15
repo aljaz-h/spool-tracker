@@ -32,9 +32,13 @@
   /* Sizes per format: the layout is the same, the spacing and type scale.
      Portrait matches the share-image mockup; square compresses it, story
      gives the same blocks more room. */
-  .portrait { --pad-top: 60px; --pad-bottom: 56px; --side: 64px; --gap: 22px; --wordmark: 46px; --kind: 17px; --owner: 22px; --title: 204px; --sub: 27px; --pill-h: 97px; --pill-v: 52px; --pill-l: 20px; --banner-h: 172px; --banner-name: 47px; --banner-label: 19px; --play: 22px; --list-pad: 28px; --list-h: 19px; --row: 48px; --row-n: 24px; --row-t: 26px; --row-c: 20px; --bar: 12px; --legend: 22px; --radius: 30px; }
-  .square { --pad-top: 46px; --pad-bottom: 42px; --side: 64px; --gap: 14px; --wordmark: 38px; --kind: 15px; --owner: 19px; --title: 150px; --sub: 22px; --pill-h: 78px; --pill-v: 42px; --pill-l: 17px; --banner-h: 132px; --banner-name: 38px; --banner-label: 16px; --play: 18px; --list-pad: 22px; --list-h: 16px; --row: 38px; --row-n: 20px; --row-t: 22px; --row-c: 17px; --bar: 10px; --legend: 19px; --radius: 24px; }
-  .story { --pad-top: 96px; --pad-bottom: 88px; --side: 64px; --gap: 38px; --wordmark: 52px; --kind: 19px; --owner: 25px; --title: 262px; --sub: 34px; --pill-h: 124px; --pill-v: 64px; --pill-l: 23px; --banner-h: 236px; --banner-name: 56px; --banner-label: 22px; --play: 26px; --list-pad: 34px; --list-h: 22px; --row: 68px; --row-n: 28px; --row-t: 30px; --row-c: 24px; --bar: 16px; --legend: 25px; --radius: 36px; }
+  .portrait { --pad-top: 60px; --pad-bottom: 56px; --side: 64px; --gap: 22px; --wordmark: 46px; --kind: 17px; --owner: 22px; --title: 204px; --sub: 27px; --pill-h: 97px; --pill-v: 52px; --pill-l: 20px; --banner-h: 172px; --banner-name: 47px; --banner-label: 19px; --play: 22px; --list-pad: 28px; --list-h: 19px; --row: 48px; --row-n: 24px; --row-t: 26px; --row-c: 20px; --bar: 12px; --legend: 22px; --radius: 30px; --chip-h: 40px; --chip-k: 15px; --chip-v: 21px; --chip-gap: 8px; --chip-pad: 18px; }
+  .square { --pad-top: 46px; --pad-bottom: 42px; --side: 64px; --gap: 14px; --wordmark: 38px; --kind: 15px; --owner: 19px; --title: 150px; --sub: 22px; --pill-h: 78px; --pill-v: 42px; --pill-l: 17px; --banner-h: 132px; --banner-name: 38px; --banner-label: 16px; --play: 18px; --list-pad: 22px; --list-h: 16px; --row: 38px; --row-n: 20px; --row-t: 22px; --row-c: 17px; --bar: 10px; --legend: 19px; --radius: 24px; --chip-h: 34px; --chip-k: 13px; --chip-v: 18px; --chip-gap: 8px; --chip-pad: 16px; }
+  .story { --pad-top: 96px; --pad-bottom: 88px; --side: 64px; --gap: 38px; --wordmark: 52px; --kind: 19px; --owner: 25px; --title: 262px; --sub: 34px; --pill-h: 124px; --pill-v: 64px; --pill-l: 23px; --banner-h: 236px; --banner-name: 56px; --banner-label: 22px; --play: 26px; --list-pad: 34px; --list-h: 22px; --row: 68px; --row-n: 28px; --row-t: 30px; --row-c: 24px; --bar: 16px; --legend: 25px; --radius: 36px; --chip-h: 58px; --chip-k: 18px; --chip-v: 27px; --chip-gap: 12px; --chip-pad: 24px; }
+  /* With the highlight chips on, the rest tightens up so they all fit. */
+  .dense.portrait { --gap: 14px; --banner-h: 128px; --row: 38px; --title: 176px; --pill-h: 84px; }
+  .dense.square { --gap: 9px; --banner-h: 96px; --row: 30px; --title: 128px; --pill-h: 66px; --banner-name: 32px; }
+  .dense.story { --gap: 24px; --banner-h: 220px; }
   .spacer { flex: 1; }
 
   .head { display: flex; align-items: baseline; justify-content: space-between; }
@@ -77,11 +81,16 @@
   .split-bar .anime { background: #2dd4bf; }
   .legend { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--legend); font-weight: 600; color: #b8bcc6; }
   .legend .grow { text-align: right; }
+  .chips { display: grid; grid-template-columns: 1fr 1fr; gap: var(--chip-gap); }
+  .chip { display: flex; align-items: baseline; gap: 12px; height: var(--chip-h); padding: 0 var(--chip-pad); border-radius: calc(var(--radius) * 0.6); background: #16181c; border: 1px solid #24262b; min-width: 0; align-items: center; }
+  .chip.wide { grid-column: 1 / -1; }
+  .chip .k { font-size: var(--chip-k); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #8b8f99; flex: none; }
+  .chip .v { font-size: var(--chip-v); font-weight: 700; color: #f3f4f6; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
   .empty-note { text-align: center; color: #6b6f7a; font-size: 32px; }
 </style>
 </head>
 <body>
-<div class="card {{ fmt }}">
+<div class="card {{ fmt }}{% if dense %} dense{% endif %}">
   <div class="head">
     <div class="brand"><span class="wordmark">SPOOL</span><span class="kind">Wrapped &middot; {{ period_type }}</span></div>
     {% if show_name %}<div class="owner">{{ profile_display_name }}</div>{% endif %}
@@ -125,8 +134,17 @@
     </div>
   {% endif %}
 
+  {% if chips %}
+    <div class="chips">
+      {% set wide_first = chips[0].key == 'compare' %}
+      {% for c in chips %}<div class="chip{% if (loop.first and wide_first) or (loop.last and (loop.index0 + (1 if wide_first else 0)) % 2 == 0) %} wide{% endif %}"><span class="k">{{ c.label or c.title }}</span><span class="v">{{ c.chip }}</span></div>{% endfor %}
+    </div>
+  {% endif %}
+
   <div class="spacer"></div>
 
+  {% set legend_genre = show_top_genre and stats.top_genre %}
+  {% set legend_streak = show_streak and show_counts and stats.longest_streak_days > 1 %}
   {% if show_split and stats.type_split.total > 0 %}
     <div class="split-bar">
       {% if stats.type_split.movie %}<i class="movie" style="width: {{ stats.type_split.movie / stats.type_split.total * 100 }}%"></i>{% endif %}
@@ -135,10 +153,10 @@
     </div>
     <div class="legend">
       <span>Movies {{ stats.type_split.percent('movie') }}%</span><span>TV {{ stats.type_split.percent('tv') }}%</span><span>Anime {{ stats.type_split.percent('anime') }}%</span>
-      <span class="grow">{% if stats.top_genre %}Top genre: {{ stats.top_genre }}{% endif %}{% if show_counts and stats.longest_streak_days > 1 %} &middot; Best streak {{ stats.longest_streak_days }} days{% endif %}</span>
+      <span class="grow">{% if legend_genre %}Top genre: {{ stats.top_genre }}{% endif %}{% if legend_streak %}{% if legend_genre %} &middot; {% endif %}Best streak {{ stats.longest_streak_days }} days{% endif %}</span>
     </div>
-  {% elif stats.top_genre %}
-    <div class="legend"><span class="grow" style="width:100%">Top genre: {{ stats.top_genre }}</span></div>
+  {% elif legend_genre or legend_streak %}
+    <div class="legend"><span class="grow" style="width:100%">{% if legend_genre %}Top genre: {{ stats.top_genre }}{% endif %}{% if legend_streak %}{% if legend_genre %} &middot; {% endif %}Best streak {{ stats.longest_streak_days }} days{% endif %}</span></div>
   {% endif %}
 </div>
 </body>

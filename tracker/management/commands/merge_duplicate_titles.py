@@ -13,6 +13,7 @@ from tracker.models import (
     Title,
     WatchEvent,
     WatchListItem,
+    WatchlistClearing,
     WatchProgress,
 )
 
@@ -138,6 +139,8 @@ def _merge_title(canonical, dupe):
 
     # No title-scoped unique constraint on Notification - safe to move directly.
     Notification.objects.filter(title=dupe).update(title=canonical)
+    # Likewise for the record of Watchlist titles cleared by watching (Wrapped).
+    WatchlistClearing.objects.filter(title=dupe).update(title=canonical)
 
     canonical_pending_pairs = set(
         Recommendation.objects.filter(title=canonical, status=Recommendation.Status.PENDING).values_list(

@@ -1,0 +1,14 @@
+{# context: cards (list of wrapped.insights.InsightCard), heading (optional). The extra Wrapped stats as a grid of highlight cards; nothing renders when there are none. Used by the Year in Review, All Time and monthly/yearly pages and the PNG export. #}
+{% if cards %}
+  {% if heading %}<div class="yr-section-head"><h2>{{ heading }}</h2></div>{% endif %}
+  <section class="yr-insights">
+    {% for card in cards %}
+      <div class="yr-insight{% if card.key == 'personality' %} is-lead{% endif %}" data-insight="{{ card.key }}">
+        <div class="yr-insight-title">{{ card.title }}</div>
+        <div class="yr-insight-headline">{{ card.headline }}</div>
+        {% if card.detail %}<p class="yr-insight-detail">{{ card.detail }}</p>{% endif %}
+        {% if card.items %}<ul class="yr-insight-items">{% for item in card.items %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+      </div>
+    {% endfor %}
+  </section>
+{% endif %}

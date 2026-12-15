@@ -1,0 +1,8 @@
+{# context: heatmap (wrapped.insights.Heatmap or None), heading. When you watch: weekday x hour grid, drawn by static/js/wrapped-review.js from the "extras" block of #yr-data. #}
+{% if heatmap %}
+  <section class="yr-panel" data-section="all">
+    <h3 class="yr-h3">{{ heading|default:"When you watch" }}</h3>
+    <p class="yr-note">{{ heatmap.summary }}</p>
+    <div class="yr-heat" data-chart="heatmap" data-section="extras" role="img" aria-label="{{ heatmap.summary }}"></div>
+  </section>
+{% endif %}

@@ -13,7 +13,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .integrations import anifiller, tenrai, tmdb
-from .models import Episode, MediaType, Profile, WatchEvent, WatchListItem, WatchProgress
+from .models import Episode, MediaType, Profile, WatchEvent, WatchListItem, WatchlistClearing, WatchProgress
 
 
 def _tmdb_id(title):
@@ -349,4 +349,9 @@ def sync_watchlist_removal(profile, title):
             profile=profile, title=title, status=WatchProgress.Status.COMPLETED
         ).exists()
     if finished:
-        WatchListItem.objects.filter(watchlist__profile=profile, watchlist__is_watchlist=True, title=title).delete()
+        removed, _ = WatchListItem.objects.filter(
+            watchlist__profile=profile, watchlist__is_watchlist=True, title=title
+        ).delete()
+        if removed:
+            # The row is gone, so keep a note of it for Wrapped's "Watchlist progress".
+            WatchlistClearing.objects.create(profile=profile, title=title)

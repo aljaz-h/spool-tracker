@@ -4033,6 +4033,79 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
     margin: 0.4rem 0 0 2.75rem;
   }
 
+  /* The extra Wrapped stats: a grid of highlight cards (rewatches, streak,
+     binge, badges, personality, ...) and the 7 x 24 watching heatmap. */
+  .yr-insights {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    gap: 1rem;
+    align-items: start;
+  }
+  .yr-insight {
+    background: var(--color-base-200);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-2xl);
+    padding: 1.25rem 1.5rem;
+    min-width: 0;
+  }
+  .yr-insight.is-lead {
+    border-color: color-mix(in oklab, var(--color-primary) 45%, var(--color-line));
+  }
+  .yr-insight-title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-ink-dim);
+  }
+  .yr-insight-headline {
+    margin-top: 0.35rem;
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.2;
+    overflow-wrap: break-word;
+  }
+  .yr-insight.is-lead .yr-insight-headline {
+    color: var(--color-primary);
+  }
+  .yr-insight-detail {
+    margin-top: 0.4rem;
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+  }
+  .yr-insight-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.75rem;
+  }
+  .yr-insight-items li {
+    font-size: 0.75rem;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    background: var(--color-base-300);
+    color: var(--color-ink-dim);
+  }
+  .yr-heat {
+    display: grid;
+    grid-template-columns: 2.75rem repeat(24, minmax(0, 1fr));
+    gap: 3px;
+    margin-top: 1rem;
+    font-size: 0.6875rem;
+    color: var(--color-ink-faint);
+  }
+  .yr-heat-day {
+    align-self: center;
+  }
+  .yr-heat-cell {
+    aspect-ratio: 1;
+    border-radius: 3px;
+    background: color-mix(in oklab, var(--color-primary) calc(var(--v, 0) * 100%), var(--color-base-300));
+  }
+  .yr-heat-hour {
+    text-align: center;
+    overflow: visible;
+    white-space: nowrap;
+  }
+
   /* Settings panels (templatetags/settings_ui.py): one panel, a header, rows
      with label + help left and the control right, dividers between. */
   .s-card {

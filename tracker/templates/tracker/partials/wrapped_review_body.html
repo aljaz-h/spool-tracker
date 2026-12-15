@@ -6,6 +6,9 @@
 
   {% include "tracker/partials/wrapped_moment.html" with label="First play of "|add:year_str moment=stats.first_play %}
 
+  {% include "tracker/partials/wrapped_insights.html" with cards=insight_cards heading="Highlights" %}
+  {% include "tracker/partials/wrapped_heatmap.html" with heatmap=insights.heatmap %}
+
   {% for section_key, section in sections %}
     <div class="yr-section-head" data-section="{{ section_key }}">
       <h2>{{ section.label }}</h2>

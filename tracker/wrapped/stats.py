@@ -2,7 +2,7 @@
 template renders. Kept separate from renderer.py so the two are testable
 independently (numbers are easy to unit test; a screenshot is not)."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -80,6 +80,21 @@ class WrappedStats:
         return f"{minutes}m"
 
 
+def top_genre_by_titles(entries) -> tuple[str | None, int]:
+    """(genre, number of distinct titles) for the genre that covers the most
+    titles; ties go to the one with more plays, then A-Z. The one rule behind
+    every "top genre" in Wrapped (the card and the highlight card)."""
+    titles, plays = defaultdict(set), Counter()
+    for e in entries:
+        for genre in e.genres:
+            titles[genre].add(e.title)
+            plays[genre] += 1
+    if not titles:
+        return None, 0
+    name = sorted(titles, key=lambda g: (-len(titles[g]), -plays[g], g))[0]
+    return name, len(titles[name])
+
+
 def compute_stats(entries: list[HistoryEntry], profile_timezone: str = "UTC") -> WrappedStats:
     if not entries:
         return WrappedStats()
@@ -93,11 +108,7 @@ def compute_stats(entries: list[HistoryEntry], profile_timezone: str = "UTC") ->
     stats.total_watch_minutes = sum(e.runtime_minutes for e in entries)
     stats.total_titles = len({e.title for e in entries})
 
-    genre_counter: Counter[str] = Counter()
-    for e in entries:
-        genre_counter.update(e.genres)
-    if genre_counter:
-        stats.top_genre, stats.top_genre_count = genre_counter.most_common(1)[0]
+    stats.top_genre, stats.top_genre_count = top_genre_by_titles(entries)
 
     rated = [e for e in entries if e.rating is not None]
     if rated:

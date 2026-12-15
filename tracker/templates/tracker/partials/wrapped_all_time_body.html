@@ -15,6 +15,9 @@
       </div>
     </section>
 
+    {% include "tracker/partials/wrapped_insights.html" with cards=insight_cards heading="Highlights" %}
+    {% include "tracker/partials/wrapped_heatmap.html" with heatmap=insights.heatmap %}
+
     {# ---- Release years ---- #}
     <section class="yr-grid-2 yr-even">
       {% for section_key, section in sections %}

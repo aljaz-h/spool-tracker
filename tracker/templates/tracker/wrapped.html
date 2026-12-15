@@ -35,6 +35,13 @@
     </div>
   {% endif %}
 
+  {# The extra stats for the period, under the card (the same ones the card can show, and the Watchlist progress). #}
+  {% if has_history and insight_cards %}
+    <div class="yr wp-insights">
+      {% include "tracker/partials/wrapped_insights.html" with cards=insight_cards heading="This "|add:period_noun %}
+    </div>
+  {% endif %}
+
   {# Kept recaps: yearly ones for good, monthly ones for a year after they were made. #}
   {% if saved %}
     <section class="wp-saved">

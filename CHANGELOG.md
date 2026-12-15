@@ -8,6 +8,16 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.203.0] - 2026-12-15
+
+### Added
+- Wrapped has more to say about how you watch. Year in Review, All Time and the monthly and yearly pages now show the share of your time that was rewatches (and what you rewatched most), your longest streak and top genre, your biggest binge, the badges and level you earned in the period, and a Watchlist progress count. Year in Review and All Time also get a weekday-by-hour heatmap of when you watch and a watch personality (The Binger, The Completionist, Night Owl and so on, with the reason). Year in Review adds Discoveries: genres, countries and directors you watched for the first time. Monthly and yearly recaps and Year in Review compare with the month or year before; a first year, or a period that matches the last one exactly, shows no comparison. A section with nothing to show is left out.
+- Seven new rows for the share image: Top genre, Longest streak, Rewatches, Biggest binge, Compared to the last period, Badges earned and Watch personality. Each has its own tickbox under "Show on the image" and in Settings > Wrapped. Top genre and Best streak were already at the foot of the card; they can now be hidden on their own.
+- Spool now notes which Watchlist titles came off the list because you watched them (a new database table, migration 0099), so Wrapped can say how many you cleared. It only counts from this update on; earlier periods show only the titles you added.
+
+### Changed
+- With the new rows on, the share image tightens its spacing so everything still fits in the Portrait, Square and Story formats.
+
 ## [0.202.2] - 2026-12-06
 
 ### Changed

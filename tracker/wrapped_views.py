@@ -103,6 +103,8 @@ def _page(request, kind, year, month=None):
                 ["January", "February", "March", "April", "May", "June", "July",
                  "August", "September", "October", "November", "December"], start=1)],
             "has_history": bool(count),
+            "insight_cards": context["insights"].cards(service.INSIGHT_ORDER),
+            "period_noun": "month" if kind == Kind.MONTHLY else "year",
             "frame_url": frame_url,
             "report": report,
             "filename": service.image_filename(report) if report else "",

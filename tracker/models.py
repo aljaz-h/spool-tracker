@@ -966,6 +966,25 @@ class WatchListItem(models.Model):
         return f"{self.title} in {self.watchlist}"
 
 
+class WatchlistClearing(models.Model):
+    """A title that came off a profile's Watchlist because it was finished
+    (completion.sync_watchlist_removal deletes the WatchListItem row, so this
+    is the only record that it was ever cleared). Feeds "Watchlist progress"
+    in Wrapped. Only removals from now on are recorded - earlier ones are
+    unknowable - and a manual remove_from_list is not a clearing."""
+
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="watchlist_clearings")
+    title = models.ForeignKey(Title, on_delete=models.CASCADE, related_name="+")
+    cleared_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-cleared_at"]
+        indexes = [models.Index(fields=["profile", "cleared_at"], name="wl_clearing_profile_at_idx")]
+
+    def __str__(self):
+        return f"{self.profile}: {self.title} cleared {self.cleared_at:%Y-%m-%d}"
+
+
 class ReleaseSchedule(models.Model):
     """One row per known/expected future release, populated by the
     Trakt/Simkl calendar sync (spool-handoff-addendum.md §1)."""

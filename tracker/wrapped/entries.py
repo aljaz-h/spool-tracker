@@ -30,7 +30,7 @@ def normalize_country(name):
 class HistoryEntry:
     def __init__(self, title, type, genres, rating, watched_at, runtime_minutes,
                  country=None, studio=None, network=None, cast=None, directors=None, writers=None,
-                 poster_url="", backdrop_url="", episode_label="", cast_genders=None, tmdb_id="", release_year=None):
+                 poster_url="", backdrop_url="", episode_label="", cast_genders=None, tmdb_id="", release_year=None, is_rewatch=False):
         self.title = title
         self.type = type
         self.genres = genres
@@ -52,6 +52,7 @@ class HistoryEntry:
         self.cast_genders = cast_genders or {}
         self.tmdb_id = tmdb_id
         self.release_year = release_year
+        self.is_rewatch = bool(is_rewatch)
 
 
 def profile_tz(profile):
@@ -97,7 +98,7 @@ def history_entries(profile, since, until):
                 poster_url=title.poster_url, backdrop_url=backdrop,
                 episode_label=f"{episode.season}x{episode.episode:02d}" if episode else "",
                 cast_genders=title.cast_genders, tmdb_id=str((title.external_ids or {}).get("tmdb") or ""),
-                release_year=title.year,
+                release_year=title.year, is_rewatch=event.is_rewatch,
             )
         )
     return entries

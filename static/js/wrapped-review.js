@@ -180,6 +180,34 @@
     }).catch(() => empty(host, 'The map could not be loaded.'));
   }
 
+  /* The 7 x 24 watching heatmap: weekdays down, hours across, each cell
+     shaded by how many plays started then (Monday first, profile time). */
+  function heatmap(host, data) {
+    const grid = data.heatmap || [];
+    const peak = data.peak || 0;
+    if (!grid.length || !peak) return empty(host, 'Nothing to chart yet.');
+    host.textContent = '';
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const add = (cls, text) => {
+      const el = document.createElement('div');
+      el.className = cls;
+      if (text) el.textContent = text;
+      host.appendChild(el);
+      return el;
+    };
+    add('yr-heat-day');
+    for (let h = 0; h < 24; h++) add('yr-heat-hour', h % 6 === 0 ? String(h) : '');
+    grid.forEach((row, d) => {
+      add('yr-heat-day', days[d]);
+      row.forEach((n, h) => {
+        const cell = add('yr-heat-cell');
+        // Square root, so one huge hour doesn't wash out all the others.
+        cell.style.setProperty('--v', n ? String(0.15 + 0.85 * Math.sqrt(n / peak)) : '0');
+        cell.title = `${days[d]} ${String(h).padStart(2, '0')}:00 - ${n} ${n === 1 ? 'play' : 'plays'}`;
+      });
+    });
+  }
+
   window.spoolYearReview = function () {
     const node = document.getElementById('yr-data');
     if (!node) return;
@@ -193,6 +221,7 @@
       else if (kind === 'secondary') bubbles(host, section);
       else if (kind === 'genres') genres(host, section);
       else if (kind === 'countries') countries(host, section);
+      else if (kind === 'heatmap') heatmap(host, section);
     });
   };
   const me = document.currentScript;

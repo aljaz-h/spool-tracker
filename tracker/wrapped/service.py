@@ -15,7 +15,7 @@ from django.utils import timezone
 from tracker import notifications
 from tracker.models import Notification, WrappedReport
 
-from . import artwork, render, trends
+from . import artwork, extras, render, trends
 from .entries import history_entries, profile_tz
 from .stats import compute_stats
 from .year_stats import compute_all_time, compute_year_in_review
@@ -28,6 +28,13 @@ CARD_STATS = (
     ("first_last", "First and last play"),
     ("top_titles", "Top 3 shows and movies"),
     ("split", "Movies, TV and anime split"),
+    ("top_genre", "Top genre"),
+    ("streak", "Longest streak"),
+    ("rewatches", "Rewatches"),
+    ("binge", "Biggest binge"),
+    ("compare", "Compared to the last period"),
+    ("badges", "Badges earned"),
+    ("personality", "Watch personality"),
     ("name", "Show my name"),
 )
 CARD_KEYS = tuple(key for key, _label in CARD_STATS)
@@ -97,6 +104,48 @@ def inline_image(url):
     return data
 
 
+def previous_range(kind, year, month, since, until, today=None):
+    """(since, until, label) of the period to compare with: the month before
+    for a monthly recap, the year before otherwise. A period still in
+    progress is compared with the same stretch of the previous one, so half a
+    year isn't set against a whole one."""
+    today = today or date.today()
+    if kind == WrappedReport.Kind.MONTHLY:
+        prev_since, prev_until = month_range(year - 1, 12) if month == 1 else month_range(year, month - 1)
+        label = "last month"
+    else:
+        prev_since, prev_until = year_range(year - 1)
+        label = "last year"
+    elapsed_until = min(until, today + timedelta(days=1))
+    if elapsed_until < until:
+        if kind == WrappedReport.Kind.MONTHLY:
+            prev_until = min(prev_until, prev_since + (elapsed_until - since))
+        else:  # the same calendar dates a year earlier (Feb 29 has no twin)
+            try:
+                same_day = elapsed_until.replace(year=elapsed_until.year - 1)
+            except ValueError:
+                same_day = date(elapsed_until.year - 1, 3, 1)
+            prev_until = min(prev_until, same_day)
+    return prev_since, prev_until, label
+
+
+def period_insights(profile, kind, year, month, entries):
+    """The extra stats (extras.compute_insights) for a monthly/yearly recap
+    or the Year in Review."""
+    since, until = period_bounds(kind, year, month)
+    prev_since, prev_until, label = previous_range(kind, year, month, since, until)
+    surface = {
+        WrappedReport.Kind.MONTHLY: "monthly",
+        WrappedReport.Kind.YEARLY: "yearly",
+        WrappedReport.Kind.YEAR_IN_REVIEW: "year_in_review",
+    }[kind]
+    return extras.compute_insights(
+        profile, surface, entries, since, until,
+        previous_range=(prev_since, prev_until), compare_label=label,
+        discovery_word="this year" if kind != WrappedReport.Kind.MONTHLY else "this month",
+    )
+
+
 def hidden_from_profile(profile):
     return {key for key in (profile.wrapped_hidden_stats or []) if key in CARD_KEYS}
 
@@ -108,13 +157,17 @@ def card_context(profile, kind, year, month=None, fmt=render.DEFAULT_FORMAT, hid
     entries = history_entries(profile, since, until)
     stats = compute_stats(entries, profile_tz(profile).key)
     hidden = hidden_from_profile(profile) if hidden is None else set(hidden)
+    extra = period_insights(profile, kind, year, month, entries)
+    chips = extra.chips(hidden)
     monthly = kind == WrappedReport.Kind.MONTHLY
     today = date.today()
     partial = (year == today.year and (not monthly or month == today.month))
     word = calendar.month_name[month].upper() if monthly else str(year)
     hours = str(round(stats.total_watch_minutes / 60))
     if monthly:
-        pills = [(hours, "hours"), (str(stats.total_titles), "titles"), (str(stats.longest_streak_days), "day streak")]
+        # The streak pill is the "Longest streak" row; plays stand in when it is off.
+        last = (str(stats.total_plays), "plays") if "streak" in hidden else (str(stats.longest_streak_days), "day streak")
+        pills = [(hours, "hours"), (str(stats.total_titles), "titles"), last]
     else:
         pills = [(hours, "hours"), (str(stats.total_plays), "plays"), (str(stats.total_titles), "titles")]
 
@@ -138,6 +191,9 @@ def card_context(profile, kind, year, month=None, fmt=render.DEFAULT_FORMAT, hid
         "first_image": banner(stats.first_play),
         "last_image": banner(stats.last_play),
         "hidden": sorted(hidden),
+        "insights": extra,
+        "chips": chips,
+        "dense": bool(chips),
     }
     for key in CARD_KEYS:
         context[f"show_{key}"] = key not in hidden
@@ -148,7 +204,7 @@ def year_in_review_context(profile, year):
     since, until = year_range(year)
     entries = history_entries(profile, since, until)
     stats = compute_year_in_review(entries, year, profile_tz(profile).key)
-    return {"profile_display_name": profile.display_name, "stats": stats}, len(entries)
+    return {"profile_display_name": profile.display_name, "stats": stats, "entries": entries}, len(entries)
 
 
 def year_in_review_page_context(profile, year):
@@ -157,6 +213,7 @@ def year_in_review_page_context(profile, year):
     stats = context["stats"]
     if count:
         artwork.decorate_review(stats)
+    extra = period_insights(profile, WrappedReport.Kind.YEAR_IN_REVIEW, year, None, context["entries"])
     sections = [
         (key, section) for key, section in (("shows", stats.shows), ("movies", stats.movies)) if section.total_plays
     ]
@@ -167,7 +224,9 @@ def year_in_review_page_context(profile, year):
         "next_year": year + 1,
         "stats": stats,
         "sections": sections,
-        "chart_data": {key: chart_payload(section) for key, section in sections},
+        "chart_data": {**{key: chart_payload(section) for key, section in sections}, **heatmap_payload(extra)},
+        "insights": extra,
+        "insight_cards": extra.cards(INSIGHT_ORDER),
         "cover_tiles": [
             ("Plays", f"{stats.total_plays:,}"), ("Hours", stats.total_hours_display), ("Titles", f"{stats.total_titles:,}"),
             ("Movies", f"{stats.movies.total_titles:,}"), ("Shows", f"{stats.shows.total_titles:,}"),
@@ -179,15 +238,20 @@ def year_in_review_page_context(profile, year):
 
 def all_time_context(profile):
     """Everything the All Time page needs: the whole watch history, not one period."""
-    entries = history_entries(profile, date(1900, 1, 1), date.today() + timedelta(days=1))
+    since, until = date(1900, 1, 1), date.today() + timedelta(days=1)
+    entries = history_entries(profile, since, until)
     stats = compute_all_time(entries, profile_tz(profile).key)
+    extra = extras.compute_insights(profile, "all_time", entries, since, until)
     if stats.has_data:
         artwork.decorate_all_time(stats)
     sections = [(key, s) for key, s in (("shows", stats.shows), ("movies", stats.movies)) if s.total_plays]
     chart = {key: {"genres": [{"name": g.name, "count": g.count} for g in s.genres]} for key, s in sections}
     chart["all"] = {"countries": [{"name": c.name, "count": c.count} for c in stats.countries]}
+    chart.update(heatmap_payload(extra))
     return {
         "stats": stats,
+        "insights": extra,
+        "insight_cards": extra.cards(INSIGHT_ORDER),
         "sections": sections,
         "chart_data": chart,
         "since_line": f"Since {stats.first_year} · {stats.days_on_spool:,} days on Spool" if stats.has_data else "",
@@ -196,6 +260,20 @@ def all_time_context(profile):
             ("Episodes", f"{stats.episodes:,}"), ("Time watched", stats.time_display),
         ],
     }
+
+
+# The order the highlight cards run in on the pages.
+INSIGHT_ORDER = (
+    "personality", "rewatches", "streak", "top_genre", "binge", "compare", "badges", "discoveries", "watchlist",
+)
+
+
+def heatmap_payload(extra):
+    """The 7x24 watching grid as chart data (the "extras" block of the page's
+    JSON), or nothing when there is no heatmap."""
+    if extra.heatmap is None:
+        return {}
+    return {"extras": {"heatmap": extra.heatmap.grid, "peak": extra.heatmap.peak}}
 
 
 def chart_payload(section):
