@@ -29,7 +29,10 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# The base image ships an old pip with known CVEs. It stays in the runtime
+# image, so it is brought up to date here (pinned, like requirements.txt).
+RUN pip install --no-cache-dir --upgrade pip==26.3.1 && \
+    pip install --no-cache-dir -r requirements.txt
 
 # Headless Chromium for Wrapped's PNG recap cards (tracker/wrapped/render.py).
 # --with-deps pulls the system libraries Chromium needs; the browser itself

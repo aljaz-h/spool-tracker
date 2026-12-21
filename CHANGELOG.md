@@ -8,6 +8,11 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.206.3] - 2026-12-21
+
+### Security
+- Updated Django from 5.2.17 to 5.2.20, which fixes one critical and one high severity vulnerability along with several lesser ones, and updated the pip inside the Docker image to 26.3.1. Updating is recommended for everyone.
+
 ## [0.206.2] - 2026-12-15
 
 ### Fixed
