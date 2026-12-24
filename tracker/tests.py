@@ -16092,6 +16092,9 @@ class SearchViewTests(TestCase):
         # title would render if it weren't excluded as already-tracked.
         self.assertNotContains(resp, reverse("title_preview", args=["movie", 42]))
 
+    # A dummy key so the page takes its "TMDB is set up" path whatever the local .env
+    # holds; tmdb.search itself is mocked, so nothing goes over the network.
+    @override_settings(TMDB_API_KEY="test-key")
     @patch("tracker.integrations.tmdb.search")
     def test_no_matches_shows_empty_state_messages(self, mock_search):
         mock_search.return_value = {"results": []}
