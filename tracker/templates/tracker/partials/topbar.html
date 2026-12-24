@@ -1,298 +1,210 @@
 {% load icons tracker_extras badges_ui %}
 {% with url_name=request.resolver_match.url_name %}
-<header class="app-topbar h-14 lg:h-15 flex-none sticky top-0 z-30 bg-base-100/95 border-b border-line">
-  {% comment %}
-    The app's one navigation bar. lg: and up: wordmark, then the primary
-    links (Home · Movies/TV Shows/Anime · Calendar/History/Lists/Stats/
-    Activity - the current page gets an amber underline on the bar's
-    bottom edge), then search and the account icons on the right. Below
-    lg: just the wordmark and icons - the bottom nav (bottom_nav.html)
-    and its More sheet carry navigation there. Settings lives in the
-    profile menu. The inner row shares the page's own max-width/padding
-    so the bar lines up with page content. Blocks carry explicit
-    col-start-N placement inside a 3-track grid so the right-hand icon
-    cluster always stays pinned to the right edge.
-  {% endcomment %}
-  <div class="page h-full grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 lg:gap-6">
-  <div class="flex items-center h-full min-w-0 justify-self-start col-start-1">
-    <a href="{% url 'dashboard' %}" hx-boost="true" class="flex items-center flex-none lg:mr-5" title="Home">
-      <span class="font-brand text-[26px] text-marquee leading-none">SPOOL</span>
+{% comment %}
+  The app's one navigation bar (mockup 02). A transparent header with a
+  slight dark fade at the top: the SPOOL wordmark on the left, a floating
+  pill in the middle (Home icon, Discover menu, Calendar, Lists, Activity
+  menu - the current page gets the track-grey fill), and on the right
+  search, the bell, the household and the account menu. Hero pages slide
+  their artwork up under it; plain pages show the page colour through it.
+  Below lg: the pill hides and the bottom nav (bottom_nav.html) and its
+  sheet carry navigation; the wordmark and the household button stay.
+  Every menu: a button with aria-expanded, Escape and a click outside close
+  it, its links are ordinary links (hx-boost).
+{% endcomment %}
+<header class="app-header">
+  <div class="page app-header-row">
+    <a href="{% url 'dashboard' %}" hx-boost="true" class="app-wordmark" title="Home">
+      <span class="font-brand">SPOOL</span>
     </a>
-    <nav aria-label="Primary" hx-boost="true" data-prefetch class="hidden lg:flex items-center h-full">
-      {% url 'dashboard' as home_url %}
-      {% include "tracker/partials/nav_top_item.html" with href=home_url label="Home" icon_name="home" is_active=url_name|eq:"dashboard" %}
-      <span class="w-px h-4 bg-line mx-1.5 xl:mx-2" aria-hidden="true"></span>
-      {% url 'movies' category="trending" as movies_url %}
-      {% include "tracker/partials/nav_top_item.html" with href=movies_url label="Movies" icon_name="clapperboard" is_active=url_name|eq:"movies" %}
-      {% url 'tv' category="trending" as tv_url %}
-      {% include "tracker/partials/nav_top_item.html" with href=tv_url label="TV shows" icon_name="tv" is_active=url_name|eq:"tv" %}
-      {% url 'anime' category="trending" as anime_url %}
-      {% include "tracker/partials/nav_top_item.html" with href=anime_url label="Anime" icon_name="sparkles" is_active=url_name|eq:"anime" %}
-      <span class="w-px h-4 bg-line mx-1.5 xl:mx-2" aria-hidden="true"></span>
-      {% url 'calendar' as calendar_url %}
-      {% include "tracker/partials/nav_top_item.html" with href=calendar_url label="Calendar" icon_name="calendar-days" is_active=url_name|eq:"calendar" %}
-      {% url 'history' as history_url %}
-      {% include "tracker/partials/nav_top_item.html" with href=history_url label="History" icon_name="history" is_active=url_name|in_list:"history,member_history" %}
-      {% url 'lists' as lists_url %}
-      {% include "tracker/partials/nav_top_item.html" with href=lists_url label="Lists" icon_name="list-checks" is_active=url_name|in_list:"lists,list_detail" %}
-      {% url 'stats' as stats_url %}
-      {% include "tracker/partials/nav_top_item.html" with href=stats_url label="Stats" icon_name="bar-chart-3" is_active=url_name|in_list:"stats,member_stats" %}
-      {% if show_activity_nav %}
-        {% url 'activity' as activity_url %}
-        {% include "tracker/partials/nav_top_item.html" with href=activity_url label="Activity" icon_name="users" is_active=url_name|eq:"activity" %}
-      {% endif %}
-    </nav>
-  </div>
 
-  {# Search: a field from 2xl:, an icon link to the Search page between lg: and 2xl: so the links above (with icons from xl:) keep their room. #}
-  <div class="hidden lg:flex min-w-0 col-start-2 justify-self-end w-full justify-end">
-    <a href="{% url 'search' %}" class="2xl:hidden w-9 h-9 flex-none rounded-lg flex items-center justify-center text-ink-dim hover:text-base-content hover:bg-base-300" aria-label="Search" title="Search">{% icon "search" "w-[18px] h-[18px]" %}</a>
-    <form method="get" action="{% url 'search' %}" role="search" class="hidden 2xl:flex field w-full max-w-[360px] h-10 rounded-lg">
-      {% icon "search" "w-4 h-4 text-ink-faint flex-none" %}
-      <input
-        type="text" name="q" value="{{ request.GET.q }}"
-        aria-label="Search"
-        id="global-search-input"
-        autocomplete="off"
-        placeholder="Search movies, shows, anime, people…"
-      >
-      <kbd class="hidden 2xl:inline-flex items-center h-5 px-1.5 rounded border border-line text-[11.5px] font-mono text-ink-faint">/</kbd>
-    </form>
-  </div>
+    <nav aria-label="Primary" hx-boost="true" data-prefetch class="nav-pill max-lg:hidden">
+      <a href="{% url 'dashboard' %}" class="nav-pill-item nav-pill-home" aria-label="Home" {% if url_name == "dashboard" %}aria-current="page"{% endif %}>{% icon "home" "ico-nav w-[21px] h-[21px]" %}</a>
 
-  <div class="flex items-center gap-1.5 sm:gap-2 flex-none justify-self-end col-start-3">
-    {% comment %}
-      `justify-self-end` pins this group to the header's right edge
-      regardless of how wide its own content is or isn't - see the
-      col-start-3 note up top for why that alone isn't enough on
-      mobile (auto-placement would otherwise drop this block into
-      column 2 once the middle nav is display:none).
-      Every header dropdown below positions itself via JS (togglePanel),
-      not a plain `absolute right-0` - on a narrow phone, the trigger
-      button often sits well left of the true right edge (the middle nav
-      is display:none below md:, so it doesn't push this group all the
-      way right), and a fixed-width panel anchored purely to the
-      button's own right edge would extend past the screen's left edge.
-      Clamping left to a min-8px inset (same idea as the poster card's
-      own list-picker popover) keeps every panel fully on-screen
-      regardless of viewport width or where the trigger lands.
-    {% endcomment %}
-    {% if active_profile %}
-      <div class="relative max-lg:hidden" @click.outside="open = false" @keydown.escape.window="open = false" x-data="{
-        open: false,
-        togglePanel(button) {
-          this.open = !this.open;
-          if (!this.open) return;
-          this.$nextTick(() => {
-            const rect = button.getBoundingClientRect();
-            const panel = this.$refs.panel;
-            // 420, not the other header panels' 384 - the notifications
-            // panel's rows now carry a poster thumbnail and up to
-            // 2 lines of message text (see notification_row.html),
-            // which read as cramped at the narrower width. max-w below
-            // is what actually keeps this on-screen on a phone
-            // narrower than 420+16px; this pixel figure only needs to
-            // roughly match the CSS width for the left-clamp math here
-            // to land in a sane spot, not be exact.
-            const width = 420;
-            panel.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
-            panel.style.top = (rect.bottom + 8) + 'px';
-          });
-        },
-      }">
-        <button
-          @click="togglePanel($el)"
-          :aria-expanded="open.toString()"
-          aria-haspopup="true"
-          hx-get="{% url 'notifications_panel' %}"
-          hx-target="#notifications-dropdown-content"
-          hx-swap="innerHTML"
-          aria-label="Notifications"
-          class="relative w-9 h-9 flex-none rounded-lg flex items-center justify-center text-ink-dim hover:text-base-content hover:bg-base-300"
-        >
-          {% icon "bell" "w-[18px] h-[18px]" %}
-          {% include "tracker/partials/notification_badge.html" %}
+      {% url 'movies' category="trending" as movies_url %}{% url 'tv' category="trending" as tv_url %}{% url 'anime' category="trending" as anime_url %}
+      <div class="relative" x-data="{ open: false }" @click.outside="open = false" @keydown.escape.window="if (open) { open = false; $refs.btn.focus() }">
+        <button type="button" x-ref="btn" class="nav-pill-item" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-controls="nav-discover-menu" hx-get="{% url 'nav_counts' %}" hx-trigger="pointerenter once, click once" hx-swap="none" {% if url_name|in_list:"movies,tv,anime,collection_detail" %}aria-current="page"{% endif %}>
+          Discover {% icon "chevron-down" "ico-sm w-4 h-4 text-ink-dim" %}
         </button>
-        <div x-ref="panel" x-cloak :class="{'spool-popover-open': open}" class="spool-popover menu-surface fixed w-[420px] max-w-[calc(100vw-1rem)] z-40 overflow-hidden">
-          <div id="notifications-dropdown-content" aria-live="polite">
-            <div class="px-3 py-8 text-center text-ink-faint text-xs">Loading…</div>
-          </div>
+        <div id="nav-discover-menu" x-cloak :class="{ 'spool-popover-open': open }" class="spool-popover menu-surface nav-menu nav-menu-start">
+          <a href="{{ movies_url }}" class="menu-row" {% if url_name == "movies" %}aria-current="page"{% endif %}>{% icon "clapperboard" "ico-menu w-5 h-5" %}<span class="menu-row-label">Movies</span><span class="menu-row-hint" id="nc-movies"></span></a>
+          <a href="{{ tv_url }}" class="menu-row" {% if url_name == "tv" %}aria-current="page"{% endif %}>{% icon "tv" "ico-menu w-5 h-5" %}<span class="menu-row-label">TV shows</span><span class="menu-row-hint" id="nc-tv"></span></a>
+          <a href="{{ anime_url }}" class="menu-row" {% if url_name == "anime" %}aria-current="page"{% endif %}>{% icon "sparkles" "ico-menu w-5 h-5" %}<span class="menu-row-label">Anime</span><span class="menu-row-hint" id="nc-anime"></span></a>
         </div>
       </div>
-    {% endif %}
-    {% if other_profiles %}
-      <div class="relative" @click.outside="open = false" @keydown.escape.window="open = false" x-data="{
-        open: false,
-        togglePanel(button) {
-          this.open = !this.open;
-          if (!this.open) return;
-          this.$nextTick(() => {
-            const rect = button.getBoundingClientRect();
-            const panel = this.$refs.panel;
-            const width = Math.min(540, window.innerWidth - 16);
-            panel.style.width = width + 'px';
-            panel.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
-            panel.style.top = (rect.bottom + 8) + 'px';
-          });
-        },
-      }">
-        {% comment %}
-          max-lg:hidden - bottom_sheet.html's own Friends section (in the
-          More sheet) covers this below lg:, where the bottom nav takes over.
-        {% endcomment %}
-        <button
-          @click="togglePanel($el)"
-          :aria-expanded="open.toString()"
-          aria-haspopup="true"
-          aria-label="Friends"
-          class="w-9 h-9 flex-none rounded-lg flex items-center justify-center text-ink-dim hover:text-base-content hover:bg-base-300 max-lg:hidden"
-        >
-          {% icon "users" "w-[18px] h-[18px]" %}
+
+      <a href="{% url 'calendar' %}" class="nav-pill-item" {% if url_name == "calendar" %}aria-current="page"{% endif %}>Calendar</a>
+      <a href="{% url 'lists' %}" class="nav-pill-item" {% if url_name|in_list:"lists,list_detail" %}aria-current="page"{% endif %}>Lists</a>
+
+      <div class="relative" x-data="{ open: false }" @click.outside="open = false" @keydown.escape.window="if (open) { open = false; $refs.btn.focus() }">
+        <button type="button" x-ref="btn" class="nav-pill-item" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-controls="nav-activity-menu" hx-get="{% url 'nav_counts' %}" hx-trigger="pointerenter once, click once" hx-swap="none" {% if url_name|in_list:"history,member_history,stats,member_stats,activity,badges,badge_detail" %}aria-current="page"{% endif %}>
+          Activity {% icon "chevron-down" "ico-sm w-4 h-4 text-ink-dim" %}
         </button>
-        <div x-ref="panel" x-cloak :class="{'spool-popover-open': open}" class="spool-popover menu-surface fixed z-40 py-1 px-1">
-          {% if active_profile %}
-            <div class="px-3 pt-2 pb-1.5 text-xs font-semibold text-ink-dim">Me</div>
-            {% include "tracker/partials/friend_row.html" with p=active_profile close="open = false" me=True %}
-            <div class="mx-3 my-1 h-px bg-line"></div>
+        <div id="nav-activity-menu" x-cloak :class="{ 'spool-popover-open': open }" class="spool-popover menu-surface nav-menu nav-menu-end">
+          <a href="{% url 'history' %}" class="menu-row" {% if url_name|in_list:"history,member_history" %}aria-current="page"{% endif %}>{% icon "history" "ico-menu w-5 h-5" %}<span class="menu-row-label">History</span><span class="menu-row-hint" id="nc-plays"></span></a>
+          <a href="{% url 'stats' %}" class="menu-row" {% if url_name|in_list:"stats,member_stats" %}aria-current="page"{% endif %}>{% icon "bar-chart-3" "ico-menu w-5 h-5" %}<span class="menu-row-label">Stats</span><span class="menu-row-hint" id="nc-hours"></span></a>
+          {% if show_activity_nav %}
+            <a href="{% url 'activity' %}" class="menu-row" {% if url_name == "activity" %}aria-current="page"{% endif %}>{% icon "users" "ico-menu w-5 h-5" %}<span class="menu-row-label">Household</span><span class="menu-row-hint" id="nc-household"></span></a>
           {% endif %}
-          <div class="px-3 pt-2 pb-1.5 text-xs font-semibold text-ink-dim">Friends</div>
-          {% for p in other_profiles %}
-            {% include "tracker/partials/friend_row.html" with p=p close="open = false" %}
-          {% endfor %}
         </div>
       </div>
-    {% endif %}
-    {% if active_profile %}
-      <div class="relative max-lg:hidden" @click.outside="open = false" @keydown.escape.window="open = false" @mouseenter="hover = true" @mouseleave="hover = false" @focusin="hover = true" @focusout="hover = false" x-data="{
-        open: false,
-        hover: false,
-        togglePanel(button) {
-          this.open = !this.open;
-          if (!this.open) return;
-          this.$nextTick(() => {
-            const rect = button.getBoundingClientRect();
-            const panel = this.$refs.panel;
-            const width = 208;
-            panel.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
-            panel.style.top = (rect.bottom + 8) + 'px';
-          });
-        },
-      }">
-        <button
-          @click="togglePanel($el)"
-          :aria-expanded="open.toString()"
-          aria-haspopup="true"
-          class="flex items-center gap-2 h-9 pl-0.5 sm:pr-2 rounded-full hover:bg-base-300 flex-none"
-          title="{{ active_profile.display_name }}"
-        >
-          <span class="relative flex-none"><div
-            class="w-8 h-8 rounded-full flex items-center justify-center text-[13px] font-semibold border-2 flex-none {% if active_profile.avatar_image %}bg-cover bg-center{% endif %}"
-            style="border-color:{{ active_profile.avatar_color }};{% if active_profile.avatar_image %}background-image:url('{{ active_profile.avatar_image.url }}'){% else %}background:{{ active_profile.avatar_color }};color:{{ active_profile.avatar_color|on_color }};{% endif %}"
-          >{% if not active_profile.avatar_image %}{{ active_profile.display_name|first|upper }}{% endif %}</div>{% level_dot active_profile own=True %}</span>
-          <span class="hidden 2xl:inline text-[13px] font-medium text-base-content truncate max-w-[110px]">{{ active_profile.display_name }}</span>
-          <span class="hidden sm:flex flex-none transition-transform" :class="open ? 'rotate-180' : ''">
-            {% icon "chevron-down" "w-3.5 h-3.5 text-ink-dim" %}
-          </span>
-        </button>
-        {# The level card: name and XP, only where there is room (hover or focus on the avatar). #}
-        <div x-show="hover && !open" x-cloak role="status" class="absolute right-0 top-full mt-2 w-72 menu-surface z-40 p-4">
-          <div class="flex items-baseline justify-between gap-3">
-            <span class="text-[15px] font-semibold">Level {{ my_level.level }} &middot; {{ my_level.name }}</span>
-            <span class="font-mono text-[12.5px] text-ink-dim">{% if my_level.next_floor %}{{ my_level.xp }} / {{ my_level.next_floor }} XP{% else %}{{ my_level.xp }} XP{% endif %}</span>
+    </nav>
+
+    <div class="app-header-actions">
+      {% if active_profile %}
+        <a href="{% url 'search' %}" class="nav-icon max-lg:hidden" aria-label="Search" title="Search (/)" aria-keyshortcuts="/" onclick="if (document.getElementById('sq-root')) { event.preventDefault(); event.stopPropagation(); window.dispatchEvent(new CustomEvent('spool:search')); }" {% if url_name == "search" %}aria-current="page"{% endif %}>{% icon "search" "ico-nav w-[21px] h-[21px]" %}</a>
+
+        <div class="relative max-lg:hidden" @click.outside="open = false" @keydown.escape.window="if (open) { open = false; $refs.btn.focus() }" x-data="{ open: false }">
+          <button
+            type="button"
+            x-ref="btn"
+            @click="open = !open"
+            :aria-expanded="open.toString()"
+            aria-haspopup="true"
+            hx-get="{% url 'notifications_panel' %}"
+            hx-target="#notifications-dropdown-content"
+            hx-swap="innerHTML"
+            aria-label="Notifications{% if unread_notification_count %}, {{ unread_notification_count }} unread{% endif %}"
+            class="nav-icon"
+          >
+            {% icon "bell" "ico-nav w-[21px] h-[21px]" %}
+            {% include "tracker/partials/notification_badge.html" %}
+          </button>
+          <div x-cloak :class="{ 'spool-popover-open': open }" class="spool-popover menu-surface nav-menu nav-menu-end w-[420px] max-w-[calc(100vw-1rem)] overflow-hidden">
+            <div id="notifications-dropdown-content" aria-live="polite">
+              <div class="px-3 py-8 text-center text-ink-faint text-sm">Loading…</div>
+            </div>
           </div>
-          <div class="mt-2.5 h-8 rounded-lg bg-base-300 overflow-hidden"><div class="h-full" style="width: {{ my_level.percent }}%; background: color-mix(in oklab, var(--color-level) 80%, var(--color-base-100))"></div></div>
-          <div class="mt-2 text-[13px] text-ink-dim">{% if my_level.next_floor %}{{ my_level.to_next }} XP to {{ my_level.next_name }}{% else %}Top level{% endif %}</div>
         </div>
-        <div x-ref="panel" x-cloak :class="{'spool-popover-open': open}" class="spool-popover menu-surface fixed w-52 z-40 py-1">
-          <div class="px-3 pt-2 pb-2 text-sm font-semibold truncate border-b border-line">{{ active_profile.display_name }}</div>
-          <a href="{% url 'badges' %}" class="flex items-center gap-2.5 px-3 py-2 text-sm hover:bg-base-300">
-            {% icon "sparkles" "w-4 h-4 text-ink-dim" %} Badges
-          </a>
-          <a href="{% url 'settings' %}" class="flex items-center gap-2.5 px-3 py-2 text-sm hover:bg-base-300">
-            {% icon "settings" "w-4 h-4 text-ink-dim" %} Settings
-          </a>
-          <form method="post" action="{% url 'logout' %}" class="border-t border-line mt-1 pt-1">
-            {% csrf_token %}
-            <button type="submit" class="w-full flex items-center gap-2.5 text-left px-3 py-2 text-sm hover:bg-base-300">
-              {% icon "log-out" "w-4 h-4 text-ink-dim" %} Log out
+      {% endif %}
+
+      {% if other_profiles %}
+        <div class="relative" @click.outside="open = false" @keydown.escape.window="if (open) { open = false; $refs.btn.focus() }" x-data="{
+          open: false,
+          togglePanel() {
+            this.open = !this.open;
+            if (!this.open) return;
+            this.$nextTick(() => {
+              const rect = this.$refs.btn.getBoundingClientRect();
+              const panel = this.$refs.panel;
+              const width = Math.min(360, window.innerWidth - 16);
+              panel.style.width = width + 'px';
+              panel.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
+              panel.style.top = (rect.bottom + 10) + 'px';
+            });
+          },
+        }">
+          <button type="button" x-ref="btn" @click="togglePanel()" :aria-expanded="open.toString()" aria-haspopup="true" aria-label="Household" class="nav-icon" :class="open && 'is-open'">
+            {% icon "users" "ico-nav w-[21px] h-[21px]" %}
+          </button>
+          <div x-ref="panel" x-cloak :class="{ 'spool-popover-open': open }" class="spool-popover menu-surface fixed z-40 p-2">
+            <div class="flex items-center justify-between gap-2 pl-3 pr-1 pt-1 pb-1">
+              <h2 class="text-[17px] font-bold">Household</h2>
+              {% if active_profile.is_owner %}<a href="{% url 'settings' %}?tab=profiles" class="icon-plain" aria-label="Add a profile" title="Add a profile">{% icon "plus" "ico-menu w-5 h-5" %}</a>{% endif %}
+            </div>
+            {% if active_profile %}
+              <div class="menu-label">Me</div>
+              {% include "tracker/partials/friend_row.html" with p=active_profile close="open = false" me=True %}
+            {% endif %}
+            <div class="menu-label">Friends</div>
+            {% for p in other_profiles %}
+              {% include "tracker/partials/friend_row.html" with p=p close="open = false" %}
+            {% endfor %}
+            {% if show_activity_nav %}<a href="{% url 'activity' %}" class="btn btn-soft w-full mt-2 min-h-11">See household activity</a>{% endif %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if active_profile %}
+        <div class="relative max-lg:hidden" @click.outside="open = false" @keydown.escape.window="if (open) { open = false; $refs.btn.focus() }" x-data="{ open: false }">
+          <button type="button" x-ref="btn" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-label="Account: {{ active_profile.display_name }}" title="{{ active_profile.display_name }}" class="nav-avatar" hx-get="{% url 'nav_counts' %}" hx-trigger="pointerenter once, click once" hx-swap="none">
+            <span class="relative flex-none">{% include "tracker/partials/avatar.html" with profile=active_profile size="w-9 h-9" text="text-[15px]" %}{% level_dot active_profile own=True %}</span>
+          </button>
+          <div x-cloak :class="{ 'spool-popover-open': open }" class="spool-popover menu-surface nav-menu nav-menu-end w-72">
+            <button
+              type="button"
+              class="account-head"
+              @click="open = false"
+              onclick="profile_popup_modal.showModal()"
+              hx-get="{% url 'profile_popup' active_profile.id %}"
+              hx-target="#profile-popup-content"
+              hx-swap="innerHTML"
+            >
+              {% include "tracker/partials/avatar.html" with profile=active_profile size="w-12 h-12" text="text-lg" %}
+              <span class="min-w-0 text-left">
+                <span class="block text-[17px] font-bold truncate">{{ active_profile.display_name }}</span>
+                {% if my_level %}<span class="block text-sm text-ink-dim truncate">Level {{ my_level.level }}, {{ my_level.name }}</span>{% endif %}
+              </span>
             </button>
-          </form>
+            {% if my_level %}
+              {# The level card that used to open on hover: XP toward the next level. #}
+              <div class="px-3 pb-2">
+                <div class="progress-track" role="progressbar" aria-label="Level progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ my_level.percent }}"><div class="progress-fill progress-fill-amber" style="width: {{ my_level.percent }}%"></div></div>
+                <p class="mt-1.5 text-[13px] text-ink-dim">{% if my_level.next_floor %}{{ my_level.xp }} of {{ my_level.next_floor }} XP, {{ my_level.to_next }} to {{ my_level.next_name }}{% else %}{{ my_level.xp }} XP, top level{% endif %}</p>
+              </div>
+            {% endif %}
+            <a href="{% url 'settings' %}" class="menu-row">{% icon "settings" "ico-menu w-5 h-5" %}<span class="menu-row-label">Settings</span></a>
+            <a href="{% url 'badges' %}" class="menu-row">{% icon "medal" "ico-menu w-5 h-5" %}<span class="menu-row-label">Badges</span><span class="menu-row-hint" id="nc-badges"></span></a>
+            <a href="{% url 'wrapped' %}" class="menu-row">{% icon "star" "ico-menu w-5 h-5" %}<span class="menu-row-label">Wrapped</span></a>
+            <div class="menu-sep" role="separator"></div>
+            {% if other_profiles %}
+              <form method="post" action="{% url 'logout' %}">
+                {% csrf_token %}
+                <button type="submit" class="menu-row w-full" title="Sign out so someone else in the household can sign in">{% icon "users" "ico-menu w-5 h-5" %}<span class="menu-row-label">Switch profile</span></button>
+              </form>
+            {% endif %}
+            <form method="post" action="{% url 'logout' %}">
+              {% csrf_token %}
+              <button type="submit" class="menu-row w-full">{% icon "log-out" "ico-menu w-5 h-5" %}<span class="menu-row-label">Sign out</span></button>
+            </form>
+          </div>
         </div>
-      </div>
-    {% endif %}
-  </div>
+      {% endif %}
+    </div>
   </div>
 
   {% comment %}
-    Below lg:, the inline search bar next to the logo is display:none
-    (no room for it), so there was previously no way to search at all
-    short of typing /search/?q= by hand. This toggles a full-width bar
-    docked under the header instead of trying to cram a search icon's
-    own popover/expand-in-place animation into the already-tight mobile
-    header - simplest thing that reuses the exact same GET form/action
-    as the desktop bar, just full-width. mobileSearchOpen lives on the
-    root x-data in base.html, not scoped here,
-    so the trigger button up in the left block and this panel can share
-    it without a wrapping x-data of their own.
-
-    Deliberately NOT x-show/x-cloak/x-transition (an earlier version of
-    this used exactly that, plus a double requestAnimationFrame on the
-    trigger's own focus() call to land after x-show's transition-deferred
-    display flip) - it still took two taps on iOS Safari. iOS's rule for
-    popping the keyboard is stricter than "focus() eventually lands on a
-    focusable element": it has to happen synchronously inside the click
-    handler with zero deferral, not even a single animation frame later,
-    or the browser no longer credits it as a direct result of the tap.
-    display:none and visibility:hidden both make an element unfocusable
-    outright - which meant true synchronous focus() was never going to
-    work while this panel used either for its closed state, no matter
-    how the trigger called it.
-
-    opacity + pointer-events (below), same as .spool-popover but without
-    the visibility:hidden component .spool-popover itself relies on
-    (compare app.css - that one's fine with being unfocusable while
-    closed since it never needs to receive focus while hidden), keeps
-    the input a genuinely normal, focusable DOM node at all times -
-    just invisible and unclickable while closed. That's what makes the
-    trigger's plain, undeferred $refs.mobileSearchInput.focus() actually
-    work. Static opacity-0/pointer-events-none classes cover the instant
-    before Alpine boots (no x-cloak needed, and none would work here
-    anyway - it forces display:none); :class then swaps both tokens out
-    for their open-state counterparts, it doesn't just append on top.
+    Phones (below lg:): the Search tab in the bottom nav opens this
+    full-width bar under the header. It is never display:none or
+    visibility:hidden (opacity and pointer-events only), so the bottom
+    nav's tap can focus the input synchronously - iOS Safari only raises
+    the keyboard for a focus() made inside the tap itself.
   {% endcomment %}
   <div
     @click="mobileSearchOpen = false"
     :class="{ 'opacity-100 pointer-events-auto': mobileSearchOpen, 'opacity-0 pointer-events-none': !mobileSearchOpen }"
-    class="fixed inset-0 top-14 bg-black/60 z-40 lg:hidden opacity-0 pointer-events-none transition-opacity duration-150"
+    class="fixed inset-0 top-16 bg-black/60 z-40 lg:hidden opacity-0 pointer-events-none transition-opacity duration-150"
   ></div>
   <div
     @keydown.escape.window="mobileSearchOpen = false"
     :class="{ 'opacity-100 pointer-events-auto': mobileSearchOpen, 'opacity-0 pointer-events-none': !mobileSearchOpen }"
-    class="fixed inset-x-0 top-14 z-40 border-b border-line bg-base-100 p-3 lg:hidden opacity-0 pointer-events-none transition-opacity duration-150"
+    class="fixed inset-x-0 top-16 z-40 bg-base-100 px-3 pb-3 pt-1 lg:hidden opacity-0 pointer-events-none transition-opacity duration-150"
   >
-    <form method="get" action="{% url 'search' %}" role="search" class="field h-11 pr-1.5">
-      {% icon "search" "w-4 h-4 text-ink-faint flex-none" %}
+    <form method="get" action="{% url 'search' %}" role="search" class="field h-12 pr-1.5">
+      {% icon "search" "w-5 h-5 text-ink-dim flex-none" %}
       <input
         x-ref="mobileSearchInput"
+        tabindex="-1" :tabindex="mobileSearchOpen ? 0 : -1"
         type="text" name="q" value="{{ request.GET.q }}"
         aria-label="Search"
-        class="!text-[15px]"
+        class="!text-base"
         placeholder="Search movies, shows, anime…"
       >
       <button
         type="button"
         @click="mobileSearchOpen = false"
+        tabindex="-1" :tabindex="mobileSearchOpen ? 0 : -1"
         aria-label="Close search"
-        class="w-8 h-8 flex-none rounded-md flex items-center justify-center text-ink-faint hover:text-base-content hover:bg-base-300"
+        class="w-9 h-9 flex-none rounded-full flex items-center justify-center text-ink-dim hover:text-base-content hover:bg-base-200"
       >
-        {% icon "x" "w-4 h-4" %}
+        {% icon "x" "ico-sm w-4 h-4" %}
       </button>
     </form>
   </div>
 
   {# Native modal <dialog>: showModal() traps focus and Escape closes it. On phones it is a bottom sheet (app.css, #profile_popup_modal) whose handle closes on tap or a downward drag. #}
   <dialog id="profile_popup_modal" class="modal" aria-modal="true" aria-labelledby="profile-popup-title">
-    <div class="modal-box bg-base-200 rounded-2xl p-5 sm:p-6" x-data="{ y0: null, dy: 0 }" :style="dy ? `transform:translateY(${dy}px);transition:none` : ''">
+    <div class="modal-box bg-base-200 p-5 sm:p-6" x-data="{ y0: null, dy: 0 }" :style="dy ? `transform:translateY(${dy}px);transition:none` : ''">
       <button
         type="button"
         class="popup-handle sm:hidden"

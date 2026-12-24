@@ -1,4 +1,4 @@
-{% load tracker_extras %}
+{% load tracker_extras ui icons activity_ui %}
 {% if title_filter %}
   <div class="mb-6">
     <a href="?type={{ type_filter }}&period={{ period }}&sort={{ sort }}&q={{ query|urlencode }}" hx-get="?type={{ type_filter }}&period={{ period }}&sort={{ sort }}&q={{ query|urlencode }}" hx-target="#history-content" hx-push-url="true"
@@ -7,60 +7,81 @@
 {% endif %}
 {% if not profile %}
   <p class="text-ink-faint text-sm">Your account isn't linked to a household profile yet.</p>
-{% elif grouped_by_watch_count %}
-  {% if not title_rows %}
-    <div class="empty"><div class="empty-title">Nothing here yet</div>No history matches these filters — yet.</div>
+{% elif not day_groups and not title_rows %}
+  {% if type_filter == "all" and period == "all" and not query and not title_filter %}
+    {# Mockup 27 "No plays yet": nothing logged at all. #}
+    {% if is_own_history %}
+      {% url 'settings' as settings_url %}
+      {% ui_empty_state "No plays yet" "Mark something watched, or bring in your history from another tracker." icon="history" size="page" action_label="Import history" action_icon="upload" action_url=settings_url|add:"?tab=data" action2_label="Log a play" action2_icon="plus" action2_url="/search/" action2_attrs="onclick=\"if (document.getElementById('sq-root')) { event.preventDefault(); window.dispatchEvent(new CustomEvent('spool:search')); }\"" %}
+    {% else %}
+      {% ui_empty_state "No plays yet" "Nothing has been logged on this profile so far." icon="history" size="page" %}
+    {% endif %}
   {% else %}
-    <div class="media-grid">
+    {% ui_empty_state "Nothing here yet" "No history matches these filters yet." icon="sliders" size="page" %}
+  {% endif %}
+{% elif grouped_by_watch_count %}
+  <div class="dash-tile">
+    <div class="hist-cards">
       {% for row in title_rows %}
         {% include "tracker/partials/history_watch_count_tile.html" with title=row.title watch_count=row.watch_count last_watched_at=row.last_watched_at %}
       {% endfor %}
     </div>
-  {% endif %}
-{% elif not day_groups %}
-  <div class="empty"><div class="empty-title">Nothing here yet</div>No history matches these filters — yet.</div>
+  </div>
 {% else %}
-  {% for group in day_groups %}
-    <div class="day-head sticky top-14 lg:top-15 z-10 bg-base-100 flex justify-between items-baseline gap-4 {% if not forloop.first %}mt-10{% endif %} pt-3 pb-3">
-      <h2 class="text-[17px] font-semibold">{{ group.date|day_header }}</h2>
-      <div class="text-[13px] text-ink-dim">
-        {% if group.movie_count %}{{ group.movie_count }} movie{{ group.movie_count|pluralize }}{% endif %}
-        {% if group.movie_count and group.episode_count %}·{% endif %}
-        {% if group.episode_count %}{{ group.episode_count }} episode{{ group.episode_count|pluralize }}{% endif %}
-        {% if group.total_duration %}· {{ group.total_duration }}{% endif %}
-      </div>
-    </div>
-    <div class="media-grid pt-2">
-      {% for item in group.items %}
-        {% if item.is_group %}
-          {% include "tracker/partials/history_group_tile.html" with group=item %}
-        {% else %}
-          {% include "tracker/partials/history_tile.html" with event=item %}
-        {% endif %}
-      {% endfor %}
-    </div>
-  {% endfor %}
+  <div class="hist-days">
+    {% now "Y-m-d" as today_iso %}
+    {% for group in day_groups %}
+      <section class="hist-day" aria-labelledby="hist-day-{{ group.date|date:'Ymd' }}">
+        {# The day rail (mockup 11): date, then twelve two-hour slots lit where something was watched. #}
+        <div class="hist-rail" aria-hidden="true">
+          <span class="hist-rail-dot{% if group.date|date:'Y-m-d' == today_iso %} is-today{% endif %}"></span>
+          <div class="hist-rail-date">
+            <span class="hist-rail-num">{{ group.date|date:"j" }}</span>
+            <span class="hist-rail-mon">{{ group.date|date:"M" }}<br>{{ group.date|date:"D" }}</span>
+          </div>
+          <div class="hist-slots">
+            {% for slot in group.items|hour_slots %}
+              <span class="hist-slot{% if slot.on %} is-on{% endif %}"></span><span class="hist-slot-label">{{ slot.label }}</span>
+            {% endfor %}
+            <span class="hist-slot-end"></span><span class="hist-slot-label">24:00</span>
+          </div>
+        </div>
+        <div class="dash-tile hist-day-tile">
+          <div class="dash-tile-head">
+            <h2 id="hist-day-{{ group.date|date:'Ymd' }}" class="dash-tile-title">{{ group.date|day_header }}</h2>
+            <span class="text-sm text-ink-dim tabular-nums">{{ group|day_summary }}</span>
+          </div>
+          <div class="hist-cards">
+            {% for item in group.items %}
+              {% if item.is_group %}
+                {% include "tracker/partials/history_group_tile.html" with group=item %}
+              {% else %}
+                {% include "tracker/partials/history_tile.html" with event=item %}
+              {% endif %}
+            {% endfor %}
+          </div>
+        </div>
+      </section>
+    {% endfor %}
+  </div>
 {% endif %}
 {% if profile and page_obj and page_obj.paginator.count %}
-  <div class="flex justify-between items-center flex-wrap gap-3 mt-12">
-    <span class="text-[13px] text-ink-dim">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} · {{ page_obj.paginator.count }} {% if grouped_by_watch_count %}title{{ page_obj.paginator.count|pluralize }}{% else %}day{{ page_obj.paginator.count|pluralize }}{% endif %}</span>
-    <div class="flex gap-1.5">
+  <nav class="pager hist-pager" aria-label="Pagination">
+    <span class="pager-note">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}, {% if grouped_by_watch_count %}{{ page_obj.paginator.count|count_noun:"title" }}{% else %}{{ page_obj.paginator.count|count_noun:"day" }}{% endif %}</span>
+    <div class="flex items-center gap-1">
       {% if page_obj.has_previous %}
         <a href="?{{ base_query }}&page={{ page_obj.previous_page_number }}" hx-get="?{{ base_query }}&page={{ page_obj.previous_page_number }}" hx-target="#history-content" hx-push-url="true" hx-swap="innerHTML show:window:top"
-           class="btn btn-sm btn-ghost text-ink-dim">&larr; Prev</a>
+           class="pager-num" aria-label="Previous page">{% icon "chevron-left" "ico-sm w-4 h-4" %}</a>
       {% endif %}
-      {% for num in page_obj.paginator.page_range %}
-        {% if num == page_obj.number %}
-          <span class="btn btn-sm btn-square bg-selected border-transparent text-white" aria-current="page">{{ num }}</span>
-        {% elif num >= page_obj.number|add:"-2" and num <= page_obj.number|add:"2" %}
-          <a href="?{{ base_query }}&page={{ num }}" hx-get="?{{ base_query }}&page={{ num }}" hx-target="#history-content" hx-push-url="true" hx-swap="innerHTML show:window:top"
-             class="btn btn-sm btn-square btn-ghost text-ink-dim">{{ num }}</a>
-        {% endif %}
+      {% for num in page_obj.number|page_window:page_obj.paginator.num_pages %}
+        {% if num is None %}<span class="pager-gap" aria-hidden="true">&hellip;</span>
+        {% elif num == page_obj.number %}<span class="pager-num" aria-current="page">{{ num }}</span>
+        {% else %}<a href="?{{ base_query }}&page={{ num }}" hx-get="?{{ base_query }}&page={{ num }}" hx-target="#history-content" hx-push-url="true" hx-swap="innerHTML show:window:top" class="pager-num">{{ num }}</a>{% endif %}
       {% endfor %}
       {% if page_obj.has_next %}
         <a href="?{{ base_query }}&page={{ page_obj.next_page_number }}" hx-get="?{{ base_query }}&page={{ page_obj.next_page_number }}" hx-target="#history-content" hx-push-url="true" hx-swap="innerHTML show:window:top"
-           class="btn btn-sm btn-ghost text-ink-dim">Next &rarr;</a>
+           class="pager-num" aria-label="Next page">{% icon "chevron-right" "ico-sm w-4 h-4" %}</a>
       {% endif %}
     </div>
-  </div>
+  </nav>
 {% endif %}

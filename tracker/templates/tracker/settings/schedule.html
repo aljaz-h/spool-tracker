@@ -1,11 +1,15 @@
-{# Settings > My schedule. Included by settings.html. Narrow page: one panel with the schedule form (its Save is the page's one amber button). #}
+{# Settings > My schedule (mockup 33). Included by settings.html. The schedule form (partials/schedule_settings.html, shared with the Calendar's Plan settings, restyled here by [data-settings] .set-schedule in phase7.css) and a tile that leads to the week it makes on the Calendar. #}
 {% load tracker_extras icons settings_ui %}
-<div x-show="tab === 'schedule'" x-cloak>
-  <header class="s-page-head">
-    <h2 class="s-page-title">My schedule</h2>
-    <p class="s-page-desc">A plan for what to watch and when, fitted into the hours you are free. It lives on the <a href="{% url 'calendar' %}?tab=schedule" class="s-link">Calendar</a> page and as a Tonight card on the Dashboard. Off by default, and only for you.</p>
-  </header>
-  <div class="s-card p-5">
-    {% include "tracker/partials/schedule_settings.html" with settings=schedule_settings variant="settings" %}
+<div x-show="tab === 'schedule'" x-cloak data-set-section="schedule" data-set-part="schedule">
+  {% include "tracker/partials/settings_page_head.html" with title="My schedule" description="A plan for what to watch and when, fitted into the hours you're free. Only you can see it." %}
+  <div class="set-cols is-main-side">
+    <section class="s-card set-schedule" aria-label="My schedule settings">
+      {% include "tracker/partials/schedule_settings.html" with settings=schedule_settings variant="settings" %}
+    </section>
+    <aside class="set-tile" aria-labelledby="set-week-title">
+      <h3 id="set-week-title" class="set-tile-title">Your week with this</h3>
+      <p class="set-tile-desc">The plan lives on the Calendar page and as the Tonight card on Home. Saving replans anything that hasn't started.</p>
+      <a href="{% url 'calendar' %}?tab=schedule" class="s-btn w-full justify-center mt-5">Open in Calendar</a>
+    </aside>
   </div>
 </div>

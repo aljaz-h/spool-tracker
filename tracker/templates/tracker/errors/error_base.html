@@ -1,0 +1,24 @@
+{% load static %}{% comment %}
+  The shell for error pages shown outside the app (signed out, or rendered
+  without the app's context: 403, a CSRF failure, a 404 for someone not
+  signed in). Same blocks as base.html (title, body_attrs, content) so a page
+  can extend either one. Only static and plain HTML: no queries.
+  Mockups 28 and 29 (top row).
+{% endcomment %}<!doctype html>
+<html lang="en" data-theme="spool">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Spool{% endblock %}</title>
+  {% include "tracker/partials/fonts_head.html" %}
+  <link rel="stylesheet" href="{% static 'dist/app.css' %}">
+</head>
+<body class="err-shell"{% block body_attrs %}{% endblock %}>
+  <header class="err-shell-head">
+    <a href="/" class="font-brand err-brand" aria-label="Spool home">SPOOL</a>
+  </header>
+  <main id="main" class="err-shell-main">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

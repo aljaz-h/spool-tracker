@@ -57,6 +57,24 @@ def _sync_sources(profile):
     return rows
 
 
+def _weekday_row(plan, index, name, day_windows):
+    """One day of Settings > My schedule (mockup 33): whether it's planned and
+    its times. A day without its own times shows the usual window."""
+    own = day_windows.get(str(index)) or ["", ""]
+    usual = (plan.window_start.strftime("%H:%M"), plan.window_end.strftime("%H:%M"))
+    eff = (own[0] or usual[0], own[1] or usual[1])
+    return {
+        "index": index,
+        "name": name,
+        "free": index in (plan.free_days or []),
+        "start": own[0],
+        "end": own[1],
+        "eff_start": eff[0],
+        "eff_end": eff[1],
+        "own_time": eff != usual,
+    }
+
+
 def _settings_context(profile, plan):
     day_windows = plan.day_windows or {}
     return {
@@ -66,16 +84,7 @@ def _settings_context(profile, plan):
         "media_choices": SchedulePlan.Media.choices,
         "order_choices": SchedulePlan.Order.choices,
         "focus_choices": planner.focus_choices(profile, plan),
-        "weekday_rows": [
-            {
-                "index": index,
-                "name": name,
-                "free": index in (plan.free_days or []),
-                "start": (day_windows.get(str(index)) or ["", ""])[0],
-                "end": (day_windows.get(str(index)) or ["", ""])[1],
-            }
-            for index, name in enumerate(planner.WEEKDAYS)
-        ],
+        "weekday_rows": [_weekday_row(plan, index, name, day_windows) for index, name in enumerate(planner.WEEKDAYS)],
     }
 
 
@@ -176,6 +185,10 @@ def _pane_context(request, profile, error=""):
         context["tonight"] = _decorate_tonight(planner.tonight_context(profile, plan, now))
         context["summary"] = _summary(context["week"], context["tonight"], days, today)
         context["together_possible"] = Profile.objects.count() > 1
+        # Tonight at home (mockup 08): the household's real schedule windows side by
+        # side, only when someone besides the viewer shares a turned-on schedule.
+        guide = planner.household_guide(profile, list(Profile.objects.order_by("pk"))) if context["together_possible"] else None
+        context["guide"] = guide if guide and len(guide["rows"]) > 1 else None
         if plan.mode == SchedulePlan.Mode.MANUAL:
             context["add_form"] = _add_form_context(profile, plan, tz, now)
             context["add_error"] = error
@@ -210,7 +223,8 @@ def _parse_settings(plan, post, profile):
     overrides = {}
     for index in range(7):
         a, b = planner.parse_time(post.get(f"day_start_{index}")), planner.parse_time(post.get(f"day_end_{index}"))
-        if a and b and b > a:
+        if a and b and b > a and (a, b) != (plan.window_start, plan.window_end):
+            # A day on the usual window needs no times of its own.
             overrides[str(index)] = [a.strftime("%H:%M"), b.strftime("%H:%M")]
     plan.day_windows = overrides
     plan.dirty = True

@@ -1,0 +1,16 @@
+{% load icons %}{# context: banners (selectors.sync_failure_banners). The amber "sync stopped" banner of mockup 29, one per account. Dismissed per outage in this browser only (localStorage key spool:banner:<key>). #}
+{% if banners %}
+<div class="sync-banners">
+  {% for b in banners %}
+    <div class="banner banner-warning" role="status" x-data="{ gone: (() => { try { return localStorage.getItem('spool:banner:{{ b.key }}') === '1' } catch (e) { return false } })() }" x-show="!gone" x-cloak data-sync-banner="{{ b.provider }}">
+      <span class="banner-icon" aria-hidden="true">{% icon "triangle-alert" "w-6 h-6" %}</span>
+      <div class="min-w-0 flex-1">
+        <p class="banner-title">{{ b.name }} sync stopped</p>
+        <p class="banner-text">The last {{ b.failures }} sync{{ b.failures|pluralize }} failed, the first {{ b.since_text }}. Nothing in Spool is lost.</p>
+      </div>
+      <a href="{% url 'settings' %}?tab=connected_apps" class="btn btn-soft min-h-11 flex-none">Check it</a>
+      <button type="button" class="banner-close" aria-label="Dismiss" @click="gone = true; try { localStorage.setItem('spool:banner:{{ b.key }}', '1') } catch (e) {}">{% icon "x" "w-4 h-4" %}</button>
+    </div>
+  {% endfor %}
+</div>
+{% endif %}

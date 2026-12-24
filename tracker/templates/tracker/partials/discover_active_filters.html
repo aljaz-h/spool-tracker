@@ -37,34 +37,34 @@
   },
 }">
   {% for g in genres %}{% if g.id in selected_genres %}
-    <button type="button" class="filter-chip" @click="remove('genre', '{{ g.id }}')">{{ g.name }} {% icon "x" "w-3 h-3" %}</button>
+    <button type="button" class="filter-chip" @click="remove('genre', '{{ g.id }}')">{{ g.name }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}{% endfor %}
   {% for decade_start, is_current in decade_options %}{% if decade_start in selected_decades %}
-    <button type="button" class="filter-chip" @click="remove('decade', '{{ decade_start }}')">{{ decade_start }}s {% icon "x" "w-3 h-3" %}</button>
+    <button type="button" class="filter-chip" @click="remove('decade', '{{ decade_start }}')">{{ decade_start }}s {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}{% endfor %}
   {% for bucket_key, bucket_label, bucket_from, bucket_to in runtime_buckets %}{% if bucket_key == selected_runtime_bucket %}
-    <button type="button" class="filter-chip" @click="remove('runtime_bucket')">Runtime: {{ bucket_label }} {% icon "x" "w-3 h-3" %}</button>
+    <button type="button" class="filter-chip" @click="remove('runtime_bucket')">Runtime: {{ bucket_label }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}{% endfor %}
   {% if request.GET.rating_from or request.GET.rating_to %}
-    <button type="button" class="filter-chip" @click="disable('rating_to'); remove('rating_from')">Rating {{ request.GET.rating_from|default:"0" }}–{{ request.GET.rating_to|default:"10" }} {% icon "x" "w-3 h-3" %}</button>
+    <button type="button" class="filter-chip" @click="disable('rating_to'); remove('rating_from')">Rating {{ request.GET.rating_from|default:"0" }}–{{ request.GET.rating_to|default:"10" }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}
   {% for code, name in languages %}{% if selected_language == code %}
-    <button type="button" class="filter-chip" @click="remove('language')">{{ name }} {% icon "x" "w-3 h-3" %}</button>
+    <button type="button" class="filter-chip" @click="remove('language')">{{ name }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}{% endfor %}
   {% for value, availability_label in availability_choices %}{% if selected_availability == value %}
-    <button type="button" class="filter-chip" @click="remove('availability')">{{ availability_label }} {% icon "x" "w-3 h-3" %}</button>
+    <button type="button" class="filter-chip" @click="remove('availability')">{{ availability_label }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}{% endfor %}
   {% for p in providers %}{% if p.id in selected_providers %}
-    <button type="button" class="filter-chip" @click="remove('provider', '{{ p.id }}')">{{ p.name }} {% icon "x" "w-3 h-3" %}</button>
+    <button type="button" class="filter-chip" @click="remove('provider', '{{ p.id }}')">{{ p.name }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}{% endfor %}
   {% if selected_certification %}
-    <button type="button" class="filter-chip" @click="remove('certification')">Rated {{ selected_certification }} {% icon "x" "w-3 h-3" %}</button>
+    <button type="button" class="filter-chip" @click="remove('certification')">Rated {{ selected_certification }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}
   {% if selected_status %}
-    <button type="button" class="filter-chip" @click="remove('status')">{{ selected_status }} {% icon "x" "w-3 h-3" %}</button>
+    <button type="button" class="filter-chip" @click="remove('status')">{{ selected_status }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}
   {% if selected_origin_country %}
-    <a href="?{{ query_without_origin_country }}" class="filter-chip" aria-label="Clear country filter">Filtered to <b class="font-semibold">{{ selected_origin_country_name }}</b> {% icon "x" "w-3 h-3" %}</a>
+    <a href="?{{ query_without_origin_country }}" class="filter-chip" aria-label="Clear country filter">Filtered to <b class="font-semibold">{{ selected_origin_country_name }}</b> {% icon "x" "ico-sm w-3.5 h-3.5" %}</a>
   {% endif %}
   <a href="?filters_submitted=1" class="text-[13px] font-medium text-ink-dim hover:text-base-content ml-1 inline-flex items-center min-h-11">Clear all</a>
 </div>

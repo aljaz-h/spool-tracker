@@ -1,0 +1,6 @@
+{% load icons %}{# The four tracking states as pressable tiles. context: current (not_started|watching|completed|new_season); name (form field name, optional). Pages post the value; this partial only draws it. #}
+<div class="track-tiles" role="group" aria-label="Tracking status">
+  {% for key, label, icon in tiles %}
+    <button type="button" class="track-tile track-tile-{{ key }}" aria-pressed="{% if key == current %}true{% else %}false{% endif %}"{% if name %} name="{{ name }}" value="{{ key }}"{% endif %}>{% icon icon "w-6 h-6" %}<span>{{ label }}</span></button>
+  {% endfor %}
+</div>

@@ -1,225 +1,138 @@
 {% extends "tracker/base.html" %}
 {% load tracker_extras %}
 {% load static icons settings_ui %}
-{% block title %}Settings · Spool{% endblock %}
+{% block title %}Settings | Spool{% endblock %}
 {% block content %}
 {# One script, loaded before Alpine starts, for every file upload below (partials/file_dropzone.html). #}
 <script src="{% static 'js/file-dropzone.js' %}"></script>
 <script src="{% static 'js/settings-save.js' %}"></script>
 <script src="{% static 'js/web-push.js' %}" defer></script>
-<div
-  data-settings
-  x-data="{
-    tab: (new URLSearchParams(window.location.search).get('tab')) || '{{ active_tab }}',
-    // Two content widths only: wide for these pages, narrow (720px) for the rest.
-    wideTabs: ['account', 'notifications', 'connected_apps', 'data', 'logs', 'query_performance'],
-    setTab(t) {
-      this.tab = t;
-      const url = new URL(window.location);
-      url.searchParams.set('tab', t);
-      history.replaceState({}, '', url);
-    },
-    // Nav groups - expanded by default (grouping tidies the list, it
-    // shouldn't also hide anything on a first visit), collapsible from
-    // there for a returning viewer who already knows where things are.
-    // Not synced to the active tab on load since nothing starts closed -
-    // there's nothing to auto-expand.
-    openGroups: { personal: true, data: true, server: true },
-    toggleGroup(g) { this.openGroups[g] = !this.openGroups[g]; },
-  }"
-  :class="tab === 'logs' ? 'max-w-[1900px]' : 'max-w-[1280px]'"
->
-
-  <div class="page-head">
-    <div>
-      <h1 class="page-title">Settings</h1>
-      <p class="page-subtitle">Your account, appearance, integrations and data.</p>
-    </div>
-  </div>
-
-  {% if latest_available_version %}
-    <a
-      href="{{ changelog_url }}" target="_blank" rel="noopener"
-      class="flex items-center justify-between gap-3 bg-info/10 rounded-lg px-4 py-2.5 mb-7 text-sm text-info hover:bg-info/15"
-    >
-      <span>Spool v{{ latest_available_version }} is available (you're on v{{ app_version }}).</span>
-      <span class="font-semibold whitespace-nowrap">View changelog &rarr;</span>
-    </a>
-  {% endif %}
-
-  {% comment %}
-    Below lg:, the tabs above get a dropdown-style switcher instead of
-    the desktop sidebar (still rendered below, just hidden here via
-    lg:hidden/hidden lg:flex on each) - a horizontal scroll strip was
-    the previous mobile treatment, confirmed live to be a real problem
-    once there were this many tabs to fit: no visible affordance that
-    more tabs exist past whatever the viewport happened to fit, so most
-    of them were only reachable by a viewer who already guessed to
-    swipe. `labels` duplicates each tab's label alongside the
-    settings_nav_button.html includes below (both need to exist - this
-    one to show the *current* tab's name on the trigger button without
-    round-tripping the tab key through the server) - update both
-    together when adding/renaming a tab. Grouped the same way as the
-    desktop sidebar below (see its own comment for the grouping
-    rationale) - keep both in sync.
-  {% endcomment %}
-  <div
-    class="lg:hidden mb-4"
-    x-data="{
-      mobileNavOpen: false,
-      labels: {
-        account: 'Account', security: 'Security', preferences: 'Preferences',
-        notifications: 'Notifications', schedule: 'My schedule', connected_apps: 'Connected apps', advanced: 'API and sharing',
-        data: 'Import and export', backups: 'Backups', danger: 'Danger zone'
-        {% if profile.is_owner %}
-        , profiles: 'Profiles', server_integrations: 'Integrations', maintenance: 'Maintenance',
-        activity_log: 'Activity log', logs: 'Logs', query_performance: 'Query performance'
-        {% endif %}
+<script>
+  {# Settings has 12 sections (mockups 30-41). Old tab keys that were folded into another section map to it here too (the server already redirects a GET with one: views.SETTINGS_TAB_ALIASES), with the Logs sub-tab and the card to scroll to. #}
+  window.settingsPage = function (initialTab) {
+    const ALIASES = {
+      security: ['account', '', 'security'],
+      danger: ['account', '', 'danger-zone'],
+      backups: ['data', '', 'backups'],
+      activity_log: ['logs', 'changes', ''],
+      query_performance: ['logs', 'queries', ''],
+    };
+    const params = new URLSearchParams(window.location.search);
+    let tab = params.get('tab') || initialTab;
+    let logsTab = params.get('logs_tab') || 'jobs';
+    let anchor = '';
+    if (ALIASES[tab]) { [tab, logsTab, anchor] = [ALIASES[tab][0], ALIASES[tab][1] || logsTab, ALIASES[tab][2]]; }
+    return {
+      tab: tab,
+      logsTab: ['jobs', 'changes', 'queries'].includes(logsTab) ? logsTab : 'jobs',
+      navOpen: false,
+      init() {
+        // A section that isn't on this page (an owner-only one for a member) falls back to the first one.
+        if (!this.$root.querySelector('[data-set-section="' + this.tab + '"]')) this.tab = 'account';
+        this.writeUrl();
+        // The browser tries to scroll to #security etc. while the section is still hidden: do it once it shows.
+        const target = anchor || window.location.hash.slice(1);
+        if (target) this.$nextTick(() => { const el = document.getElementById(target); if (el) el.scrollIntoView({ block: 'start' }); });
       },
-    }"
-  >
+      writeUrl() {
+        const url = new URL(window.location);
+        url.searchParams.set('tab', this.tab);
+        if (this.tab === 'logs' && this.logsTab !== 'jobs') url.searchParams.set('logs_tab', this.logsTab);
+        else url.searchParams.delete('logs_tab');
+        history.replaceState(history.state, '', url);
+      },
+      setTab(t) {
+        if (ALIASES[t]) { if (ALIASES[t][1]) this.logsTab = ALIASES[t][1]; t = ALIASES[t][0]; }
+        this.tab = t;
+        this.navOpen = false;
+        this.writeUrl();
+      },
+      setLogsTab(t) { this.logsTab = t; this.writeUrl(); },
+      get currentLabel() {
+        const b = this.$root.querySelector('[data-tab-key="' + this.tab + '"]');
+        return b ? b.textContent.trim() : '';
+      },
+    };
+  };
+</script>
+<div data-settings x-data="settingsPage('{{ active_tab }}')" class="set-layout">
+
+  <aside class="set-side">
+    <h1 class="set-title">Settings</h1>
+
+    {# Below lg the section list folds into a menu under this button (one list for both sizes). #}
     <button
-      type="button"
-      @click="mobileNavOpen = !mobileNavOpen"
-      :aria-expanded="mobileNavOpen.toString()"
-      aria-haspopup="true"
-      class="w-full flex items-center justify-between gap-2 px-4 py-3 rounded-lg bg-base-200 text-sm font-semibold"
+      type="button" class="set-nav-toggle lg:hidden" @click="navOpen = !navOpen"
+      :aria-expanded="navOpen.toString()" aria-controls="settings-nav"
     >
-      <span x-text="labels[tab] || tab"></span>
-      <span class="text-ink-faint flex-none transition-transform" :class="mobileNavOpen ? 'rotate-180' : ''">{% icon "chevron-down" "w-4 h-4" %}</span>
+      <span x-text="currentLabel"></span>
+      <span class="set-nav-toggle-chev" :class="navOpen && 'rotate-180'">{% icon "chevron-down" "ico-sm w-4 h-4" %}</span>
     </button>
-    <div x-show="mobileNavOpen" x-cloak @click="mobileNavOpen = false" class="mt-1.5 flex flex-col gap-0.5 menu-surface p-1.5">
-      {% include "tracker/partials/settings_nav_group.html" with group="personal" label="Personal" %}
-      <div x-show="openGroups.personal" x-cloak class="flex flex-col gap-0.5">
-        {% include "tracker/partials/settings_nav_button.html" with key="account" label="Account" icon="user" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="preferences" label="Preferences" icon="settings" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="notifications" label="Notifications" icon="bell" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="schedule" label="My schedule" icon="calendar-days" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="wrapped" label="Wrapped" icon="sparkles" %}
-      </div>
 
-      {% include "tracker/partials/settings_nav_button.html" with key="security" label="Security" icon="shield" %}
+    <nav id="settings-nav" class="set-nav" :class="navOpen ? '' : 'max-lg:hidden'" aria-label="Settings sections" @keydown.escape="navOpen = false">
+      <div class="set-nav-group">Personal</div>
+      {% include "tracker/partials/settings_nav_button.html" with key="account" label="Account and security" icon="user-circle" %}
+      {% include "tracker/partials/settings_nav_button.html" with key="preferences" label="Preferences" icon="sliders" %}
+      {% include "tracker/partials/settings_nav_button.html" with key="notifications" label="Notifications" icon="bell" %}
+      {% include "tracker/partials/settings_nav_button.html" with key="schedule" label="My schedule" icon="calendar-days" %}
+      {% include "tracker/partials/settings_nav_button.html" with key="wrapped" label="Wrapped" icon="star" %}
 
-      {% include "tracker/partials/settings_nav_group.html" with group="data" label="Data" %}
-      <div x-show="openGroups.data" x-cloak class="flex flex-col gap-0.5">
-        {% include "tracker/partials/settings_nav_button.html" with key="connected_apps" label="Connected apps" icon="plug" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="data" label="Import and export" icon="upload" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="backups" label="Backups" icon="cloud" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="advanced" label="API and sharing" icon="layout-dashboard" %}
-      </div>
+      <div class="set-nav-group">Data</div>
+      {% include "tracker/partials/settings_nav_button.html" with key="connected_apps" label="Connected apps" icon="plug" %}
+      {% include "tracker/partials/settings_nav_button.html" with key="data" label="Import and backups" icon="cloud-upload" %}
+      {% include "tracker/partials/settings_nav_button.html" with key="advanced" label="API and sharing" icon="key" %}
 
       {% if profile.is_owner %}
-        {% include "tracker/partials/settings_nav_group.html" with group="server" label="Server" %}
-        <div x-show="openGroups.server" x-cloak class="flex flex-col gap-0.5">
-          {% include "tracker/partials/settings_nav_button.html" with key="profiles" label="Profiles" icon="users" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="server_integrations" label="Integrations" icon="key" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="maintenance" label="Maintenance" icon="refresh-cw" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="query_performance" label="Query performance" icon="bar-chart-3" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="activity_log" label="Activity log" icon="history" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="logs" label="Logs" icon="list-checks" %}
-        </div>
+        <div class="set-nav-group">Server</div>
+        {% include "tracker/partials/settings_nav_button.html" with key="profiles" label="Profiles" icon="users" %}
+        {% include "tracker/partials/settings_nav_button.html" with key="server_integrations" label="Integrations" icon="server-stack" %}
+        {% include "tracker/partials/settings_nav_button.html" with key="maintenance" label="Maintenance" icon="wrench" %}
+        {% include "tracker/partials/settings_nav_button.html" with key="logs" label="Logs" icon="list" %}
       {% endif %}
-
-      <div class="pt-3">
-        {% include "tracker/partials/settings_nav_button.html" with key="danger" label="Danger zone" icon="triangle-alert" %}
-      </div>
-    </div>
-  </div>
-
-  <div class="flex flex-col lg:flex-row gap-10 items-start">
-
-    {% comment %}
-      Grouped into Personal/Data/(owner-only) Server, each collapsible
-      (settings_nav_group.html, openGroups in the root x-data above) -
-      expanded by default, so grouping tidies up a sidebar that had
-      grown to 13 flat entries without hiding anything on a first visit.
-      Security and Danger Zone stay standalone, outside any group -
-      Security for quick access to account protection regardless of
-      which group a viewer last had open, Danger Zone for its existing
-      "always easy to find, never accidentally buried" placement at the
-      very bottom. Mirrored in the mobile dropdown above - keep both in
-      sync when adding/renaming/moving a tab.
-    {% endcomment %}
-    <nav class="hidden lg:flex w-[200px] flex-none lg:sticky lg:top-20 flex-col gap-0.5" aria-label="Settings sections">
-      {% include "tracker/partials/settings_nav_group.html" with group="personal" label="Personal" %}
-      <div x-show="openGroups.personal" x-cloak class="flex flex-col gap-0.5">
-        {% include "tracker/partials/settings_nav_button.html" with key="account" label="Account" icon="user" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="preferences" label="Preferences" icon="settings" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="notifications" label="Notifications" icon="bell" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="schedule" label="My schedule" icon="calendar-days" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="wrapped" label="Wrapped" icon="sparkles" %}
-      </div>
-
-      {% include "tracker/partials/settings_nav_button.html" with key="security" label="Security" icon="shield" %}
-
-      {% include "tracker/partials/settings_nav_group.html" with group="data" label="Data" %}
-      <div x-show="openGroups.data" x-cloak class="flex flex-col gap-0.5">
-        {% include "tracker/partials/settings_nav_button.html" with key="connected_apps" label="Connected apps" icon="plug" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="data" label="Import and export" icon="upload" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="backups" label="Backups" icon="cloud" %}
-        {% include "tracker/partials/settings_nav_button.html" with key="advanced" label="API and sharing" icon="layout-dashboard" %}
-      </div>
-
-      {% if profile.is_owner %}
-        {% include "tracker/partials/settings_nav_group.html" with group="server" label="Server" %}
-        <div x-show="openGroups.server" x-cloak class="flex flex-col gap-0.5">
-          {% include "tracker/partials/settings_nav_button.html" with key="profiles" label="Profiles" icon="users" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="server_integrations" label="Integrations" icon="key" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="maintenance" label="Maintenance" icon="refresh-cw" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="query_performance" label="Query performance" icon="bar-chart-3" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="activity_log" label="Activity log" icon="history" %}
-          {% include "tracker/partials/settings_nav_button.html" with key="logs" label="Logs" icon="list-checks" %}
-        </div>
-      {% endif %}
-
-      <div class="pt-3">
-        {% include "tracker/partials/settings_nav_button.html" with key="danger" label="Danger zone" icon="triangle-alert" %}
-      </div>
     </nav>
 
-    <div class="flex-1 min-w-0 w-full" :class="tab === 'logs' ? 's-xwide' : (wideTabs.includes(tab) ? 's-wide' : 's-narrow')">
-
-      {# ==================== ACCOUNT ==================== #}
-      <div x-show="tab === 'account'" x-cloak>
-        {% include "tracker/partials/settings_account_profile.html" %}
-      </div>
-
-      {# ==================== SECURITY ==================== #}
-      {% include "tracker/settings/security.html" %}
-      {# ==================== PREFERENCES ==================== #}
-      {% include "tracker/settings/preferences.html" %}
-      {# ==================== NOTIFICATIONS ==================== #}
-      {% include "tracker/settings/notifications.html" %}
-      {# ==================== MY SCHEDULE ==================== #}
-      {% include "tracker/settings/schedule.html" %}
-      {# ==================== WRAPPED ==================== #}
-      {% include "tracker/settings/wrapped.html" %}
-      {# ==================== CONNECTED APPS ==================== #}
-      {% include "tracker/settings/connected_apps.html" %}
-      {# ==================== ADVANCED ==================== #}
-      {% include "tracker/settings/advanced.html" %}
-      {# ==================== IMPORT & EXPORT ==================== #}
-      {% include "tracker/settings/data.html" %}
-      {# ==================== BACKUPS ==================== #}
-      {% include "tracker/settings/backups.html" %}
-      {# ==================== DANGER ZONE ==================== #}
-      {% include "tracker/settings/danger.html" %}
-      {% if profile.is_owner %}
-        {# ==================== ADMIN: PROFILES ==================== #}
-        {% include "tracker/settings/profiles.html" %}
-        {# ==================== ADMIN: SERVER INTEGRATIONS ==================== #}
-        {% include "tracker/settings/server_integrations.html" %}
-        {# ==================== ADMIN: MAINTENANCE ==================== #}
-        {% include "tracker/settings/maintenance.html" %}
-        {# ==================== ADMIN: ACTIVITY LOG ==================== #}
-        {% include "tracker/settings/activity_log.html" %}
-        {# ==================== ADMIN: QUERY PERFORMANCE ==================== #}
-        {% include "tracker/settings/query_performance.html" %}
-        {# ==================== ADMIN: LOGS ==================== #}
-        {% include "tracker/settings/logs.html" %}
+    <p class="set-version">
+      <span>Spool {{ app_version }}</span>
+      {% if latest_available_version %}
+        <a href="{{ changelog_url }}" target="_blank" rel="noopener" class="set-version-new">v{{ latest_available_version }} is available</a>
       {% endif %}
+    </p>
+  </aside>
 
+  <div class="set-main min-w-0">
+    {# ==================== 1. ACCOUNT AND SECURITY (account + security + danger zone) ==================== #}
+    <div x-show="tab === 'account'" x-cloak data-set-section="account" data-set-part="account">
+      {% include "tracker/partials/settings_page_head.html" with title="Account and security" description="Who you are on this server, and how you sign in" %}
+      <div class="set-stack">
+        {% include "tracker/partials/settings_account_profile.html" %}
+        {% include "tracker/settings/security.html" %}
+        {% include "tracker/settings/danger.html" %}
+      </div>
     </div>
+    {# ==================== 2. PREFERENCES ==================== #}
+    {% include "tracker/settings/preferences.html" %}
+    {# ==================== 3. NOTIFICATIONS ==================== #}
+    {% include "tracker/settings/notifications.html" %}
+    {# ==================== 4. MY SCHEDULE ==================== #}
+    {% include "tracker/settings/schedule.html" %}
+    {# ==================== 5. WRAPPED ==================== #}
+    {% include "tracker/settings/wrapped.html" %}
+    {# ==================== 6. CONNECTED APPS ==================== #}
+    {% include "tracker/settings/connected_apps.html" %}
+    {# ==================== 7. IMPORT AND BACKUPS (data + backups) ==================== #}
+    {% include "tracker/settings/data.html" %}
+    {# ==================== 8. API AND SHARING ==================== #}
+    {% include "tracker/settings/advanced.html" %}
+    {% if profile.is_owner %}
+      {# ==================== 9. PROFILES (owners) ==================== #}
+      {% include "tracker/settings/profiles.html" %}
+      {# ==================== 10. INTEGRATIONS (owners) ==================== #}
+      {% include "tracker/settings/server_integrations.html" %}
+      {# ==================== 11. MAINTENANCE (owners) ==================== #}
+      {% include "tracker/settings/maintenance.html" %}
+      {# ==================== 12. LOGS (owners; Jobs and syncs + Profile changes + Slow queries) ==================== #}
+      {% include "tracker/settings/logs.html" %}
+    {% endif %}
   </div>
 </div>
 {% endblock %}

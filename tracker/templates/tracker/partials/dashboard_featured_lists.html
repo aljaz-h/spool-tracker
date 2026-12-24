@@ -1,9 +1,9 @@
 {# context: featured_lists (owner-curated, is_shared and is_featured - selectors.featured_lists()). Renders nothing at all when no owner has featured a list yet - the common case on a fresh instance, not an error state. #}
 {% if featured_lists %}
-  <section class="section">
-    <div class="section-head">
-      <h2 class="section-title">Featured Lists</h2>
-      <a href="{% url 'lists' %}" class="section-link">All lists &rarr;</a>
+  <section class="dash-tile" aria-labelledby="dash-featured-lists">
+    <div class="dash-tile-head">
+      <h2 id="dash-featured-lists" class="dash-tile-title">Featured lists</h2>
+      <a href="{% url 'lists' %}" class="dash-tile-link">All lists</a>
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
       {% for wl in featured_lists|slice:":3" %}

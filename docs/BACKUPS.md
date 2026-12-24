@@ -2,7 +2,7 @@
 
 ## Full backup file
 
-**Settings → Import & Export → Export full backup (JSON)** downloads everything
+**Settings → Import and backups → Export → Full backup** downloads everything
 a profile owns:
 
 - watch history, with ratings
@@ -17,7 +17,7 @@ The file starts with `"format": "spool-backup"`. To restore it, upload it under
 
 ## Automatic backups
 
-**Settings → Import & Export → Automatic Backups.** Each profile chooses for
+**Settings → Import and backups → Automatic backups.** Each profile chooses for
 itself whether to back up, and where to. For each destination, pick how often
 (daily, weekly or monthly) and how many backups to keep (the last 5, 10, 30, or
 all of them).
@@ -64,7 +64,7 @@ The password is stored encrypted.
 The server owner registers an OAuth app once. After that, every profile can
 connect its own account.
 
-The credentials go in **Settings → Server Integrations** (or in `.env` as
+The credentials go in **Settings → Integrations** (or in `.env` as
 `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and `DROPBOX_APP_KEY` /
 `DROPBOX_APP_SECRET`). That page also shows the exact redirect URIs to register.
 

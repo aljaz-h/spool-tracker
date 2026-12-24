@@ -1,9 +1,16 @@
 {% load ui %}{% load tracker_extras icons %}
 {# The Discover results grid and its pagination, loaded after the page (discover.html asks for it with ?_part=grid). context: the discover() context. #}
   {% if not results %}
-    <div class="empty py-16">
-      {% if not profile %}Your account isn't linked to a household profile yet.{% elif is_collections %}Nothing found — check that a TMDB API key is configured in Settings.{% else %}Nothing found — try widening your filters, or check that a TMDB API key is configured in Settings.{% endif %}
-    </div>
+    {# Mockup 27 "Filters too narrow". Clear filters is the same URL as the chips' "Clear all". #}
+    {% if not profile %}
+      {% ui_empty_state "No profile yet" "Your account isn't linked to a household profile yet." icon="user-circle" size="page" %}
+    {% elif is_collections %}
+      {% ui_empty_state "Nothing found" "Check that a TMDB API key is configured in Settings." icon="search" size="page" %}
+    {% elif selected_genres or selected_providers or selected_decades or selected_runtime_bucket or request.GET.rating_from or request.GET.rating_to or selected_language or selected_certification or selected_status or selected_availability or selected_origin_country %}
+      {% ui_empty_state "No matches with these filters" "Remove a filter above, or clear them all." icon="sliders" size="page" action_label="Clear filters" action_url="?filters_submitted=1" %}
+    {% else %}
+      {% ui_empty_state "Nothing found" "Check that a TMDB API key is configured in Settings." icon="search" size="page" %}
+    {% endif %}
   {% else %}
     {% comment %}
       TMDB's own per-page result count isn't a clean multiple of however

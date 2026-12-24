@@ -11,7 +11,7 @@ per-app integration to build or wait on.
 
 ## Getting a token
 
-Settings → Integrations → **Custom Player** → name it (e.g. "Living room
+Settings → API and sharing → name it (e.g. "Living room
 Kodi") → *Add token*. You can have up to 5 at once — one per app or
 device is the idea, so revoking one (e.g. a phone you no longer use)
 doesn't touch the others. Every token is a per-profile bearer credential;

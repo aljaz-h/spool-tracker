@@ -86,7 +86,7 @@ the manual fallback.
 ## Notes
 
 - Dates and times follow the timezone and 12/24-hour setting in Settings →
-  Appearance.
+  Preferences → Date and time.
 - Episode lists and air dates come from TMDB (cached), so a show TMDB cannot
   resolve is left out of the plan.
 - The plan lives in the database (`SchedulePlan`, `ScheduledSlot`); the

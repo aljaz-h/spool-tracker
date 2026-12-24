@@ -33,7 +33,7 @@
           </div>
           {% if s.backers or s.genres %}
             <div class="text-[11.5px] text-ink-faint mt-1 truncate">
-              {% if s.backers %}On {{ s.backers|join:", " }}&rsquo;s {% if s.backers|length == 1 %}list{% else %}lists{% endif %}{% endif %}{% if s.backers and s.genres %} · {% endif %}{{ s.genres|join:", " }}
+              {% if s.backers %}On {{ s.backers|join:", " }}&rsquo;s {% if s.backers|length == 1 %}list{% else %}lists{% endif %}{% endif %}{% if s.backers and s.genres %}, {% endif %}{{ s.genres|join:", " }}
             </div>
           {% endif %}
         </div>

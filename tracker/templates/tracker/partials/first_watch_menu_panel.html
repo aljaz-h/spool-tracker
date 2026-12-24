@@ -3,7 +3,7 @@
 <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
   <div class="min-w-0">
     <div class="font-semibold text-sm">Mark as watched</div>
-    <div class="text-xs text-ink-faint truncate">{% if season %}{% epcode season episode_number %} · {% endif %}{% firstof title.name name %}</div>
+    <div class="text-xs text-ink-faint truncate">{% if season %}{% epcode season episode_number %}, {% endif %}{% firstof title.name name %}</div>
   </div>
   <button type="button" @click="open = false; showCustom = false" title="Close" aria-label="Close" class="text-ink-faint hover:text-base-content leading-none p-0.5 flex-none">{% icon "x" "w-4 h-4" %}</button>
 </div>

@@ -1,6 +1,6 @@
 {% extends "tracker/wrapped_base.html" %}
 {% load tracker_extras icons %}
-{% block title %}{{ label }} Wrapped · Spool{% endblock %}
+{% block title %}{{ label }} Wrapped | Spool{% endblock %}
 
 {% block bar %}
   {% include "tracker/partials/wrapped_picker.html" %}
@@ -21,14 +21,14 @@
     <div class="wp-stage">
       <div class="wp-stage-head">
         <h1>{{ label }}</h1>
-        <p>{% if kind == 'monthly' %}Your month{% else %}Your year{% endif %} in Spool{% if not profile.wrapped_recaps_enabled %} &middot; <a href="{% url 'settings' %}?tab=wrapped">Make these automatically</a>{% endif %}</p>
+        <p>{% if kind == 'monthly' %}Your month{% else %}Your year{% endif %} in Spool.{% if not profile.wrapped_recaps_enabled %} <a href="{% url 'settings' %}?tab=wrapped">Make these automatically</a>{% endif %}</p>
       </div>
       <div class="wp-stage-body">
         <div class="wp-preview">
           <div class="wrapped-card-box" style="--ch: {{ card_height }}; --s: {{ preview_scale }}">
             <iframe src="{{ frame_url }}" title="{{ label }} Wrapped" class="wrapped-card-frame" style="height: {{ card_height }}px"></iframe>
           </div>
-          {% if report %}<p class="wp-fine">Image made {{ report.created_at|timesince }} ago. It's kept under Saved recaps below and doesn't change after that; Re-create it to include newer watches or other options.</p>{% else %}<p class="wp-fine">This is the image you'll get. Pick a format and what to show, then Download or Copy it &mdash; it's saved under Saved recaps below.</p>{% endif %}
+          {% if report %}<p class="wp-fine">Image made {{ report.created_at|timesince }} ago. It's kept under Saved recaps below and doesn't change after that; Re-create it to include newer watches or other options.</p>{% else %}<p class="wp-fine">This is the image you'll get. Pick a format and what to show, then Download or Copy it. It's saved under Saved recaps below.</p>{% endif %}
         </div>
         {% include "tracker/partials/wrapped_options.html" %}
       </div>

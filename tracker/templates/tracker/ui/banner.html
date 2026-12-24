@@ -1,5 +1,16 @@
-{# ui_banner: "Needs attention" in coral, never the amber of the primary action #}
+{% load icons %}{# ui_banner: tone "" = "Needs attention" in coral; "warning" = amber-brown, "info" = grey, both lead-over-text with an icon (mockup 29) #}
+{% if tone %}
+<div class="banner banner-{{ tone }}" role="status">
+  {% if icon %}<span class="banner-icon" aria-hidden="true">{% icon icon "w-6 h-6" %}</span>{% endif %}
+  <div class="min-w-0 flex-1">
+    {% if lead %}<p class="banner-title">{{ lead }}</p>{% endif %}
+    {% if text %}<p class="banner-text">{{ text }}</p>{% endif %}
+  </div>
+  {% if action_label %}{% if action_url %}<a href="{{ action_url }}" class="btn {% if action_primary %}btn-primary{% else %}btn-soft{% endif %} min-h-11 flex-none" {{ action_attrs }}>{{ action_label }}</a>{% else %}<button type="button" class="btn {% if action_primary %}btn-primary{% else %}btn-soft{% endif %} min-h-11 flex-none" {{ action_attrs }}>{{ action_label }}</button>{% endif %}{% endif %}
+</div>
+{% else %}
 <div class="banner" role="status">
   <p class="min-w-0 flex-1">{% if lead %}<b class="banner-lead">{{ lead }}</b> {% endif %}{{ text }}</p>
   {% if action_label %}{% if action_url %}<a href="{{ action_url }}" class="btn btn-soft min-h-11 flex-none" {{ action_attrs }}>{{ action_label }}</a>{% else %}<button type="button" class="btn btn-soft min-h-11 flex-none" {{ action_attrs }}>{{ action_label }}</button>{% endif %}{% endif %}
 </div>
+{% endif %}

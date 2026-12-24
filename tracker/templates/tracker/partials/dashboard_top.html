@@ -1,0 +1,77 @@
+{% load ui %}{% load tracker_extras icons %}
+{% comment %}
+  The Dashboard's hero and Continue watching row. context: hero (views._dashboard_hero() or None), row_items (the
+  Continue watching items not in the hero), top_pending (the first render missed the TMDB cache: load the full
+  version once, right away), profile, stats/milestone (the greeting when there is no hero), plus
+  selectors.poster_action_context(). Reloaded from dashboard_top after the hero's Mark watched.
+{% endcomment %}
+<div id="dash-top"{% if top_pending %} hx-get="{% url 'dashboard_top' %}" hx-trigger="load" hx-swap="outerHTML"{% endif %}>
+  {% if hero %}
+    {% with title=hero.title item=hero.item %}
+      <section class="dash-hero bleed" aria-labelledby="dash-hero-title">
+        <div class="dash-hero-art">{% hero_img hero.art %}</div>
+        <div class="page w-full">
+          <div class="dash-hero-body">
+            <p class="dash-hero-eyebrow">{{ hero.eyebrow }}</p>
+            <h1 id="dash-hero-title" class="dash-hero-title"><a href="{% url 'title_detail' title.pk %}">{{ title.name }}</a></h1>
+            <div class="dash-hero-meta">
+              {% if hero.score %}<span class="dash-hero-score" title="TMDB score">{{ hero.score }}</span>{% endif %}
+              {% if hero.year %}<span>{{ hero.year }}</span>{% endif %}
+              {% if hero.season_label %}<span>{{ hero.season_label }}</span>{% endif %}
+              {% if hero.runtime %}<span>{{ hero.runtime }}</span>{% endif %}
+              {% if hero.genres %}<span>{{ hero.genres }}</span>{% endif %}
+            </div>
+            {% if hero.overview %}<p class="dash-hero-overview">{{ hero.overview }}</p>{% endif %}
+            {% if hero.season_total %}
+              <div class="dash-hero-progress">
+                <div class="progress-track" role="progressbar" aria-label="Season {{ item.season }} progress" aria-valuemin="0" aria-valuemax="{{ hero.season_total }}" aria-valuenow="{{ hero.season_done }}"><div class="progress-fill progress-fill-amber" style="width: {{ hero.season_percent }}%"></div></div>
+                <span>{{ hero.season_done }} of {{ hero.season_total }}</span>
+              </div>
+            {% elif hero.is_movie and item.percent %}
+              <div class="dash-hero-progress">
+                <div class="progress-track" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ item.percent }}"><div class="progress-fill progress-fill-amber" style="width: {{ item.percent }}%"></div></div>
+                <span>{{ item.percent }}%</span>
+              </div>
+            {% endif %}
+            <div class="dash-hero-actions">
+              {% if item.season %}
+                <button type="button" class="btn btn-primary min-h-11"
+                  hx-post="{% url 'episode_mark_watched' title.pk item.season item.episode_number %}"
+                  hx-vals='{"when": "now", "id_suffix": "-hero", "oob": "0"}' hx-swap="none"
+                  hx-on::after-request="if (event.detail.successful) htmx.ajax('GET', '{% url 'dashboard_top' %}', {target: '#dash-top', swap: 'outerHTML'})"
+                  aria-label="Mark {% epcode item.season item.episode_number plain=True %} of {{ title.name }} watched">{% icon "check" "ico-sm w-4 h-4" %}Mark watched</button>
+                <a href="{% url 'title_detail' title.pk %}?season={{ item.season }}" class="btn btn-soft min-h-11">All episodes</a>
+              {% elif hero.is_movie %}
+                <button type="button" class="btn btn-primary min-h-11"
+                  hx-post="{% url 'title_mark_watched' title.pk %}" hx-swap="none"
+                  hx-on::after-request="if (event.detail.successful) htmx.ajax('GET', '{% url 'dashboard_top' %}', {target: '#dash-top', swap: 'outerHTML'})"
+                  aria-label="Mark {{ title.name }} watched">{% icon "check" "ico-sm w-4 h-4" %}Mark watched</button>
+                <a href="{% url 'title_detail' title.pk %}" class="btn btn-soft min-h-11">Details</a>
+              {% else %}
+                <a href="{% url 'title_detail' title.pk %}" class="btn btn-soft min-h-11">All episodes</a>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </section>
+    {% endwith %}
+  {% else %}
+    <header class="mb-8">
+      <p class="text-sm text-ink-dim">{% now "l, F j" %}</p>
+      <h1 class="page-title mt-1">Welcome back, {{ profile.display_name }}</h1>
+    </header>
+  {% endif %}
+
+  {% if row_items %}
+    <section aria-label="Continue watching"{% if not hero %} class="dash-tile"{% endif %}>
+      {% if not hero %}<div class="dash-tile-head"><h2 class="dash-tile-title">Continue watching<span class="dash-tile-count">{{ row_items|length }}</span></h2></div>{% endif %}
+      <div class="dash-continue">
+        {% for item in row_items %}
+          {% include "tracker/partials/poster_card.html" with title=item.title progress=item width_class="min-w-0" eager=forloop.counter|in_list:"1,2,3,4,5" %}
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+  {# When this block reloads (after a cold TMDB cache, or Mark watched) the hero can appear or go: keep the header's hero mode in step. #}
+  <script>document.body.toggleAttribute('data-hero', {% if hero %}true{% else %}false{% endif %});</script>
+</div>

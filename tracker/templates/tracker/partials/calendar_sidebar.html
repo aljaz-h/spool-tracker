@@ -9,7 +9,7 @@
       </div>
       <div class="min-w-0 flex-1">
         <div class="text-[14px] font-semibold truncate group-hover:text-white">{{ featured.title.name }}</div>
-        <div class="text-xs text-ink-dim"><span class="text-base-content">{% epcode featured.episode.season featured.episode.episode %}</span> · New episode</div>
+        <div class="text-xs text-ink-dim"><span class="text-base-content">{% epcode featured.episode.season featured.episode.episode %}</span>, New episode</div>
       </div>
       <span class="btn btn-sm btn-primary gap-1 flex-none">{% icon "play" "w-3.5 h-3.5" %} Watch now</span>
     </a>
@@ -26,7 +26,13 @@
   </section>
 {% endif %}
 {% if not agenda_groups %}
-  <div class="empty !py-8">Nothing upcoming matches these filters — try widening them.</div>
+  {% if type_filter and type_filter != "all" or source_filter and source_filter != "all" %}
+    {% ui_empty_state "Nothing upcoming" "Nothing upcoming matches these filters. Try widening them." icon="calendar-days" size="page" %}
+  {% else %}
+    {# Mockup 27 "Calendar". #}
+    {% url 'tv' category="trending" as tv_url %}
+    {% ui_empty_state "Nothing coming up" "New episodes of shows you're watching will appear here." icon="calendar-days" size="page" action_label="Find a show" action_url=tv_url %}
+  {% endif %}
 {% else %}
   {% for group in agenda_groups %}
     <div class="{% if not forloop.first %}mt-5{% endif %}">
@@ -45,7 +51,7 @@
           </div>
           <span class="min-w-0 flex-1 text-[13px] truncate {% if group.date == today %}text-base-content font-medium{% else %}text-ink-dim{% endif %} group-hover:text-base-content">{{ rs.title.name }}</span>
           <span class="flex-none text-[12.5px] {% if rs.episode %}font-mono{% endif %} text-ink-faint">
-            {% if rs.episode %}{% epcode rs.episode.season rs.episode.episode %}{% else %}{{ rs.get_release_type_display }}{% endif %}{% if rs.has_exact_time %} <span class="font-sans text-ink-dim">&middot; {{ rs.release_date|time:time_format_str }}</span>{% endif %}
+            {% if rs.episode %}{% epcode rs.episode.season rs.episode.episode %}{% else %}{{ rs.get_release_type_display }}{% endif %}{% if rs.has_exact_time %}<span class="font-sans text-ink-dim">, {{ rs.release_date|time:time_format_str }}</span>{% endif %}
           </span>
         </a>
       {% endfor %}

@@ -72,3 +72,6 @@ urlpatterns = [
 
 if settings.SILK_ENABLED:
     urlpatterns.append(path("silk/", include("silk.urls", namespace="silk")))
+
+# 404 with the sign-in artwork for a signed-in profile (mockup 28).
+handler404 = "tracker.views.page_not_found"

@@ -1,9 +1,23 @@
-{% load icons %}{# ui_empty_state: what is missing and the action that fixes it #}
+{% load icons %}{# ui_empty_state: what is missing and the action that fixes it. size="page": the centred tile of mockup 27. #}
+{% if size == "page" %}
+<div class="empty-page">
+  {% if icon %}<span class="empty-page-icon" aria-hidden="true">{% icon icon "w-11 h-11" %}</span>{% endif %}
+  <p class="empty-page-title">{{ title }}</p>
+  {% if text %}<p class="empty-page-text">{{ text }}</p>{% endif %}
+  {% if action_label or action2_label %}
+    <div class="empty-page-actions">
+      {% if action_label %}{% if action_url %}<a href="{{ action_url }}" class="btn {% if action_primary %}btn-primary{% else %}btn-soft{% endif %} min-h-11" {{ action_attrs }}>{% if action_icon %}{% icon action_icon "w-4 h-4" %}{% endif %}{{ action_label }}</a>{% else %}<button type="button" class="btn {% if action_primary %}btn-primary{% else %}btn-soft{% endif %} min-h-11" {{ action_attrs }}>{% if action_icon %}{% icon action_icon "w-4 h-4" %}{% endif %}{{ action_label }}</button>{% endif %}{% endif %}
+      {% if action2_label %}{% if action2_url %}<a href="{{ action2_url }}" class="btn btn-soft min-h-11" {{ action2_attrs }}>{% if action2_icon %}{% icon action2_icon "w-4 h-4" %}{% endif %}{{ action2_label }}</a>{% else %}<button type="button" class="btn btn-soft min-h-11" {{ action2_attrs }}>{% if action2_icon %}{% icon action2_icon "w-4 h-4" %}{% endif %}{{ action2_label }}</button>{% endif %}{% endif %}
+    </div>
+  {% endif %}
+</div>
+{% else %}
 <div class="empty-state">
   {% if icon %}<span class="empty-state-icon" aria-hidden="true">{% icon icon "w-4 h-4" %}</span>{% endif %}
   <div class="min-w-0 flex-1">
     <p class="empty-state-title">{{ title }}</p>
     {% if text %}<p class="empty-state-text">{{ text }}</p>{% endif %}
   </div>
-  {% if action_label %}{% if action_url %}<a href="{{ action_url }}" class="btn btn-soft min-h-11 flex-none" {{ action_attrs }}>{{ action_label }}</a>{% else %}<button type="button" class="btn btn-soft min-h-11 flex-none" {{ action_attrs }}>{{ action_label }}</button>{% endif %}{% endif %}
+  {% if action_label %}{% if action_url %}<a href="{{ action_url }}" class="btn {% if action_primary %}btn-primary{% else %}btn-soft{% endif %} min-h-11 flex-none" {{ action_attrs }}>{{ action_label }}</a>{% else %}<button type="button" class="btn {% if action_primary %}btn-primary{% else %}btn-soft{% endif %} min-h-11 flex-none" {{ action_attrs }}>{{ action_label }}</button>{% endif %}{% endif %}
 </div>
+{% endif %}

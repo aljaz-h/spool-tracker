@@ -1,0 +1,58 @@
+{% load tracker_extras icons %}
+{% comment %}
+  One row of the full notifications page (notifications.html, mockup 03).
+  context: n (Notification with .display_message, select_related title and
+  release_schedule); is_today (the row's day is today: "2 hours ago",
+  otherwise the clock time, as the day label above already says the date);
+  active_profile and changelog_url come from the context processor.
+
+  data-cat feeds the page's category rail: releases, household, system.
+  Kinds outside those three (watchlist time capsule, Wrapped ready) show
+  under All only. Dismiss is mark-as-read, a plain POST that comes back to
+  this page (see views.mark_notification_read's non-HTMX branch).
+{% endcomment %}
+<div
+  data-ntf-item data-notification-row
+  data-cat="{% if n.kind == 'new_release' or n.kind == 'upcoming_release' or n.kind == 'digital_release' %}releases{% elif n.kind == 'recommendation_received' or n.kind == 'recommendation_watched' or n.kind == 'recommendation_replied' %}household{% elif n.kind == 'sync_failed' or n.kind == 'system_update' or n.kind == 'import_status' or n.kind == 'backup_status' or n.kind == 'export_status' %}system{% else %}other{% endif %}"
+  {% if not n.read %}data-unread{% endif %}
+  x-show="shows($el.dataset.cat)"
+  class="ntf-row{% if not n.read %} is-unread{% endif %}"
+>
+  <div class="ntf-art {% if n.title %}{% if not n.title.poster_url %}{{ n.title.pk|gradient_class }}{% endif %}{% else %}is-icon{% endif %}">
+    {% if n.title and n.title.poster_url %}
+      <img src="{{ n.title.poster_url|poster_size:"w154" }}" alt="" loading="lazy">
+    {% endif %}
+    {% if n.title %}
+      <span class="ntf-kind {{ n.kind|notification_icon_tone }}">{% icon n.kind|notification_icon "w-3 h-3" %}</span>
+    {% else %}
+      <span class="{{ n.kind|notification_icon_tone }}">{% icon n.kind|notification_icon "w-5 h-5" %}</span>
+    {% endif %}
+  </div>
+  <div class="min-w-0 flex-1">
+    <p class="ntf-text">
+      {% if n.title %}
+        <a href="{% url 'title_detail' n.title.pk %}">{{ n.display_message }}</a>
+      {% elif n.link %}
+        <a href="{{ n.link }}">{{ n.display_message }}</a>
+      {% elif n.kind == "system_update" %}
+        <a href="{{ changelog_url }}" target="_blank" rel="noopener">{{ n.display_message }}</a>
+      {% else %}
+        {{ n.display_message }}
+      {% endif %}
+      {% if not n.read %}<span class="unread-dot" aria-hidden="true"></span><span class="sr-only">Unread.</span>{% endif %}
+    </p>
+    <p class="ntf-when">
+      {% if is_today %}{{ n.created_at|short_timesince }} ago{% elif active_profile.time_format == "24h" %}{{ n.created_at|time:"H:i" }}{% else %}{{ n.created_at|time:"g:i A" }}{% endif %}
+    </p>
+  </div>
+  {% if n.kind == "system_update" and changelog_url %}
+    <a href="{{ changelog_url }}" target="_blank" rel="noopener" class="btn btn-soft min-h-10 flex-none max-sm:hidden">What's new</a>
+  {% endif %}
+  {% if not n.read %}
+    <form method="post" action="{% url 'mark_notification_read' n.pk %}" class="flex-none">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button type="submit" title="Dismiss" aria-label="Dismiss notification" class="ntf-dismiss">{% icon "x" "w-4 h-4" %}</button>
+    </form>
+  {% endif %}
+</div>

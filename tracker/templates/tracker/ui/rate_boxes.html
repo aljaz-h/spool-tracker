@@ -1,0 +1,6 @@
+{# Rating 1 to 10. context: value (0 = not rated); boxes (1..10, from the tag); label. #}
+<div class="rate-boxes" role="group" aria-label="{{ label|default:"Your rating" }}">
+  {% for n in boxes %}
+    <button type="button" class="rate-box{% if n <= value %} is-on{% endif %}" aria-pressed="{% if n == value %}true{% else %}false{% endif %}" aria-label="Rate {{ n }} of 10">{{ n }}</button>
+  {% endfor %}
+</div>

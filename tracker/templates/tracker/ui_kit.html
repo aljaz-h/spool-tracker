@@ -1,160 +1,348 @@
 {% extends "tracker/base.html" %}
-{% load ui icons badges_ui %}
-{% block title %}UI kit · Spool{% endblock %}
+{% load ui icons badges_ui tracker_extras %}
+{% block title %}UI kit | Spool{% endblock %}
 {% block content %}
 {% comment %}
-  Every shared component (Components 1 and 2), rendered from the same tags the
-  pages use (templatetags/ui.py). A page that needs one of these takes it from
-  here; it does not restyle its own.
+  Every shared component, rendered from the same tags and partials the pages
+  use (templatetags/ui.py, templates/tracker/ui/). A page that needs one of
+  these includes it from there; it does not restyle its own. Titles, people,
+  episodes and scores below are this profile's own; where a control is shown
+  in a state (pressed, filled, focused) it is only showing the state.
 {% endcomment %}
-{% page_head "UI kit" "The controls and content blocks every page reuses." %}{% endpage_head %}
+{% page_head "UI kit" "The colours, type and parts every page is built from." %}{% endpage_head %}
 
-<div class="grid gap-6 lg:grid-cols-2">
-  {% panel title="Buttons" %}
-    <div class="flex flex-wrap items-center gap-3">
-      {% ui_button "New list" "primary" %}
-      {% ui_button "Refresh" "secondary" icon="refresh-cw" %}
-      {% ui_button "Clear all" "ghost" %}
-      {% ui_button "Disconnect" "danger" %}
-    </div>
-    <div class="flex flex-wrap items-center gap-3 mt-3">
-      {% ui_button "Compact" compact=True %}
-      {% ui_button "Disabled" disabled=True %}
-      {% ui_button "More" icon="ellipsis" icon_only=True %}
-      {% ui_button "Close" "ghost" icon="x" icon_only=True %}
+<div class="flex flex-col gap-6">
+
+  {% panel title="Colour" %}
+    <div class="kit-swatches">
+      {% for name, hex, use, cls in swatches %}
+        <div class="min-w-0">
+          <div class="kit-swatch {{ cls }}"></div>
+          <div class="mt-3 text-sm font-semibold">{{ name }}</div>
+          <div class="text-sm text-ink-dim">{{ hex }}</div>
+          <div class="text-sm text-ink-dim">{{ use }}</div>
+        </div>
+      {% endfor %}
     </div>
   {% endpanel %}
 
-  {% panel title="Tabs: three patterns, one job each" %}
-    <p class="ui-help mb-1">Underline · page sections</p>
-    {% ui_tabs tabs "underline" "Sections" %}
-    <p class="ui-help mt-4 mb-1">Segmented · view or range</p>
-    {% ui_tabs ranges "segmented" "Range" %}
-    <p class="ui-help mt-4 mb-1">Chips · filters (single select)</p>
-    {% ui_tabs types "chips" "Type" %}
+  <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+    {% panel title="Type" %}
+      <div class="kit-type-row"><span>Title</span><span class="text-5xl lg:text-6xl font-bold tracking-tight [overflow-wrap:anywhere]">{% if kit_titles %}{{ kit_titles.0.name }}{% else %}Spool{% endif %}</span></div>
+      <div class="kit-type-row"><span>Page</span><span class="text-4xl font-bold">Watch history</span></div>
+      <div class="kit-type-row"><span>Section</span><span class="text-2xl font-bold">Continue watching</span></div>
+      <div class="kit-type-row"><span>Card</span><span class="text-lg font-semibold">{% if episode_rows %}{{ episode_rows.0.name|default:"Episode" }}{% else %}Card title{% endif %}</span></div>
+      <div class="kit-type-row"><span>Body</span><span>Body text is Figtree at 16px, with lines about 70 characters long.</span></div>
+      <div class="kit-type-row"><span>Metadata</span><span class="text-ink-dim">{% if episode_rows %}Episode {{ episode_rows.0.number }}{% if episode_rows.0.runtime %}, {{ episode_rows.0.runtime }} min{% endif %}{% else %}2026, 1h 52m{% endif %}</span></div>
+    {% endpanel %}
+
+    {% panel title="Buttons" %}
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="button" class="btn btn-primary">{% icon "check" "w-5 h-5" %}Mark watched</button>
+        {% ui_button "Add to list" "secondary" icon="plus" %}
+      </div>
+      <div class="flex flex-wrap items-center gap-3 mt-3">
+        {% ui_button "Cancel" "ghost" %}
+        {% ui_button "Remove" "danger" icon="trash-2" %}
+      </div>
+      <p class="ui-help mt-4 mb-2">States</p>
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="btn btn-primary !bg-amber-hover pointer-events-none">Hover</span>
+        <span class="btn btn-soft outline-2 outline-offset-2 outline-primary [outline-style:solid] pointer-events-none">Focus</span>
+        {% ui_button "Disabled" "primary" disabled=True %}
+      </div>
+      <div class="flex flex-wrap items-center gap-3 mt-4">
+        <button type="button" class="icon-ring" aria-label="Mark watched">{% icon "check" "w-5 h-5" %}</button>
+        <button type="button" class="icon-plain" aria-label="Like">{% icon "heart" "w-6 h-6" %}</button>
+        <button type="button" class="icon-plain" aria-label="Share">{% icon "share" "w-6 h-6" %}</button>
+        <button type="button" class="icon-plain" aria-label="More">{% icon "ellipsis" "w-6 h-6" %}</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 mt-4">
+        {% ui_button "Compact" compact=True %}
+        {% ui_button "Refresh" "secondary" icon="refresh-cw" icon_only=True %}
+        {% ui_button "Close" "ghost" icon="x" icon_only=True %}
+      </div>
+    {% endpanel %}
+  </div>
+
+  {% panel title="Poster cards" %}
+    {% if poster_titles %}
+      <p class="ui-help mb-4">Your own titles, each in its real state. Hover or focus a card for its actions.</p>
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-4">
+        {% for title in poster_titles %}
+          {% include "tracker/partials/poster_card.html" with title=title width_class="min-w-0" %}
+        {% endfor %}
+      </div>
+    {% else %}
+      {% ui_empty_state "No titles yet" "Poster cards show up here once you have watched or tracked something." icon="film" %}
+    {% endif %}
   {% endpanel %}
 
-  {% panel title="Chips: multi-select, removable, people" %}
-    <div class="fchips">
-      {% ui_chip "Watchlist" selected=True check=True %}
-      {% ui_chip "Anime" check=True %}
-      {% ui_chip "Marvel" check=True %}
-    </div>
-    <div class="flex flex-wrap items-center gap-2 mt-3">
-      {% ui_chip "English" removable=True %}
-      {% ui_button "Clear all" "ghost" compact=True %}
-    </div>
-    <div class="fchips mt-3">
-      {% ui_chip "All members" selected=True count=9 %}
-      {% ui_chip "Timi" dot="#f0604a" %}
-      {% ui_chip "gider" dot="#6b9be8" %}
-      {% ui_chip "TV" dot="tv" %}
-    </div>
-  {% endpanel %}
-
-  {% panel title="Checkbox, radio, toggle, mark watched" %}
-    <div class="flex flex-wrap items-center gap-x-6 gap-y-1">
-      {% ui_checkbox "Off" %}
-      {% ui_checkbox "On" checked=True %}
-      {% ui_checkbox "Some" indeterminate=True %}
-      {% ui_radio "Radio" name="kit-radio" %}
-      {% ui_radio "Radio on" name="kit-radio" checked=True %}
-    </div>
-    <div class="flex flex-wrap items-center gap-x-6 gap-y-1">
-      {% ui_toggle "Toggle off" %}
-      {% ui_toggle "Toggle on" checked=True %}
-    </div>
-    <div class="flex flex-wrap items-center gap-x-6 gap-y-1 mt-1">
-      {% ui_mark_watched %}
-      {% ui_mark_watched watched=True %}
+  {% panel title="Show status" %}
+    <p class="ui-help -mt-2 mb-5">For TV and anime. Movies are only watched or not.</p>
+    <div class="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
+      {% for ex in show_status_examples %}
+        <div class="flex gap-4 min-w-0">
+          {% if ex.title %}
+            <a href="{% url 'title_detail' ex.title.pk %}" class="poster block w-24 flex-none">{% if ex.title.poster_url %}<img src="{{ ex.title.poster_url|poster_size:"w185" }}" alt="{{ ex.title.name }}" loading="lazy" class="absolute inset-0">{% endif %}</a>
+          {% endif %}
+          <div class="min-w-0">
+            {% ui_show_status ex.status %}
+            <p class="mt-3 text-ink-dim">{{ ex.text }}</p>
+            {% if ex.title %}<p class="mt-2 text-sm truncate">{{ ex.title.name }}</p>{% endif %}
+          </div>
+        </div>
+      {% endfor %}
     </div>
   {% endpanel %}
 
-  {% panel title="Inputs and select" %}
-    {% ui_search "q" "Search history…" shortcut="/" %}
-    <div class="grid gap-4 sm:grid-cols-2 mt-4">
-      {% ui_field "List name" "kit_name" "Horror classics" help="Focus: white border and amber ring" %}
-      {% ui_field "Username" "kit_user" "admin" error="That username is taken." %}
-      {% ui_select "Sort" "kit_sort" sort_options "new" %}
+  <div class="grid gap-6 lg:grid-cols-2">
+    {% panel title="Continue card" %}
+      {% if continue_cards %}
+        <div class="grid gap-4 sm:grid-cols-2">
+          {% for c in continue_cards %}
+            {% url 'title_detail' c.title.pk as c_url %}
+            {% include "tracker/ui/continue_card.html" with title=c.title art_url=c.art_url line=c.line percent=c.percent url=c_url %}
+          {% endfor %}
+        </div>
+      {% else %}
+        {% ui_empty_state "Nothing in progress" "Start a show or a movie and it shows up here." icon="play" %}
+      {% endif %}
+    {% endpanel %}
+
+    {% panel title="Tracking status and rating" %}
+      <p class="ui-help mb-3">Shown with Watching pressed and a rating of 9.</p>
+      {% ui_track_tiles "watching" %}
+      <div class="mt-3">{% ui_rate_boxes 9 %}</div>
+      <div class="mt-5 grid gap-5 sm:grid-cols-2">
+        <div>
+          <p class="ui-help mb-2">{% if scores_title %}Real scores for {{ scores_title.name }}.{% else %}Real data: this library has no scores yet.{% endif %}</p>
+          {% ui_ext_scores scores %}
+        </div>
+        <div>
+          <p class="ui-help mb-2"><span class="kit-sample !ml-0">Sample</span> Made-up scores, here only, to check the layout.</p>
+          {% ui_ext_scores sample_scores %}
+        </div>
+      </div>
+    {% endpanel %}
+  </div>
+
+  {% panel title="Episode rows" %}
+    {% if episode_rows %}
+      <p class="ui-help mb-3">{{ episode_show.name }}</p>
+      <div class="flex flex-col gap-1">
+        {% for ep in episode_rows %}{% include "tracker/ui/episode_row.html" with ep=ep %}{% endfor %}
+      </div>
+      <p class="ui-help mt-5 mb-3">With "Blur unwatched episodes" on (Settings, Appearance): stills of unwatched episodes blur and their descriptions hide.</p>
+      <div class="spoiler-preview flex flex-col gap-1">
+        {% for ep in episode_rows %}{% include "tracker/ui/episode_row.html" with ep=ep %}{% endfor %}
+      </div>
+    {% else %}
+      {% ui_empty_state "No show in progress" "Episode rows show up here once you are watching a show." icon="tv" %}
+    {% endif %}
+  {% endpanel %}
+
+  {% panel title="Schedule guide" %}
+    {% include "tracker/ui/schedule_guide.html" with guide=guide %}
+  {% endpanel %}
+
+  <div class="grid gap-6 lg:grid-cols-3">
+    <div class="flex flex-col gap-6 min-w-0">
+      {% panel title="Search" %}
+        {% ui_search "kit_q" "Search titles and people" shortcut="/" label="Search" %}
+        {% if search_results %}<div class="mt-4">{% include "tracker/ui/search_results.html" with results=search_results %}</div>{% endif %}
+      {% endpanel %}
+
+      {% panel title="Fields" %}
+        <div class="flex flex-col gap-4">
+          {% ui_field "List name" "kit_name" "Winter evenings" %}
+          {% ui_field "Server address" "kit_server" "http://spool.local:8000" help="Use the address other devices at home can reach." %}
+          {% ui_field "Runtime" "kit_runtime" "abc" error="Enter a number of minutes." %}
+          {% ui_select "Sort" "kit_sort" select_options "new" %}
+        </div>
+      {% endpanel %}
+
+      {% panel title="Switches, checkboxes, radios" %}
+        <div class="grid grid-cols-2 gap-x-6 gap-y-2">
+          {% ui_toggle "Hide watched" checked=True %}
+          {% ui_radio "Everyone" name="kit-radio" checked=True %}
+          {% ui_toggle "Share activity" %}
+          {% ui_radio "Only me" name="kit-radio" %}
+          {% ui_checkbox "Movies" checked=True %}
+          {% ui_checkbox "TV shows" checked=True %}
+          {% ui_checkbox "Anime" %}
+          {% ui_checkbox "Some" indeterminate=True %}
+        </div>
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-1 mt-3">
+          {% ui_mark_watched %}
+          {% ui_mark_watched watched=True %}
+        </div>
+      {% endpanel %}
+    </div>
+
+    <div class="flex flex-col gap-6 min-w-0">
+      {% panel title="Dropdown" %}
+        <div class="flex flex-wrap gap-3">
+          {% include "tracker/ui/pill_select.html" with key="Sort" options=sort_options current="" id="kit-sort-menu" %}
+          {% include "tracker/ui/pill_select.html" with key="Year" options=year_options current=year_options.0.value id="kit-year-menu" %}
+        </div>
+      {% endpanel %}
+
+      {% panel title="Menu" %}
+        <p class="ui-help mb-3">W, R and L work only while the menu is open, never while typing.</p>
+        <div class="menu-surface p-2 max-w-xs">
+          <button type="button" class="menu-row w-full">{% icon "check" "ico-menu w-5 h-5" %}<span class="menu-row-label">Mark as watched</span><kbd class="menu-row-key">W</kbd></button>
+          <button type="button" class="menu-row w-full">{% icon "star" "ico-menu w-5 h-5" %}<span class="menu-row-label">Rate</span><kbd class="menu-row-key">R</kbd></button>
+          <button type="button" class="menu-row w-full">{% icon "plus" "ico-menu w-5 h-5" %}<span class="menu-row-label">Add to list</span><kbd class="menu-row-key">L</kbd></button>
+          {% if recommend_to %}<button type="button" class="menu-row w-full">{% icon "share" "ico-menu w-5 h-5" %}<span class="menu-row-label">Recommend to {{ recommend_to.display_name }}</span></button>{% endif %}
+          <div class="menu-sep"></div>
+          <button type="button" class="menu-row menu-row-danger w-full">{% icon "trash-2" "ico-menu w-5 h-5" %}<span class="menu-row-label">Remove from history</span></button>
+        </div>
+      {% endpanel %}
+
+      {% panel title="Tabs, segments, chips, pages" %}
+        {% ui_tabs tabs "underline" "Sections" %}
+        <div class="mt-4">{% ui_tabs types "segmented" "Type" %}</div>
+        <div class="flex flex-wrap items-center gap-2 mt-4">
+          {% ui_chip "Drama" selected=True %}
+          {% ui_chip "Mystery" %}
+          {% ui_chip "2026" removable=True %}
+        </div>
+        <div class="fchips mt-3">
+          {% ui_chip "Watchlist" selected=True check=True %}
+          {% ui_chip "Anime" check=True %}
+          {% ui_chip "All members" count=4 %}
+        </div>
+        <div class="mt-4">{% ui_tabs ranges "chips" "Range" %}</div>
+        <div class="mt-5">{% ui_pagination 1 38 "" "" %}</div>
+      {% endpanel %}
+    </div>
+
+    <div class="flex flex-col gap-6 min-w-0">
+      {% panel title="Filters" %}
+        <div x-data="{ yFrom: 1998, yTo: 2026, rFrom: 6.5, rTo: 10, mFrom: 40, mTo: 140 }">
+          <p class="ui-label mb-2">Genre</p>
+          <div class="flex flex-wrap gap-2">
+            {% ui_chip "Sci-Fi" selected=True removable=True %}
+            {% ui_chip "Mystery" selected=True removable=True %}
+            {% ui_chip "Drama" %}
+            {% ui_chip "Horror" %}
+          </div>
+          <div class="flex justify-between mt-5 text-ink-dim"><span>Year</span><span x-text="`${yFrom} to ${yTo}`">1998 to 2026</span></div>
+          {% include "tracker/partials/dual_range_slider.html" with label="" name_from="kit_y_from" name_to="kit_y_to" min=1950 max=2026 from_var="yFrom" to_var="yTo" %}
+          <div class="flex justify-between mt-5 text-ink-dim"><span>Rating</span><span x-text="`${rFrom} to ${rTo}`">6.5 to 10</span></div>
+          {% include "tracker/partials/dual_range_slider.html" with label="" name_from="kit_r_from" name_to="kit_r_to" min=0 max=10 step=0.5 from_var="rFrom" to_var="rTo" %}
+          <div class="flex justify-between mt-5 text-ink-dim"><span>Runtime</span><span x-text="`${mFrom}m to ${mTo}m`">40m to 140m</span></div>
+          {% include "tracker/partials/dual_range_slider.html" with label="" name_from="kit_m_from" name_to="kit_m_to" min=0 max=240 step=5 from_var="mFrom" to_var="mTo" %}
+          <p class="ui-label mt-5 mb-2">Status</p>
+          {% ui_checkbox "Hide watched" checked=True %}
+          {% ui_checkbox "Only on a household list" %}
+          <div class="flex items-center gap-3 mt-4">
+            {% ui_button "Show results" "primary" %}
+            {% ui_button "Clear" "ghost" %}
+            {% ui_filters_button 2 %}
+          </div>
+        </div>
+      {% endpanel %}
+
+      {% panel title="Calendar" %}
+        {% include "tracker/ui/month_calendar.html" with cal=cal %}
+        <p class="ui-help mt-3">Dots are your releases that day. Today is amber; the ring marks a picked day.</p>
+      {% endpanel %}
+
+      {% panel title="Messages" %}
+        <div class="flex flex-col gap-3">
+          {% if toast_title %}
+            {% with "Marked “"|add:toast_title.name|add:"” as watched" as toast_text %}{% ui_toast toast_text icon="check" action_label="Undo" action_url="#" %}{% endwith %}
+          {% endif %}
+          {% ui_toast "Trakt sync stopped." tone="warning" icon="bell" action_label="Sign in" action_url="#" %}
+          {% ui_toast "Saved" %}
+          {% ui_toast "Couldn't save the list. Try again." tone="error" %}
+          {% ui_toast "That play wasn't saved" tone="error" sub="Try again in a moment." action_label="Try again" %}
+          {% ui_toast "Removed from the list" icon="circle-check" sub="You can put it back." action_label="Undo" %}
+        </div>
+      {% endpanel %}
+    </div>
+  </div>
+
+  {% panel title="Icons" %}
+    <p class="ui-help mb-4">Phosphor, regular weight.</p>
+    <div class="kit-icons">
+      {% for name in kit_icons %}<span class="inline-flex w-10 h-10 items-center justify-center" title="{{ name }}">{% icon name "w-8 h-8" %}</span>{% endfor %}
     </div>
   {% endpanel %}
 
-  {% panel title="Toolbar and pagination" %}
-    <div class="toolbar justify-between">
-      {% ui_tabs types "segmented" "Type" %}
-      <div class="flex items-center gap-2">
-        {% ui_filters_button 2 %}
+  <div class="grid gap-6 lg:grid-cols-2">
+    {% panel title="Section header, meta line, episode code and badges" %}
+      {% ui_section_head "Recently watched" nav.plays_today "#" "History" %}
+      <div class="flex flex-col gap-1.5">
+        {% for t in kit_titles|slice:":3" %}{% ui_meta t.media_type t.year %}{% empty %}{% ui_meta "movie" 2026 %}{% endfor %}
+      </div>
+      {% if episode_rows %}<p class="mt-3 text-sm">{% epcode 1 episode_rows.0.number %} <span class="text-ink-dim">{{ episode_rows.0.name }}</span></p>{% else %}<p class="mt-3 text-sm">{% epcode 1 1 %}</p>{% endif %}
+      <div class="flex flex-wrap items-center gap-2 mt-3">
+        {% ui_badge "Nuvio" %}
+        {% ui_badge "Binge session" %}
+        {% ui_badge "Moved" "attention" dot=True %}
+        {% ui_badge "Synced" "success" dot=True %}
+        {% ui_badge "Next" "outline" %}
+      </div>
+    {% endpanel %}
+
+    {% panel title="Stat tiles and progress" %}
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {% ui_stat_tile nav.movies_watched "movies watched" %}
+        {% ui_stat_tile nav.tv_watching "shows in progress" %}
+        {% ui_stat_tile nav.hours_this_month "this month" unit="h" %}
+      </div>
+      <p class="ui-help mt-5 mb-1.5">Progress, shown at 68%</p>
+      <div class="progress-track max-w-[260px]"><div class="progress-fill" style="width: 68%"></div></div>
+      <div class="progress-track max-w-[260px] mt-3"><div class="progress-fill progress-fill-done" style="width: 100%"></div></div>
+    {% endpanel %}
+
+    {% panel title="Loading, empty and banner" %}
+      {% ui_skeleton %}
+      <div class="mt-4">{% ui_empty_state "My schedule is off" "Plan what to watch around the hours you are free." icon="clock" action_label="Turn on" %}</div>
+      <div class="mt-4">{% ui_banner "The last automatic backup failed." action_label="Show problems" %}</div>
+      <div class="mt-4">{% ui_empty_state "No lists yet" "Group titles your way, and share a list with someone at home." icon="list-checks" size="page" action_label="New list" action_icon="plus" action_url="#" %}</div>
+      <div class="mt-4">{% ui_empty_state "No plays yet" "Mark something watched, or bring in your history from another tracker." icon="history" size="page" action_label="Import history" action_icon="upload" action_url="#" action2_label="Log a play" action2_icon="plus" action2_url="#" %}</div>
+      <div class="mt-4">{% ui_banner "Your sign-in expired. Nothing is lost." lead="Trakt sync stopped" tone="warning" icon="triangle-alert" action_label="Sign in again" action_primary=True action_url="#" %}</div>
+      <div class="mt-4">{% ui_banner "Plays are kept and sent when you're back." lead="You're offline" tone="info" icon="wifi-off" action_label="Try now" %}</div>
+      <div class="mt-4 toolbar justify-between">
+        {% ui_tabs ranges "segmented" "Range" %}
         <div class="seg" role="group" aria-label="Layout">
           <button type="button" class="seg-item" aria-pressed="true" aria-label="Grid">{% icon "layout-grid" "w-4 h-4" %}</button>
           <button type="button" class="seg-item" aria-pressed="false" aria-label="List">{% icon "list" "w-4 h-4" %}</button>
         </div>
       </div>
-    </div>
-    <div class="mt-5">{% ui_pagination 1 100 "" "992 days" %}</div>
-  {% endpanel %}
+    {% endpanel %}
 
-  {% panel title="Section header, meta line, episode code and badges" %}
-    {% ui_section_head "Recently watched" 28 "#" "History" %}
-    <div class="flex flex-col gap-1.5">
-      {% ui_meta "movie" 2026 7.8 %}
-      {% ui_meta "tv" 2022 8.1 %}
-      {% ui_meta "anime" 2024 8.0 %}
-    </div>
-    <p class="mt-3 text-sm">{% epcode 1 9 %} <span class="text-ink-dim">Embrace and Whisper</span> &nbsp; {% epcode 1 1 5 %} <span class="text-ink-dim">range</span></p>
-    <div class="flex flex-wrap items-center gap-2 mt-3">
-      {% ui_badge "Nuvio" %}
-      {% ui_badge "Binge session" %}
-      {% ui_badge "Season finale" %}
-      {% ui_badge "Moved" "attention" dot=True %}
-      {% ui_badge "Synced" "success" dot=True %}
-      {% ui_badge "Next" "outline" %}
-    </div>
-  {% endpanel %}
+    {% panel title="Level medals" %}
+      <p class="text-sm text-ink-dim mb-4">Three stages of three steps, then Legend in amber.</p>
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-6">
+        {% for lv in medal_levels %}
+          <div class="flex flex-col items-center gap-2 text-center min-w-0">
+            {% level_medal lv.level "lg" %}
+            <div class="text-[13px] font-semibold">Level {{ lv.level }}, {{ lv.name }}</div>
+            <div class="text-[12px] text-ink-dim">{{ lv.floor }} XP</div>
+          </div>
+        {% endfor %}
+      </div>
+      <div class="flex flex-wrap items-center gap-4 mt-6">
+        {% for lv in medal_levels %}{% level_medal lv.level "sm" %}{% endfor %}
+      </div>
+      <div class="flex flex-wrap items-center gap-3 mt-4">
+        {% for lv in medal_levels %}<span class="level-dot-demo">{% level_medal lv.level "xs" %}</span>{% endfor %}
+      </div>
+    {% endpanel %}
+  </div>
 
-  {% panel title="Stat tile, panel and progress" %}
-    <div class="grid grid-cols-3 gap-4">
-      {% ui_stat_tile "33" "day streak" note="Record 36 days" percent=92 %}
-      {% ui_stat_tile "2,051" "movies watched" note="2,819 total plays" %}
-      {% ui_stat_tile "445" "total watch time" unit="days" note="10,684 h 24 m" %}
-    </div>
-    <p class="ui-help mt-5 mb-1.5">Playback progress · the thin bar on tiles</p>
-    <div class="progress-track max-w-[260px]"><div class="progress-fill" style="width: 68%"></div></div>
-    <p class="ui-help mt-4">Show or list progress is the filled block (the detail page and a list's page); the two never share a style.</p>
-  {% endpanel %}
-
-  {% panel title="Loading, empty, banner and toast" %}
-    {% ui_skeleton %}
-    <div class="mt-4">{% ui_empty_state "My schedule is off" "Plan what to watch around the hours you are free." icon="clock" action_label="Turn on" %}</div>
-    <div class="mt-4">{% ui_banner "Automatic backup on 20 Oct failed." action_label="Show problems" %}</div>
-    <div class="mt-4">{% ui_toast "Saved" %}</div>
-  {% endpanel %}
-
-  {% panel title="Level medals" %}
-    <p class="text-sm text-ink-dim mb-4">Three stages of three steps (grey, blue, white), then Legend in amber. The outline gives the stage, the frames or pips the step.</p>
-    <div class="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-6">
-      {% for lv in medal_levels %}
-        <div class="flex flex-col items-center gap-2 text-center min-w-0">
-          {% level_medal lv.level "lg" %}
-          <div class="text-[13px] font-semibold">Level {{ lv.level }} &middot; {{ lv.name }}</div>
-          <div class="font-mono text-[12px] text-ink-dim">{{ lv.floor }} XP</div>
-        </div>
-      {% endfor %}
-    </div>
-    <div class="flex flex-wrap items-center gap-4 mt-6">
-      {% for lv in medal_levels %}{% level_medal lv.level "sm" %}{% endfor %}
-    </div>
-    <div class="flex flex-wrap items-center gap-3 mt-4">
-      {% for lv in medal_levels %}<span class="level-dot-demo">{% level_medal lv.level "xs" %}</span>{% endfor %}
-    </div>
-  {% endpanel %}
-
-  {% panel title="Tiles and rows" %}
-    <p class="text-sm text-ink-dim">These already exist as shared partials and are the only ones a page should use:</p>
-    <ul class="mt-2 text-sm flex flex-col gap-1">
-      <li><span class="epcode">partials/poster_card.html</span> — poster tile and the backdrop tile (Continue watching)</li>
-      <li><span class="epcode">partials/discover_tile.html</span> — poster tile for titles not tracked yet</li>
-      <li><span class="epcode">partials/activity_item.html</span> — activity row</li>
-      <li><span class="epcode">partials/toasts.html</span> — the live toast stack</li>
+  {% panel title="Shared partials" %}
+    <ul class="text-sm flex flex-col gap-1.5">
+      <li><span class="epcode">partials/poster_card.html</span>: poster card and the Continue watching card</li>
+      <li><span class="epcode">partials/discover_tile.html</span>: poster card for titles not tracked yet</li>
+      <li><span class="epcode">partials/activity_feed_row.html</span>: activity row</li>
+      <li><span class="epcode">partials/toasts.html</span>: the live toast stack</li>
+      <li><span class="epcode">ui/episode_row.html</span>, <span class="epcode">ui/schedule_guide.html</span>, <span class="epcode">ui/continue_card.html</span>, <span class="epcode">ui/month_calendar.html</span>, <span class="epcode">ui/pill_select.html</span>, <span class="epcode">ui/search_results.html</span></li>
     </ul>
   {% endpanel %}
 </div>

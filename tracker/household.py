@@ -94,9 +94,9 @@ def _lane(row, member, start, end, tz):
         note = "Dropped"
     sub = row["status_label"]
     if row["status"] == "watching" and row["position"]:
-        sub = f"Watching · {row['position']}"
+        sub = f"Watching, {row['position']}"
     elif row["status"] == "completed" and row["rating"]:
-        sub = f"Finished · rated {row['rating']}"
+        sub = f"Finished, rated {row['rating']}"
     elif row["status"] == "dropped" and row["watched"]:
         sub = f"Dropped after E{row['watched']}"
     note_left = round(nodes[-1]["left"] + nodes[-1]["width"], 2) if nodes else 0
@@ -139,10 +139,10 @@ def build_tv(members, viewer_id, total_episodes, now, tz):
     return {
         "kind": "tv",
         "rows": [r for _m, r in rows],
-        "summary": " · ".join(summary_parts),
+        "summary": ", ".join(summary_parts),
         "lanes": lanes,
         "window": {
-            "label": f"Last {weeks} weeks · {start:%b} {start.day} – today",
+            "label": f"Last {weeks} weeks, {start:%b} {start.day} – today",
             "ticks": _month_ticks(start, now),
         },
     }

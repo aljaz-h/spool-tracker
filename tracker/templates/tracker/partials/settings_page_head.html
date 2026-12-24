@@ -1,5 +1,9 @@
-{# context: title, description (one line). The header every Settings page opens with: no icon tile, then the page's panels. #}
-<header class="s-page-head">
-  <h2 class="s-page-title">{{ title }}</h2>
-  {% if description %}<p class="s-page-desc">{{ description }}</p>{% endif %}
+{% load icons %}
+{# context: title, description (one line), saves_live (bool, optional: "Changes save as you make them" on the right). The header every Settings section opens with (mockups 30-41). #}
+<header class="s-page-head set-head">
+  <div class="min-w-0">
+    <h2 class="s-page-title">{{ title }}</h2>
+    {% if description %}<p class="s-page-desc">{{ description }}</p>{% endif %}
+  </div>
+  {% if saves_live %}<p class="set-head-note">{% icon "check" "ico-sm w-4 h-4" %}Changes save as you make them</p>{% endif %}
 </header>

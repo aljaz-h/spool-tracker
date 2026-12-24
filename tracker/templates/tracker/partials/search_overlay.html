@@ -1,0 +1,164 @@
+{% load icons %}
+{% comment %}
+  The search overlay (mockup 15), opened by "/" anywhere and by the top bar's search icon (base.html,
+  topbar.html send spool:search). Rows come from views.search_quick while typing (300 ms after the last
+  key). Keys: Down from the box moves into the rows, Up/Down move, Enter opens, Esc closes; on a row,
+  W marks it watched, R goes to rating it, L adds it to a list. The letters only act on a row, never
+  while typing in the box. Enter in the box (or "See all results") opens the full results page.
+{% endcomment %}
+<div id="sq-root" x-data="spoolSearch()" @spool:search.window="show()" @keydown.escape.window="escape($event)" x-cloak>
+  <div x-show="open" x-ref="backdrop" class="sq-backdrop" @click="hide()"></div>
+  <div x-show="open" x-ref="panel" class="sq-panel" role="dialog" aria-modal="true" aria-label="Search"
+    @keydown="onKey($event)">
+    <form action="{% url 'search' %}" method="get" role="search" class="sq-field" @submit="if (!q.trim()) $event.preventDefault()">
+      {% icon "search" "w-[22px] h-[22px] text-ink-dim flex-none" %}
+      <input x-ref="input" type="text" name="q" x-model="q" @input.debounce.300ms="load()" autocomplete="off" spellcheck="false"
+        placeholder="Search titles, people and lists" aria-label="Search" aria-controls="sq-body">
+      <input type="hidden" name="type" :value="['movie', 'tv', 'anime'].includes(type) ? type : 'all'">
+      <button type="button" class="sq-esc" @click="hide()" aria-label="Close search">Esc</button>
+    </form>
+    <div class="sq-tabs" role="tablist" aria-label="Search in">
+      <button type="button" role="tab" class="sq-tab" :aria-selected="(type === 'all').toString()" @click="type = 'all'; load(); $refs.input.focus()">All</button>
+      <button type="button" role="tab" class="sq-tab" :aria-selected="(type === 'movie').toString()" @click="type = 'movie'; load(); $refs.input.focus()">Movies</button>
+      <button type="button" role="tab" class="sq-tab" :aria-selected="(type === 'tv').toString()" @click="type = 'tv'; load(); $refs.input.focus()">TV</button>
+      <button type="button" role="tab" class="sq-tab" :aria-selected="(type === 'anime').toString()" @click="type = 'anime'; load(); $refs.input.focus()">Anime</button>
+      <button type="button" role="tab" class="sq-tab" :aria-selected="(type === 'people').toString()" @click="type = 'people'; load(); $refs.input.focus()">People</button>
+      <button type="button" role="tab" class="sq-tab" :aria-selected="(type === 'lists').toString()" @click="type = 'lists'; load(); $refs.input.focus()">Lists</button>
+    </div>
+    <div id="sq-body" class="sq-body" x-ref="body" aria-live="polite">
+      <p class="sq-note">Type at least two letters. Your library, your lists and TMDB are searched as you type.</p>
+    </div>
+    <div x-show="menu" class="sq-menu" role="menu" aria-label="Save to a list" x-ref="menu">
+      <p class="sq-group">Add <span x-text="menuName"></span> to</p>
+      <div class="sq-menu-items" x-ref="menuItems"></div>
+    </div>
+    <div class="sq-foot">
+      <span class="sq-keys">
+        <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move</span>
+        <span><kbd>Enter</kbd> Open</span>
+        <span class="max-md:hidden"><kbd>W</kbd> Mark watched</span>
+        <span class="max-lg:hidden"><kbd>R</kbd> Rate</span>
+        <span class="max-lg:hidden"><kbd>L</kbd> Save to list</span>
+      </span>
+      <a :href="'{% url 'search' %}?q=' + encodeURIComponent(q.trim())" class="sq-all" x-show="q.trim().length > 1">See all results</a>
+    </div>
+    <p class="sq-toast" role="status" x-show="toast" x-text="toast"></p>
+  </div>
+</div>
+<script>
+  function spoolSearch() {
+    return {
+      open: false, q: '', type: 'all', menu: false, menuName: '', menuRow: null, toast: '', seq: 0, lastFocus: null,
+      show() {
+        if (this.open) return;
+        this.lastFocus = document.activeElement;
+        this.open = true;
+        // Show it now (x-show applies a tick later) so the box can take focus
+        // before the next key: otherwise the first letter typed is lost.
+        this.$refs.panel.style.removeProperty('display');
+        this.$refs.backdrop.style.removeProperty('display');
+        document.documentElement.classList.add('sq-lock');
+        this.focusBox(0);
+      },
+      focusBox(tries) {
+        // The panel may still be hidden for a frame or two after open flips.
+        const box = this.$refs.input;
+        box.focus(); box.select();
+        if (document.activeElement !== box && tries < 10) setTimeout(() => this.focusBox(tries + 1), 30);
+      },
+      hide() {
+        this.open = false; this.menu = false;
+        document.documentElement.classList.remove('sq-lock');
+        if (this.lastFocus && this.lastFocus.focus) this.lastFocus.focus();
+      },
+      rows() { return Array.from(this.$refs.body.querySelectorAll('[data-row]')); },
+      async load() {
+        const n = ++this.seq;
+        const url = '{% url "search_quick" %}?q=' + encodeURIComponent(this.q.trim()) + '&type=' + this.type;
+        try {
+          const resp = await fetch(url, { headers: { 'X-Requested-With': 'fetch' } });
+          if (!resp.ok || n !== this.seq) return;
+          this.$refs.body.innerHTML = await resp.text();
+        } catch (e) { /* keep the last rows */ }
+      },
+      say(text) { this.toast = text; clearTimeout(this._t); this._t = setTimeout(() => { this.toast = ''; }, 3200); },
+      csrf() { return document.cookie.match(/csrftoken=([^;]+)/)?.[1] || ''; },
+      async post(url, data) {
+        const body = new URLSearchParams(data || {});
+        return fetch(url, { method: 'POST', body, headers: { 'X-CSRFToken': this.csrf() } });
+      },
+      async watch(row) {
+        if (!row.dataset.watch) { this.say('Open the title to mark an episode watched'); return; }
+        const resp = await this.post(row.dataset.watch, { when: 'now' });
+        let label = resp.ok ? 'Marked ' + row.dataset.name + ' watched' : 'Couldn\'t mark it watched';
+        try { const j = await resp.clone().json(); if (j.label) label = j.label; } catch (e) {}
+        this.say(label);
+        if (resp.ok) this.load();
+      },
+      openMenu(row) {
+        const tpl = this.$refs.body.querySelector('#sq-lists');
+        this.$refs.menuItems.innerHTML = tpl ? tpl.innerHTML : '';
+        if (!this.$refs.menuItems.children.length) { this.say('You have no lists yet'); return; }
+        this.menuRow = row; this.menuName = row.dataset.name || ''; this.menu = true;
+        this.$nextTick(() => this.$refs.menuItems.querySelector('button')?.focus());
+      },
+      async addTo(button) {
+        const row = this.menuRow; if (!row) return;
+        const url = row.dataset.listUrl.replace('/0/', '/' + button.dataset.listId + '/');
+        const data = row.dataset.listTitleId ? { title_id: row.dataset.listTitleId } : {};
+        const resp = await this.post(url, data);
+        this.menu = false;
+        this.say(resp.ok ? 'Added ' + row.dataset.name + ' to ' + button.textContent : 'Couldn\'t add it');
+        row.focus();
+      },
+      escape(e) {
+        if (!this.open) return;
+        e.preventDefault();
+        if (this.menu) { this.menu = false; this.menuRow?.focus(); } else { this.hide(); }
+      },
+      onKey(e) {
+        const rows = this.rows();
+        const row = e.target.closest ? e.target.closest('[data-row]') : null;
+        if (this.menu && e.target.closest('.sq-menu')) {
+          const items = Array.from(this.$refs.menuItems.querySelectorAll('button'));
+          const i = items.indexOf(e.target);
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+          } else if (e.key === 'Enter' && i > -1) { e.preventDefault(); this.addTo(e.target); }
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          const i = rows.indexOf(row);
+          (rows[i + 1] || rows[0])?.focus();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          const i = rows.indexOf(row);
+          if (i <= 0) this.$refs.input.focus(); else rows[i - 1].focus();
+        } else if (row && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          const k = e.key.toLowerCase();
+          if (k === 'w') { e.preventDefault(); this.watch(row); }
+          else if (k === 'r') { e.preventDefault(); location.href = row.dataset.rate || row.href; }
+          else if (k === 'l' && row.dataset.listUrl) { e.preventDefault(); this.openMenu(row); }
+        } else if (e.key === 'Tab') {
+          // Keep Tab inside the dialog.
+          const f = Array.from(this.$refs.panel.querySelectorAll('input:not([type=hidden]), button, a[href]')).filter((el) => el.offsetParent);
+          if (!f.length) return;
+          if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+          else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+        }
+      },
+      init() {
+        this.$refs.body.addEventListener('click', (e) => {
+          const add = e.target.closest('[data-add]');
+          if (add) { e.preventDefault(); e.stopPropagation(); this.openMenu(add.closest('[data-row]')); }
+        });
+        this.$refs.menuItems.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-list-id]');
+          if (b) this.addTo(b);
+        });
+      },
+    };
+  }
+</script>

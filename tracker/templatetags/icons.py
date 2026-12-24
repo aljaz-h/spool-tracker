@@ -11,6 +11,19 @@ register = template.Library()
 _ICON_DIR = Path(settings.BASE_DIR) / "static" / "icons"
 _ID_COUNTER = itertools.count()
 _ID_RE = re.compile(r'\bid="([^"]+)"')
+_SVG_CACHE = {}
+
+
+def _read_svg(name):
+    # The files never change while the app runs, and a page can draw a few
+    # hundred icons: reading each from disk every time was a large part of
+    # a long page's render time. DEBUG keeps reading, so edits show at once.
+    if settings.DEBUG:
+        return (_ICON_DIR / f"{name}.svg").read_text()
+    svg = _SVG_CACHE.get(name)
+    if svg is None:
+        svg = _SVG_CACHE[name] = (_ICON_DIR / f"{name}.svg").read_text()
+    return svg
 
 
 def _uniquify_ids(svg):
@@ -39,20 +52,20 @@ def _uniquify_ids(svg):
 
 @register.simple_tag
 def icon(name, css_class="w-4 h-4"):
-    svg = (_ICON_DIR / f"{name}.svg").read_text()
-    svg = _uniquify_ids(svg)
-    # Vendored Lucide source is multi-line ("<svg\n  xmlns=...>"), not the
-    # single-line "<svg ...>" the stack addendum's snippet assumed — match
-    # bare "<svg" so the class lands right regardless of what follows.
+    svg = _uniquify_ids(_read_svg(name))
+    # Match bare "<svg" so the class lands right whatever follows it.
     # aria-hidden/focusable="false" once here instead of at each of the
     # ~100 call sites - every one of these is decorative (the accessible
     # name, where one's needed, always comes from the enclosing button's
     # own title/aria-label, never from the icon itself), so screen
     # readers should skip straight past it instead of announcing the raw
     # SVG or double-announcing alongside adjacent visible text.
+    # The interface icons are Phosphor Regular (static/icons/LICENSES):
+    # filled outlines on a 256 grid. The "ph" class gives them the extra
+    # stroke from DESIGN.md (app.css: 4.2 normal, 3.7 navbar, 3.9 menus,
+    # 5.5 small). Filled icons (*-fill) and brand marks (other viewBoxes)
+    # get no stroke and are left exactly as drawn.
+    if 'viewBox="0 0 256 256"' in svg and not name.endswith("-fill"):
+        css_class = f"ph {css_class}"
     svg = svg.replace("<svg", f'<svg class="{css_class}" aria-hidden="true" focusable="false"', 1)
-    # Bump from Lucide's default stroke-width="2" to a slightly heavier
-    # 2.5 across every vendored icon, to match the bold font-display type
-    # (visual-identity brief, phase 2) - centralized here instead of
-    # repeating a stroke-width override at each of the ~9 call sites.
-    return mark_safe(svg.replace('stroke-width="2"', 'stroke-width="2.5"', 1))
+    return mark_safe(svg)

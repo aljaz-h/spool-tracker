@@ -1,10 +1,17 @@
 {% load static icons %}
+{% comment %}
+  Sign in (mockups 23 and 24). Standalone: nothing here runs as a signed-in
+  session yet. auth_art_url (optional, from the view) is a wide artwork URL
+  already in the app's local data; without it the page is the plain colour.
+  The footer shows only the version: this page is public, so nothing about
+  the household (names, size, what anyone watches) goes on it.
+{% endcomment %}
 <!doctype html>
 <html lang="en" data-theme="spool">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sign in · Spool</title>
+  <title>Sign in | Spool</title>
   {% include "tracker/partials/pwa_head.html" %}
   {% include "tracker/partials/fonts_head.html" %}
   <link rel="stylesheet" href="{% static 'dist/app.css' %}">
@@ -15,57 +22,78 @@
     }
   </script>
 </head>
-<body class="bg-base-100 text-base-content min-h-screen flex flex-col items-center justify-center p-6">
-  <div class="w-full max-w-sm bg-base-200 rounded-2xl p-8 shadow-[0_24px_64px_rgba(0,0,0,0.5)]" x-data="{ showPassword: false }">
-    <div class="font-brand text-[36px] leading-none text-marquee">SPOOL</div>
-    <p class="text-ink-dim text-sm mt-1 mb-6">Sign in to your household</p>
+<body class="auth-page{% if auth_art_url %} has-art{% endif %}">
+  {% if auth_art_url %}<div class="auth-art" aria-hidden="true"><img src="{{ auth_art_url }}" alt="" fetchpriority="high"></div>{% endif %}
+  <main id="main" class="auth-main">
+    <div class="auth-card" x-data="{ showPassword: false }">
+      <div class="font-brand auth-brand">SPOOL</div>
+      <h1 class="auth-title">Sign in</h1>
+      <p class="auth-sub">Welcome back to your household</p>
 
-    <form method="post">
-      {% csrf_token %}
-      {% if form.errors %}
-        <p class="text-error text-sm mb-3">Incorrect username or password.</p>
-      {% endif %}
+      <form method="post" class="auth-form">
+        {% csrf_token %}
+        {% if rate_limited %}
+          {# Needs REQUESTS.md R3 (the 429 rendered with this template); today the 429 is plain text. #}
+          <div class="auth-alert" role="alert" id="login-error">
+            <span class="auth-alert-icon" aria-hidden="true">{% icon "triangle-alert" "w-6 h-6" %}</span>
+            <div class="min-w-0">
+              <p class="auth-alert-title">Too many attempts</p>
+              <p>Please wait a few minutes and try again.</p>
+            </div>
+          </div>
+        {% elif form.errors %}
+          <div class="auth-alert" role="alert" id="login-error">
+            <span class="auth-alert-icon" aria-hidden="true">{% icon "triangle-alert" "w-6 h-6" %}</span>
+            <div class="min-w-0">
+              <p class="auth-alert-title">That didn't match</p>
+              <p>Check your username and password and try again.</p>
+            </div>
+          </div>
+        {% endif %}
 
-      <label class="block text-xs text-ink-dim mb-1" for="id_username">Username</label>
-      <input
-        type="text" name="username" id="id_username" autofocus required placeholder="e.g. jordan"
-        class="input w-full mb-4"
-      >
+        <div class="auth-field">
+          <label class="auth-label" for="id_username">Username</label>
+          <input
+            type="text" name="username" id="id_username" required autocomplete="username" autocapitalize="none" spellcheck="false"
+            value="{{ form.username.value|default:'' }}"
+            {% if not form.errors %}autofocus{% endif %}
+            placeholder="e.g. jordan"
+            class="input auth-input"
+          >
+        </div>
 
-      <label class="block text-xs text-ink-dim mb-1" for="id_password">Password</label>
-      <div class="relative mb-4">
-        <input
-          :type="showPassword ? 'text' : 'password'" name="password" id="id_password" required
-          class="input w-full pr-10"
-        >
-        <button
-          type="button" @click="showPassword = !showPassword" tabindex="-1" title="Show/hide password" aria-label="Show/hide password"
-          class="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-faint hover:text-base-content"
-        >
-          <span x-show="!showPassword">{% icon "eye" "w-4 h-4" %}</span>
-          <span x-show="showPassword" x-cloak>{% icon "eye-off" "w-4 h-4" %}</span>
-        </button>
-      </div>
+        <div class="auth-field">
+          <label class="auth-label" for="id_password">Password</label>
+          <div class="auth-input-wrap">
+            <input
+              :type="showPassword ? 'text' : 'password'" type="password" name="password" id="id_password" required autocomplete="current-password"
+              {% if form.errors %}autofocus aria-invalid="true" aria-describedby="login-error"{% endif %}
+              class="input auth-input auth-input-pw"
+            >
+            <button
+              type="button" @click="showPassword = !showPassword" :aria-pressed="showPassword.toString()" aria-pressed="false"
+              title="Show/hide password" aria-label="Show password"
+              class="auth-eye"
+            >
+              <span x-show="!showPassword">{% icon "eye" "w-5 h-5" %}</span>
+              <span x-show="showPassword" x-cloak>{% icon "eye-off" "w-5 h-5" %}</span>
+            </button>
+          </div>
+        </div>
 
-      <div class="flex items-center justify-between mb-5">
-        <label class="flex items-center gap-2 text-xs text-ink-dim cursor-pointer">
-          <input type="checkbox" name="remember_me" checked class="checkbox checkbox-sm checkbox-primary">
+        <label class="auth-check">
+          <input type="checkbox" name="remember_me" checked class="checkbox checkbox-primary">
           Keep me signed in
         </label>
-        <span class="text-xs text-ink-dim">Need access?</span>
-      </div>
 
-      <input type="hidden" name="next" value="{{ next }}">
-      <button type="submit" class="btn btn-primary w-full">Sign in</button>
-    </form>
+        <input type="hidden" name="next" value="{{ next }}">
+        <button type="submit" class="btn btn-primary auth-submit">Sign in</button>
+      </form>
 
-    <div class="border-t border-dashed border-line my-5"></div>
+      <p class="auth-note">Locked out or need an account? Ask whoever runs this server.</p>
+    </div>
+  </main>
 
-    <p class="text-center text-xs text-ink-dim">Locked out? Ask a household admin to reset your password.</p>
-  </div>
-
-  <div class="mt-5 text-center text-[12.5px] text-ink-faint">
-    spool.tracker &middot; v{{ app_version }} &middot; self-hosted
-  </div>
+  <p class="auth-foot">Spool {{ app_version }}, on your own server</p>
 </body>
 </html>

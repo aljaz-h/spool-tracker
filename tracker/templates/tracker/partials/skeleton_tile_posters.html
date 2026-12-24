@@ -1,0 +1,11 @@
+{# Placeholder for a Dashboard tile with a row of posters that loads late. context: heading; bare (only the posters, inside an existing tile). #}
+{% if not bare %}<span class="sr-only">Loading {{ heading }}</span><div class="dash-tile-head"><h2 class="dash-tile-title">{{ heading }}</h2></div>{% endif %}
+<div class="media-row" role="status" aria-busy="true" aria-hidden="true">
+  {% for _ in "abcdefgh" %}
+    <div class="min-w-0">
+      <div class="skel aspect-[2/3] w-full"></div>
+      <div class="skel skel-line mt-2.5 w-3/4 !h-[14px]"></div>
+      <div class="skel skel-line mt-1.5 w-1/2 !h-[12px]"></div>
+    </div>
+  {% endfor %}
+</div>

@@ -8,6 +8,37 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.207.0] - 2026-12-24
+
+### Added
+- A new look for the whole app: every page was redesigned, with large artwork at the top of the dashboard, Discover, title, episode and person pages.
+- Quick search: press `/` anywhere (or the search icon) for results as you type, then use the arrow keys and Enter.
+- Each episode now has its own page.
+- Discover opens with a rotating showcase of what is trending this week.
+- Title pages have an **Age ratings** tab.
+- Lists can be filtered to All, Mine or Shared and sorted, and show what was added lately.
+- History shows a heatmap of your year above the list of plays.
+- An offline page: when you have no connection, Spool says so and offers to try again, instead of the browser's error page. It holds nothing about you, and no other page is stored.
+- A banner at the top of the app when a sync keeps failing ("Trakt sync stopped", with how many runs failed and since when), linking to Connected apps. You can dismiss it in that browser.
+- Settings > My schedule shows one row per weekday, each with its own free time. Turn a day off to plan nothing on it.
+
+### Changed
+- The top bar is grouped: **Discover** holds Movies, TV shows and Anime, and **Activity** holds History, Stats and Household. The household avatars are now one **Household** button.
+- **Log out** is now **Sign out**, at the bottom of the account menu (and of the You sheet on phones).
+- Settings has 12 sections in three groups (Personal, Data, Server):
+  - Security and Danger zone are now inside **Account and security**;
+  - Import and export plus Backups is now **Import and backups**;
+  - Activity log and Query performance are now the **Profile changes** and **Slow queries** tabs in **Logs**;
+  - in Profiles, **Add profile** is now **Create profile**.
+  Old Settings links still work and lead to the new place.
+- On title pages, **Cast & Crew** is now **Cast and crew**.
+- Faster:
+  - the dashboard loads faster for a long watch history;
+  - History is faster for long binges;
+  - on phones, artwork comes in sizes made for phones, Discover loads only the first showcase image, and Lists loads only the posters you can see (about 1.7 s instead of 4–6 s on a slow connection);
+  - show pages no longer jump while they load.
+- No database changes in this release.
+
 ## [0.206.3] - 2026-12-21
 
 ### Security

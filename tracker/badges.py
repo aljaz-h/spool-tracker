@@ -216,7 +216,7 @@ def level_block(info, fill=TEAL_FILL):
                 "side_sub": info.name, "fill": fill, "label": f"Level {info.level}, {info.name}: top level"}
     return {
         "percent": info.percent,
-        "headline": f"Level {info.level} · {info.name}" if fill == LEVEL_FILL else f"{info.percent}%",
+        "headline": f"Level {info.level}, {info.name}" if fill == LEVEL_FILL else f"{info.percent}%",
         # XP into this level over the level's span ("553 / 1,000 XP"), not the running total.
         "sub": f"{info.xp - info.floor:,} / {info.next_floor - info.floor:,} XP",
         "side_title": f"Next: {info.next_name}" if fill != LEVEL_FILL else f"{info.to_next:,} XP to {info.next_name}",
@@ -702,7 +702,7 @@ def profile_cards(profile):
     if held:
         n, badge, tier = min(held, key=lambda h: (h[0], -h[2]))
         rarest = {"badge": badge, "tier": tier, "holders": n, "text": rarity_text(n, size),
-                  "note": f"Tier {tier} · {n} of {size} profile{'s' if size != 1 else ''} {'have' if n != 1 else 'has'} it"}
+                  "note": f"Tier {tier}, {n} of {size} profile{'s' if size != 1 else ''} {'have' if n != 1 else 'has'} it"}
     info = level_info(profile.badge_xp)
     return {
         "level": info,
@@ -773,7 +773,7 @@ def badge_detail(profile, key):
             "percent": card["percent"], "headline": f"{card['percent']}%",
             "sub": f"{count:,} / {card['target']:,} {badge.unit}",
             "side_title": f"Next: Tier {card['tiers_done'] + 1}",
-            "side_sub": f"{max(to_go, 0):,} to go · +{next_xp} XP", "fill": TEAL_FILL,
+            "side_sub": f"{max(to_go, 0):,} to go, +{next_xp} XP", "fill": TEAL_FILL,
             "label": f"{card['percent']}%: {count} of {card['target']} {badge.unit}",
         }
     return {

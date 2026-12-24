@@ -1,37 +1,22 @@
 {% extends "tracker/base.html" %}
 {% load icons %}
-{% block title %}Calendar · Spool{% endblock %}
+{% block title %}Calendar | Spool{% endblock %}
 {% block content %}
-<div x-data="{
-  tab: new URLSearchParams(window.location.search).get('tab') === 'schedule' ? 'schedule' : 'releases',
+<div class="cal-page" x-data="{
+  tab: (() => { const t = new URLSearchParams(window.location.search).get('tab'); return t === 'schedule' || t === 'releases' ? t : '{% if schedule_on %}schedule{% else %}releases{% endif %}'; })(),
   setTab(next) {
     this.tab = next;
     try { const url = new URL(window.location); url.searchParams.set('tab', next); window.history.replaceState(null, '', url); } catch (e) {}
   },
 }">
 
-  <div class="page-head !mb-6">
-    <div>
-      <h1 class="page-title">Calendar</h1>
-      <p class="page-subtitle" x-show="tab === 'releases'">New episodes, season premieres and releases from what you're watching and your watchlists.</p>
-      <p class="page-subtitle" x-show="tab === 'schedule'" x-cloak>Your own plan: what to watch tonight, and when you could finish your lists.</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-3">
+  {# Mockup 08: no page heading, the My schedule / Releases switch leads; each tab's own actions sit at the right of this row. #}
+  <h1 class="sr-only">Calendar</h1>
+  <div class="cal-head">
     <div class="seg" role="tablist" aria-label="Calendar view">
-      <button type="button" role="tab" class="seg-item" :class="tab === 'releases' && 'is-active'" :aria-selected="tab === 'releases'" @click="setTab('releases')">Releases</button>
       <button type="button" role="tab" class="seg-item" :class="tab === 'schedule' && 'is-active'" :aria-selected="tab === 'schedule'" @click="setTab('schedule')">My schedule</button>
+      <button type="button" role="tab" class="seg-item" :class="tab === 'releases' && 'is-active'" :aria-selected="tab === 'releases'" @click="setTab('releases')">Releases</button>
     </div>
-    {% comment %}
-      fixed + JS-clamped left/top (togglePanel), not a plain CSS
-      absolute right-0 - this button sits at the end of page-head's own
-      flex-wrap row until the title/subtitle text is short enough to
-      share a line with it, so its own position moves around a lot
-      between viewport widths (flush right next to the title on a wide
-      screen, flush left on its own row once the page wraps). A
-      static "right-0, sm:left-auto" pairing can't reliably react to
-      that - same JS-position-clamping pattern topbar.html's own
-      notification/profile dropdowns already use, for the same reason.
-    {% endcomment %}
     <div
       class="relative" x-show="tab === 'releases'" x-data="{
         open: false,
@@ -52,9 +37,9 @@
       <button
         type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true"
         hx-get="{% url 'calendar_subscribe_panel' %}" hx-target="#calendar-subscribe-content" hx-swap="innerHTML" hx-trigger="click once"
-        class="btn btn-sm btn-outline gap-1.5"
+        class="pf-pill"
       >
-        {% icon "calendar-days" "w-3.5 h-3.5" %} Subscribe
+        {% icon "calendar-days" "w-4 h-4" %}Subscribe
       </button>
       <div
         x-ref="panel" x-show="open" x-cloak :class="{'spool-popover-open': open}"
@@ -64,7 +49,6 @@
           <div class="px-3 py-8 text-center text-ink-faint text-xs">Loading&hellip;</div>
         </div>
       </div>
-    </div>
     </div>
   </div>
 

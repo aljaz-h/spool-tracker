@@ -197,10 +197,12 @@ def filler_episode_keys(title, details):
     }
 
 
-def canon_complete(profile, title, details):
+def canon_complete(profile, title, details, watched_keys=None):
     """True when an anime's every canon episode has been watched - the
     filler and recap episodes aren't needed to count the show as finished.
-    Only ever True for an anime that has filler data (see filler_episode_keys)."""
+    Only ever True for an anime that has filler data (see filler_episode_keys).
+    watched_keys, when given, is the already-loaded set of watched
+    (season, episode) pairs, so no query is needed."""
     filler_keys = filler_episode_keys(title, details)
     if not filler_keys:
         return False
@@ -210,27 +212,35 @@ def canon_complete(profile, title, details):
     canon = set(range(1, total + 1)) - filler
     if not canon:
         return False
-    watched = {
-        offsets[season] + episode
-        for season, episode in WatchEvent.objects.filter(profile=profile, title=title, episode__isnull=False)
-        .values_list("episode__season", "episode__episode")
-        .distinct()
-        if season in offsets
-    }
+    if watched_keys is None:
+        watched_keys = (
+            WatchEvent.objects.filter(profile=profile, title=title, episode__isnull=False)
+            .values_list("episode__season", "episode__episode")
+            .distinct()
+        )
+    watched = {offsets[season] + episode for season, episode in watched_keys if season in offsets}
     return canon <= watched
 
 
-def mark_canon_complete(profile, title, details):
+def mark_canon_complete(profile, title, details, watched_keys=None, known_watching=False):
     """Marks an anime COMPLETED once all its canon episodes are watched.
     Leaves a show that is already completed or that was dropped alone, and
-    never un-completes anything."""
-    already = WatchProgress.objects.filter(
-        profile=profile, title=title, status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED]
-    ).exists()
-    if not already and canon_complete(profile, title, details):
+    never un-completes anything. Returns True when it marked it completed.
+    known_watching: the caller already knows the progress is WATCHING (the
+    Continue watching row), so the completed-or-dropped check is skipped;
+    watched_keys is passed on to canon_complete."""
+    already = (
+        not known_watching
+        and WatchProgress.objects.filter(
+            profile=profile, title=title, status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED]
+        ).exists()
+    )
+    if not already and canon_complete(profile, title, details, watched_keys=watched_keys):
         WatchProgress.objects.update_or_create(
             profile=profile, title=title, defaults={"status": WatchProgress.Status.COMPLETED}
         )
+        return True
+    return False
 
 
 def sync_show_completion(profile, title, ensure_watching=False):

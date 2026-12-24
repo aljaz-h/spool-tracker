@@ -1,0 +1,35 @@
+{% load tracker_extras %}
+{% comment %}
+  The row under the Discover grid (views.discover_shelf, mockups 04-06): four wide cards, the
+  artwork with the name and one line on a scrim. TV reuses the Dashboard's Continue watching
+  cards (with their mark-watched button). Nothing to show: nothing at all, so the tile goes away.
+  context: media_type, heading, see_all, items [{name, url, art, sub}] or progress_items
+  (selectors.continue_watching() items) plus poster_action_context for those.
+{% endcomment %}
+{% if items or progress_items %}
+  <section class="dash-tile discover-shelf" aria-labelledby="discover-shelf-title">
+    <div class="dash-tile-head">
+      <h2 id="discover-shelf-title" class="dash-tile-title">{{ heading }}</h2>
+      <a href="{{ see_all }}" class="dash-tile-link">See all</a>
+    </div>
+    {% if progress_items %}
+      <div class="dash-continue">
+        {% for item in progress_items %}
+          {% include "tracker/partials/poster_card.html" with title=item.title progress=item width_class="min-w-0" %}
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="shelf-row">
+        {% for item in items %}
+          <a href="{{ item.url }}" class="shelf-card">
+            {% if item.art %}<img src="{{ item.art|poster_size:"w780" }}" alt="" loading="lazy">{% endif %}
+            <span class="shelf-card-text">
+              <span class="shelf-card-name">{{ item.name }}</span>
+              {% if item.sub %}<span class="shelf-card-sub">{{ item.sub }}</span>{% endif %}
+            </span>
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </section>
+{% endif %}

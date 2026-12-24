@@ -108,7 +108,7 @@ def badges_card(profile, since=None, until=None):
         title="Badges earned" if since is not None else "Badges earned, all time",
         headline=parts[0],
         detail=detail,
-        chip=" · ".join(chip),
+        chip=", ".join(chip),
         items=items,
     )
 

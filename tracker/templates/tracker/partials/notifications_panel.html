@@ -1,91 +1,78 @@
 {% load tracker_extras icons %}
 {% comment %}
-  context: has_notifications (bool); groups (dict: "personal"/"system" ->
-  {"recent": [{"date","items"}...], "upcoming": [{"date","items"}...]}) -
-  see views._group_notifications_for_panel
+  The bell's panel (mockup 02). context: has_notifications (bool); groups
+  (dict: "personal"/"system" -> {"unread", "recent": [{"date","items"}...],
+  "upcoming": [{"date","items"}...]}) - see views._group_notifications_for_panel.
+  For you / System is a two-way toggle: System holds the kinds that are not
+  "for" the viewer (sync failures, app updates...). Mark all read and Clear
+  all act on every notification, whichever tab is showing.
 {% endcomment %}
 <div id="notifications-panel" x-data="{ category: 'personal' }">
-  <div class="flex items-center justify-between px-3.5 py-2.5">
-    <span class="text-sm font-semibold">Notifications</span>
-    {% if has_notifications %}
-      <div class="flex items-center gap-1">
+  <div class="flex items-center justify-between gap-2 pl-4 pr-2 pt-3 pb-2">
+    <h2 class="text-[17px] font-bold">Notifications</h2>
+    <div class="flex items-center">
+      {% if has_notifications %}
         <button
           type="button"
           hx-post="{% url 'mark_all_notifications_read' %}"
           hx-target="#notifications-panel" hx-swap="outerHTML"
           title="Mark all read" aria-label="Mark all read"
-          class="w-6 h-6 rounded-md flex items-center justify-center text-ink-faint hover:text-primary hover:bg-base-300 cursor-pointer"
-        >{% icon "eye" "w-3.5 h-3.5" %}</button>
+          class="icon-plain text-ink-dim"
+        >{% icon "check" "ico-menu w-5 h-5" %}</button>
         <button
           type="button"
           hx-post="{% url 'clear_all_notifications' %}"
           hx-target="#notifications-panel" hx-swap="outerHTML"
           hx-confirm="Clear all notifications? This can't be undone."
           title="Clear all notifications" aria-label="Clear all notifications"
-          class="w-6 h-6 rounded-md flex items-center justify-center text-ink-faint hover:text-error hover:bg-base-300 cursor-pointer"
-        >{% icon "eraser" "w-3.5 h-3.5" %}</button>
-      </div>
-    {% endif %}
+          class="icon-plain text-ink-dim"
+        >{% icon "eraser" "ico-menu w-5 h-5" %}</button>
+      {% endif %}
+      <a href="{% url 'settings' %}?tab=notifications" title="Notification settings" aria-label="Notification settings" class="icon-plain text-ink-dim">{% icon "settings" "ico-menu w-5 h-5" %}</a>
+    </div>
   </div>
   {% if has_notifications %}
-    {% comment %}
-      A simple 2-way segmented toggle, not a 3rd "all" state - System
-      groups the two kinds that aren't really "for" the viewer
-      (sync_failed, system_update); everything else (new/upcoming
-      release, recommendations, watchlist nudges) is "For you". groups
-      is already split server-side by this same rule (see
-      views._group_notifications_for_panel), so this toggle just shows
-      one whole pre-built tree or the other - Mark all read/Clear all
-      still act on every notification regardless of which tab is
-      showing, not just the visible one.
-    {% endcomment %}
-    <div class="px-3 pb-2.5 border-b border-line"><div class="seg !p-0.5">
-      <button
-        type="button" @click="category = 'personal'"
-        class="seg-item cursor-pointer !h-7 !text-xs"
-        :class="category === 'personal' && 'is-active'"
-      >{% icon "sparkles" "w-3 h-3" %}For you</button>
-      <button
-        type="button" @click="category = 'system'"
-        class="seg-item cursor-pointer !h-7 !text-xs"
-        :class="category === 'system' && 'is-active'"
-      >{% icon "bell" "w-3 h-3" %}System</button>
-    </div></div>
+    <div class="px-3 pb-2">
+      <div class="seg" role="group" aria-label="Show">
+        <button type="button" @click="category = 'personal'" class="seg-item cursor-pointer" :aria-pressed="(category === 'personal').toString()">For you{% if groups.personal.unread %} <span class="count-dot" aria-label="{{ groups.personal.unread }} unread">{{ groups.personal.unread }}</span>{% endif %}</button>
+        <button type="button" @click="category = 'system'" class="seg-item cursor-pointer" :aria-pressed="(category === 'system').toString()">System{% if groups.system.unread %} <span class="count-dot" aria-label="{{ groups.system.unread }} unread">{{ groups.system.unread }}</span>{% endif %}</button>
+      </div>
+    </div>
   {% endif %}
-  <div class="max-h-96 overflow-y-auto">
+  <div class="max-h-[26rem] overflow-y-auto px-2 pb-1">
     {% if not has_notifications %}
       <div class="empty"><div class="empty-title">All caught up</div>Nothing new to see here.</div>
     {% else %}
       <div x-show="category === 'personal'">
         {% if not groups.personal.recent and not groups.personal.upcoming %}
-          <div class="px-3 py-8 text-center text-ink-faint text-xs">Nothing here yet.</div>
+          <div class="px-3 py-8 text-center text-ink-dim text-sm">Nothing here yet.</div>
         {% endif %}
         {% for group in groups.personal.recent %}
-          <div class="px-3 pt-3 pb-1 text-[12.5px] font-semibold text-ink-dim">{{ group.date|notif_day_label }}</div>
+          <div class="notif-day">{{ group.date|notif_day_label }}</div>
           {% for n in group.items %}{% include "tracker/partials/notification_row.html" with n=n %}{% endfor %}
         {% endfor %}
         {% if groups.personal.upcoming %}
-          <div class="px-3 pt-3 pb-1 mt-1 text-[12.5px] font-semibold text-ink-dim border-t border-line">Upcoming</div>
+          <div class="notif-day">Coming up</div>
           {% for group in groups.personal.upcoming %}
-            <div class="px-3 py-1 text-[12px] font-semibold text-ink-dim">{{ group.date|notif_day_label }}</div>
+            <div class="notif-subday">{{ group.date|notif_day_label }}</div>
             {% for n in group.items %}{% include "tracker/partials/notification_row.html" with n=n %}{% endfor %}
           {% endfor %}
         {% endif %}
       </div>
-      <div x-show="category === 'system'">
+      <div x-show="category === 'system'" x-cloak>
         {% if not groups.system.recent %}
-          <div class="px-3 py-8 text-center text-ink-faint text-xs">Nothing here yet.</div>
+          <div class="px-3 py-8 text-center text-ink-dim text-sm">Nothing here yet.</div>
         {% endif %}
         {% for group in groups.system.recent %}
-          <div class="px-3 pt-3 pb-1 text-[12.5px] font-semibold text-ink-dim">{{ group.date|notif_day_label }}</div>
+          <div class="notif-day">{{ group.date|notif_day_label }}</div>
           {% for n in group.items %}{% include "tracker/partials/notification_row.html" with n=n %}{% endfor %}
         {% endfor %}
       </div>
     {% endif %}
   </div>
   {% if has_notifications %}
-    <div class="px-3 py-2 border-t border-line text-center">
-      <a href="{% url 'notifications_list' %}" class="text-xs font-medium text-ink-dim hover:text-primary">View all notifications</a>
-    </div>
+  <div class="p-2 pt-1">
+    <a href="{% url 'notifications_list' %}" class="btn btn-soft w-full min-h-11">See all notifications</a>
+  </div>
   {% endif %}
 </div>

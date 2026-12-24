@@ -59,6 +59,37 @@ def _sort_key(sort):
     return lambda c: (-c["tiers_done"], -c["percent"], c["name"].lower())
 
 
+def _add_page_extras(data):
+    """What the redesigned page (mockup 13) draws besides the cards, all from
+    profile_cards: "Almost there" (the four badges closest to their next tier),
+    the level bars (one per level, taller as they go, the current one filled
+    to its percent), each category's share of tiers and the first-badge hint."""
+    cards = [c for g in data["categories"] for c in g["cards"]]
+    open_cards = [c for c in cards if not c["masked"] and not c["complete"] and c["count"] > 0]
+    data["almost"] = sorted(open_cards, key=lambda c: (-c["percent"], c["name"].lower()))[:4]
+    for c in data["almost"]:
+        c["next_tier"] = c["tiers_done"] + 1
+    names = {c.key: c.name for c in badges.CATEGORIES}
+    for c in cards:
+        c["category_name"] = names.get(c["category"], "")
+        c["next_tier"] = c["tiers_done"] + 1
+    current = data["level"].level
+    count = len(data["levels"]) or 1
+    for lv in data["levels"]:
+        lv["height"] = round(30 + 70 * (lv["level"] - 1) / max(count - 1, 1))
+        lv["current"] = lv["level"] == current
+    data["level_count"] = len(data["levels"])
+    data["tier_steps"] = [{"tier": i + 1, "xp": xp} for i, xp in enumerate(badges.TIER_XP)]
+    for g in data["categories"]:
+        g["pct"] = round(g["tiers_done"] * 100 / g["tiers_total"]) if g["tiers_total"] else 0
+    # Mockup 27 "Your first badge is close": nothing earned yet, but a real
+    # next badge to point at.
+    data["first_badge"] = data["almost"][0] if not data["badges_earned"] and data["almost"] else None
+    if data["first_badge"] is None and not data["badges_earned"]:
+        visible = [c for c in cards if not c["masked"]]
+        data["first_badge"] = min(visible, key=lambda c: (c["target"] or 0, c["name"].lower())) if visible else None
+
+
 @login_required
 def badges_page(request):
     me = _me(request)
@@ -72,6 +103,7 @@ def badges_page(request):
     hidden = not badges.visible_to(me, target)
     data = None if hidden else badges.profile_cards(target)
     if data:
+        _add_page_extras(data)
         key = _sort_key(sort)
         for group in data["categories"]:
             group["visible"] = sorted((c for c in group["cards"] if _matches(c, flt)), key=key)

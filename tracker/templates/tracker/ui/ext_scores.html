@@ -1,0 +1,11 @@
+{% load icons %}{# External scores. context: scores (list of {value, source}); stars (0-5 or None: your rating as stars). Nothing is drawn for a source with no score. #}
+<div class="ext-scores">
+  {% if stars is not None %}
+    <span class="star-row" aria-label="Your rating: {{ stars }} of 5 stars">{% for on in star_list %}{% if on %}{% icon "star-fill" "w-6 h-6" %}{% else %}<span class="is-off">{% icon "star" "w-6 h-6" %}</span>{% endif %}{% endfor %}</span>
+  {% endif %}
+  {% for s in scores %}
+    <div class="ext-score"><span class="ext-score-value">{{ s.value }}</span><span class="ext-score-source">{{ s.source }}</span></div>
+  {% empty %}
+    {% if stars is None %}<p class="text-ink-dim">No scores yet.</p>{% endif %}
+  {% endfor %}
+</div>

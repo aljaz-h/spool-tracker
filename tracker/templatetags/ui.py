@@ -217,22 +217,63 @@ def panel(content, title="", extra_class=""):
 
 
 @register.inclusion_tag("tracker/ui/empty_state.html")
-def ui_empty_state(title, text="", icon="", action_label="", action_url="", action_attrs=""):
+def ui_empty_state(title, text="", icon="", action_label="", action_url="", action_attrs="", size="",
+                   action_icon="", action_primary=None, action2_label="", action2_url="", action2_attrs="",
+                   action2_icon=""):
     """What a page shows when there is nothing: what is missing and the
-    action that fixes it. Never a loading block left on screen."""
-    return {"title": title, "text": text, "icon": icon, "action_label": action_label, "action_url": action_url,
-            "action_attrs": mark_safe(action_attrs)}
+    action that fixes it. Never a loading block left on screen.
+
+    size="page" is the centred tile of mockup 27 (a whole page or tile with
+    nothing in it): big line icon, title, one line of text, up to two pill
+    actions. Its first action is amber unless action_primary=False; the
+    second is always the soft pill. The default (no size) is the one-line
+    row used inside a section."""
+    if action_primary is None:
+        action_primary = size == "page"
+    return {"title": title, "text": text, "icon": icon, "size": size,
+            "action_label": action_label, "action_url": action_url, "action_attrs": mark_safe(action_attrs),
+            "action_icon": action_icon, "action_primary": action_primary,
+            "action2_label": action2_label, "action2_url": action2_url, "action2_attrs": mark_safe(action2_attrs),
+            "action2_icon": action2_icon}
 
 
 @register.inclusion_tag("tracker/ui/banner.html")
-def ui_banner(text, lead="Needs attention.", action_label="", action_url="", action_attrs=""):
+def ui_banner(text, lead="Needs attention.", action_label="", action_url="", action_attrs="", tone="",
+              icon="", action_primary=False):
+    """A message across the top of a page or section (mockup 29).
+
+    tone="" keeps the coral "Needs attention" row. tone="warning" is the
+    amber-brown banner (a sync stopped, TMDB not answering), tone="info"
+    the plain grey one (offline). Both of those put the lead on its own
+    line above the text, with an optional icon on the left; the action is a
+    soft pill, or amber with action_primary=True."""
     return {"text": text, "lead": lead, "action_label": action_label, "action_url": action_url,
-            "action_attrs": mark_safe(action_attrs)}
+            "action_attrs": mark_safe(action_attrs), "tone": tone, "icon": icon, "action_primary": action_primary}
 
 
 @register.inclusion_tag("tracker/ui/toast.html")
-def ui_toast(text, tone="success"):
-    return {"text": text, "tone": tone}
+def ui_toast(text, tone="success", icon="", action_label="", action_url="", action_attrs="", sub=""):
+    """One toast: an icon, the message (and an optional dim second line,
+    sub) and an optional amber text action (Undo, Sign in, Try again)."""
+    return {"text": text, "tone": tone, "icon": icon, "action_label": action_label, "action_url": action_url,
+            "action_attrs": mark_safe(action_attrs), "sub": sub}
+
+
+# Show status (TV and anime). Movies only have watched or not watched.
+SHOW_STATUSES = {
+    "not_started": ("Not started", "circle-dashed"),
+    "watching": ("Watching", "play-fill"),
+    "completed": ("Completed", "check"),
+    "new_season": ("New season", "stack"),
+}
+
+
+@register.inclusion_tag("tracker/ui/show_status.html")
+def ui_show_status(status, label=""):
+    """The show-status badge: not started (grey), watching (light blue),
+    completed (green), new season (amber)."""
+    default_label, icon = SHOW_STATUSES.get(status, SHOW_STATUSES["not_started"])
+    return {"status": status if status in SHOW_STATUSES else "not_started", "label": label or default_label, "icon": icon}
 
 
 @register.inclusion_tag("tracker/ui/skeleton.html")
@@ -252,3 +293,48 @@ def uid():
     the markup valid; the pieces that need to find their own root use
     `closest` instead of the id."""
     return next(_UID)
+
+
+TRACK_TILES = [
+    ("not_started", "Not started", "circle-dashed"),
+    ("watching", "Watching", "play-fill"),
+    ("completed", "Completed", "check"),
+    ("new_season", "New season", "stack"),
+]
+
+
+@register.inclusion_tag("tracker/ui/track_tiles.html")
+def ui_track_tiles(current="not_started", name=""):
+    """The four tracking states as pressable tiles (TV and anime)."""
+    return {"tiles": TRACK_TILES, "current": current, "name": name}
+
+
+@register.inclusion_tag("tracker/ui/rate_boxes.html")
+def ui_rate_boxes(value=0, label=""):
+    """Rating 1 to 10 as a row of boxes; those up to the rating are filled."""
+    try:
+        value = int(value or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return {"boxes": range(1, 11), "value": value, "label": label}
+
+
+@register.inclusion_tag("tracker/ui/ext_scores.html")
+def ui_ext_scores(scores, stars=None):
+    """Big scores with their source underneath (TMDB, IMDb, ...), and
+    optionally your own rating as five stars. Only real scores are passed."""
+    star_list = None
+    if stars is not None:
+        stars = max(0, min(5, int(stars)))
+        star_list = [i < stars for i in range(5)]
+    return {"scores": scores or [], "stars": stars, "star_list": star_list}
+
+
+@register.inclusion_tag("tracker/partials/sync_banners.html")
+def sync_failure_banners(profile):
+    """The "sync stopped" banners at the top of a full page (base.html).
+    Data: selectors.sync_failure_banners. Dismissing one is remembered in
+    this browser only (localStorage), per outage."""
+    from tracker import selectors
+
+    return {"banners": selectors.sync_failure_banners(profile)}

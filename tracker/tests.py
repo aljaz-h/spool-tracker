@@ -2194,7 +2194,7 @@ class GenerateReleaseNotificationsTests(TestCase):
         self._release(timedelta(hours=-2))
         labels = []
         notifications.generate_release_notifications(now=self.now, labels_out=labels)
-        self.assertEqual(labels, ["Silo — S2E1 (NotifWatcher)"])
+        self.assertEqual(labels, ["Silo: S2E1 (NotifWatcher)"])
 
     def test_labels_out_defaults_to_not_collecting(self):
         WatchProgress.objects.create(profile=self.watcher, title=self.title, status=WatchProgress.Status.WATCHING)
@@ -3082,7 +3082,7 @@ class DashboardRecommendationsTests(TestCase):
         Recommendation.objects.create(from_profile=self.sender, to_profile=self.recipient, title=self.title)
         Recommendation.objects.create(from_profile=self.sender, to_profile=self.recipient, title=other_title)
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, "2 New")
+        self.assertContains(resp, "2 new")
 
     def test_add_to_list_button_shown_for_an_unlisted_title(self):
         Recommendation.objects.create(from_profile=self.sender, to_profile=self.recipient, title=self.title)
@@ -3942,7 +3942,7 @@ class AppVersionTests(TestCase):
         resp = self.client.get(reverse("dashboard"))
         from tracker.version import APP_VERSION
 
-        self.assertContains(resp, f"v{APP_VERSION}")
+        self.assertContains(resp, f"Spool {APP_VERSION}")  # redesign footer: "Spool 0.x.y, N profiles on your own server"
 
 
 class InstanceConfigTests(TestCase):
@@ -4925,7 +4925,7 @@ class NotificationsPanelViewTests(TestCase):
         resp = self.client.get(reverse("notifications_panel"))
         self.assertContains(resp, ">Fathom<")
         self.assertNotContains(resp, "Coming Sep 3:")
-        self.assertContains(resp, "Upcoming")
+        self.assertContains(resp, "Coming up")  # section was "Upcoming" before the redesign
 
     def test_upcoming_release_whose_date_has_passed_is_not_shown(self):
         # The exact bug report this fix addresses: generate_release_
@@ -5348,8 +5348,9 @@ class LoginPageTemplateTests(TestCase):
 
     def test_shows_need_access_and_locked_out_copy_instead_of_a_reset_flow(self):
         resp = self.client.get(reverse("login"))
-        self.assertContains(resp, "Need access?")
-        self.assertContains(resp, "Locked out? Ask a household admin to reset your password.")
+        # Mockup 23 merges both lines into one.
+        self.assertContains(resp, "Locked out or need an account?")
+        self.assertContains(resp, "Ask whoever runs this server.")
 
     def test_password_field_has_a_visibility_toggle(self):
         resp = self.client.get(reverse("login"))
@@ -5360,7 +5361,7 @@ class LoginPageTemplateTests(TestCase):
         from tracker.version import APP_VERSION
 
         resp = self.client.get(reverse("login"))
-        self.assertContains(resp, f"v{APP_VERSION}")
+        self.assertContains(resp, f"Spool {APP_VERSION}, on your own server")
 
 
 class GlobalProgressBarTests(TestCase):
@@ -5443,7 +5444,7 @@ class PwaSupportTests(TestCase):
         resp = self.client.get(reverse("login"))
         self.assertContains(resp, 'rel="manifest"')
         self.assertContains(resp, "serviceWorker")
-        self.assertContains(resp, "self-hosted")
+        self.assertContains(resp, "on your own server")
 
     def test_apple_touch_startup_images_cover_both_orientations_and_all_exist(self):
         # iOS never generates a launch splash from the manifest the way
@@ -6300,7 +6301,7 @@ class SettingsTimezoneTests(TestCase):
 
     def test_renders_timezone_dropdown_with_server_default_option(self):
         resp = self.client.get(reverse("settings"))
-        self.assertContains(resp, "Timezone")
+        self.assertContains(resp, "Time zone")
         self.assertContains(resp, "Server default")
 
     def test_saves_a_valid_timezone(self):
@@ -6453,8 +6454,8 @@ class AdminDashboardProfileControlsTests(TestCase):
     def test_member_row_shows_crown_promote_icon(self):
         resp = self.client.get(reverse("admin_dashboard"))
         self.assertContains(resp, 'title="Make owner"')
-        # crown icon glyph
-        self.assertContains(resp, 'd="M11.562 3.266a.5.5 0 0 1 .876 0')
+        # crown icon glyph (Phosphor since the redesign; was Lucide)
+        self.assertContains(resp, 'd="M248,80a28,28,0,1,0-51.12,15.7')
 
     def test_owner_row_shows_circle_demote_icon(self):
         resp = self.client.get(reverse("admin_dashboard"))
@@ -6463,7 +6464,7 @@ class AdminDashboardProfileControlsTests(TestCase):
     def test_every_row_shows_trash_remove_icon(self):
         resp = self.client.get(reverse("admin_dashboard"))
         self.assertContains(resp, 'title="Delete profile"')
-        self.assertContains(resp, 'd="M3 6h18"')  # trash-2 glyph
+        self.assertContains(resp, 'd="M216,48H176V40a24,24')  # Phosphor trash glyph (was Lucide trash-2)
 
     def test_no_bare_text_buttons_remain(self):
         resp = self.client.get(reverse("admin_dashboard"))
@@ -6471,7 +6472,7 @@ class AdminDashboardProfileControlsTests(TestCase):
         # The Account tab on this same page has its own "Remove" (the photo's);
         # it's the profile list this guards.
         html = resp.content.decode()
-        outside_account = html.split("profileForm(")[0] + html.split("x-show=\"tab === 'security'\"", 1)[1]
+        outside_account = html.split("profileForm(")[0] + html.split('data-set-part="security"', 1)[1]
         self.assertNotIn(">Remove<", outside_account)
 
 
@@ -9234,7 +9235,7 @@ class CombinedLogsTests(TestCase):
         page = selectors.combined_logs(None)
         self.assertEqual(len(page.object_list), 2)
         self.assertEqual(page.object_list[0]["action"], "Import")
-        self.assertEqual(page.object_list[1]["action"], "Sync · Trakt")
+        self.assertEqual(page.object_list[1]["action"], "Sync, Trakt")
 
     def test_paginates(self):
         for _ in range(3):
@@ -9256,7 +9257,7 @@ class CombinedLogsTests(TestCase):
         DataLog.objects.filter(pk=data.pk).update(created_at=timezone.now() - timedelta(days=1))
 
         page = selectors.combined_logs(None, oldest_first=True)
-        self.assertEqual(page.object_list[0]["action"], "Sync · Trakt")
+        self.assertEqual(page.object_list[0]["action"], "Sync, Trakt")
         self.assertEqual(page.object_list[1]["action"], "Import")
 
     def test_profile_id_filters_to_one_profile(self):
@@ -9276,7 +9277,7 @@ class CombinedLogsTests(TestCase):
         page = selectors.combined_logs(None, action_type="sync")
 
         self.assertEqual(len(page.object_list), 1)
-        self.assertEqual(page.object_list[0]["action"], "Sync · Trakt")
+        self.assertEqual(page.object_list[0]["action"], "Sync, Trakt")
 
     def test_imported_titles_and_the_truncated_remainder_are_both_exposed(self):
         SyncLog.objects.create(
@@ -9288,7 +9289,7 @@ class CombinedLogsTests(TestCase):
             item_count=1, imported_titles=["Fathom"],
         )
         page = selectors.combined_logs(None)
-        sync_entry = next(e for e in page.object_list if e["action"] == "Sync · Trakt")
+        sync_entry = next(e for e in page.object_list if e["action"] == "Sync, Trakt")
         self.assertEqual(sync_entry["imported_titles"], ["Fathom", "Silo"])
         self.assertEqual(sync_entry["imported_titles_more"], 3)
         import_entry = next(e for e in page.object_list if e["action"] == "Import")
@@ -9331,7 +9332,7 @@ class CombinedLogsTests(TestCase):
         page = selectors.combined_logs(None, status="failed")
 
         self.assertEqual(len(page.object_list), 1)
-        self.assertEqual(page.object_list[0]["action"], "Sync · Trakt")
+        self.assertEqual(page.object_list[0]["action"], "Sync, Trakt")
 
     def test_date_range_filters_out_entries_outside_it(self):
         from datetime import date
@@ -9407,13 +9408,13 @@ class GroupedLogsTests(TestCase):
         night = groups[0]
         self.assertEqual((night["category"], night["pill"], night["state"]), ("nightly", "6/6 ok", "ok"))
         self.assertFalse(night["open"])
-        self.assertEqual(night["title"], "Nightly maintenance · 2 Nov")
+        self.assertEqual(night["title"], "Nightly maintenance, 2 Nov")
         self.assertEqual(night["squares"], ["ok"] * 6)
 
     def test_a_job_with_no_entry_shows_as_not_run_and_opens_the_group(self):
         self._night(1, skip={DataLog.Action.RECLASSIFY_ANIME})
         night = self._night_group(1)
-        self.assertEqual(night["pill"], "Warning · 5/6")
+        self.assertEqual(night["pill"], "Warning, 5/6")
         self.assertEqual((night["not_run"], night["state"], night["open"]), (1, "warning", True))
         missing = [e for e in night["entries"] if e["status"] == "not_run"]
         self.assertEqual([e["action"] for e in missing], ["Reclassify Anime"])
@@ -9423,7 +9424,7 @@ class GroupedLogsTests(TestCase):
     def test_a_failed_job_makes_the_group_red_and_counts_it(self):
         self._night(1, skip={DataLog.Action.RECLASSIFY_ANIME}, failed={DataLog.Action.RELEASE_NOTIFICATIONS})
         night = self._night_group(1)
-        self.assertEqual((night["pill"], night["state"], night["note"]), ("Failed · 4/6", "failed", "1 failed · 1 not run"))
+        self.assertEqual((night["pill"], night["state"], night["note"]), ("Failed, 4/6", "failed", "1 failed, 1 not run"))
         self.assertTrue(night["problem"])
 
     def test_todays_night_is_not_called_missed_before_the_grace_time(self):
@@ -9440,7 +9441,7 @@ class GroupedLogsTests(TestCase):
         self._night(0)
         groups, _ = self._groups()
         quiet = next(g for g in groups if g["day"] == (self.now - timedelta(days=1)).date())
-        self.assertEqual((quiet["pill"], quiet["state"], quiet["not_run"]), ("Failed · 0/6", "failed", 6))
+        self.assertEqual((quiet["pill"], quiet["state"], quiet["not_run"]), ("Failed, 0/6", "failed", 6))
 
     def test_filters_do_not_invent_not_run_rows(self):
         self._night(1, skip={DataLog.Action.RECLASSIFY_ANIME})
@@ -9458,8 +9459,8 @@ class GroupedLogsTests(TestCase):
         syncs = [g for g in groups if g["category"] == "syncs"]
         self.assertEqual(len(syncs), 3)
         nuvio_today = next(g for g in syncs if g["total"] == 4)
-        self.assertEqual(nuvio_today["title"], "Nuvio sync · GroupOwner")
-        self.assertEqual(nuvio_today["span"], "every 30 min · last 09:30")
+        self.assertEqual(nuvio_today["title"], "Nuvio sync, GroupOwner")
+        self.assertEqual(nuvio_today["span"], "every 30 min, last 09:30")
         self.assertEqual(nuvio_today["pill"], "4/4 ok")
 
     def test_manual_actions_stay_single_rows_and_hourly_jobs_group_by_day(self):
@@ -9486,8 +9487,8 @@ class GroupedLogsTests(TestCase):
         self._data(DataLog.Action.EXPORT, self._at(1, 18))
         groups, _ = self._groups()
         self.assertEqual([g["category"] for g in groups], ["syncs", "nightly", "manual"])
-        self.assertEqual(groups[0]["day_label"], "Today · 2 Nov")
-        self.assertEqual(groups[2]["day_label"], "Yesterday · 1 Nov")
+        self.assertEqual(groups[0]["day_label"], "Today, 2 Nov")
+        self.assertEqual(groups[2]["day_label"], "Yesterday, 1 Nov")
 
     def test_category_narrows_the_groups_but_not_the_chip_counts(self):
         self._night(0)
@@ -9632,21 +9633,21 @@ class SyncLogViewTests(TestCase):
         self.client.login(username="logowner", password="pass12345")
         resp = self.client.get(reverse("settings"), {"tab": "logs", "log_sort": "oldest"})
         content = resp.content.decode()
-        self.assertLess(content.index("Sync · Trakt"), content.index("Sync · Simkl"))
+        self.assertLess(content.index("Sync, Trakt"), content.index("Sync, Simkl"))
 
     def test_log_action_type_filter_narrows_entries(self):
         DataLog.objects.create(profile=self.owner, action=DataLog.Action.IMPORT, status=DataLog.Status.SUCCESS)
         self.client.login(username="logowner", password="pass12345")
         resp = self.client.get(reverse("settings"), {"tab": "logs", "log_view": "flat", "log_action_type": "sync"})
         actions_shown = {entry["action"] for entry in resp.context["logs_page"].object_list}
-        self.assertEqual(actions_shown, {"Sync · Trakt"})
+        self.assertEqual(actions_shown, {"Sync, Trakt"})
 
     def test_log_provider_filter_narrows_entries(self):
         SyncLog.objects.create(profile=self.owner, provider=ExternalAccount.Provider.SIMKL, status=SyncLog.Status.SUCCESS)
         self.client.login(username="logowner", password="pass12345")
         resp = self.client.get(reverse("settings"), {"tab": "logs", "log_view": "flat", "log_provider": "trakt"})
         actions_shown = {entry["action"] for entry in resp.context["logs_page"].object_list}
-        self.assertEqual(actions_shown, {"Sync · Trakt"})
+        self.assertEqual(actions_shown, {"Sync, Trakt"})
 
     def test_log_status_filter_narrows_entries(self):
         DataLog.objects.create(profile=self.owner, action=DataLog.Action.IMPORT, status=DataLog.Status.FAILED)
@@ -10377,7 +10378,7 @@ class NuvioSettingsPageContextTests(TestCase):
         owner = Profile.objects.create(user=owner_user, display_name="NuvioOwner")
         SyncLog.objects.create(profile=owner, provider=ExternalAccount.Provider.NUVIO, status=SyncLog.Status.SUCCESS)
         page = selectors.combined_logs(None)
-        self.assertEqual(page.object_list[0]["action"], "Sync · Nuvio")
+        self.assertEqual(page.object_list[0]["action"], "Sync, Nuvio")
 
 
 class MyProfileViewTests(TestCase):
@@ -10630,16 +10631,16 @@ class ProfileAccountFormTests(TestCase):
         cfg = json.loads(unescape(resp.context["profile_form_config"]))
         self.assertEqual((cfg["bioMax"], cfg["nameMax"], cfg["maxBytes"]), (80, 50, 5 * 1024 * 1024))
         self.assertEqual(cfg["nameCheckUrl"], reverse("profile_name_check"))
-        self.assertContains(resp, "/ 80")
+        self.assertContains(resp, '<span x-text="bioCount"></span> of 80</span>')  # mockup 30: "42 of 80"
         self.assertContains(resp, "You have unsaved changes")
         self.assertContains(resp, "Save changes")
         self.assertContains(resp, "Discard")
 
     def test_preview_and_share_cards_show_with_housemates(self):
         resp = self.client.get(reverse("my_profile"))
-        self.assertContains(resp, "How housemates see you")
+        self.assertContains(resp, "How the household sees you")
         self.assertContains(resp, "Share my activity")
-        self.assertContains(resp, "Other profiles on this server can see what you're watching, your history and your stats.")
+        self.assertContains(resp, "Others at home can see what you're watching, your history and your stats.")
         self.assertContains(resp, 'role="switch"')
         self.assertContains(resp, reverse("save_privacy"))
 
@@ -10665,10 +10666,12 @@ class ProfileAccountFormTests(TestCase):
         episode = Episode.objects.create(title=title, season=2, episode=4, name="Ep")
         event = WatchEvent.objects.create(profile=self.profile, title=title, episode=episode, watched_at=_tz.now() - timedelta(hours=2))
         resp = self.client.get(reverse("my_profile"))
-        self.assertContains(resp, "Watching Andor")
+        # Mockup 30: "Watched <when> ago" over the title, then the episode.
+        recent = '<div class="font-semibold truncate">Andor</div>'
+        self.assertContains(resp, recent)
         self.assertContains(resp, "S2E4")
         WatchEvent.objects.filter(pk=event.pk).update(watched_at=_tz.now() - timedelta(days=30))
-        self.assertNotContains(self.client.get(reverse("my_profile")), "Watching Andor")
+        self.assertNotContains(self.client.get(reverse("my_profile")), recent)
 
     def test_the_header_says_member_since_and_links_to_manage_apps(self):
         resp = self.client.get(reverse("my_profile"))
@@ -10736,14 +10739,20 @@ class SettingsBuildingBlocksTests(TestCase):
     most one amber button, file dropzones instead of native file inputs,
     sentence case and light-grey links."""
 
+    # The 12 sections (each opens with the page header) ...
     TABS = [
-        ("account", "Profile"), ("security", "Security"), ("preferences", "Preferences"),
+        ("account", "Account and security"), ("preferences", "Preferences"),
         ("notifications", "Notifications"), ("schedule", "My schedule"), ("wrapped", "Wrapped"),
-        ("connected_apps", "Connected apps"), ("advanced", "API and sharing"), ("data", "Import and export"),
-        ("backups", "Backups"), ("danger", "Danger zone"), ("profiles", "Profiles"),
-        ("server_integrations", "Integrations"), ("maintenance", "Maintenance"),
-        ("query_performance", "Query performance"), ("activity_log", "Activity log"), ("logs", "Logs"),
+        ("connected_apps", "Connected apps"), ("data", "Import and backups"), ("advanced", "API and sharing"),
+        ("profiles", "Profiles"), ("server_integrations", "Integrations"), ("maintenance", "Maintenance"),
+        ("logs", "Logs"),
     ]
+    # ... and the cards folded into one of them (a tile title, no page header).
+    FOLDED = [("security", "Password"), ("danger", "Danger zone"), ("backups", "Automatic backups"),
+              ("activity_log", "Profile changes"), ("query_performance", "Slow queries")]
+    # Which folded cards belong to which section (one page on screen).
+    SECTION_PARTS = {"account": ["account", "security", "danger"], "data": ["data", "backups"],
+                     "logs": ["logs", "activity_log", "query_performance"]}
 
     def setUp(self):
         user = User.objects.create_user("blocksowner", password="pass12345", is_superuser=True)
@@ -10755,13 +10764,10 @@ class SettingsBuildingBlocksTests(TestCase):
         return self.client.get(reverse("settings")).content.decode()
 
     def _tab(self, html, key):
-        """The markup of one tab (from its x-show to the next tab's)."""
-        marker = f"x-show=\"tab === '{key}'\""
-        start = html.index(marker)
-        keys = [k for k, _title in self.TABS]
-        later = [html.find(f"x-show=\"tab === '{k}'\"", start + 1) for k in keys if k != key]
-        later = [i for i in later if i > start]
-        return html[start : min(later)] if later else html[start:]
+        """The markup of one section or folded card (from its data-set-part to the next one)."""
+        start = html.index(f'data-set-part="{key}"')
+        nxt = html.find('data-set-part="', start + 1)
+        return html[start:nxt] if nxt != -1 else html[start:]
 
     def test_every_page_opens_with_the_same_header_and_no_icon_tile(self):
         html = self._html()
@@ -10770,36 +10776,45 @@ class SettingsBuildingBlocksTests(TestCase):
             self.assertIn('<h2 class="s-page-title', tab, key)
             self.assertIn(f">{title}</h2>", tab, key)
             self.assertNotIn("s-card-head", tab.split("</header>")[0], f"{key}: no icon tile in the page header")
+        for key, title in self.FOLDED:
+            self.assertIn(f">{title}</h3>", self._tab(html, key), key)
 
     def test_titles_are_sentence_case(self):
-        for _key, title in self.TABS:
+        for _key, title in self.TABS + self.FOLDED:
             for word in title.split()[1:]:
                 self.assertTrue(word.islower() or word.isupper(), f"{title!r}: {word!r}")
 
     def test_the_sidebar_is_sentence_case(self):
         html = self._html()
-        for good in ("Connected apps", "Import and export", "API and sharing", "Activity log", "Danger zone"):
+        for good in ("Account and security", "Connected apps", "Import and backups", "API and sharing", "My schedule"):
             self.assertIn(f"{good}</button>", html)
+        self.assertIn(">Profile changes</button>", html)  # Logs sub-tab (was the Activity log tab)
+        self.assertIn(">Danger zone</h3>", html)  # now a card in Account and security
         for bad in ("Connected Apps", "Import &amp; Export", "API &amp; Sharing", "Activity Log", "Danger Zone", "Server Integrations"):
             self.assertNotIn(bad, html)
 
-    def test_two_widths_plus_a_full_width_logs_page(self):
+    def test_one_layout_with_the_section_list_beside_the_page(self):
+        # Redesign (mockups 30-41): one layout for every section, the section list beside a
+        # main column that fills the rest (replaces the old 720/1040/full widths).
         html = self._html()
-        self.assertIn("wideTabs: ['account', 'notifications', 'connected_apps', 'data', 'logs', 'query_performance']", html)
-        self.assertIn(":class=\"tab === 'logs' ? 's-xwide' : (wideTabs.includes(tab) ? 's-wide' : 's-narrow')\"", html)
+        self.assertIn('class="set-layout"', html)
+        self.assertNotIn("wideTabs", html)
+        self.assertNotIn("s-narrow", html)
         css = open(os.path.join(os.path.dirname(__file__), "..", "static", "src", "app.css"), encoding="utf-8").read()
-        self.assertIn(".s-narrow {\n    max-width: 720px;", css.replace("\r\n", "\n"))
-        self.assertIn(".s-wide {\n    max-width: 1040px;", css.replace("\r\n", "\n"))
-        # Logs alone takes all the room: its tables have many columns.
-        self.assertIn(".s-xwide {\n    max-width: none;", css.replace("\r\n", "\n"))
+        self.assertIn(".set-layout", css)
 
     def test_no_page_has_more_than_one_amber_primary_button(self):
         import re
 
         html = self._html()
         primary = re.compile(r'(?<![:\w-])class="[^"]*\b(?:btn-primary|s-btn-primary)\b')
+        # One amber per page as it shows at rest: a whole section with its folded cards,
+        # leaving out only the "You have unsaved changes" bar (hidden until something is
+        # edited; its Save is that moment's one action).
+        unsaved_bar = re.compile(r'<div[^>]*\bs-unsaved\b[^>]*>.*?</div>', re.S)
         for key, _title in self.TABS:
-            self.assertLessEqual(len(primary.findall(self._tab(html, key))), 1, key)
+            section = "".join(self._tab(html, part) for part in self.SECTION_PARTS.get(key, [key]))
+            self.assertLessEqual(len(primary.findall(unsaved_bar.sub("", section))), 1, key)
 
     def test_no_native_file_input_is_left(self):
         import re
@@ -10832,8 +10847,10 @@ class SettingsBuildingBlocksTests(TestCase):
     # ---- the four pages from the design -------------------------------
     def test_preferences_uses_sections_toggles_and_chip_genres(self):
         tab = self._tab(self._html(), "preferences")
-        for heading in ("Appearance", "Date and time", "Browsing", "Discovery"):
+        for heading in ("Appearance", "Badges", "Date and time", "Browsing"):
             self.assertIn(f'<h3 class="s-section-title">{heading}</h3>', tab)
+        self.assertIn(">Favourite genres</h3>", tab)  # mockup 31 splits Discovery into these two tiles
+        self.assertIn(">Streaming services</h3>", tab)
         self.assertIn('class="toggle toggle-primary"', tab)
         self.assertNotIn('class="checkbox"', tab)
         self.assertNotIn("s-card-head", tab)  # no icon-tile cards
@@ -10865,7 +10882,9 @@ class SettingsBuildingBlocksTests(TestCase):
         tab = self._tab(self._html(), "security")
         for label in ("Current password", "New password", "Confirm new password"):
             self.assertIn(f">{label}</label>", tab)
-        self.assertIn('class="s-btn s-btn-primary">Change password<', tab)
+        # Mockup 30: the amber action in this card is 2FA "Turn on"; Change password is the soft pill.
+        self.assertIn('class="s-btn">Change password<', tab)
+        self.assertIn('class="s-btn s-btn-primary flex-none">Turn on<', tab)
         self.assertEqual(tab.count("s-reveal"), 3)  # a 44px show/hide button on each of the three fields
         self.assertIn("Use a password you don&#x27;t use anywhere else.".replace("&#x27;", "'"), tab)
         self.assertIn("Must be at least 8 characters.", tab)
@@ -10881,9 +10900,11 @@ class SettingsBuildingBlocksTests(TestCase):
     def test_connected_apps_splits_connected_from_available(self):
         ExternalAccount.objects.create(profile=self.profile, provider="trakt")
         tab = self._tab(self._html(), "connected_apps")
-        self.assertIn('<h3 class="s-section-title">Connected</h3>', tab)
-        self.assertIn('<h3 class="s-section-title">Available</h3>', tab)
-        connected, available = tab.split('<h3 class="s-section-title">Available</h3>')
+        # Mockup 35: "Connected" (heading kept for screen readers), "Ready to connect", "Need a key first".
+        self.assertIn('class="s-section-title sr-only">Connected</h3>', tab)
+        self.assertIn('>Ready to connect</h3>', tab)
+        self.assertIn('>Need a key first</h3>', tab)
+        connected, available = tab.split('>Ready to connect</h3>')
         self.assertIn("Trakt", connected)
         self.assertNotIn("Trakt", available)
         for name in ("Nuvio", "Simkl", "WeTrakr", "TMDB", "MyAnimeList", "AniList", "Kitsu"):
@@ -10910,15 +10931,18 @@ class SettingsBuildingBlocksTests(TestCase):
 
     def test_import_and_export_is_file_based_only(self):
         tab = self._tab(self._html(), "data")
-        for title in ("Trakt", "Simkl", "Letterboxd", "IMDb", "TV Time", "Anime list", "Spool backup", "Other tracker"):
+        for title in ("Trakt", "Simkl", "Letterboxd", "IMDb", "TV Time", "Anime list", "Spool backup", "Another tracker"):
             self.assertIn(f"title: '{title}'", tab.replace("title: '", "title: '"))
-        self.assertEqual(tab.count('class="s-dropzone"'), 8)
+        self.assertEqual(tab.count('class="s-dropzone set-drop"'), 8)
         self.assertNotIn("Connect Account", tab)
         self.assertNotIn("anime_list_connect", tab)  # AniList/Kitsu connect lives in Connected apps
-        self.assertEqual(tab.count("Connect an account instead"), 3)  # Trakt, Simkl, Anime list
-        self.assertIn("Download everything", tab)
-        self.assertIn("Full backup (JSON)", tab)
-        self.assertIn("automatic backups", tab)
+        # Mockup 36: one footer link to Connected apps instead of one per tile (Trakt, Simkl, Anime list).
+        self.assertEqual(tab.count(">Connect an account</a>"), 1)
+        self.assertIn(reverse("settings") + "?tab=connected_apps", tab.split(">Connect an account</a>")[0][-300:])
+        export = self._tab(self._html(), "backups")
+        self.assertIn(">Full backup</div>", export)
+        self.assertIn(reverse("export_spool_backup"), export)
+        self.assertIn("Automatic backups", export)
 
     def test_the_dropzone_can_choose_drop_remove_and_upload(self):
         tab = self._tab(self._html(), "data")
@@ -10948,7 +10972,7 @@ class SettingsBuildingBlocksTests(TestCase):
 
     def test_integrations_use_the_unsaved_bar_instead_of_an_always_on_save(self):
         tab = self._tab(self._html(), "server_integrations")
-        self.assertIn('class="s-unsaved"', tab)
+        self.assertIn('class="s-unsaved set-unsaved-bar"', tab)
         self.assertIn("You have unsaved changes", tab)
         self.assertNotIn('px-6">Save<', tab)
 
@@ -11248,17 +11272,25 @@ class TopbarMobileLayoutTests(TestCase):
 
     def test_header_blocks_carry_explicit_grid_column_placement(self):
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, "col-start-1")
-        self.assertContains(resp, "col-start-2")
-        self.assertContains(resp, "col-start-3")
+        # The redesign pins the right-hand cluster to column 3 in CSS
+        # (.app-header-actions) instead of col-start-N utilities, so hiding
+        # the middle pill below lg can't pull it to column 2.
+        self.assertContains(resp, 'class="app-header-actions"')
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        block = css.split(".app-header-actions {", 1)[1].split("}", 1)[0]
+        self.assertIn("grid-column: 3", block)
 
     def test_mobile_search_toggle_and_panel_present(self):
         resp = self.client.get(reverse("dashboard"))
         self.assertContains(resp, "mobileSearchOpen = true")
         self.assertContains(resp, f'action="{reverse("search")}"')
-        # Two forms should post to search now - the desktop inline bar
-        # (xl: and up) and the mobile toggle panel (below xl:).
+        # The redesign turned the desktop inline bar into a search icon link
+        # ("/" still goes to search), so two forms post to search - the mobile
+        # toggle panel and the quick-search overlay's own field (its Enter
+        # opens the full results) - plus the desktop link.
         self.assertEqual(resp.content.decode().count(f'action="{reverse("search")}"'), 2)
+        self.assertContains(resp, f'href="{reverse("search")}"')
+        self.assertContains(resp, 'aria-keyshortcuts="/"')
 
 
 class TopbarFriendsDropdownTests(TestCase):
@@ -11278,13 +11310,13 @@ class TopbarFriendsDropdownTests(TestCase):
 
     def test_no_dropdown_on_a_single_profile_instance(self):
         resp = self.client.get(reverse("dashboard"))
-        self.assertNotContains(resp, 'aria-label="Friends"')
+        self.assertNotContains(resp, 'aria-label="Household"')  # the Friends button became Household in the redesign
 
     def test_dropdown_lists_other_profiles_not_the_viewer(self):
         other_user = User.objects.create_user("frienddropother", password="pass12345")
         Profile.objects.create(user=other_user, display_name="FriendDropOther")
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, 'aria-label="Friends"')
+        self.assertContains(resp, 'aria-label="Household"')  # the Friends button became Household in the redesign
         self.assertContains(resp, "FriendDropOther")
         self.assertEqual(resp.context["other_profiles"].count(), 1)
         self.assertNotIn(self.profile, list(resp.context["other_profiles"]))
@@ -11594,14 +11626,14 @@ class ProfilePopupViewTests(TestCase):
         resp = self.client.get(reverse("profile_popup", args=[self.target.id]))
         groups = [g for g in resp.context["recent_groups"] if g["title"] == show]
         self.assertEqual(len(groups), 1)
-        self.assertEqual(groups[0]["detail"], "E1\u2013E4 \u00b7 2 sittings")
+        self.assertEqual(groups[0]["detail"], "E1\u2013E4, 2 sittings")
         self.assertContains(resp, reverse("title_detail", args=[show.pk]))
 
     def test_recently_watched_movie_rows_show_their_rating(self):
         movie = Title.objects.create(media_type=MediaType.MOVIE, name="Rated Movie", year=2024)
         WatchEvent.objects.create(profile=self.target, title=movie, watched_at="2026-10-01T00:00:00Z", user_rating=9)
         resp = self.client.get(reverse("profile_popup", args=[self.target.id]))
-        self.assertContains(resp, "Movie \u00b7 rated 9 / 10")
+        self.assertContains(resp, "Movie, rated 9 / 10")
 
     def test_recently_watched_keeps_only_the_newest_few_titles(self):
         for i in range(8):
@@ -11789,11 +11821,25 @@ class MemberScopedViewsTests(TestCase):
         # alignment with the day-cell grid below it (mushed/overlapping
         # letters). Fixed-width columns (GitHub-style, horizontally
         # scrollable instead of ever compressed) sidestep that.
+        # Redesign (mockups 11/12): the heatmap fills the tile, but each
+        # week column still has a fixed 10px floor (minmax(10px, 1fr), never
+        # a min-content "auto" minimum a long month name could stretch), the
+        # month labels use the same columns as the cells, and the whole map
+        # has a min-width so a phone scrolls it instead of squeezing it.
         resp = self.client.get(reverse("stats_heatmap"))
         content = resp.content.decode()
         self.assertNotIn("1fr", content)
-        self.assertIn("11px", content)
+        self.assertIn("--weeks:", content)
+        self.assertIn('class="heat-months"', content)
         self.assertIn("overflow-x-auto", content)
+        from pathlib import Path as _P
+        css = "".join(f.read_text(encoding="utf-8") for f in sorted((_P(django_settings.BASE_DIR) / "static" / "src").glob("*.css")))
+        def block(sel):
+            rest = css[css.index(sel + " {") :]
+            return rest[: rest.index("}")]
+        self.assertIn("minmax(10px, 1fr)", block(".heat-grid"))
+        self.assertIn("repeat(var(--weeks, 53), minmax(10px, 1fr))", block(".heat-months"))
+        self.assertIn("min-width: calc(", block(".heat"))
 
     def test_member_history_is_flagged_read_only_and_hides_bulk_delete(self):
         resp = self.client.get(reverse("member_history", args=[self.target.id]))
@@ -11918,7 +11964,7 @@ class GenreBreakdownTests(TestCase):
         show.genres.add(self.action)
         self._watch(show)
         rows = selectors.genre_breakdown(self.profile, MediaType.TV, metric="items")
-        self.assertEqual(rows[0]["display"], "1 episodes")
+        self.assertEqual(rows[0]["display"], "1 episode")  # the unit is episodes, singular for one (redesign)
 
     def test_titles_without_a_genre_are_excluded(self):
         no_genre = Title.objects.create(media_type=MediaType.MOVIE, name="No Genre", year=2020)
@@ -11967,7 +12013,7 @@ class StatsGenreBreakdownHtmxTests(TestCase):
 
     def test_returns_just_the_genre_breakdown_partial(self):
         resp = self.client.get(reverse("stats_genre_breakdown"), {"genre_type": "movie", "genre_metric": "items"})
-        self.assertContains(resp, "Your Top")
+        self.assertContains(resp, "Your top genres")
         self.assertContains(resp, "Action")
         # Not the full page shell - no page title/other Stats chrome.
         self.assertNotContains(resp, "Lifetime watch analytics")
@@ -12161,7 +12207,7 @@ class ReleaseYearBreakdownTests(TestCase):
         self._watch("A", 1982)
         self.client.login(username="decadewatcher", password="pass12345")
         resp = self.client.get(reverse("stats"))
-        self.assertContains(resp, "Release Years")
+        self.assertContains(resp, "Release years")
         self.assertContains(resp, "80s")
         self.assertNotContains(resp, "No release-year data yet")
 
@@ -16046,12 +16092,17 @@ class SearchViewTests(TestCase):
         # title would render if it weren't excluded as already-tracked.
         self.assertNotContains(resp, reverse("title_preview", args=["movie", 42]))
 
+    # A dummy key so the page takes its "TMDB is set up" path whatever the local .env
+    # holds; tmdb.search itself is mocked, so nothing goes over the network.
+    @override_settings(TMDB_API_KEY="test-key")
     @patch("tracker.integrations.tmdb.search")
     def test_no_matches_shows_empty_state_messages(self, mock_search):
         mock_search.return_value = {"results": []}
         resp = self.client.get(reverse("search"), {"q": "zzzznomatch"})
-        self.assertContains(resp, "Nothing in your library matches")
-        self.assertContains(resp, "Nothing new found on TMDB")
+        # Mockup 27: one empty tile when nothing matches anywhere (the per-tile lines
+        # still show when only one of library / TMDB is empty).
+        self.assertContains(resp, "Nothing for “zzzznomatch”")
+        self.assertContains(resp, "Check the spelling, or add a year to narrow it down.")
 
     @patch("tracker.integrations.tmdb.search")
     def test_type_filter_narrows_both_library_and_tmdb_sections(self, mock_search):
@@ -16615,7 +16666,7 @@ class StatsCacheTests(TestCase):
         items_result = selectors.genre_breakdown(self.profile, MediaType.MOVIE, metric="items")
         duration_result = selectors.genre_breakdown(self.profile, MediaType.MOVIE, metric="duration")
         tv_result = selectors.genre_breakdown(self.profile, MediaType.TV, metric="items")
-        self.assertEqual(items_result[0]["display"], "1 movies")
+        self.assertEqual(items_result[0]["display"], "1 movie")  # singular since the redesign
         self.assertEqual(duration_result[0]["display"], "1h")
         self.assertEqual(tv_result, [])
 
@@ -16745,10 +16796,24 @@ class DashboardRecommendedForYouTests(TestCase):
             self.assertNotContains(resp, "Recommended")
 
     def test_the_dashboard_lists_the_three_rows_as_lazy_blocks(self):
+        # Some history, so this is the full Dashboard, not the new-profile one.
+        old = Title.objects.create(media_type=MediaType.MOVIE, name="Old Movie", year=2001)
+        WatchEvent.objects.create(profile=self.profile, title=old, watched_at=_tz.now() - timedelta(days=400))
         resp = self.client.get(reverse("dashboard"))
+        # One tile, one tab per kind, each loading its row late (?bare=1: the row without its own heading).
         for media_type in ("movie", "tv", "anime"):
-            self.assertContains(resp, f'hx-get="{reverse("dashboard_recommended", args=[media_type])}"')
-        self.assertContains(resp, "Recommended Movies")  # the skeleton's own heading
+            self.assertContains(resp, f'hx-get="{reverse("dashboard_recommended", args=[media_type])}?bare=1"')
+        self.assertContains(resp, "Recommended for you")  # the tile's own heading
+
+    def test_a_new_profile_gets_the_recommended_tile_once_it_picked_genres(self):
+        url = f'hx-get="{reverse("dashboard_recommended", args=["movie"])}?bare=1"'
+        self.assertNotContains(self.client.get(reverse("dashboard")), url)
+        self.profile.preferred_genre_ids = [28]
+        self.profile.save(update_fields=["preferred_genre_ids"])
+        resp = self.client.get(reverse("dashboard"))
+        self.assertTrue(resp.context["is_new"])
+        self.assertContains(resp, url)
+        self.assertContains(resp, "Recommended for you")
 
     @patch("tracker.integrations.tmdb.discover")
     def test_preference_based_row_shown_once_a_genre_preference_is_set(self, mock_discover):
@@ -16994,8 +17059,9 @@ class DashboardWatchingWatchlistTests(TestCase):
             title=title, release_type=ReleaseSchedule.ReleaseType.EPISODE,
             release_date=timezone.now() - timedelta(days=2),
         )
-        resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, "Start Watching")
+        # Start watching loads after the page (dashboard_start_watching).
+        resp = self.client.get(reverse("dashboard_start_watching"))
+        self.assertContains(resp, "Start watching")
         self.assertContains(resp, "Recently Released Show")
         self.assertIn(title, resp.context["start_watching"])
 
@@ -17010,7 +17076,7 @@ class DashboardWatchingWatchlistTests(TestCase):
             release_date=timezone.now() - timedelta(days=2),
         )
         WatchProgress.objects.create(profile=self.profile, title=title, status=WatchProgress.Status.WATCHING)
-        resp = self.client.get(reverse("dashboard"))
+        resp = self.client.get(reverse("dashboard_start_watching"))
         self.assertNotIn(title, resp.context["start_watching"])
 
     def test_recently_watched_row_shows_own_history_and_links_to_history_page(self):
@@ -17019,7 +17085,7 @@ class DashboardWatchingWatchlistTests(TestCase):
         title = Title.objects.create(media_type=MediaType.MOVIE, name="Watched Movie", year=2020)
         WatchEvent.objects.create(profile=self.profile, title=title, watched_at=timezone.now())
         resp = self.client.get(reverse("dashboard_recently_watched"))
-        self.assertContains(resp, "Recently Watched")
+        self.assertContains(resp, "Recently watched")
         self.assertContains(resp, "Watched Movie")
         self.assertContains(resp, f'href="{reverse("history")}"')
 
@@ -17104,7 +17170,7 @@ class DashboardWatchingWatchlistTests(TestCase):
             profile=self.profile, title=title, watched_at=today.replace(year=today.year - 3)
         )
         resp = self.client.get(reverse("dashboard_on_this_day"))
-        self.assertContains(resp, "On This Day")
+        self.assertContains(resp, "On this day")
         self.assertContains(resp, "Nostalgic Movie")
         self.assertContains(resp, "3 years ago today")
 
@@ -17228,6 +17294,9 @@ class DashboardWatchingWatchlistTests(TestCase):
         self.assertIsNone(resp.context["milestone"])
 
     def test_streak_pill_shown_even_at_zero(self):
+        # A watch long ago: the full Dashboard (not the new-profile one), streak 0.
+        old = Title.objects.create(media_type=MediaType.MOVIE, name="Long Ago Movie", year=2001)
+        WatchEvent.objects.create(profile=self.profile, title=old, watched_at=_tz.now() - timedelta(days=400))
         resp = self.client.get(reverse("dashboard"))
         self.assertContains(resp, "0 day streak")
 
@@ -17271,7 +17340,7 @@ class DashboardWatchingWatchlistTests(TestCase):
         self.assertEqual(resp.context["watchlist_count"], 15)
         self.assertLess(len(resp.context["watchlist_items"]), 15)
         self.assertContains(resp, "Watchlist")
-        self.assertContains(resp, '<span class="section-count">15</span>')
+        self.assertContains(resp, '<span class="dash-tile-count">15</span>')
 
 
 class RecentlyWatchedStillImageTests(TestCase):
@@ -17310,7 +17379,7 @@ class RecentlyWatchedStillImageTests(TestCase):
         WatchEvent.objects.create(profile=self.profile, title=title, episode=episode, watched_at=timezone.now())
         events = selectors.recently_watched(self.profile, [MediaType.TV])
         self.assertEqual(events[0].still_url, "https://example.com/still.jpg")
-        self.assertEqual(events[0].caption, "S1E1 · Pilot")
+        self.assertEqual(events[0].caption, "S1E1, Pilot")
 
     def test_movie_event_uses_the_title_poster_directly_with_no_caption(self):
         from django.utils import timezone
@@ -17336,7 +17405,7 @@ class RecentlyWatchedStillImageTests(TestCase):
         episode = Episode.objects.create(title=title, season=1, episode=9)
         WatchEvent.objects.create(profile=self.profile, title=title, episode=episode, watched_at=timezone.now())
         events = selectors.recently_watched(self.profile, [MediaType.TV])
-        self.assertEqual(events[0].caption, "S1E9 · Red John's Rules")
+        self.assertEqual(events[0].caption, "S1E9, Red John's Rules")
 
     @patch("tracker.integrations.tmdb.get_season_details")
     def test_caption_prefers_the_locally_stored_episode_name_over_tmdbs(self, mock_season):
@@ -17349,7 +17418,7 @@ class RecentlyWatchedStillImageTests(TestCase):
         episode = Episode.objects.create(title=title, season=1, episode=1, name="Local Name")
         WatchEvent.objects.create(profile=self.profile, title=title, episode=episode, watched_at=timezone.now())
         events = selectors.recently_watched(self.profile, [MediaType.TV])
-        self.assertEqual(events[0].caption, "S1E1 · Local Name")
+        self.assertEqual(events[0].caption, "S1E1, Local Name")
 
     def test_caption_has_no_episode_name_when_neither_source_has_one(self):
         from django.utils import timezone
@@ -17395,7 +17464,7 @@ class ContinueWatchingEpisodeDisplayTests(TestCase):
         )
         item = selectors.continue_watching(self.profile)[0]
         # 20 episodes in the show, 4 watched: 16 left at 25 min each.
-        self.assertEqual(item["caption"], "16E left · 6h 40m remaining")
+        self.assertEqual(item["caption"], "16E left, 6h 40m remaining")
         self.assertEqual(item["status_label"], "16E left")
         # The card's percent/time are this episode's own (no position
         # reported yet: 0% of a 25 minute episode), not the whole show's.
@@ -17433,7 +17502,7 @@ class ContinueWatchingEpisodeDisplayTests(TestCase):
         )
         item = selectors.continue_watching(self.profile)[0]
         # Episodes 6-10 remain, 25min each = 2h 5m.
-        self.assertEqual(item["caption"], "5E left · 2h 5m remaining")
+        self.assertEqual(item["caption"], "5E left, 2h 5m remaining")
 
     @patch("tracker.integrations.tmdb.get_season_details")
     def test_caption_format_with_exactly_one_episode_remaining(self, mock_season):
@@ -17443,7 +17512,7 @@ class ContinueWatchingEpisodeDisplayTests(TestCase):
             profile=self.profile, title=self.title, current_episode=episode, status=WatchProgress.Status.WATCHING
         )
         item = selectors.continue_watching(self.profile)[0]
-        self.assertEqual(item["caption"], "1E left · 25m remaining")
+        self.assertEqual(item["caption"], "1E left, 25m remaining")
 
     @patch("tracker.completion.tmdb.get_tv_details")
     @patch("tracker.integrations.tmdb.get_season_details")
@@ -18167,8 +18236,8 @@ class ActivityViewTemplateTests(TestCase):
             ep = Episode.objects.create(title=self.show, season=1, episode=1 + i)
             WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=self.now - timedelta(minutes=minutes_ago))
         resp = self.client.get(reverse("activity"))
-        self.assertContains(resp, "Binge Session")
-        self.assertContains(resp, '<span class="chip chip-primary">Binge Session</span>')
+        self.assertContains(resp, "Binge session")
+        self.assertContains(resp, '<span class="hh-chip is-binge">Binge session</span>')
 
     def test_a_short_run_under_the_binge_threshold_gets_no_special_badge(self):
         # Reported live: 2 consecutive episodes already showed "Binge
@@ -18179,19 +18248,20 @@ class ActivityViewTemplateTests(TestCase):
             ep = Episode.objects.create(title=self.show, season=1, episode=1 + i)
             WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=self.now - timedelta(minutes=minutes_ago))
         resp = self.client.get(reverse("activity"))
-        self.assertNotContains(resp, "Binge Session")
+        self.assertNotContains(resp, "Binge session")
 
     def test_rated_watch_gets_the_warning_accent(self):
         ep = Episode.objects.create(title=self.show, season=1, episode=1)
         WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=self.now, user_rating=9)
         resp = self.client.get(reverse("activity"))
-        self.assertContains(resp, '<span class="text-primary font-semibold whitespace-nowrap">&#9733; 9/10</span>')
+        self.assertContains(resp, '<b>9</b>/10</span>')
+        self.assertContains(resp, 'class="hh-rating"')
 
     def test_added_to_list_gets_the_secondary_accent(self):
         watchlist = WatchList.objects.create(profile=self.profile, name="Anime")
         WatchListItem.objects.create(watchlist=watchlist, title=self.show)
         resp = self.client.get(reverse("activity"))
-        self.assertContains(resp, "<span>Added to List</span>")
+        self.assertContains(resp, "<span>Added to list</span>")
 
 
 class ActivityLeaderboardHtmxTests(TestCase):
@@ -18214,10 +18284,10 @@ class ActivityLeaderboardHtmxTests(TestCase):
 
     def test_returns_just_the_leaderboard_partial(self):
         resp = self.client.get(reverse("activity_leaderboard"), {"period": "year"})
-        self.assertContains(resp, "Household Leaderboard")
-        self.assertContains(resp, "This Year")
+        self.assertContains(resp, '<h2 id="hh-leaderboard-title" class="dash-tile-title">Leaderboard</h2>')
+        self.assertContains(resp, "This year")
         # Not the full page shell - no navbar/other Activity page chrome.
-        self.assertNotContains(resp, "Household Activity")
+        self.assertNotContains(resp, "Household activity")
 
     def test_defaults_to_week_for_an_unrecognized_period(self):
         resp = self.client.get(reverse("activity_leaderboard"), {"period": "bogus"})
@@ -18250,7 +18320,7 @@ class ActivityLeaderboardHtmxTests(TestCase):
         resp = self.client.get(reverse("activity"), {"period": "week"})
         self.assertEqual(resp.context["leaderboard_period"], "week")
         self.assertContains(resp, "No plays logged by the household in the last 7 days")
-        self.assertContains(resp, "This Year")
+        self.assertContains(resp, "This year")
 
     def test_both_cards_render_even_with_no_plays_at_all(self):
         # The cards (and the week/year toggle) are always there, so the
@@ -21484,8 +21554,12 @@ class FanartContextTests(TestCase):
         url = reverse("title_hero_heading_partial", args=[self.title.pk])
         page = self.client.get(reverse("title_detail", args=[self.title.pk]))
         self.assertContains(page, f'hx-get="{url}?n=0"')
-        # the caption under the poster: name, kind, year
-        self.assertContains(page, "Fathom</span> · Movie · 2020")
+        # name, kind and year: the heading, then the hero's meta row (the
+        # redesign dropped the caption under the poster for this one row)
+        self.assertContains(page, "Fathom")
+        meta = page.content.decode().split('class="dash-hero-meta tl-meta"', 1)[1].split("</div>", 1)[0]
+        self.assertIn('<span class="sr-only">Movie</span>', meta)
+        self.assertIn("<span>2020</span>", meta)
 
         poll = self.client.get(url + "?n=0")
         self.assertContains(poll, "hx-trigger")  # still nothing cached, keeps polling
@@ -22129,7 +22203,7 @@ class TitleMarkSeasonWatchedTests(TestCase):
         self.assertContains(resp, "Announced")
         self.assertContains(resp, "0/?")
         self.assertContains(resp, "--fill: 50%")
-        self.assertContains(resp, "Season 2 · Silo")  # the menu's own subtitle
+        self.assertContains(resp, "Season 2, Silo")  # the menu's own subtitle
         self.assertContains(resp, reverse("title_unmark_season_watched", args=[self.title.pk, 1]))  # Reset season progress
         self.assertContains(resp, reverse("title_mark_season_watched", args=[self.title.pk, 2]))
         self.assertNotContains(resp, "Mark season watched</button")  # the dropdown beside "Season N Episodes" is gone
@@ -23242,7 +23316,7 @@ class PosterCardWatchedButtonPopoverTests(TestCase):
         WatchListItem.objects.create(watchlist=self.watchlist, title=show)
         resp = self.client.get(reverse("list_detail", args=[self.watchlist.pk]))
         self.assertContains(resp, "bg-info/20 text-info")
-        self.assertContains(resp, "Watching — manage plays")
+        self.assertContains(resp, "Watching. Manage plays")
         self.assertNotContains(resp, "bg-success/20 text-success")
 
     def test_a_fully_completed_show_still_gets_the_green_check(self):
@@ -23253,7 +23327,7 @@ class PosterCardWatchedButtonPopoverTests(TestCase):
         WatchListItem.objects.create(watchlist=self.watchlist, title=show)
         resp = self.client.get(reverse("list_detail", args=[self.watchlist.pk]))
         self.assertContains(resp, "bg-success/20 text-success")
-        self.assertContains(resp, "Watched — manage plays")
+        self.assertContains(resp, "Watched. Manage plays")
         self.assertNotContains(resp, "bg-info/20 text-info")
 
     def test_a_watched_movie_always_gets_the_green_check(self):
@@ -25061,7 +25135,7 @@ class PersonDetailViewTests(TestCase):
         credits = resp.context["credits"]
         self.assertEqual([c["tmdb_id"] for c in credits], [42])
         self.assertEqual(credits[0]["departments"], ["acting", "directing"])
-        self.assertEqual(credits[0]["role_label"], "Bear · Director")
+        self.assertEqual(credits[0]["role_label"], "Bear, Director")
         # One tile and one row, not one per department.
         self.assertContains(resp, "data-pf-item", count=2)
 
@@ -25147,7 +25221,7 @@ class PersonDetailViewTests(TestCase):
         credit = resp.context["credits"][0]
         self.assertTrue(credit["in_progress"])
         self.assertEqual(credit["progress"], {"label": "S3 E2", "pct": 25})
-        self.assertContains(resp, "Watching &middot; S3 E2")
+        self.assertContains(resp, "Watching, S3 E2")
 
     @patch("tracker.integrations.tmdb.get_person_credits")
     @patch("tracker.integrations.tmdb.get_person_details")
@@ -25238,16 +25312,17 @@ class PersonDetailViewTests(TestCase):
 
     @patch("tracker.integrations.tmdb.get_person_credits")
     @patch("tracker.integrations.tmdb.get_person_details")
-    def test_only_the_first_row_of_tiles_is_high_priority(self, mock_details, mock_credits):
+    def test_no_filmography_tile_is_high_priority(self, mock_details, mock_credits):
         mock_details.return_value = self._person()
         mock_credits.return_value = self._credits(
             acting=[{**self._credit(i, f"Film {i}"), "poster_url": f"https://image.tmdb.org/t/p/w500/{i}.jpg"} for i in range(1, 13)],
         )
         resp = self.client.get(reverse("person_detail", args=[500]))
         filmography = resp.content.decode().split('id="filmography"', 1)[1]
-        self.assertEqual(filmography.count('fetchpriority="high"'), 8)  # the first eight grid tiles
+        # Below the hero on a phone: high priority there took bandwidth from the stylesheet and the hero art.
+        self.assertEqual(filmography.count('fetchpriority="high"'), 0)
         self.assertEqual(filmography.count('class="discover-tile-zoom absolute inset-0"'), 12)  # every grid tile
-        self.assertEqual(filmography.count('loading="lazy"'), 4 + 12)  # the other four tiles, plus the 12 list-row posters
+        self.assertEqual(filmography.count('loading="lazy"'), 12 + 12)  # the 12 grid tiles, plus the 12 list-row posters
 
     @patch("tracker.integrations.tmdb.get_person_credits")
     @patch("tracker.integrations.tmdb.get_person_details")
@@ -25746,7 +25821,7 @@ class SelfHostedFontTests(TestCase):
     def test_login_page_preloads_the_bundled_fonts(self):
         resp = self.client.get(reverse("login"))
         self.assertContains(resp, 'rel="preload"')
-        self.assertContains(resp, "public-sans-latin-var")
+        self.assertContains(resp, "figtree-latin-var")
         self.assertContains(resp, "bebas-neue-latin")
         self.assertNotContains(resp, "googleapis")
 
@@ -25755,12 +25830,12 @@ class SelfHostedFontTests(TestCase):
 
         base = Path(django_settings.BASE_DIR)
         css = (base / "static" / "src" / "app.css").read_text(encoding="utf-8")
-        for family in ("Bebas Neue", "Public Sans", "JetBrains Mono"):
+        for family in ("Bebas Neue", "Figtree", "JetBrains Mono"):
             self.assertIn(f'font-family: "{family}"', css)
         self.assertEqual(css.count("font-display: swap"), 6)
         self.assertNotIn("http", css[css.index("/* Fonts are bundled") : css.index('@plugin "daisyui" {')].split("*/", 1)[1])
         for name in (
-            "bebas-neue-latin", "bebas-neue-latin-ext", "public-sans-latin-var", "public-sans-latin-ext-var",
+            "bebas-neue-latin", "bebas-neue-latin-ext", "figtree-latin-var", "figtree-latin-ext-var",
             "jetbrains-mono-latin-var", "jetbrains-mono-latin-ext-var",
         ):
             self.assertTrue((base / "static" / "fonts" / f"{name}.woff2").is_file(), name)
@@ -26097,7 +26172,7 @@ class IconTagTests(TestCase):
         from tracker.templatetags.icons import icon
 
         svg = icon("check", "w-5 h-5 text-primary")
-        self.assertIn('class="w-5 h-5 text-primary"', svg)
+        self.assertIn('class="ph w-5 h-5 text-primary"', svg)  # "ph" = the Phosphor stroke class every icon carries
 
 
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
@@ -26245,9 +26320,15 @@ class ListStatsTests(TestCase):
         self.assertContains(resp, "3h 20m left")
 
     def test_the_strip_for_an_empty_list_offers_to_add_a_title(self):
+        # An empty list shows no strip (no "Nothing to total yet" row); the
+        # mockup 27 empty state shows under the toolbar, and the head keeps Add title.
         resp = self.client.get(reverse("list_stats", args=[self.wl.id]))
-        self.assertContains(resp, "Nothing to total yet")
-        self.assertContains(resp, "Add title")
+        self.assertNotContains(resp, "Nothing to total yet")
+        self.assertNotContains(resp, "lst-stats")
+        page = self.client.get(reverse("list_detail", args=[self.wl.id]))
+        self.assertContains(page, "Nothing on your watchlist" if self.wl.is_watchlist else "Nothing on this list yet")
+        self.assertContains(page, '@click="showSearch = !showSearch" class="pf-pill is-primary">+ Add title</button>')
+        self.assertNotContains(page, "Loading list stats")
 
     def test_another_profiles_private_list_stats_404(self):
         other = User.objects.create_user("liststats2", password="pass12345")
@@ -26378,7 +26459,7 @@ class ListDetailToolbarStaysInSyncTests(TestCase):
 
     def test_plain_request_returns_the_full_page(self):
         resp = self.client.get(reverse("list_detail", args=[self.watchlist.id]))
-        self.assertContains(resp, "&larr; Lists")
+        self.assertContains(resp, 'class="lst-crumb"')
         self.assertContains(resp, 'id="list-page"')
 
     def test_hx_request_targeting_list_items_returns_just_the_items_partial(self):
@@ -26387,7 +26468,7 @@ class ListDetailToolbarStaysInSyncTests(TestCase):
         resp = self.client.get(
             reverse("list_detail", args=[self.watchlist.id]), HTTP_HX_REQUEST="true", HTTP_HX_TARGET="list-items"
         )
-        self.assertNotContains(resp, "&larr; Lists")
+        self.assertNotContains(resp, 'class="lst-crumb"')
         self.assertContains(resp, 'id="list-items"')
 
     def test_switching_type_keeps_the_filters_dot_in_sync(self):
@@ -26649,7 +26730,7 @@ class ToggleListFeaturedTests(TestCase):
         self.watchlist.save()
         self.client.login(username="featuremember", password="pass12345")
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, "Featured Lists")
+        self.assertContains(resp, "Featured lists")
         self.assertContains(resp, "Marvel In Order")
 
     def test_dashboard_omits_the_section_with_nothing_featured(self):
@@ -26854,8 +26935,8 @@ class HistoryToolbarStaysInSyncTests(TestCase):
             reverse("history"), {"period": "7", "type": "movie"}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="history-page"
         )
         self.assertContains(resp, "<form")
-        self.assertContains(resp, "rounded-full bg-base-content/80")  # the dot itself, white not amber
-        self.assertContains(resp, 'value="movie" class="hidden" checked')
+        self.assertContains(resp, '<span class="count-badge" aria-label="1 active">1</span>')  # the dot itself, white not amber
+        self.assertContains(resp, 'value="movie" class="sr-only" checked')
 
     def test_history_content_target_returns_only_the_results_no_toolbar(self):
         resp = self.client.get(
@@ -26891,7 +26972,7 @@ class HistoryToolbarStaysInSyncTests(TestCase):
         )
         self.assertEqual(resp.context["period"], "7")
         self.assertEqual(resp.context["sort"], "old")
-        self.assertContains(resp, 'value="movie" class="hidden" checked')
+        self.assertContains(resp, 'value="movie" class="sr-only" checked')
 
     def test_full_page_load_re_selects_the_applied_period_and_sort(self):
         resp = self.client.get(reverse("history"), {"period": "7", "sort": "old"})
@@ -27111,7 +27192,7 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
             )
         self.client.login(username="histcompleter", password="pass12345")
         resp = self.client.get(reverse("history"))
-        self.assertContains(resp, "Series completed")
+        self.assertContains(resp, "Series finished")
         self.assertContains(resp, "3/3 episodes")
 
     def test_history_page_omits_completed_badge_when_the_show_isnt_finished(self):
@@ -27128,7 +27209,7 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
         Episode.objects.create(title=show, season=1, episode=3)  # not watched yet
         self.client.login(username="histunfinished", password="pass12345")
         resp = self.client.get(reverse("history"))
-        self.assertNotContains(resp, "Series completed")
+        self.assertNotContains(resp, "Series finished")
         self.assertContains(resp, "2/3 episodes")
 
     def test_group_lists_the_source_when_every_event_came_from_the_same_sync(self):
@@ -28816,7 +28897,7 @@ class HistoryGroupTileDropdownTests(TestCase):
         # layout) - a binge group is one poster card on the shared grid.
         resp = self.client.get(reverse("history"))
         self.assertContains(resp, "data-history-tile")
-        self.assertContains(resp, 'class="media-grid pt-2"')
+        self.assertContains(resp, 'class="hist-cards"')
 
 
 class TestProviderCredentialsViewTests(TestCase):
@@ -29703,8 +29784,8 @@ class ToastRenderingTests(TestCase):
         # create_list with a blank name -> messages.error, redirect to lists.
         resp = self.client.post(reverse("create_list"), {"name": ""}, follow=True)
         self.assertContains(resp, "List name is required.")
-        self.assertContains(resp, "bg-error/15")
-        self.assertContains(resp, "border-error/30")
+        self.assertContains(resp, "ui-toast-error")
+        self.assertNotContains(resp, "ui-toast-success")
 
     def test_success_message_on_a_previously_uncovered_page_now_renders(self):
         # change_credentials' success path redirects to dashboard, which
@@ -29722,7 +29803,8 @@ class ToastRenderingTests(TestCase):
             follow=True,
         )
         self.assertContains(resp, "Your username and password have been updated.")
-        self.assertContains(resp, "bg-success/15")
+        self.assertContains(resp, "ui-toast-success")
+        self.assertNotContains(resp, "ui-toast-error")
         self.assertNotContains(resp, "bg-error/15")
 
     def test_toast_has_a_dismiss_control_and_aria_live_region(self):
@@ -29798,7 +29880,8 @@ class MobileLayoutFixesTests(TestCase):
         # flex-wrap on the row and a no-wrap Settings button (.s-btn), not a
         # change to the label text itself.
         self.assertContains(resp, "s-btn s-btn-danger")
-        self.assertContains(resp, "flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-line")
+        danger = resp.content.decode().split('data-set-part="danger"')[1].split('data-set-part=')[0]
+        self.assertIn('class="set-item"', danger)
         css = open(os.path.join(os.path.dirname(__file__), "..", "static", "src", "app.css"), encoding="utf-8").read()
         self.assertRegex(css.replace("\r\n", "\n"), r"\.s-btn \{[^}]*white-space: nowrap;")
 
@@ -30368,7 +30451,8 @@ class ScheduledBackupTests(TestCase):
         self.assertIn(("DELETE", f"https://dav.example/Spool/{prefix}2020-01-01-0000.json"), calls)
 
     def test_settings_shows_the_backups_card(self):
-        resp = self.client.get(reverse("settings") + "?tab=backups")
+        # Backups is part of "Import and backups" (tab=data) now; ?tab=backups redirects there.
+        resp = self.client.get(reverse("settings") + "?tab=data")
         self.assertContains(resp, "Save a full backup (history, ratings and every list) on a schedule")
         self.assertContains(resp, "Server folder")
         self.assertContains(resp, "Not available on this server yet")  # Drive/Dropbox not configured
@@ -32837,8 +32921,8 @@ class TimelineLayoutTests(SimpleTestCase):
         plays = [_p(_datetime(2026, 6, 3, 2, 0, tzinfo=_UTC), episode=1)]
         utc = self.build("tv", plays)
         ny = self.build("tv", plays, tz=_ZoneInfo("America/New_York"))
-        self.assertEqual(utc["facts"][0]["value"].split(" · ")[0], "Wed, Jun 3")
-        self.assertEqual(ny["facts"][0]["value"].split(" · ")[0], "Tue, Jun 2")
+        self.assertEqual(utc["facts"][0]["value"].rsplit(", ", 1)[0], "Wed, Jun 3")
+        self.assertEqual(ny["facts"][0]["value"].rsplit(", ", 1)[0], "Tue, Jun 2")
 
     def test_24h_time_format(self):
         plays = [_p(_datetime(2026, 6, 3, 21, 5, tzinfo=_UTC), episode=1)]
@@ -33010,7 +33094,7 @@ class HouseholdPrivacyTests(_HouseholdBase):
         self.assertEqual(len(data["lanes"]), len(data["rows"]))
         self.assertNotIn("Eli", [l["row"]["name"] for l in data["lanes"]])
         # only you (watching) and the two sharing housemates are counted - not Eli
-        self.assertEqual(data["summary"], "1 watching · 2 not started")
+        self.assertEqual(data["summary"], "1 watching, 2 not started")
 
     def test_movie_counts_and_average_ignore_a_profile_that_does_not_share(self):
         self.watch("you", self.movie, rating=9)
@@ -33754,17 +33838,19 @@ class QueryStatsViewTests(TestCase):
 
     def test_it_has_its_own_wide_settings_tab_that_lazy_loads(self):
         body = self.client.get(reverse("admin_dashboard")).content.decode()
-        self.assertIn("tab === 'query_performance'", body)
-        self.assertIn("setTab('query_performance')", body)
-        self.assertIn("'logs', 'query_performance']", body)  # a wide page, like Logs
+        # Query performance is the Logs sub-tab "Slow queries" now, shown and lazy-loaded inside Logs.
+        self.assertIn('data-set-part="query_performance"', body)
+        self.assertIn("setLogsTab('queries')", body)
+        self.assertIn("logsTab === 'queries'", body)
         self.assertEqual(body.count('id="query-stats"'), 1)
         self.assertIn(reverse("query_stats_partial"), body)
 
     def test_it_is_no_longer_a_card_inside_the_maintenance_tab(self):
         body = self.client.get(reverse("admin_dashboard")).content.decode()
-        maintenance = body[body.index("x-show=\"tab === 'maintenance'\""):body.index("x-show=\"tab === 'query_performance'\"")]
+        maintenance = body[body.index('data-set-part="maintenance"'):body.index('data-set-part="logs"')]
         self.assertNotIn("query-stats", maintenance)
-        self.assertIn("Backfill rewatches", maintenance)  # ...and the real maintenance jobs are still there
+        # ...and the real maintenance jobs are still there (the row title is now "Rewatches")
+        self.assertIn(reverse("run_maintenance_task", args=["backfill_rewatches"]), maintenance)
 
     def test_the_compose_files_preload_the_extension(self):
         from pathlib import Path
@@ -35866,7 +35952,7 @@ class WetrakrPushViewTests(WetrakrPushBase):
         SyncLog.objects.create(profile=self.profile, provider="wetrakr", status="success", direction="push", item_count=3)
         SyncLog.objects.create(profile=self.profile, provider="wetrakr", status="success", item_count=5)
         actions = {e["action"] for e in selectors.combined_logs(1).object_list}
-        self.assertEqual(actions, {"Send · WeTrakr", "Sync · WeTrakr"})
+        self.assertEqual(actions, {"Send, WeTrakr", "Sync, WeTrakr"})
 
 
 # ---------------------------------------------------------------------------
@@ -35930,14 +36016,26 @@ class TitleTilesLayoutTests(TitleTilesBase):
         self.assertLess(tiles, body.index('class="min-w-0 lg:pt-2'))
 
     def test_the_column_reorders_for_phones_with_one_set_of_tiles(self):
+        # The redesign places the parts by grid area (.tl-grid) instead of
+        # max-lg:order-N; .tl-side is display:contents so its poster and
+        # actions are grid items, and phones get heading, facts, then actions.
         body = self.get(self.movie)
-        self.assertIn("lg:row-span-2 max-lg:contents", body)
-        for order in ("max-lg:order-1", "max-lg:order-2", "max-lg:order-3", "max-lg:order-4"):
-            self.assertIn(order, body)
+        self.assertIn('<div class="tl-grid">', body)
+        self.assertIn('<div class="tl-side">', body)
+        css = (Path(django_settings.BASE_DIR) / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        side = css[css.index(".tl-side {"):]
+        self.assertIn("display: contents", side[: side.index("}")])
+        grid = css[css.index(".tl-grid {"):]
+        self.assertIn('grid-template-areas: "eyebrow" "head" "info" "acts"', grid[: grid.index("}")])
         self.assertEqual(body.count('class="atile-row"'), 1)
 
     def test_the_poster_column_is_a_bit_wider(self):
-        self.assertIn("lg:grid-cols-[280px_minmax(0,1fr)]", self.get(self.movie))
+        # Desktop: text on the left, the poster in its own fixed 14rem column (mockup 07).
+        self.assertIn('<div class="tl-grid">', self.get(self.movie))
+        css = (Path(django_settings.BASE_DIR) / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        wide = css[css.index("@media (min-width: 64rem) {\n    /* The first row soaks up"):]
+        grid = wide[wide.index(".tl-grid {"):]
+        self.assertIn("grid-template-columns: minmax(0, 1fr) 14rem", grid[: grid.index("}")])
 
     def test_there_is_no_your_rating_card_in_the_side_rail_any_more(self):
         body = self.get(self.movie)
@@ -37098,7 +37196,7 @@ class SettingsProfilesSectionsTests(TestCase):
 
     def _tab(self):
         html = self.client.get(reverse("settings")).content.decode()
-        return html[html.index("x-show=\"tab === 'profiles'\""):html.index("x-show=\"tab === 'server_integrations'\"")]
+        return html[html.index('data-set-part="profiles"'):html.index('data-set-part="server_integrations"')]
 
     def _row(self, tab, profile):
         start = tab.index(f'data-profile-row="{profile.id}"')
@@ -37109,9 +37207,9 @@ class SettingsProfilesSectionsTests(TestCase):
         tab = self._tab()
         self.assertIn('aria-label="Owners"', tab)
         self.assertIn('aria-label="Members"', tab)
-        self.assertNotIn("Owner &middot;", tab)
-        self.assertNotIn("Member &middot;", tab)
-        self.assertIn('Username <span class="font-mono text-base-content">secmember</span>', tab)
+        self.assertNotIn("Owner, ", tab)
+        self.assertNotIn("Member, ", tab)
+        self.assertIn('Signs in as <span class="text-base-content">secmember</span>', tab)
 
     def test_signed_in_profile_has_you_badge_and_no_actions(self):
         row = self._row(self._tab(), self.owner)
@@ -37578,7 +37676,7 @@ class DiscoverLazyBlocksTests(TestCase):
         self.assertIn("_part=grid", html)
         self.assertIn("genre=28", html)  # the blocks ask with the page's own filters
         self.assertIn('class="discover-grid"', html)  # the skeleton grid
-        self.assertIn('class="page-title"', html)  # the heading is already there, under the skeleton
+        self.assertIn('class="discover-title"', html)  # the heading is already there, in the toolbar
         self.assertIn('hx-trigger="load, retry"', html)
 
     def test_a_later_page_has_no_hero_to_wait_for(self):
@@ -37587,12 +37685,13 @@ class DiscoverLazyBlocksTests(TestCase):
         self.assertNotIn("_part=hero", html)
         self.assertIn("_part=grid", html)
         self.assertIn("page=2", html)
-        self.assertEqual(html.count('class="page-title"'), 1)
+        self.assertEqual(html.count('class="discover-title"'), 1)
 
     def test_the_hero_partial_without_titles_falls_back_to_the_plain_heading(self):
         with patch("tracker.integrations.tmdb.hero_titles", return_value=[]):
             resp = self.client.get(reverse("tv", args=["popular"]), {"_part": "hero"})
-        self.assertContains(resp, 'class="page-title"', count=1)
+        # The page heading lives in the toolbar (discover.html); an empty hero adds no second one.
+        self.assertNotContains(resp, "<h1")
         self.assertNotContains(resp, "discover-hero")
         self.assertTemplateNotUsed(resp, "tracker/discover.html")
 
@@ -37635,7 +37734,7 @@ class DiscoverHeroCreditsTests(TestCase):
         self.assertIn("Dir One", html)
         self.assertIn("Created by", html)
         self.assertIn("Creator Two", html)
-        self.assertEqual(html.count('class="page-title"'), 1)
+        self.assertEqual(html.count("<h1"), 0)  # the page heading is the toolbar's, never a second one here
 
 
 class TmdbItemWindowTests(TestCase):
@@ -37766,7 +37865,7 @@ class UiKitTests(TestCase):
                 patch("tracker.integrations.tmdb.watch_provider_catalog", return_value=[]):
             resp = self.client.get(reverse("tv", args=["popular"]))
         self.assertEqual([t["label"] for t in resp.context["category_tabs"]], ["Trending", "Popular", "Airing today", "Top rated"])
-        self.assertContains(resp, f'<a href="{reverse("tv", args=["popular"])}" class="tab-line" aria-current="page">Popular</a>')
+        self.assertContains(resp, f'<a href="{reverse("tv", args=["popular"])}" class="seg-item" aria-current="page">Popular</a>')
 
 
 class DiscoverSortTests(TestCase):
@@ -38314,14 +38413,14 @@ class BadgePagesTests(TestCase):
     def test_level_circle_shows_on_the_navbar_and_in_the_friends_list(self):
         resp = self.client.get(reverse("badges"))
         self.assertContains(resp, 'class="level-dot"')
-        self.assertContains(resp, "Level 1 &middot; Newcomer")
-        self.assertContains(resp, "Regular &middot; No activity yet")  # the friend's row: level name before the activity text
+        self.assertContains(resp, "Level 1, Newcomer")
+        self.assertContains(resp, "Regular, No activity yet")  # the friend's row: level name before the activity text
 
     def test_a_profile_with_badges_off_shows_no_circle_to_others(self):
         self.other.show_badges = False
         self.other.save()
         resp = self.client.get(reverse("badges"))
-        self.assertNotContains(resp, "Regular &middot;")
+        self.assertNotContains(resp, "Regular, ")
         self.assertContains(resp, "No activity yet")
         self.profile.show_badges = False
         self.profile.save()
@@ -38347,7 +38446,7 @@ class BadgePagesTests(TestCase):
         ProfileLevelUp.objects.create(profile=self.profile, level=5, xp_total=650)
         resp = self.client.get(reverse("badges"))
         self.assertContains(resp, "Badge unlocked")
-        self.assertContains(resp, "Marathoner &middot; Tier 4")
+        self.assertContains(resp, "Marathoner, tier 4")
         self.assertContains(resp, "+40 XP")
         self.assertContains(resp, "You reached level 5")
         self.assertContains(resp, "You can now pin up to 4 badges")
@@ -38565,7 +38664,7 @@ class StatsCompareTests(TestCase):
         self.assertNotIn(" surface ", section)
         self.assertNotIn("text-primary", section)
         self.assertNotIn("bg-primary", section)
-        self.assertIn("1 movie &middot;", section)
+        self.assertIn("1 movie, ", section)
 
 
 class WetrakrConnectNewTabTests(TestCase):
@@ -39698,7 +39797,10 @@ class LogsAttentionDismissTests(TestCase):
         self.assertEqual(self.client.post(reverse("logs_attention_dismiss")).status_code, 404)
 
     def test_the_logs_tab_uses_the_full_width(self):
-        self.assertContains(self.client.get(reverse("settings")), "tab === 'logs' ? 's-xwide'")
+        # Every section, Logs included, uses the same full main column now.
+        body = self.client.get(reverse("settings")).content.decode()
+        self.assertIn('class="set-layout"', body)
+        self.assertNotIn("s-narrow", body)
 
 
 class LogQueriesAreLightTests(TestCase):
@@ -40029,7 +40131,7 @@ class WrappedInsightsDbTests(TestCase):
         self.assertEqual(card.headline, "2 badge tiers unlocked, +15 XP")
         self.assertIn("Reached Level 2", card.detail)
         self.assertEqual(card.items, ["Projectionist, tier 1", "Projectionist, tier 2"])
-        self.assertEqual(card.chip, "2 unlocked · +15 XP · Level 2")
+        self.assertEqual(card.chip, "2 unlocked, +15 XP, Level 2")
         # All time: every dated tier, still never the undated one.
         everything = extras.badges_card(self.profile)
         self.assertEqual(everything.headline, "3 badge tiers unlocked, +20 XP")
@@ -41577,3 +41679,1105 @@ class BackgroundExportTests(ExportsBase):
         resp = self.client.get(reverse("transfer_activity"))
         self.assertContains(resp, "Letterboxd export")
         self.assertContains(resp, reverse("export_job_download", args=[job.id]))
+
+
+class NavCountsEndpointTests(TestCase):
+    """The navbar menus' small figures load from their own endpoint the
+    first time a menu button is pointed at (topbar.html), so ordinary
+    page loads don't run those queries."""
+
+    def setUp(self):
+        user = User.objects.create_user("navcounts", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="NavCounts")
+        self.title = Title.objects.create(media_type=MediaType.MOVIE, name="Counted", year=2020)
+        WatchEvent.objects.create(profile=self.profile, title=self.title, watched_at=timezone.now())
+        self.client.login(username="navcounts", password="pass12345")
+
+    def test_page_carries_empty_slots_and_the_lazy_trigger(self):
+        resp = self.client.get(reverse("dashboard"))
+        self.assertContains(resp, 'id="nc-movies"></span>', html=False)
+        self.assertContains(resp, f'hx-get="{reverse("nav_counts")}"')
+        self.assertNotContains(resp, "1 watched")
+
+    def test_endpoint_fills_the_slots_out_of_band(self):
+        resp = self.client.get(reverse("nav_counts"))
+        self.assertContains(resp, 'id="nc-movies" hx-swap-oob="true">1 watched</span>')
+        self.assertContains(resp, 'id="nc-plays" hx-swap-oob="true">1 today</span>')
+
+    def test_endpoint_requires_sign_in(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("nav_counts")).status_code, 302)
+
+
+class BaseAlpineRootStaysOpenTests(TestCase):
+    """base.html's root x-data (mobileSearchOpen, bottomSheetOpen) must still
+    be open when the phone bottom sheet renders. An extra </div> in a page's
+    content block closes it early, and the sheet then throws
+    "bottomSheetOpen is not defined" and can't open (list_detail.html had
+    one until the redesign's phase 1 fixes)."""
+
+    def setUp(self):
+        user = User.objects.create_user("alpineroot", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="AlpineRoot")
+        self.client.login(username="alpineroot", password="pass12345")
+
+    def _sheet_is_inside_root(self, html):
+        """True when every element that reads bottomSheetOpen (the sheet
+        itself, the bottom nav's More button, its close buttons) sits
+        inside the root div that declares it."""
+        from html.parser import HTMLParser
+
+        class Walker(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.depth = 0
+                self.root_depth = None  # None: not open yet; -1: closed
+                self.users = 0
+                self.outside = 0
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == "div":
+                    self.depth += 1
+                if self.root_depth is None and tag == "div" and "bottomSheetOpen: false" in (attrs.get("x-data") or ""):
+                    self.root_depth = self.depth
+                    return
+                if any("bottomSheetOpen" in (v or "") for k, v in attrs.items() if k != "x-data"):
+                    self.users += 1
+                    if self.root_depth in (None, -1):
+                        self.outside += 1
+
+            def handle_endtag(self, tag):
+                if tag != "div":
+                    return
+                if self.root_depth not in (None, -1) and self.depth == self.root_depth:
+                    self.root_depth = -1
+                self.depth -= 1
+
+        w = Walker()
+        w.feed(html)
+        return w.users > 0 and w.outside == 0
+
+    def test_list_detail_keeps_the_root_open_for_the_bottom_sheet(self):
+        watchlist = WatchList.objects.create(profile=self.profile, name="Weekend")
+        html = self.client.get(reverse("list_detail", args=[watchlist.id])).content.decode()
+        self.assertIn('x-show="bottomSheetOpen"', html)
+        self.assertTrue(self._sheet_is_inside_root(html))
+
+    def test_dashboard_keeps_the_root_open_for_the_bottom_sheet(self):
+        html = self.client.get(reverse("dashboard")).content.decode()
+        self.assertTrue(self._sheet_is_inside_root(html))
+
+
+class Phase1FixesTests(TestCase):
+    """Redesign phase 1 fixes: episode descriptions come through from the
+    season data, the shared episode row marks spoilers, filled icons get no
+    stroke, and removable filter chips render as the soft amber kind."""
+
+    def test_season_details_pass_the_overview_through(self):
+        from tracker.integrations import tmdb as tmdb_mod
+
+        raw = {"id": 1, "episodes": [{"episode_number": 1, "name": "Pilot", "overview": " A start. ", "still_path": "/s.jpg"}]}
+        with patch.object(tmdb_mod, "_list_request", return_value=raw):
+            data = tmdb_mod.get_season_details(123, 1)
+        self.assertEqual(data["episodes"][0]["overview"], "A start.")
+        self.assertTrue(data["episodes"][0]["still_url"].endswith("/s.jpg"))
+
+    def test_episode_row_marks_unwatched_still_and_description_as_spoilers(self):
+        from django.template.loader import render_to_string
+
+        base = {"number": 2, "name": "Two", "overview": "Something happens.", "still_url": "https://image.tmdb.org/t/p/w300/x.jpg"}
+        unwatched = render_to_string("tracker/ui/episode_row.html", {"ep": {**base, "state": "next"}})
+        self.assertIn('class="spoiler-still"', unwatched)
+        self.assertIn("spoiler-text", unwatched)
+        self.assertIn("Something happens.", unwatched)
+        watched = render_to_string("tracker/ui/episode_row.html", {"ep": {**base, "state": "done"}})
+        self.assertNotIn("spoiler-still", watched)
+        self.assertNotIn("spoiler-text", watched)
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        self.assertIn('body[data-blur-unwatched="on"] .spoiler-text', css)
+
+    def test_filled_icons_and_brand_marks_get_no_stroke_class(self):
+        from tracker.templatetags.icons import icon
+
+        self.assertIn('class="ph w-4 h-4"', icon("check", "w-4 h-4"))
+        self.assertNotIn("ph ", icon("star-fill", "w-4 h-4").split(">")[0])
+        self.assertNotIn("ph ", icon("tmdb", "w-4 h-4").split(">")[0])
+
+    def test_removable_chip_is_the_soft_amber_kind(self):
+        from django.template import Context, Template
+
+        html = Template('{% load ui %}{% ui_chip "Sci-Fi" removable=True %}').render(Context({}))
+        self.assertIn('class="filter-chip"', html)
+        self.assertIn('aria-label="Remove Sci-Fi"', html)
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        block = css.split(".filter-chip {", 1)[1].split("}", 1)[0]
+        self.assertIn("var(--color-amber-soft)", block)
+        self.assertIn("border: 0", block)
+
+
+# ---------------------------------------------------------------------------
+# Redesign, Part A (phases 2-5): new behaviour behind the mockup pages.
+# ---------------------------------------------------------------------------
+
+
+class RedesignCacheOnlyTests(TestCase):
+    def test_a_cache_miss_inside_cache_only_returns_empty_and_records_the_path(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        with patch("tracker.integrations.tmdb._api_key", return_value="k"), patch("tracker.integrations.tmdb.requests.get") as get:
+            with tmdb.cache_only() as misses:
+                data = tmdb._list_request("movie/popular")
+        get.assert_not_called()
+        self.assertEqual(data, {"results": [], "total_pages": 0})
+        self.assertEqual(misses, ["movie/popular"])
+
+    def test_a_cached_result_is_still_served_inside_cache_only(self):
+        from django.core.cache import cache
+
+        key = tmdb._cache_key("movie/popular", {})
+        payload = {"results": [{"id": 1}], "total_pages": 1}
+        # Tests run on DummyCache, so stand in for a warm cache entry.
+        with patch.object(cache, "get", side_effect=lambda k: payload if k == key else None), \
+             patch("tracker.integrations.tmdb._api_key", return_value="k"):
+            with tmdb.cache_only() as misses:
+                data = tmdb._list_request("movie/popular")
+        self.assertEqual(data["results"], [{"id": 1}])
+        self.assertEqual(misses, [])
+
+    def test_the_mode_ends_with_the_block(self):
+        with tmdb.cache_only():
+            pass
+        self.assertIsNone(tmdb._CACHE_ONLY.get())
+
+
+class RedesignTmdbExtractTests(TestCase):
+    def _release_dates(self):
+        return {"release_dates": {"results": [
+            {"iso_3166_1": "DE", "release_dates": [
+                {"type": 1, "certification": "", "release_date": "2024-02-01T00:00:00.000Z"},
+                {"type": 3, "certification": "12", "release_date": "2024-02-29T00:00:00.000Z", "note": "Berlin",
+                 "descriptors": ["Violence", ""]},
+            ]},
+            {"iso_3166_1": "US", "release_dates": [
+                {"type": 4, "certification": "PG-13", "release_date": "2024-04-16T00:00:00.000Z"},
+            ]},
+            {"iso_3166_1": "XX", "release_dates": [{"type": 3, "certification": "A"}]},
+            {"iso_3166_1": "FR", "release_dates": [{"type": 3, "certification": ""}]},
+        ]}}
+
+    def test_age_ratings_list_each_known_country_once_us_first(self):
+        rows = tmdb._extract_age_ratings(self._release_dates(), True)
+        self.assertEqual([r["code"] for r in rows], ["US", "DE"])  # unknown XX and unrated FR left out
+        de = rows[1]
+        self.assertEqual(de["rating"], "12")  # the cinema release wins over the first one
+        self.assertEqual(de["date"], _date(2024, 2, 29))
+        self.assertEqual(de["note"], "Berlin")
+        self.assertEqual(de["descriptors"], ["Violence"])
+        self.assertEqual(rows[0]["rating"], "PG-13")  # no cinema rating: the first rated release
+
+    def test_age_ratings_are_movies_only(self):
+        self.assertEqual(tmdb._extract_age_ratings(self._release_dates(), False), [])
+        self.assertEqual(tmdb._extract_age_ratings({}, True), [])
+
+    def test_season_episodes_carry_crew_and_guest_stars_from_the_same_response(self):
+        season = {"id": 1, "episodes": [{
+            "episode_number": 7, "name": "Review", "still_path": "/s.jpg",
+            "crew": [
+                {"job": "Director", "name": "Christopher Storer", "id": 1},
+                {"job": "Director", "name": "Christopher Storer", "id": 1},
+                {"job": "Writer", "name": "Joanna Calo", "id": 2},
+                {"job": "Editor", "name": "Someone", "id": 3},
+            ],
+            "guest_stars": [{"name": "Guest One", "character": " Chef ", "profile_path": "/g.jpg", "id": 9}, {"name": ""}],
+        }]}
+        with patch("tracker.integrations.tmdb._list_request", return_value=season) as req:
+            data = tmdb.get_season_details(136315, 1)
+        self.assertEqual(req.call_count, 1)
+        ep = data["episodes"][0]
+        self.assertEqual(ep["directors"], [{"name": "Christopher Storer", "tmdb_person_id": 1}])
+        self.assertEqual(ep["writers"], [{"name": "Joanna Calo", "tmdb_person_id": 2}])
+        self.assertEqual(len(ep["guest_stars"]), 1)
+        self.assertEqual(ep["guest_stars"][0]["character"], "Chef")
+        self.assertTrue(ep["guest_stars"][0]["profile_url"].endswith("/g.jpg"))
+
+
+class RedesignHeroEyebrowTests(TestCase):
+    def test_a_movie_not_out_yet_says_when(self):
+        soon = _tz.localdate() + timedelta(days=10)
+        line = views._title_hero_eyebrow({"media_type": "movie", "release_date": soon.isoformat()})
+        self.assertTrue(line.startswith("Out "))
+
+    def test_a_recent_movie_without_a_digital_release_is_in_cinemas(self):
+        recent = _tz.localdate() - timedelta(days=20)
+        self.assertEqual(
+            views._title_hero_eyebrow({"media_type": "movie", "release_date": recent.isoformat(), "digital_release_date": None}),
+            "In cinemas now",
+        )
+
+    def test_an_older_or_digital_movie_has_no_line(self):
+        old = _tz.localdate() - timedelta(days=200)
+        self.assertIsNone(views._title_hero_eyebrow({"media_type": "movie", "release_date": old.isoformat()}))
+        recent = _tz.localdate() - timedelta(days=20)
+        self.assertIsNone(views._title_hero_eyebrow(
+            {"media_type": "movie", "release_date": recent.isoformat(), "digital_release_date": _tz.localdate() - timedelta(days=1)}
+        ))
+
+    def test_a_show_names_its_next_episode(self):
+        airs = _tz.localdate() + timedelta(days=3)
+        line = views._title_hero_eyebrow({"media_type": "tv", "next_episode_to_air": {
+            "air_date": airs.isoformat(), "season_number": 2, "episode_number": 6}})
+        self.assertTrue(line.startswith("S2E6 airs "))
+
+    def test_no_details_no_line(self):
+        self.assertIsNone(views._title_hero_eyebrow(None))
+        self.assertIsNone(views._title_hero_eyebrow({"media_type": "tv"}))
+
+
+class RedesignSearchMarkTests(TestCase):
+    def test_mark_query_wraps_each_word_and_escapes_the_rest(self):
+        from .templatetags.tracker_extras import mark_query
+
+        out = mark_query("The <Bear> bear", "bear")
+        self.assertEqual(out.count('<mark class="q-hit">'), 2)
+        self.assertIn("&lt;", out)
+        self.assertEqual(mark_query("Dune", "x"), "Dune")  # one-letter words are not marked
+
+
+class RedesignTitlePageTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user("redesigner", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Redesigner")
+        self.client.login(username="redesigner", password="pass12345")
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Hero Show", year=2022)
+        self.factory = RequestFactory()
+
+    def test_the_watching_card_is_not_sent_to_a_title_page(self):
+        request = self.factory.post("/", HTTP_HX_CURRENT_URL="http://testserver/titles/1/")
+        self.assertEqual(views._watching_card_oob(request, self.profile, self.show), "")
+
+    def test_the_hero_next_episode_button_is_resent_out_of_band(self):
+        request = self.factory.post("/", HTTP_HX_CURRENT_URL="http://testserver/titles/1/")
+        request.user = self.profile.user
+        with patch("tracker.views._title_next_episode", return_value={"season": 1, "episode": 3}):
+            html = views._hero_watched_button_oob(request, self.profile, self.show)
+        start = html.index('id="tl-next-ep"')
+        self.assertIn('hx-swap-oob="true"', html[start - 60:start + 120])
+        self.assertIn("Mark S1E3 watched", html)
+        self.assertIn(reverse("episode_mark_watched", args=[self.show.pk, 1, 3]), html)
+
+    def test_the_next_episode_button_is_only_sent_to_a_title_page(self):
+        request = self.factory.post("/", HTTP_HX_CURRENT_URL="http://testserver/calendar/")
+        request.user = self.profile.user
+        with patch("tracker.views._title_next_episode", return_value={"season": 1, "episode": 3}):
+            html = views._hero_watched_button_oob(request, self.profile, self.show)
+        self.assertNotIn('id="tl-next-ep"', html)
+
+    def test_no_next_episode_sends_an_empty_button(self):
+        request = self.factory.post("/", HTTP_HX_CURRENT_URL="http://testserver/titles/1/")
+        request.user = self.profile.user
+        with patch("tracker.views._title_next_episode", return_value=None):
+            html = views._hero_watched_button_oob(request, self.profile, self.show)
+        self.assertIn('id="tl-next-ep"', html)
+        self.assertNotIn("Mark S", html)
+
+
+class RedesignEpisodePageTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user("epviewer", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="EpViewer")
+        self.client.login(username="epviewer", password="pass12345")
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Ep Show", year=2022,
+                                         external_ids={"tmdb": "500", "tmdb_kind": "tv"})
+        self.movie = Title.objects.create(media_type=MediaType.MOVIE, name="Ep Movie", year=2022)
+
+    def _season(self):
+        return {"episodes": [
+            {"episode_number": n, "name": f"Chapter {n}", "overview": "Plot.", "still_url": None,
+             "air_date": f"2022-06-0{n}", "runtime": 30, "vote_average": 7 + n / 10,
+             "directors": [{"name": "Dir Person", "tmdb_person_id": 11}], "writers": [],
+             "guest_stars": [{"name": "Guest Star", "character": "Cook", "profile_url": None, "tmdb_person_id": 12}]}
+            for n in (1, 2, 3)
+        ]}
+
+    def test_the_episode_page_renders_from_tmdb(self):
+        with patch("tracker.integrations.tmdb.get_full_details", return_value={"name": "Ep Show", "networks": []}), \
+             patch("tracker.integrations.tmdb.get_season_details", return_value=self._season()), \
+             patch("tracker.integrations.tmdb.get_credits", return_value=[]), \
+             patch("tracker.integrations.tmdb.get_watch_providers", return_value=[]):
+            resp = self.client.get(reverse("episode_detail", args=[self.show.pk, 1, 2]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Chapter 2")
+        self.assertContains(resp, "Dir Person")
+        self.assertContains(resp, "Guest Star")
+        self.assertContains(resp, reverse("episode_detail", args=[self.show.pk, 1, 3]))  # next episode
+        self.assertContains(resp, reverse("episode_detail", args=[self.show.pk, 1, 1]))  # previous episode
+
+    def test_tmdb_failing_falls_back_to_the_local_episode(self):
+        Episode.objects.create(title=self.show, season=1, episode=4, name="Local Four")
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=None), \
+             patch("tracker.integrations.tmdb.get_season_details", return_value=None), \
+             patch("tracker.integrations.tmdb.get_credits", return_value=None), \
+             patch("tracker.integrations.tmdb.get_watch_providers", return_value=None):
+            resp = self.client.get(reverse("episode_detail", args=[self.show.pk, 1, 4]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Local Four")
+
+    def test_unknown_episodes_and_movies_are_404(self):
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=None), \
+             patch("tracker.integrations.tmdb.get_season_details", return_value=None), \
+             patch("tracker.integrations.tmdb.get_credits", return_value=None), \
+             patch("tracker.integrations.tmdb.get_watch_providers", return_value=None):
+            self.assertEqual(self.client.get(reverse("episode_detail", args=[self.show.pk, 1, 99])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("episode_detail", args=[self.movie.pk, 1, 1])).status_code, 404)
+
+
+class RedesignQuickSearchTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user("quicksearch", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Quick")
+        self.client.login(username="quicksearch", password="pass12345")
+        self.movie = Title.objects.create(media_type=MediaType.MOVIE, name="Quick Movie", year=2020, runtime_minutes=95)
+
+    def test_short_queries_render_nothing_and_never_call_tmdb(self):
+        with patch("tracker.integrations.tmdb.search") as search:
+            resp = self.client.get(reverse("search_quick"), {"q": "q"})
+        self.assertEqual(resp.status_code, 200)
+        search.assert_not_called()
+
+    def test_library_rows_come_first_and_tmdb_failing_keeps_them(self):
+        with patch("tracker.integrations.tmdb.search", side_effect=Exception("down")):
+            resp = self.client.get(reverse("search_quick"), {"q": "quick"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual([r["title"].pk for r in resp.context["library"]], [self.movie.pk])
+        self.assertEqual(resp.context["tmdb_rows"], [])
+
+    def test_w_on_a_movie_logs_a_watch(self):
+        resp = self.client.post(reverse("search_quick_watch", args=[self.movie.pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["ok"])
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile, title=self.movie).count(), 1)
+
+    def test_w_on_a_show_without_a_next_episode_says_to_open_it(self):
+        show = Title.objects.create(media_type=MediaType.TV, name="Quick Show", year=2020)
+        with patch("tracker.selectors.continue_watching", return_value=[]):
+            resp = self.client.post(reverse("search_quick_watch", args=[show.pk]))
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(resp.json()["ok"])
+        self.assertFalse(WatchEvent.objects.filter(title=show).exists())
+
+    def test_w_needs_a_post(self):
+        self.assertEqual(self.client.get(reverse("search_quick_watch", args=[self.movie.pk])).status_code, 405)
+
+
+class RedesignDiscoverShelfTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user("shelfuser", password="pass12345")
+        Profile.objects.create(user=user, display_name="Shelf")
+        self.client.login(username="shelfuser", password="pass12345")
+
+    def test_the_movie_shelf_is_under_90_minutes_and_survives_tmdb_failing(self):
+        with patch("tracker.integrations.tmdb.discover", side_effect=Exception("down")):
+            resp = self.client.get(reverse("discover_shelf", args=["movie"]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["items"], [])
+
+    def test_the_movie_shelf_asks_tmdb_for_short_films(self):
+        result = {"results": [{"name": "Short", "tmdb_id": 5, "poster_url": "https://image.tmdb.org/p.jpg", "genre_ids": [], "year": 2024}]}
+        with patch("tracker.integrations.tmdb.discover", return_value=result) as disc, \
+             patch("tracker.integrations.tmdb.genres", return_value=[]):
+            resp = self.client.get(reverse("discover_shelf", args=["movie"]))
+        self.assertEqual(disc.call_args.kwargs.get("runtime_to"), 89)
+        self.assertEqual(resp.context["heading"], "Under 90 minutes")
+        self.assertEqual(len(resp.context["items"]), 1)
+
+    def test_an_unknown_shelf_is_404(self):
+        self.assertEqual(self.client.get(reverse("discover_shelf", args=["podcast"])).status_code, 404)
+
+
+class RedesignCalendarAndListsTests(TestCase):
+    def setUp(self):
+        from .models import SchedulePlan
+
+        self.SchedulePlan = SchedulePlan
+        user = User.objects.create_user("calviewer", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Cal")
+        other_user = User.objects.create_user("calother", password="pass12345")
+        self.other = Profile.objects.create(user=other_user, display_name="Other")
+        self.client.login(username="calviewer", password="pass12345")
+
+    def test_my_schedule_opens_first_once_the_plan_is_on(self):
+        self.assertFalse(self.client.get(reverse("calendar")).context["schedule_on"])
+        self.SchedulePlan.objects.create(profile=self.profile, enabled=True)
+        self.assertTrue(self.client.get(reverse("calendar")).context["schedule_on"])
+
+    def test_tonight_at_home_needs_someone_else_sharing_a_schedule(self):
+        self.SchedulePlan.objects.create(profile=self.profile, enabled=True, mode="manual")
+        resp = self.client.get(reverse("schedule_pane"))
+        self.assertIsNone(resp.context["guide"])
+        self.assertNotContains(resp, "at home</h2>")
+        self.SchedulePlan.objects.create(profile=self.other, enabled=True, mode="manual")
+        resp = self.client.get(reverse("schedule_pane"))
+        self.assertEqual([r["profile"].pk for r in resp.context["guide"]["rows"]], [self.profile.pk, self.other.pk])
+        self.assertContains(resp, "sch-home")
+        self.other.share_activity = False
+        self.other.save()
+        self.assertIsNone(self.client.get(reverse("schedule_pane")).context["guide"])
+
+    def test_lists_count_the_shared_ones_and_show_who_added(self):
+        shared = WatchList.objects.create(profile=self.profile, name="Together", is_shared=True)
+        WatchList.objects.create(profile=self.profile, name="Mine only")
+        titles = [Title.objects.create(media_type=MediaType.MOVIE, name=f"L{n}", year=2020 + n) for n in range(5)]
+        WatchListItem.objects.create(watchlist=shared, title=titles[0], added_by=self.profile)
+        WatchListItem.objects.create(watchlist=shared, title=titles[1], added_by=self.other)
+        resp = self.client.get(reverse("lists"))
+        self.assertEqual(resp.context["shared_count"], 1)
+        self.assertContains(resp, f"{len(resp.context['watchlists'])} lists, 1 shared with the household")
+        together = next(wl for wl in resp.context["watchlists"] if wl.pk == shared.pk)
+        self.assertEqual([p.pk for p in together.members], [self.profile.pk, self.other.pk])
+        self.assertEqual(resp.context["added_lately"], [])  # fewer than four titles: no row
+
+        for t in titles[2:]:
+            WatchListItem.objects.create(watchlist=shared, title=t, added_by=self.profile)
+        resp = self.client.get(reverse("lists"))
+        lately = resp.context["added_lately"]
+        self.assertEqual(lately[0].pk, titles[4].pk)  # newest first
+        self.assertEqual(len({t.pk for t in lately}), len(lately))
+        self.assertContains(resp, "Added lately")
+
+
+class RedesignSettingsTabAliasTests(TestCase):
+    """Settings has 12 sections now; the tabs folded into another section
+    redirect old ?tab= links (views.SETTINGS_TAB_ALIASES)."""
+
+    def setUp(self):
+        user = User.objects.create_superuser("tabowner", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="TabOwner")
+        self.client.login(username="tabowner", password="pass12345")
+
+    def test_old_tab_keys_redirect_to_the_section_that_holds_them(self):
+        cases = {
+            "security": "?tab=account#security",
+            "danger": "?tab=account#danger-zone",
+            "backups": "?tab=data#backups",
+            "activity_log": "?tab=logs&logs_tab=changes",
+            "query_performance": "?tab=logs&logs_tab=queries",
+        }
+        for old, new in cases.items():
+            for name in ("settings", "my_profile"):
+                resp = self.client.get(reverse(name) + f"?tab={old}")
+                self.assertRedirects(resp, reverse(name) + new, fetch_redirect_response=False, msg_prefix=old)
+
+    def test_other_query_params_survive_the_redirect(self):
+        resp = self.client.get(reverse("settings") + "?tab=activity_log&page=2")
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("page=2", resp["Location"])
+        self.assertIn("tab=logs", resp["Location"])
+
+    def test_current_tab_keys_do_not_redirect(self):
+        for tab in ("account", "preferences", "notifications", "schedule", "wrapped", "connected_apps", "data",
+                    "advanced", "profiles", "server_integrations", "maintenance", "logs"):
+            self.assertEqual(self.client.get(reverse("settings") + f"?tab={tab}").status_code, 200, tab)
+
+    def test_a_password_change_lands_on_the_security_card(self):
+        resp = self.client.post(reverse("my_profile"), {"action": "change_password", "current_password": "pass12345",
+                                                         "new_password": "newpass12345", "confirm_password": "newpass12345"})
+        self.assertRedirects(resp, reverse("my_profile") + "?tab=account#security", fetch_redirect_response=False)
+
+
+class RedesignErrorPagesTests(TestCase):
+    """Phase 8: sign-in artwork, 2FA step, error pages (mockups 23-29)."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("errviewer", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="ErrViewer")
+
+    def test_500_renders_with_no_context_at_all(self):
+        from django.template.loader import get_template
+        html = get_template("500.html").render()
+        self.assertIn("500", html)
+        self.assertIn("/static/dist/app.css", html)
+
+    @override_settings(DEBUG=False)
+    def test_a_signed_in_404_has_the_navbar_and_an_anonymous_one_the_plain_shell(self):
+        anon = self.client.get("/no-such-page/")
+        self.assertEqual(anon.status_code, 404)
+        self.assertContains(anon, "err-shell", status_code=404)
+        self.client.login(username="errviewer", password="pass12345")
+        resp = self.client.get("/no-such-page/")
+        self.assertContains(resp, "err-hero", status_code=404)
+        self.assertContains(resp, reverse("logout"), status_code=404)  # the navbar's sign-out form
+
+    @override_settings(DEBUG=False)
+    def test_a_post_without_a_csrf_token_gets_the_form_expired_page(self):
+        from django.test import Client
+        client = Client(enforce_csrf_checks=True)
+        client.login(username="errviewer", password="pass12345")
+        resp = client.post(reverse("mark_all_notifications_read"))
+        self.assertContains(resp, "That form expired", status_code=403)
+
+    def test_no_artwork_when_nothing_trending_is_cached(self):
+        with patch("tracker.integrations.tmdb._api_key", return_value="k"), \
+             patch("tracker.integrations.tmdb._http_session.get", side_effect=AssertionError("network")) as get:
+            resp = self.client.get(reverse("login"))
+        self.assertEqual(resp.context["auth_art_url"], "")
+        self.assertNotContains(resp, "auth-art")
+        get.assert_not_called()  # the page never waits on TMDB
+
+    def test_sign_in_never_shows_the_households_library(self):
+        # The page is public: a backdrop from someone's library must not appear.
+        title = Title.objects.create(media_type=MediaType.MOVIE, name="Art Movie", year=2020)
+        TitleFanartCache.objects.create(title=title, backdrop_url="https://fanart/back.jpg", fetch_attempted=True,
+                                        next_refresh_at=_tz.now() + timedelta(days=10))
+        resp = self.client.get(reverse("login"))
+        self.assertNotContains(resp, "https://fanart/back.jpg")
+        self.assertNotContains(resp, "Art Movie")
+
+    def test_sign_in_uses_a_cached_trending_backdrop_and_only_the_cache(self):
+        from tracker.integrations import tmdb as tmdb_module
+
+        seen = []
+
+        def fake_discover(media_type, category="popular", **kwargs):
+            seen.append((media_type, category, tmdb_module._CACHE_ONLY.get() is not None))
+            return {"results": [{"name": "Trending Thing", "backdrop_url": "https://image.tmdb.org/t/p/w1280/trend.jpg"}]}
+
+        with patch("tracker.integrations.tmdb.discover", side_effect=fake_discover):
+            resp = self.client.get(reverse("login"))
+        self.assertContains(resp, "https://image.tmdb.org/t/p/w1280/trend.jpg")
+        self.assertNotContains(resp, "Trending Thing")  # only the picture, never the title
+        self.assertEqual(seen[0][:2], ("movie", "trending"))
+        self.assertTrue(all(cache_only for _m, _c, cache_only in seen))
+
+    def test_rate_limited_sign_in_is_the_page_with_its_alert_and_still_429(self):
+        with patch("tracker.ratelimit.is_rate_limited", return_value=True):
+            resp = self.client.post(reverse("login"), {"username": "errviewer", "password": "wrong"})
+        self.assertEqual(resp.status_code, 429)
+        self.assertContains(resp, "Too many attempts", status_code=429)
+        self.assertContains(resp, 'name="username"', status_code=429)
+
+    def test_the_2fa_step_takes_backup_codes_and_can_start_again(self):
+        self.profile.totp_secret = totp.generate_secret()
+        self.profile.save()
+        session = self.client.session
+        session["pending_2fa_user_id"] = self.user.pk
+        session.save()
+        resp = self.client.get(reverse("totp_challenge"))
+        self.assertContains(resp, 'autocomplete="one-time-code"')
+        self.assertContains(resp, 'maxlength="12"')
+        self.assertContains(resp, f'href="{reverse("login")}"')
+
+    @patch("tracker.integrations.tmdb._api_key", return_value="")
+    def test_search_with_no_tmdb_key_says_only_the_library_was_searched(self, _key):
+        self.client.login(username="errviewer", password="pass12345")
+        resp = self.client.get(reverse("search"), {"q": "zzzznomatch"})
+        self.assertContains(resp, "no TMDB API key is set up")
+
+    @patch("tracker.integrations.tmdb.search_people", return_value=[])
+    @patch("tracker.integrations.tmdb.search", return_value={"results": []})
+    @patch("tracker.integrations.tmdb._api_key", return_value="k")
+    def test_search_with_a_tmdb_key_gives_the_spelling_hint(self, _key, _search, _people):
+        self.client.login(username="errviewer", password="pass12345")
+        resp = self.client.get(reverse("search"), {"q": "zzzznomatch"})
+        self.assertContains(resp, "Check the spelling, or add a year to narrow it down.")
+        self.assertNotContains(resp, "no TMDB API key is set up")
+
+
+class FinalRoundOfflinePageTests(TestCase):
+    """The offline page sw.js shows when a page can't load for lack of a
+    connection. It is a fixed file: no login, no profile, nothing personal."""
+
+    def test_the_offline_page_is_public_and_says_what_happened(self):
+        resp = self.client.get(reverse("offline"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["Content-Type"].split(";")[0], "text/html")
+        self.assertContains(resp, "You're not connected")
+        self.assertContains(resp, "Try again")
+
+    def test_the_offline_page_holds_nothing_personal_even_when_signed_in(self):
+        user = User.objects.create_user("offlineuser", password="pass12345")
+        Profile.objects.create(user=user, display_name="Quillfeather")
+        self.client.login(username="offlineuser", password="pass12345")
+        resp = self.client.get(reverse("offline"))
+        self.assertNotContains(resp, "Quillfeather")
+        self.assertNotContains(resp, "offlineuser")
+        self.assertNotContains(resp, "csrfmiddlewaretoken")
+        self.assertEqual(resp.content, self.client.get(reverse("offline")).content)
+
+    def test_the_worker_falls_back_to_the_offline_page_for_page_loads(self):
+        body = self.client.get("/sw.js").content.decode()
+        self.assertIn('const OFFLINE_URL = "/offline/";', body)
+        self.assertIn('event.request.mode === "navigate"', body)
+        self.assertIn("cache.match(OFFLINE_URL)", body)
+
+    def test_the_worker_precaches_only_the_offline_page_and_static_files(self):
+        import re as _re
+
+        body = self.client.get("/sw.js").content.decode()
+        assets = _re.search(r"const OFFLINE_ASSETS = \[(.*?)\];", body).group(1)
+        entries = [a.strip() for a in assets.split(",")]
+        self.assertEqual(entries[0], "OFFLINE_URL")
+        for entry in entries[1:]:
+            self.assertTrue(entry.strip('"').startswith("/static/"), entry)
+        # Pages themselves are never written to the cache: only /static/ GETs are.
+        self.assertEqual(body.count("cache.put("), 1)
+
+
+class FinalRoundSyncBannerTests(TestCase):
+    """The "sync stopped" banner: shown after SYNC_FAILURES_BEFORE_ALERT
+    failed runs in a row on a connected account, from SyncLog only."""
+
+    def setUp(self):
+        user = User.objects.create_user("banneruser", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Banner")
+        self.client.login(username="banneruser", password="pass12345")
+        self.account = ExternalAccount.objects.create(
+            profile=self.profile, provider=ExternalAccount.Provider.TRAKT, encrypted_access_token=crypto.encrypt("tok")
+        )
+        ExternalAccount.objects.filter(pk=self.account.pk).update(connected_at=_tz.now() - timedelta(days=3))
+        self.minutes = 0
+
+    def run_log(self, status):
+        self.minutes += 10
+        log = SyncLog.objects.create(profile=self.profile, provider="trakt", status=status, error_message="HTTP 401")
+        SyncLog.objects.filter(pk=log.pk).update(started_at=_tz.now() - timedelta(days=2) + timedelta(minutes=self.minutes))
+        return log
+
+    def page(self):
+        return self.client.get(reverse("history"))
+
+    def test_no_banner_for_one_or_two_failures(self):
+        self.run_log(SyncLog.Status.FAILED)
+        self.run_log(SyncLog.Status.FAILED)
+        self.assertNotContains(self.page(), "data-sync-banner")
+
+    def test_banner_after_three_failures_in_a_row(self):
+        self.run_log(SyncLog.Status.SUCCESS)
+        first = self.run_log(SyncLog.Status.FAILED)
+        self.run_log(SyncLog.Status.FAILED)
+        self.run_log(SyncLog.Status.FAILED)
+        resp = self.page()
+        self.assertContains(resp, "data-sync-banner")
+        self.assertContains(resp, "Trakt sync stopped")
+        self.assertContains(resp, "The last 3 syncs failed")
+        self.assertContains(resp, f"sync-trakt-pull-{first.pk}")
+        self.assertContains(resp, 'aria-label="Dismiss"')
+
+    def test_a_success_ends_the_banner(self):
+        for _ in range(3):
+            self.run_log(SyncLog.Status.FAILED)
+        self.run_log(SyncLog.Status.SUCCESS)
+        self.assertNotContains(self.page(), "data-sync-banner")
+
+    def test_no_banner_once_the_account_is_disconnected(self):
+        for _ in range(3):
+            self.run_log(SyncLog.Status.FAILED)
+        self.account.delete()
+        self.assertNotContains(self.page(), "data-sync-banner")
+
+    def test_failures_before_reconnecting_do_not_count(self):
+        for _ in range(3):
+            self.run_log(SyncLog.Status.FAILED)
+        ExternalAccount.objects.filter(pk=self.account.pk).update(connected_at=_tz.now() - timedelta(hours=1))
+        self.assertNotContains(self.page(), "data-sync-banner")
+
+    def test_the_key_stays_the_same_while_the_outage_lasts(self):
+        first = self.run_log(SyncLog.Status.FAILED)
+        self.run_log(SyncLog.Status.FAILED)
+        self.run_log(SyncLog.Status.FAILED)
+        self.assertContains(self.page(), f"sync-trakt-pull-{first.pk}")
+        self.run_log(SyncLog.Status.FAILED)
+        resp = self.page()
+        self.assertContains(resp, f"sync-trakt-pull-{first.pk}")
+        self.assertContains(resp, "The last 4 syncs failed")
+
+
+class FinalRoundScheduleDayRowsTests(PlannerTestBase):
+    """Settings > My schedule: a row per weekday with its own times (mockup 33),
+    stored in SchedulePlan.day_windows."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.login(username="planuser", password="pass12345")
+
+    def test_own_times_are_stored_and_the_usual_window_is_not(self):
+        self.client.post(reverse("schedule_save"), {
+            "from": "settings", "enabled": "1", "free_days": ["0", "4"],
+            "window_start": "19:30", "window_end": "23:00",
+            "day_start_0": "19:30", "day_end_0": "23:00",
+            "day_start_4": "19:30", "day_end_4": "22:15",
+            "day_start_6": "10:00", "day_end_6": "12:00",
+        })
+        self.plan.refresh_from_db()
+        self.assertEqual(self.plan.free_days, [0, 4])
+        # Sunday is off, but its own times are kept for when it is turned on again.
+        self.assertEqual(self.plan.day_windows, {"4": ["19:30", "22:15"], "6": ["10:00", "12:00"]})
+
+    def test_an_existing_plans_times_show_in_the_rows(self):
+        import re as _re
+
+        self.plan.free_days = [2, 4]
+        self.plan.window_start, self.plan.window_end = _dt.time(19, 0), _dt.time(23, 0)
+        self.plan.day_windows = {"2": ["18:00", "20:30"]}
+        self.plan.save()
+        body = self.client.get(reverse("settings") + "?tab=schedule").content.decode()
+        self.assertTrue(_re.search(r'name="day_start_2" value="18:00"', body))
+        self.assertTrue(_re.search(r'name="day_end_2" value="20:30"', body))
+        self.assertTrue(_re.search(r'name="day_end_4" value="23:00"', body))
+        self.assertIn("When you're free", body)
+        self.assertIn("Own time", body)
+
+    def test_saving_the_rows_as_shown_keeps_the_times(self):
+        self.plan.free_days = [2]
+        self.plan.window_start, self.plan.window_end = _dt.time(19, 0), _dt.time(23, 0)
+        self.plan.day_windows = {"2": ["18:00", "20:30"], "5": ["14:00", "16:00"]}
+        self.plan.save()
+        import re as _re
+
+        body = self.client.get(reverse("settings") + "?tab=schedule").content.decode()
+        posted = {"from": "settings", "enabled": "1", "free_days": ["2"], "window_start": "19:00", "window_end": "23:00"}
+        for name, value in _re.findall(r'name="(day_(?:start|end)_\d)" value="([0-9:]+)"', body):
+            posted[name] = value
+        self.client.post(reverse("schedule_save"), posted)
+        self.plan.refresh_from_db()
+        self.assertEqual(self.plan.day_windows, {"2": ["18:00", "20:30"], "5": ["14:00", "16:00"]})
+
+
+class FinalRoundWrappedPreviewTests(TestCase):
+    """Settings > Wrapped shows the newest saved recap image (mockup 34's
+    Preview), and nothing when there is none."""
+
+    def setUp(self):
+        self.media = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.media, True)
+        user = User.objects.create_user("wrappreview", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="WrapPreview")
+        self.client.login(username="wrappreview", password="pass12345")
+
+    def report(self, token, since, with_file=True, **kw):
+        import datetime as _d
+        import os
+
+        from tracker.models import WrappedReport
+
+        r = WrappedReport.objects.create(
+            profile=self.profile, kind=kw.get("kind", "monthly"), period_label=kw.get("label", "November 2026"),
+            since=since, until=since + _d.timedelta(days=29), token=token, status=kw.get("status", "success"),
+        )
+        if with_file:
+            os.makedirs(os.path.join(self.media, "wrapped"), exist_ok=True)
+            open(os.path.join(self.media, "wrapped", f"{token}.png"), "wb").close()
+        return r
+
+    def test_no_preview_without_a_recap(self):
+        with override_settings(MEDIA_ROOT=self.media):
+            resp = self.client.get(reverse("settings") + "?tab=wrapped")
+        self.assertNotContains(resp, "wr-set-preview")
+
+    def test_no_preview_when_the_image_is_gone(self):
+        import datetime as _d
+
+        with override_settings(MEDIA_ROOT=self.media):
+            self.report("Gone" + "x" * 28, _d.date(2026, 11, 1), with_file=False)
+            resp = self.client.get(reverse("settings") + "?tab=wrapped")
+        self.assertNotContains(resp, "wr-set-preview")
+
+    def test_the_newest_recap_is_shown(self):
+        import datetime as _d
+
+        with override_settings(MEDIA_ROOT=self.media):
+            self.report("Old" + "a" * 29, _d.date(2026, 10, 1), label="October 2026")
+            self.report("New" + "b" * 29, _d.date(2026, 11, 1), label="November 2026")
+            self.report("Bad" + "c" * 29, _d.date(2026, 12, 1), label="December 2026", status="failed")
+            resp = self.client.get(reverse("settings") + "?tab=wrapped")
+        self.assertContains(resp, "wr-set-preview")
+        self.assertContains(resp, "Preview")
+        self.assertContains(resp, reverse("wrapped_image", args=["New" + "b" * 29]))
+        self.assertContains(resp, "Your recap for November 2026")
+        self.assertNotContains(resp, "Bad" + "c" * 29)
+        self.assertNotContains(resp, "Old" + "a" * 29)
+
+
+class OldVsNewSpeedFixTests(TestCase):
+    """The fixes from the old-vs-new speed comparison: query counts that no
+    longer grow with the amount of data, and caches that still show a
+    changed play at once."""
+
+    def setUp(self):
+        user = User.objects.create_user("speedfix", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="SpeedFix")
+        for target, value in (
+            ("tracker.integrations.tmdb.get_tv_details", {"number_of_episodes": 3, "seasons": [{"season_number": 1, "episode_count": 3}]}),
+            ("tracker.integrations.tmdb.get_season_details", {"episodes": [{"episode_number": n, "runtime": 24} for n in range(1, 4)]}),
+            ("tracker.completion.anifiller.get_episode_types", {}),
+        ):
+            patcher = patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _show_in_progress(self, n):
+        title = Title.objects.create(media_type="tv", name=f"Show {n}", year=2020, external_ids={"tmdb": str(9000 + n)})
+        eps = [Episode.objects.create(title=title, season=1, episode=e) for e in (1, 2, 3)]
+        WatchEvent.objects.create(profile=self.profile, title=title, episode=eps[0], watched_at=timezone.now())
+        # Points at an episode already watched, so the card has to walk on to the next one.
+        WatchProgress.objects.create(profile=self.profile, title=title, current_episode=eps[0], status=WatchProgress.Status.WATCHING)
+
+    def _queries(self, fn):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as ctx:
+            result = fn()
+        return len(ctx), result
+
+    def test_continue_watching_queries_do_not_grow_with_shows_in_progress(self):
+        for n in range(2):
+            self._show_in_progress(n)
+        selectors.continue_watching(self.profile, limit=None)  # one-off lookups (instance config) out of the count
+        few, items = self._queries(lambda: selectors.continue_watching(self.profile, limit=None))
+        self.assertEqual([(i["season"], i["episode_number"]) for i in items], [(1, 2)] * 2)
+        for n in range(2, 8):
+            self._show_in_progress(n)
+        selectors.continue_watching(self.profile, limit=None)
+        many, items = self._queries(lambda: selectors.continue_watching(self.profile, limit=None))
+        self.assertEqual([(i["season"], i["episode_number"]) for i in items], [(1, 2)] * 8)
+        self.assertEqual(few, many)
+
+    def test_household_now_takes_each_members_newest_play_in_constant_queries(self):
+        from tracker.templatetags.activity_ui import household_now
+
+        other = Profile.objects.create(user=User.objects.create_user("speedfix2", password="pass12345"), display_name="Other")
+        old_t = Title.objects.create(media_type="movie", name="Older", year=2001)
+        new_t = Title.objects.create(media_type="movie", name="Newer", year=2002)
+        now = timezone.now()
+        WatchEvent.objects.create(profile=self.profile, title=old_t, watched_at=now - timedelta(days=3))
+        WatchEvent.objects.create(profile=self.profile, title=new_t, watched_at=now - timedelta(days=1))
+        WatchEvent.objects.create(profile=other, title=old_t, watched_at=now - timedelta(hours=2))
+        few, cards = self._queries(lambda: household_now([self.profile, other]))
+        self.assertEqual({c["profile"].pk: c["title"].name for c in cards}, {self.profile.pk: "Newer", other.pk: "Older"})
+        for d in range(4, 40):
+            WatchEvent.objects.create(profile=self.profile, title=old_t, watched_at=now - timedelta(days=d))
+        many, cards = self._queries(lambda: household_now([self.profile, other]))
+        self.assertEqual({c["profile"].pk: c["title"].name for c in cards}, {self.profile.pk: "Newer", other.pk: "Older"})
+        self.assertEqual(few, many)
+
+    @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "speedfix"}})
+    def test_stats_extras_is_cached_but_a_cleared_rating_shows_at_once(self):
+        from django.core.cache import cache
+
+        from tracker import stats_page
+
+        cache.clear()
+        movie = Title.objects.create(media_type="movie", name="Rated", year=2020, runtime_minutes=100)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now(), user_rating=8)
+        first = stats_page.stats_extras(self.profile)
+        cold, _ = self._queries(lambda: stats_page.stats_extras(self.profile))
+        self.assertLess(cold, 3)  # the fingerprint only, no walk over the plays
+        # A queryset update sends no signal: the fingerprint has to catch it.
+        WatchEvent.objects.filter(profile=self.profile).update(user_rating=None)
+        fresh = stats_page._compute(WatchEvent.objects.filter(profile=self.profile), timezone.localdate())
+        self.assertEqual(stats_page.stats_extras(self.profile), fresh)
+        self.assertNotEqual(first, fresh)
+
+    def test_a_history_group_posts_the_other_ids_for_each_episode(self):
+        from tracker import views
+
+        title = Title.objects.create(media_type="tv", name="Binge", year=2020)
+        run = []
+        for e in (1, 2, 3):
+            ep = Episode.objects.create(title=title, season=1, episode=e)
+            run.append(WatchEvent.objects.create(profile=self.profile, title=title, episode=ep, watched_at=timezone.now()))
+        with patch("tracker.selectors.episode_totals_for_group", return_value=(None, False, False)):
+            group = views._build_episode_group(title, run)
+        ids = [str(e.id) for e in run]
+        self.assertEqual(group["event_ids"], ",".join(ids))
+        self.assertEqual(run[0].remaining_ids, ",".join(ids[1:]))
+        self.assertEqual(run[2].remaining_ids, ",".join(ids[:2]))
+
+    @override_settings(DEBUG=False)
+    def test_icons_are_read_from_disk_once(self):
+        from pathlib import Path
+
+        from tracker.templatetags import icons
+
+        icons._SVG_CACHE.clear()
+        real = Path.read_text
+        with patch.object(Path, "read_text", autospec=True, side_effect=real) as read:
+            first = icons.icon("x", "w-4 h-4")
+            second = icons.icon("x", "w-4 h-4")
+        self.assertEqual(first, second)
+        self.assertEqual(read.call_count, 1)
+
+
+class PhoneHeroImageTests(TestCase):
+    """The hero art: w780 on phones, w1280 up to 1920px, original only past
+    that or on a high-density screen; one preload with the same srcset; the
+    Discover carousel loads only its first backdrop with the page."""
+
+    URL = "https://image.tmdb.org/t/p/w1280/abc.jpg"
+
+    def test_hero_img_offers_w780_w1280_and_original_with_phone_sizes(self):
+        from tracker.templatetags.tracker_extras import HERO_SIZES, hero_img
+
+        html = str(hero_img(self.URL))
+        self.assertIn('src="https://image.tmdb.org/t/p/w1280/abc.jpg"', html)
+        self.assertIn("/t/p/w780/abc.jpg 780w", html)
+        self.assertIn("/t/p/w1280/abc.jpg 1280w", html)
+        self.assertIn("/t/p/original/abc.jpg 1920w", html)
+        self.assertIn(f'sizes="{HERO_SIZES}"', html)
+        self.assertIn('fetchpriority="high"', html)
+        self.assertTrue(HERO_SIZES.startswith("(max-width: 47.99rem) 260px"))
+
+    def test_hero_preload_uses_the_same_srcset_as_the_img(self):
+        from tracker.templatetags.tracker_extras import _hero_sources, hero_preload
+
+        html = str(hero_preload(self.URL))
+        src, srcset = _hero_sources(self.URL)
+        self.assertIn('rel="preload" as="image"', html)
+        self.assertIn(f'imagesrcset="{srcset}"', html)
+        self.assertIn(f'href="{src}"', html)
+
+    def test_art_that_is_not_from_tmdb_keeps_its_one_url(self):
+        from tracker.templatetags.tracker_extras import hero_img, hero_preload
+
+        url = "https://assets.fanart.tv/fanart/tv/1/showbackground/x.jpg"
+        self.assertNotIn("srcset", str(hero_img(url)))
+        self.assertIn(f'src="{url}"', str(hero_img(url)))
+        self.assertNotIn("imagesrcset", str(hero_preload(url)))
+        self.assertEqual(str(hero_img("")), "")
+
+    def test_discover_carousel_loads_only_the_first_backdrop(self):
+        from django.template.loader import render_to_string
+
+        items = [
+            {"tmdb_id": n, "name": f"T{n}", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{n}.jpg", "poster_url": f"https://image.tmdb.org/t/p/w500/p{n}.jpg"}
+            for n in (1, 2, 3)
+        ]
+        html = render_to_string("tracker/partials/discover_hero.html", {"hero_items": items, "type_key": "movie"})
+        self.assertIn('src="https://image.tmdb.org/t/p/w1280/b1.jpg"', html)
+        self.assertNotIn(' src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html)
+        self.assertIn('data-src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html)
+        self.assertNotIn("background-image", html)
+        # The posters are hidden on phones: an empty source there, and none jumps the queue.
+        self.assertIn('<source media="(max-width: 63.99rem)"', html)
+        self.assertNotIn('<img src="https://image.tmdb.org/t/p/w342/p1.jpg" alt="" fetchpriority="high"', html)
+
+    def test_directed_by_waits_with_a_skeleton_only_on_movie_pages(self):
+        from django.template.loader import render_to_string
+
+        movie = render_to_string("tracker/partials/title_x_directed_by.html", {"pending": True, "page_media_type": "movie"})
+        show = render_to_string("tracker/partials/title_x_directed_by.html", {"pending": True, "page_media_type": "tv"})
+        self.assertIn("skel", movie)
+        self.assertNotIn("skel", show)
+        self.assertIn('id="tl-directed-by"', show)
+
+    def test_the_title_overview_is_clamped_in_the_html(self):
+        title_page = (Path(django_settings.BASE_DIR) / "tracker/templates/tracker/title_detail.html").read_text(encoding="utf-8")
+        self.assertIn('class="tl-overview-text line-clamp-3"', title_page)
+        self.assertNotIn(":class=\"more ? '' : 'line-clamp-3'\"", title_page)
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "discover-hero-inline"}})
+class DiscoverInlineHeroTests(TestCase):
+    """Once the hero part has answered, the next page load renders the hero
+    inline from the cache (first backdrop preloaded in <head>), still without
+    any TMDB call; with nothing cached it stays a lazy block."""
+
+    ITEMS = [
+        {"tmdb_id": n, "media_type": "movie", "name": f"Trend {n}", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{n}.jpg",
+         "poster_url": None, "genre_ids": [], "year": "2026", "vote_average": 7.0}
+        for n in (1, 2)
+    ]
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        user = User.objects.create_user("discoverinline", password="pass12345")
+        Profile.objects.create(user=user, display_name="DiscoverInline")
+        self.client.login(username="discoverinline", password="pass12345")
+        for target in ("tracker.integrations.tmdb.genres", "tracker.integrations.tmdb.watch_provider_catalog"):
+            patcher = patch(target, return_value=[])
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_nothing_cached_keeps_the_lazy_hero(self):
+        with patch("tracker.integrations.tmdb.hero_titles") as hero:
+            html = self.client.get(reverse("movies", args=["popular"])).content.decode()
+        hero.assert_not_called()
+        self.assertIn("_part=hero", html)
+        self.assertNotIn('rel="preload" as="image"', html)
+
+    def test_a_cached_hero_renders_inline_with_its_preload(self):
+        with patch("tracker.integrations.tmdb.hero_titles", return_value=[dict(i) for i in self.ITEMS]):
+            self.client.get(reverse("movies", args=["popular"]), {"_part": "hero"})
+        with patch("tracker.integrations.tmdb.hero_titles") as hero, patch("tracker.integrations.tmdb.discover_by_decades") as grid:
+            html = self.client.get(reverse("movies", args=["popular"])).content.decode()
+        hero.assert_not_called()
+        grid.assert_not_called()
+        self.assertNotIn("_part=hero", html)
+        self.assertIn("Trend 1", html)
+        self.assertIn('<link rel="preload" as="image" href="https://image.tmdb.org/t/p/w1280/b1.jpg"', html)
+        self.assertIn('data-src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html)
+        # TV has its own cached hero; the movie one never shows there.
+        with patch("tracker.integrations.tmdb.hero_titles"):
+            tv = self.client.get(reverse("tv", args=["popular"])).content.decode()
+        self.assertIn("_part=hero", tv)
+
+class ListCardMosaicTests(TestCase):
+    """The list card's poster mosaic (lists.html, dashboard_featured_lists.html): small
+    w185 files when 2-4 posters share the card, w342 for a lone poster that fills it;
+    only the first two cards on the Lists page load at once, the first one first."""
+
+    def _render(self, n, **extra):
+        from django.template.loader import render_to_string
+
+        user = User.objects.create_user(f"mosaic{n}{len(extra)}", password="pass12345")
+        profile = Profile.objects.create(user=user, display_name="Mosaic")
+        wl = WatchList.objects.create(profile=profile, name="Mosaic list")
+        for i in range(n):
+            title = Title.objects.create(media_type=MediaType.MOVIE, name=f"M{i}", year=2020, poster_url=f"https://image.tmdb.org/t/p/w500/m{i}.jpg")
+            WatchListItem.objects.create(watchlist=wl, title=title)
+        return render_to_string("tracker/partials/list_card.html", {"wl": wl, **extra})
+
+    def test_a_four_poster_mosaic_uses_w185_and_is_lazy_by_default(self):
+        html = self._render(4)
+        self.assertEqual(html.count('src="https://image.tmdb.org/t/p/w185/'), 4)
+        self.assertNotIn("/t/p/w342/", html)
+        self.assertEqual(html.count('loading="lazy"'), 4)
+        self.assertNotIn("fetchpriority", html)
+
+    def test_a_lone_poster_keeps_w342(self):
+        html = self._render(1)
+        self.assertIn('src="https://image.tmdb.org/t/p/w342/m0.jpg"', html)
+        self.assertNotIn("/t/p/w185/", html)
+
+    def test_an_eager_card_does_not_lazy_load_and_the_priority_card_goes_first(self):
+        eager = self._render(3, eager=True)
+        self.assertNotIn('loading="lazy"', eager)
+        self.assertNotIn("fetchpriority", eager)
+        first = self._render(2, eager=True, priority=True)
+        self.assertEqual(first.count('fetchpriority="high"'), 2)
+        self.assertNotIn('loading="lazy"', first)
+
+    def test_lists_page_loads_only_the_first_two_cards_at_once(self):
+        import re
+
+        user = User.objects.create_user("mosaicpage", password="pass12345")
+        profile = Profile.objects.create(user=user, display_name="MosaicPage")
+        self.client.login(username="mosaicpage", password="pass12345")
+        self.client.get(reverse("lists"))  # creates the profile's Watchlist
+        lists = list(WatchList.objects.filter(profile=profile)) + [WatchList.objects.create(profile=profile, name=f"L{k}") for k in range(3)]
+        self.assertEqual(len(lists), 4)
+        for k, wl in enumerate(lists):
+            for i in range(4):
+                title = Title.objects.create(media_type=MediaType.MOVIE, name=f"T{k}{i}", year=2020, poster_url=f"https://image.tmdb.org/t/p/w500/t{k}{i}.jpg")
+                WatchListItem.objects.create(watchlist=wl, title=title)
+        html = self.client.get(reverse("lists")).content.decode()
+        mosaic = re.findall(r'<img src="https://image\.tmdb\.org/t/p/w185/[^"]+" alt=""([^>]*)>', html)
+        self.assertEqual(len(mosaic), 16)
+        self.assertEqual(sum('fetchpriority="high"' in m for m in mosaic), 4)
+        self.assertEqual(sum('loading="lazy"' in m for m in mosaic), 8)
+        self.assertEqual(sum("fetchpriority" not in m and "loading" not in m for m in mosaic), 4)
+        # High priority comes first in the page, then the eager card, then the lazy ones.
+        kinds = ["high" if "fetchpriority" in m else "lazy" if "lazy" in m else "eager" for m in mosaic]
+        self.assertEqual(kinds, ["high"] * 4 + ["eager"] * 4 + ["lazy"] * 8)

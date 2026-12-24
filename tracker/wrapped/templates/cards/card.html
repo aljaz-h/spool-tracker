@@ -92,7 +92,7 @@
 <body>
 <div class="card {{ fmt }}{% if dense %} dense{% endif %}">
   <div class="head">
-    <div class="brand"><span class="wordmark">SPOOL</span><span class="kind">Wrapped &middot; {{ period_type }}</span></div>
+    <div class="brand"><span class="wordmark">SPOOL</span><span class="kind">Wrapped {{ period_type }}</span></div>
     {% if show_name %}<div class="owner">{{ profile_display_name }}</div>{% endif %}
   </div>
 
@@ -153,10 +153,10 @@
     </div>
     <div class="legend">
       <span>Movies {{ stats.type_split.percent('movie') }}%</span><span>TV {{ stats.type_split.percent('tv') }}%</span><span>Anime {{ stats.type_split.percent('anime') }}%</span>
-      <span class="grow">{% if legend_genre %}Top genre: {{ stats.top_genre }}{% endif %}{% if legend_streak %}{% if legend_genre %} &middot; {% endif %}Best streak {{ stats.longest_streak_days }} days{% endif %}</span>
+      <span class="grow">{% if legend_genre %}Top genre: {{ stats.top_genre }}{% endif %}{% if legend_streak %}{% if legend_genre %}, {% endif %}Best streak {{ stats.longest_streak_days }} days{% endif %}</span>
     </div>
   {% elif legend_genre or legend_streak %}
-    <div class="legend"><span class="grow" style="width:100%">{% if legend_genre %}Top genre: {{ stats.top_genre }}{% endif %}{% if legend_streak %}{% if legend_genre %} &middot; {% endif %}Best streak {{ stats.longest_streak_days }} days{% endif %}</span></div>
+    <div class="legend"><span class="grow" style="width:100%">{% if legend_genre %}Top genre: {{ stats.top_genre }}{% endif %}{% if legend_streak %}{% if legend_genre %}, {% endif %}Best streak {{ stats.longest_streak_days }} days{% endif %}</span></div>
   {% endif %}
 </div>
 </body>

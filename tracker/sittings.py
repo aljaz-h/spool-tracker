@@ -174,7 +174,7 @@ def _facts_tv(plays, sittings, completed, tz, h24, hours):
     longest = gap_text(max(gaps)) if gaps else "—"
 
     def when(dt):
-        return f"{fmt_date(dt)} · {fmt_time(dt, h24)}" if hours else fmt_date(dt)
+        return f"{fmt_date(dt)}, {fmt_time(dt, h24)}" if hours else fmt_date(dt)
 
     facts = [{"label": "Started", "value": when(first)}]
     if completed:
@@ -428,7 +428,7 @@ def build_timeline(media_type, plays, tz, now, completed=False, h24=False):
             for it in items:
                 if it["kind"] == "viewing":
                     d = it.pop("dt")
-                    it["weekday_time"] = f"{d:%a} · {fmt_time(d, h24)}"
+                    it["weekday_time"] = f"{d:%a}, {fmt_time(d, h24)}"
             result["items"] = items
         else:
             p = plays[0]

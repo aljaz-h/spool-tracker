@@ -3,10 +3,22 @@ import re
 from django import template
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.safestring import mark_safe
 
 from ..models import Notification
 
 register = template.Library()
+
+
+@register.simple_tag
+def nav_counts(profile):
+    """The navbar menus' small figures (selectors.nav_counts), or {} when
+    nobody is signed in."""
+    if profile is None:
+        return {}
+    from .. import selectors
+
+    return selectors.nav_counts(profile)
 
 
 @register.simple_tag
@@ -108,6 +120,74 @@ def poster_srcset(url):
     if not url or "/t/p/w500/" not in url:
         return ""
     return f"{url.replace('/t/p/w500/', '/t/p/w185/', 1)} 1x, {url.replace('/t/p/w500/', '/t/p/w342/', 1)} 2x"
+
+
+# Full-width hero art (Dashboard, Discover, title and episode pages). Phones
+# (below 48rem) say 260px so that even a 3x screen takes w780: the art sits
+# under a dark scrim, where w780 looks the same as w1280 and is about a third
+# of the download. Up to 1920px wide the page asks for 1280px (w1280, the size
+# every hero used before); only a high-density or very wide screen asks for
+# more than that and gets "original" (declared 1920w, TMDB's usual backdrop).
+HERO_SIZES = "(max-width: 47.99rem) 260px, (max-width: 120rem) 1280px, 100vw"
+
+
+def _hero_sources(url):
+    """(src, srcset) for a hero image. src is the w1280 file (also the one a
+    browser without srcset gets); srcset is empty for a URL that isn't a TMDB
+    image (fanart.tv art comes in one size), which leaves just src."""
+    if not url or not _TMDB_SIZE_RE.search(url):
+        return url or "", ""
+    sized = lambda w: _TMDB_SIZE_RE.sub(f"/t/p/{w}/", url, count=1)  # noqa: E731
+    return sized("w1280"), f"{sized('w780')} 780w, {sized('w1280')} 1280w, {sized('original')} 1920w"
+
+
+@register.simple_tag
+def hero_img(url, extra=""):
+    """<img> for a hero's art: src, srcset and sizes from HERO_SIZES and
+    fetchpriority="high" (it is the page's largest paint). `extra` is any
+    other attribute text, e.g. 'class="spoiler-still"'."""
+    from django.utils.html import format_html
+
+    src, srcset = _hero_sources(url)
+    if not src:
+        return ""
+    if srcset:
+        return format_html('<img src="{}" srcset="{}" sizes="{}" alt="" fetchpriority="high" {}>', src, srcset, HERO_SIZES, mark_safe(extra))
+    return format_html('<img src="{}" alt="" fetchpriority="high" {}>', src, mark_safe(extra))
+
+
+@register.simple_tag
+def hero_preload(url):
+    """The <head> preload for the same hero image as hero_img (same srcset and
+    sizes, so the browser fetches exactly the file the <img> will use, before
+    the stylesheet and fonts have arrived)."""
+    from django.utils.html import format_html
+
+    src, srcset = _hero_sources(url)
+    if not src:
+        return ""
+    if srcset:
+        return format_html('<link rel="preload" as="image" href="{}" imagesrcset="{}" imagesizes="{}" fetchpriority="high">', src, srcset, HERO_SIZES)
+    return format_html('<link rel="preload" as="image" href="{}" fetchpriority="high">', src)
+
+
+@register.filter
+def hero_srcset(url):
+    """Just the srcset of hero_img, for hero art that isn't a plain <img>
+    from hero_img (the Discover carousel sets it later on the slides after
+    the first)."""
+    return _hero_sources(url)[1]
+
+
+@register.filter
+def hero_src(url):
+    """Just the src of hero_img (the w1280 file for a TMDB image)."""
+    return _hero_sources(url)[0]
+
+
+@register.simple_tag
+def hero_sizes():
+    return HERO_SIZES
 
 
 # The mockup's 8-gradient poster palette (p1..p8), used as a graceful
@@ -473,3 +553,24 @@ def on_color(hex_color):
     # 0.19 is where white and the dark ink give the same contrast (~4.4:1),
     # so each fill gets whichever reads better.
     return "#fff" if luminance <= 0.19 else "#1a1305"
+
+
+@register.filter
+def mark_query(text, query):
+    """The search overlay's highlight (mockup 15): wraps each place a word of
+    the query appears in `text` (case-insensitive) in <mark class="q-hit">.
+    Everything else is escaped."""
+    from django.utils.html import escape
+
+    text = str(text or "")
+    words = sorted({w for w in str(query or "").split() if len(w) >= 2}, key=len, reverse=True)
+    if not words:
+        return escape(text)
+    pattern = re.compile("|".join(re.escape(w) for w in words), re.IGNORECASE)
+    out, last = [], 0
+    for m in pattern.finditer(text):
+        out.append(escape(text[last:m.start()]))
+        out.append(f'<mark class="q-hit">{escape(m.group(0))}</mark>')
+        last = m.end()
+    out.append(escape(text[last:]))
+    return mark_safe("".join(out))

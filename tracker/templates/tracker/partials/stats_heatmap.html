@@ -1,76 +1,62 @@
-{# context: heatmap_year, heatmap_years, heatmap_weeks, heatmap_months, heatmap_active_days #}
-<div id="heatmap-panel">
-  <div class="section-head flex-wrap">
-    <div>
-      <h2 class="section-title">Watch Activity</h2>
-      <p class="text-xs text-ink-faint mt-1">{{ heatmap_active_days }} day{{ heatmap_active_days|pluralize }} watched something in {{ heatmap_year }}</p>
-    </div>
-    <select
-      name="year"
-      hx-get="{{ heatmap_base_url }}" hx-target="#heatmap-panel" hx-swap="outerHTML" hx-trigger="change"
-      class="select select-sm w-auto" aria-label="Year"
-    >
-      {% for y in heatmap_years %}
-        <option value="{{ y }}" {% if y == heatmap_year %}selected{% endif %}>{{ y }}</option>
-      {% endfor %}
-    </select>
-  </div>
-
-  {% comment %}
-  Fixed-size cells (not a fluid repeat(N, 1fr) grid) that scroll
-  horizontally when they don't fit, same as GitHub's own contribution
-  graph - a full year is ~52-53 week-columns, and squeezing all of them
-  to fit a phone-width viewport left each column only a few px wide.
-  CSS Grid's own repeat(N, 1fr) also gave 1fr tracks an implicit
-  minmax(auto, 1fr) - a long month name's (whitespace-nowrap) intrinsic
-  min-content width could force ITS label column wider than its 1fr
-  share, throwing that grid out of alignment with the day-cell grid
-  below it (same column count, but no comparable text forcing its own
-  tracks wider) - confirmed live as exactly the "mushed together/
-  overlapping" glitch reported, not just a narrow-column clipping issue.
-  Fixed pixel-width tracks on both grids sidesteps that entirely: every
-  column is the same width on both grids, always, regardless of content.
-  overflow-x-auto scroll-row lets the whole thing scroll on any viewport
-  narrower than a full year's width, not just mobile - sm: and up
-  usually has room to show it all without scrolling, this doesn't need
-  its own breakpoint for that.
-  {% endcomment %}
-  <div class="overflow-x-auto scroll-row pb-1" role="region" tabindex="0" aria-label="Watch activity by day, scroll for earlier weeks">
-    <div class="flex flex-col gap-1 w-max">
-      <div class="grid gap-[3px]" style="grid-template-columns: repeat({{ heatmap_weeks|length }}, 11px);">
-        {% for label in heatmap_months %}
-          <div class="text-[12px] text-ink-faint whitespace-nowrap">{% if label %}{{ label }}{% endif %}</div>
-        {% endfor %}
+{% load activity_ui %}
+{# context: heatmap_year, heatmap_years, heatmap_weeks, heatmap_months, heatmap_active_days, heatmap_base_url. request.GET.variant == "history" draws History's header (mockup 11: "2026  N of your plays", Hide heatmap); otherwise Stats' "Every day of 2026" (mockup 12). One cell per day, weeks as columns, Monday on top; brighter amber = more plays. #}
+{% with variant=request.GET.variant|default:"stats" %}
+<div id="heatmap-panel" class="heat-panel">
+  <div class="heat-head">
+    {% if variant == "history" %}
+      <div class="flex items-baseline gap-3 min-w-0">
+        <h2 class="heat-year">{{ heatmap_year }}</h2>
+        <span class="text-ink-dim tabular-nums">{{ heatmap_weeks|heat_total }} of {% if request.resolver_match.url_name == "member_stats_heatmap" %}their{% else %}your{% endif %} plays</span>
       </div>
-      <div class="grid gap-[3px]" style="grid-template-columns: repeat({{ heatmap_weeks|length }}, 11px);">
-        {% for week in heatmap_weeks %}
-          <div class="grid gap-[3px]">
-            {% for cell in week %}
-              {% if cell %}
-                <div
-                  class="w-[11px] h-[11px] rounded-sm {% if cell.level == 0 %}bg-base-200{% elif cell.level == 1 %}bg-primary/25{% elif cell.level == 2 %}bg-primary/50{% elif cell.level == 3 %}bg-primary/75{% else %}bg-primary{% endif %}"
-                  title="{{ cell.date|date:'M j, Y' }} · {{ cell.count }} watched"
-                ></div>
-              {% else %}
-                <div class="w-[11px] h-[11px]"></div>
-              {% endif %}
+    {% else %}
+      <h2 class="dash-tile-title">Every day of {{ heatmap_year }}</h2>
+    {% endif %}
+    <div class="flex items-center gap-3 flex-wrap">
+      {% if variant != "history" %}<span class="text-sm text-ink-dim tabular-nums">{{ heatmap_active_days }} day{{ heatmap_active_days|pluralize }} with something watched</span>{% endif %}
+      {% if heatmap_years|length > 1 %}
+        <label class="lst-sort heat-year-pick">
+          <span class="sr-only">Year</span>
+          <select
+            name="year"
+            hx-get="{{ heatmap_base_url }}{% if variant == "history" %}?variant=history{% endif %}" hx-target="#heatmap-panel" hx-swap="outerHTML" hx-trigger="change"
+            aria-label="Year"
+          >
+            {% for y in heatmap_years %}
+              <option value="{{ y }}" {% if y == heatmap_year %}selected{% endif %}>{{ y }}</option>
             {% endfor %}
-          </div>
-        {% endfor %}
-      </div>
+          </select>
+        </label>
+      {% endif %}
+      {% if variant == "history" %}<button type="button" class="heat-hide" @click="toggle()">Hide heatmap</button>{% endif %}
     </div>
   </div>
 
-  <div class="flex justify-between items-center mt-3 flex-wrap gap-2">
-    <span class="text-[12px] text-ink-faint">One square per day · counted from titles marked watched</span>
-    <div class="flex items-center gap-1.5">
-      <span class="text-[12px] text-ink-faint">Less</span>
-      <span class="w-2.5 h-2.5 rounded-sm bg-base-200"></span>
-      <span class="w-2.5 h-2.5 rounded-sm bg-primary/25"></span>
-      <span class="w-2.5 h-2.5 rounded-sm bg-primary/50"></span>
-      <span class="w-2.5 h-2.5 rounded-sm bg-primary/75"></span>
-      <span class="w-2.5 h-2.5 rounded-sm bg-primary"></span>
-      <span class="text-[12px] text-ink-faint">More</span>
+  <div class="heat-scroll overflow-x-auto" x-data x-init="$el.scrollLeft = $el.scrollWidth" role="region" tabindex="0" aria-label="Plays by day in {{ heatmap_year }}{% if heatmap_weeks|length > 30 %}, scroll for more weeks{% endif %}">
+    {% now "Y-m-d" as today_iso %}
+    <div class="heat" style="--weeks: {{ heatmap_weeks|length }}">
+      <div class="heat-days" aria-hidden="true"><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span></span></div>
+      <div class="heat-grid">
+        {% for week in heatmap_weeks %}
+          {% for cell in week %}
+            {% if cell %}
+              {% with iso=cell.date|date:"Y-m-d" %}
+                <span class="heat-cell heat-l{{ cell.level }}{% if cell.level == 4 %} bg-primary{% endif %}{% if iso == today_iso %} is-today{% elif iso > today_iso %} is-future{% endif %}" title="{{ cell.date|date:'D j M Y' }}: {{ cell.count }} play{{ cell.count|pluralize }}"></span>
+              {% endwith %}
+            {% else %}
+              <span class="heat-cell is-blank"></span>
+            {% endif %}
+          {% endfor %}
+        {% endfor %}
+      </div>
+      <div class="heat-months" aria-hidden="true">
+        {% for m in heatmap_months|month_spans %}<span style="grid-column: span {{ m.span }}">{{ m.label }}</span>{% endfor %}
+      </div>
     </div>
   </div>
+  {% if variant != "history" %}
+    <div class="heat-legend" aria-hidden="true">
+      <span>Less</span><span class="heat-cell heat-l0"></span><span class="heat-cell heat-l1"></span><span class="heat-cell heat-l2"></span><span class="heat-cell heat-l3"></span><span class="heat-cell heat-l4 bg-primary"></span><span>More</span>
+    </div>
+  {% endif %}
 </div>
+{% endwith %}

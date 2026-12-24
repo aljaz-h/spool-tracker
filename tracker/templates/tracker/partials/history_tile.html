@@ -1,43 +1,51 @@
-{% load ui %}{% load tracker_extras %}
-{# context: event (WatchEvent) - one play on History's day-grouped poster grid (the classic Trakt-style history wall): poster with the episode code on it, then title and a "episode name / year · time" line. Remove and select controls sit on the poster corner. #}
+{% load ui icons tracker_extras %}
+{# context: event (WatchEvent) - one play on a History day tile (mockup 11): poster, an amber line for the play, your rating and the "..." menu (Remove from history), then title, "S1E9, Episode name" or "Movie, 1h 47m", and the time it was watched. #}
 {% if event.episode %}
   {% episode_detail_url event.title.pk event.episode.season event.episode.episode as detail_url %}
 {% else %}
   {% url 'title_detail' event.title.pk as detail_url %}
 {% endif %}
-<div class="media-card hist-card group relative" id="hist-item-{{ event.id }}">
+<div class="hist-card group" id="hist-item-{{ event.id }}">
   <label
     x-show="selecting" x-cloak
-    class="hit-44 absolute top-2 right-2 z-20 w-6 h-6 rounded-md bg-black/75 flex items-center justify-center cursor-pointer"
+    class="hist-select"
   ><input type="checkbox" name="event_ids" value="{{ event.id }}" @change="recount()" class="checkbox checkbox-xs checkbox-primary" aria-label="Select {{ event.title.name }}"></label>
-  <a href="{{ detail_url }}" class="block" @click="if (selecting) $event.preventDefault()">
-    <div class="poster {% if not event.title.poster_url %}{{ event.title.pk|gradient_class }}{% endif %}">
-      {% if event.title.poster_url %}
-        <img src="{{ event.title.poster_url|poster_size:"w342" }}" srcset="{{ event.title.poster_url|poster_srcset }}" alt="" loading="lazy" class="absolute inset-0 group-hover:brightness-110">
-      {% endif %}
-      {% if event.episode %}
-        <span class="absolute top-2 left-2 z-10 chip chip-scrim font-mono">{{ event.episode|epcode_text }}</span>
-      {% endif %}
-      {% comment %} Synced/imported from a third-party app - rows logged directly in Spool leave source blank and get no marker. See WatchEvent.Source. {% endcomment %}
-      {% if event.source == "nuvio" %}<span class="absolute bottom-2 right-2 z-10 flex items-center justify-center w-5 h-5 rounded-md bg-info/90 text-info-content text-[10px] font-mono font-bold" title="Added by Nuvio sync">N</span>
-      {% elif event.source == "simkl" %}<span class="absolute bottom-2 right-2 z-10 flex items-center justify-center w-5 h-5 rounded-md bg-info/90 text-info-content text-[10px] font-mono font-bold" title="Added by Simkl sync">S</span>
-      {% elif event.source == "trakt" %}<span class="absolute bottom-2 right-2 z-10 flex items-center justify-center w-5 h-5 rounded-md bg-info/90 text-info-content text-[10px] font-mono font-bold" title="Added by Trakt sync">T</span>
-      {% elif event.source == "webhook" %}<span class="absolute bottom-2 right-2 z-10 flex items-center justify-center w-5 h-5 rounded-md bg-info/90 text-info-content text-[10px] font-mono font-bold" title="Added via the Scrobble API">W</span>{% endif %}
-    </div>
-    <span class="media-title group-hover:text-white">{{ event.title.name }}</span>
-    <div class="meta">
-      {% if event.episode and event.episode.name %}<span class="truncate max-sm:hidden">{{ event.episode.name }}</span>{% elif event.title.year %}<span>{{ event.title.year }}</span>{% else %}<span class="inline-flex items-center gap-1.5"><span class="type-dot {{ event.title.media_type|media_dot_class }}"></span>{{ event.title.media_type|media_label }}</span>{% endif %}
-      <span class="flex-none tabular-nums">{{ event.watched_at|time:time_format_str }}</span>
-    </div>
+  <a href="{{ detail_url }}" class="hist-poster poster {% if not event.title.poster_url %}{{ event.title.pk|gradient_class }}{% endif %}" tabindex="-1" aria-hidden="true" @click="if (selecting) $event.preventDefault()">
+    {% if event.title.poster_url %}
+      <img src="{{ event.title.poster_url|poster_size:"w342" }}" srcset="{{ event.title.poster_url|poster_srcset }}" alt="" loading="lazy" class="absolute inset-0">
+    {% endif %}
+    {% comment %} Synced/imported from a third-party app - rows logged directly in Spool leave source blank and get no marker. See WatchEvent.Source. {% endcomment %}
+    {% if event.source == "nuvio" %}<span class="hist-src" title="Added by Nuvio sync">N</span>
+    {% elif event.source == "simkl" %}<span class="hist-src" title="Added by Simkl sync">S</span>
+    {% elif event.source == "trakt" %}<span class="hist-src" title="Added by Trakt sync">T</span>
+    {% elif event.source == "webhook" %}<span class="hist-src" title="Added via the Scrobble API">W</span>{% endif %}
   </a>
-  <button
-    x-show="!selecting"
-    hx-delete="/api/history/{{ event.id }}"
-    hx-confirm="Remove &quot;{{ event.title.name }}&quot; from your watch history? This can't be undone."
-    hx-target="#hist-item-{{ event.id }}"
-    hx-swap="outerHTML swap:150ms"
-    title="Remove from history"
-    aria-label="Remove from history"
-    class="hit-44 absolute top-2 right-2 z-20 w-6 h-6 rounded-full bg-black/70 text-white/80 text-sm leading-none flex items-center justify-center hover:bg-error hover:text-white"
-  >&times;</button>
+  <div class="hist-strip" aria-hidden="true"><span class="is-on"></span></div>
+  <div class="hist-card-row">
+    {% if event.user_rating %}<span class="hist-rating" title="Your rating">{% icon "star-fill" "w-4 h-4" %}{{ event.user_rating }}</span>{% else %}<span></span>{% endif %}
+    {% if is_own_history != False %}
+      <div class="relative" x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.more.focus() }">
+        <button type="button" x-ref="more" class="hist-more" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-label="More for {{ event.title.name }}">{% icon "ellipsis" "w-5 h-5" %}</button>
+        <div x-show="open" x-cloak x-transition.opacity class="hist-menu menu-surface">
+          <button
+            type="button"
+            hx-delete="/api/history/{{ event.id }}"
+            hx-confirm="Remove &quot;{{ event.title.name }}&quot; from your watch history? This can't be undone."
+            hx-target="#hist-item-{{ event.id }}"
+            hx-swap="outerHTML swap:150ms"
+            title="Remove from history"
+            class="menu-row menu-row-danger w-full"
+          >{% icon "trash-2" "ico-menu w-5 h-5" %}<span class="menu-row-label">Remove from history</span></button>
+        </div>
+      </div>
+    {% endif %}
+  </div>
+  <a href="{{ detail_url }}" class="hist-card-title" @click="if (selecting) $event.preventDefault()">{{ event.title.name }}</a>
+  <div class="hist-card-meta">
+    {% if event.episode %}{% epcode event.episode.season event.episode.episode plain=True %}{% if event.episode.name %}, {{ event.episode.name }}{% endif %}
+    {% else %}{{ event.title.media_type|media_label }}{% if event.title.runtime_minutes %}, {{ event.title.runtime_minutes|runtime_hm }}{% elif event.title.year %}, {{ event.title.year }}{% endif %}{% endif %}
+  </div>
+  <div class="hist-card-foot">
+    <span class="hist-time">{% icon "check" "ico-sm w-4 h-4" %}{{ event.watched_at|time:time_format_str }}</span>
+  </div>
 </div>

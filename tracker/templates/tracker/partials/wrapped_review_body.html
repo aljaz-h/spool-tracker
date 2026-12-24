@@ -12,7 +12,7 @@
   {% for section_key, section in sections %}
     <div class="yr-section-head" data-section="{{ section_key }}">
       <h2>{{ section.label }}</h2>
-      <div class="yr-section-meta">{{ section.total_titles|floatformat:"0g" }} {{ section.label|lower }} &middot; {{ section.total_plays|floatformat:"0g" }} plays</div>
+      <div class="yr-section-meta">{{ section.total_titles|floatformat:"0g" }} {{ section.label|lower }}, {{ section.total_plays|floatformat:"0g" }} plays</div>
     </div>
 
     {# ---- Hours: the weekly chart, and the numbers beside it ---- #}
@@ -63,7 +63,7 @@
         <section class="yr-panel yr-trends">
           <div class="yr-genres-head">
             <h3 class="yr-h3">{{ section.label|slice:":-1" }} Trends</h3>
-            <p class="yr-note yr-trends-note">The most popular {{ section.label|lower }} that premiered in {{ year }} &middot; you watched <b>{{ tr.watched }}</b> of {{ tr.total }}</p>
+            <p class="yr-note yr-trends-note">The most popular {{ section.label|lower }} that premiered in {{ year }}: you watched <b>{{ tr.watched }}</b> of {{ tr.total }}</p>
           </div>
           <div class="yr-trend-grid">
             {% for item in tr.items %}

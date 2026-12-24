@@ -68,6 +68,32 @@
     </div>
   {% endif %}
 
+  {% if variant == "settings" %}
+    {# Mockup 33: one row per day. The usual window stays as it is (hidden) and a day only keeps times of its own when they differ from it. #}
+    <div>
+      <div class="sch-eyebrow mb-1.5">When you're free</div>
+      <input type="hidden" name="window_start" value="{{ plan.window_start|time:'H:i' }}">
+      <input type="hidden" name="window_end" value="{{ plan.window_end|time:'H:i' }}">
+      <div class="sch-free-days">
+        {% for row in settings.weekday_rows %}
+          <div class="sch-free-day" x-data="{ on: {{ row.free|yesno:'true,false' }}, s: '{{ row.eff_start }}', e: '{{ row.eff_end }}' }">
+            <label class="sch-free-toggle" :class="on ? 'is-on' : ''">
+              <input type="checkbox" name="free_days" value="{{ row.index }}" class="sr-only" x-model="on" {% if row.free %}checked{% endif %}>
+              <span>{{ row.name }}</span>
+            </label>
+            <div class="sch-free-times" x-show="on"{% if not row.free %} x-cloak{% endif %}>
+              <input type="time" name="day_start_{{ row.index }}" value="{{ row.eff_start }}" x-model="s" class="sch-time" aria-label="{{ row.name }} from">
+              <span class="text-ink-dim text-[13px]">to</span>
+              <input type="time" name="day_end_{{ row.index }}" value="{{ row.eff_end }}" x-model="e" class="sch-time" aria-label="{{ row.name }} until">
+              <span class="sch-free-note" x-show="s !== '{{ plan.window_start|time:'H:i' }}' || e !== '{{ plan.window_end|time:'H:i' }}'"{% if not row.own_time %} x-cloak{% endif %}>Own time</span>
+            </div>
+            <span class="sch-free-note" x-show="!on"{% if row.free %} x-cloak{% endif %}>Not planned</span>
+          </div>
+        {% endfor %}
+      </div>
+      <p class="text-[11.5px] text-ink-faint mt-2">A window has to end by midnight. Turn a day off to plan nothing on it.</p>
+    </div>
+  {% else %}
   <div>
     <div class="sch-eyebrow mb-1.5">Free days</div>
     <div class="flex gap-1">
@@ -106,6 +132,8 @@
       </details>
     {% endif %}
   </div>
+
+  {% endif %}
 
   {% if not setup %}
     <div x-show="mode === 'auto'">

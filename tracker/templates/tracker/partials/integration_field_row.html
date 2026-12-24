@@ -1,19 +1,21 @@
 {% load icons settings_ui %}
-{# context: label, name (form field name; the input id is si-<name>), value, configured (bool - drives the "leave blank to keep" placeholder), secret (bool - password field with a show/hide toggle), show (the Alpine flag name the toggle flips, only with secret), help (optional), placeholder (optional override), input_type (optional, default text). One labelled credential row of a Server Integrations SettingsCard. #}
-{% settings_row title=label help=help %}
-  <div class="relative w-full sm:w-72">
+{# context: label, name (form field name; the input id is si-<name>), value, configured (bool - drives the "leave blank to keep" placeholder), secret (bool - password field with a show/hide toggle), show (the Alpine flag name the toggle flips, only with secret), help (optional), placeholder (optional override), input_type (optional, default text), form_id (optional - the save form's id when the field sits outside it). One labelled credential field in a Settings > Integrations panel (mockup 39). #}
+<div class="min-w-0">
+  <label for="si-{{ name }}" class="s-label">{{ label }}</label>
+  <div class="relative">
     <input
       {% if secret %}:type="{{ show }} ? 'text' : 'password'"{% else %}type="{{ input_type|default:'text' }}"{% endif %}
-      id="si-{{ name }}" name="{{ name }}" value="{{ value|default:'' }}" aria-label="{{ label }}"
+      id="si-{{ name }}" name="{{ name }}" value="{{ value|default:'' }}"{% if form_id %} form="{{ form_id }}"{% endif %}
       @keydown.enter.prevent
-      placeholder="{% if placeholder %}{{ placeholder }}{% elif configured %}•••• leave blank to keep{% else %}not set{% endif %}"
-      class="s-input w-full font-mono{% if secret %} pr-12{% endif %}"
+      placeholder="{% if placeholder %}{{ placeholder }}{% elif configured %}•••• leave blank to keep{% else %}Paste it here{% endif %}"
+      class="s-field w-full{% if secret %} pr-12{% endif %}"
     >
     {% if secret %}
       <button type="button" @click="{{ show }} = !{{ show }}" :aria-label="{{ show }} ? 'Hide {{ label|escapejs }}' : 'Show {{ label|escapejs }}'" class="s-reveal">
-        <span x-show="!{{ show }}">{% icon "eye" "w-4 h-4" %}</span>
-        <span x-show="{{ show }}" x-cloak>{% icon "eye-off" "w-4 h-4" %}</span>
+        <span x-show="!{{ show }}">{% icon "eye" "w-5 h-5" %}</span>
+        <span x-show="{{ show }}" x-cloak>{% icon "eye-off" "w-5 h-5" %}</span>
       </button>
     {% endif %}
   </div>
-{% endsettings_row %}
+  {% if help %}<p class="s-help">{{ help }}</p>{% endif %}
+</div>

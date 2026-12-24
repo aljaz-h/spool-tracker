@@ -1,12 +1,15 @@
 {% extends "tracker/base.html" %}
 {% load static tracker_extras icons %}
-{% block title %}{{ person.name }} · Spool{% endblock %}
+{% block title %}{{ person.name }} | Spool{% endblock %}
 {% block meta_description %}{{ person.name }}: filmography, what you have watched and what is left.{% endblock %}
+{% block body_attrs %} data-hero{% endblock %}
+{# The portrait: the hero's own image, fetched before the stylesheet and fonts. #}
+{% block hero_preload %}{% if person.profile_url %}<link rel="preload" as="image" href="{{ person.profile_url|tmdb_size:"w342" }}" fetchpriority="high">{% endif %}{% endblock %}
 {% block content %}
 
   {% comment %}
-    The person page: header (portrait, departments, bio, actions, stats),
-    Known for, a credits-per-year chart and one Filmography. Everything
+    The person page (mockups 21 and 22): hero (portrait, roles, bio, actions), then
+    You've watched beside Known for, Career by year beside At home, and All credits. Everything
     below the header filters/sorts in the browser (person-filmography.js);
     with scripting off the server's own order (newest first) and every
     credit is still there. context: person, chips, departments, stats,
@@ -14,10 +17,11 @@
     known_for, career, plus discover_action_context's keys.
   {% endcomment %}
 
-  {# Full-width like a title page's hero (.bleed, pulled up under the top bar); the content sits on the normal page grid. The art layer is the only clipped part, so the Add-to-a-list menu below can hang out of the hero. #}
-  <section class="pf-hero bleed -mt-6 sm:-mt-8 lg:-mt-10">
+  {# Full-width hero (mockups 21 and 22): the collage of their best-known posters behind, the portrait and the text on the page grid. The art layer is the only clipped part, so the Add-to-a-list menu below can hang out of the hero. #}
+  <section class="pf-hero bleed">
     <div class="pf-hero-art" aria-hidden="true">
-      {% for url in backdrop_posters %}<img src="{{ url|poster_size:"w342" }}" alt="" loading="lazy">{% endfor %}
+      {# On a phone the collage is the largest paint: its first poster loads early, next to the portrait; the rest stay lazy so they don't share the bandwidth with it. #}
+      {% for url in backdrop_posters %}<img src="{{ url|poster_size:"w342" }}" alt="" {% if forloop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}>{% endfor %}
       <div class="pf-hero-scrim"></div>
     </div>
     <div class="page pf-hero-body">
@@ -25,23 +29,19 @@
         {% if person.profile_url %}<img src="{{ person.profile_url|tmdb_size:"w342" }}" alt="{{ person.name }}" fetchpriority="high">{% else %}<span class="pf-portrait-empty">{% icon "user" "w-10 h-10" %}</span>{% endif %}
       </div>
 
-      <div class="min-w-0">
+      <div class="min-w-0 pf-hero-text">
+        {% if chips %}<p class="dash-hero-eyebrow pf-roles">{{ chips|join:", " }}</p>{% endif %}
         <h1 class="pf-name">{{ person.name }}</h1>
-        {% if chips %}
-          <div class="flex flex-wrap gap-1.5 mt-2.5">
-            {% for chip in chips %}<span class="chip {% if forloop.first %}text-base-content{% endif %}">{{ chip }}</span>{% endfor %}
-          </div>
-        {% endif %}
         {% if birthday_date or person.place_of_birth %}
-          <div class="text-[13px] text-ink-dim mt-2.5">
-            {% if birthday_date %}Born {{ birthday_date|date:"F j, Y" }}{% if deathday_date %} – died {{ deathday_date|date:"F j, Y" }}{% endif %}{% if age is not None %} (age {{ age }}{% if deathday_date %} at death{% endif %}){% endif %}{% endif %}{% if person.place_of_birth %}{% if birthday_date %} &middot; {% endif %}{{ person.place_of_birth }}{% endif %}
-          </div>
+          <p class="pf-born">
+            {% if birthday_date %}Born {{ birthday_date|date:"F j, Y" }}{% if deathday_date %}, died {{ deathday_date|date:"F j, Y" }}{% endif %}{% endif %}{% if person.place_of_birth %}{% if birthday_date %}, {% endif %}{{ person.place_of_birth }}{% endif %}.{% if age is not None %} {{ age }} years old{% if deathday_date %} at death{% endif %}.{% endif %}
+          </p>
         {% endif %}
         {% if person.biography %}
-          <div class="mt-3 max-w-2xl" x-data="{ expanded: false }">
-            <p class="text-[14.5px] leading-relaxed text-base-content/85" :class="expanded ? '' : 'line-clamp-4'">{{ person.biography }}</p>
+          <div class="pf-bio" x-data="{ expanded: false }">
+            <p class="line-clamp-3" :style="expanded ? 'display: block; overflow: visible; -webkit-line-clamp: unset' : ''">{{ person.biography }}</p>
             {% if person.biography|length > 300 %}
-              <button type="button" @click="expanded = !expanded" class="mt-1 text-[13px] font-semibold text-primary hover:underline cursor-pointer">
+              <button type="button" @click="expanded = !expanded" class="pf-more">
                 <span x-show="!expanded">Read more</span>
                 <span x-show="expanded" x-cloak>Show less</span>
               </button>
@@ -49,15 +49,15 @@
           </div>
         {% endif %}
         {% if credits %}
-          <div class="flex flex-wrap items-center gap-2 mt-5">
+          <div class="pf-actions">
             {% if unwatched_count %}
-              <a href="{% url 'person_pick_unwatched' person.id %}" class="btn btn-primary btn-sm">{% icon "refresh-cw" "w-4 h-4" %}Pick something unwatched</a>
+              <a href="{% url 'person_pick_unwatched' person.id %}" class="pf-pill is-primary">{% icon "refresh-cw" "w-4 h-4" %}Pick something unwatched</a>
             {% else %}
-              <span class="btn btn-primary btn-sm btn-disabled" aria-disabled="true">{% icon "refresh-cw" "w-4 h-4" %}Pick something unwatched</span>
+              <span class="pf-pill is-primary is-disabled" aria-disabled="true">{% icon "refresh-cw" "w-4 h-4" %}Pick something unwatched</span>
             {% endif %}
             {% if unwatched_count and my_lists %}
               <div class="relative" x-data="{ open: false }">
-                <button type="button" class="btn btn-soft btn-sm" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true">{% icon "list-checks" "w-4 h-4" %}Add unwatched to a list</button>
+                <button type="button" class="pf-pill" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true">{% icon "plus" "w-4 h-4" %}Add unwatched to a list</button>
                 <div x-show="open" x-cloak x-transition @click.outside="open = false" @keydown.escape.window="open = false" class="menu-surface absolute left-0 z-30 mt-2 w-64 p-1.5">
                   <div class="px-2 pt-1 pb-1.5 text-[12.5px] text-ink-dim">Add their {{ unwatched_count }} unwatched credit{{ unwatched_count|pluralize }} to</div>
                   <div class="max-h-56 overflow-y-auto">
@@ -75,81 +75,106 @@
           </div>
         {% endif %}
       </div>
+    </div>
+  </section>
 
+  <div class="dash-rows pf-rows">
+    <div class="dash-pair">
       {% if stats %}
-        <aside class="pf-stats" aria-label="Your watching">
-          <div class="flex items-baseline gap-2">
-            <span class="figure !text-[2.5rem]">{{ watched_total }}</span>
-            <span class="text-ink-dim text-sm">of {{ credit_total }} watched</span>
-            {% if credit_total >= credit_cap %}<span role="img" tabindex="0" aria-label="Limited to their {{ credit_cap }} most notable credits per department." data-tooltip="Limited to their {{ credit_cap }} most notable credits per department." class="text-ink-faint text-[12px] cursor-help spool-tooltip">&#9432;</span>{% endif %}
+        <section class="dash-tile dash-narrow pf-stats" aria-labelledby="pf-stats-h">
+          <h2 id="pf-stats-h" class="dash-tile-title">You've watched</h2>
+          <div class="pf-ring-row">
+            <span class="pf-ring"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.5" pathLength="100" class="pf-ring-track"/><circle cx="18" cy="18" r="15.5" pathLength="100" class="pf-ring-fill" style="stroke-dasharray: {{ watched_pct }} 100"/></svg><span>{{ watched_total }}</span></span>
+            <span class="min-w-0">
+              <span class="pf-ring-of">of {{ credit_total }} watched{% if credit_total >= credit_cap %} <span role="img" tabindex="0" aria-label="Limited to their {{ credit_cap }} most notable credits per department." data-tooltip="Limited to their {{ credit_cap }} most notable credits per department." class="text-ink-faint text-[12px] cursor-help spool-tooltip">&#9432;</span>{% endif %}</span>
+              {% if stats.total_watch_time %}<span class="pf-ring-sub">{{ stats.total_watch_time }} watched in total</span>{% endif %}
+            </span>
           </div>
-          <div class="progress-track mt-2.5"><div class="progress-fill progress-fill-success" style="width:{{ watched_pct }}%"></div></div>
-          {% if stats.total_watch_time %}<div class="text-[13px] text-ink-dim mt-2">{{ stats.total_watch_time }} watched in total</div>{% endif %}
+          <div class="progress-track sr-only"><div class="progress-fill progress-fill-success" style="width:{{ watched_pct }}%"></div></div>
           {% if departments|length > 1 %}
-            <div class="mt-4 flex flex-col gap-3">
+            <div class="pf-depts">
               {% for d in departments %}
                 <div>
-                  <div class="flex items-baseline justify-between text-[13px]"><span class="font-semibold">{{ d.label }}</span><span class="text-ink-dim tabular-nums">{{ d.watched }} of {{ d.total }}</span></div>
-                  <div class="progress-track mt-1.5 !h-[3px]"><div class="progress-fill progress-fill-success" style="width:{{ d.pct }}%"></div></div>
+                  <div class="pf-dept-row"><span>{{ d.label }}</span><span class="tabular-nums">{{ d.watched }} of {{ d.total }}</span></div>
+                  <div class="pf-bar"><div class="pf-bar-fill" style="width:{{ d.pct }}%"></div></div>
                 </div>
               {% endfor %}
             </div>
           {% endif %}
-          {% if stats.avg_rating %}<div class="text-[13px] text-ink-dim mt-4"><span class="text-primary">&#9733;</span> {{ stats.avg_rating }}/10 your average rating</div>{% endif %}
-          {% for co in stats.co_watchers %}
-            <div class="flex items-start gap-2.5 mt-4 text-[13px] text-ink-dim leading-snug">
-              <span class="flex w-6 h-6 flex-none items-center justify-center rounded-full text-[11px] font-bold" style="background:{{ co.profile.avatar_color }};color:{{ co.profile.avatar_color|on_color }}" aria-hidden="true">{{ co.profile.display_name|first|upper }}</span>
-              <span><span class="font-semibold text-base-content">{{ co.profile.display_name }}</span> has watched {{ co.their_count }} of their titles. {% if co.count %}You have {{ co.count }} in common.{% else %}You have none in common.{% endif %}</span>
-            </div>
-          {% endfor %}
-        </aside>
+          {% if stats.avg_rating %}
+            <div class="pf-figures"><div class="ext-score"><span class="ext-score-value">{{ stats.avg_rating }}</span><span class="ext-score-source">Your average rating</span></div></div>
+          {% endif %}
+        </section>
+      {% endif %}
+      {% if known_for %}
+        <section class="dash-tile dash-wide" aria-labelledby="pf-known-h">
+          <div class="dash-tile-head">
+            <h2 id="pf-known-h" class="dash-tile-title">Known for</h2>
+            <span class="dash-tile-note max-sm:hidden">The titles most people know them from</span>
+          </div>
+          {# Lazy, like the filmography: on a phone these sit below the hero, and high-priority posters there took bandwidth from the stylesheet and the hero art. #}
+          <div class="pf-known">
+            {% for item in known_for %}
+              {% include "tracker/partials/discover_tile.html" with item=item eager=False %}
+            {% endfor %}
+          </div>
+        </section>
       {% endif %}
     </div>
-  </section>
 
-  {% if known_for %}
-    <section class="section">
-      <div class="section-head">
-        <h2 class="section-title">Known for</h2>
-        <span class="text-[13px] text-ink-dim max-sm:hidden">The titles most people know them from</span>
-      </div>
-      <div class="pf-known">
-        {% for item in known_for %}
-          {% include "tracker/partials/discover_tile.html" with item=item eager=True %}
-        {% endfor %}
-      </div>
-    </section>
-  {% endif %}
-
-  {% if career.bars|length > 1 %}
-    <section class="section">
-      <div class="section-head">
-        <h2 class="section-title">Career by year</h2>
-        <div class="flex items-center gap-4 text-[12.5px] text-ink-dim">
-          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-[3px] bg-primary"></span>You watched</span>
-          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-[3px] pf-year-u"></span>Not watched yet</span>
-        </div>
-      </div>
-      <div class="pf-years" role="img" aria-label="Credits per release year, {{ career.labels.0 }} to {{ career.labels|last }}">
-        {% for bar in career.bars %}
-          <div class="pf-year spool-tooltip" data-tooltip="{{ bar.year }} · {{ bar.total }} credit{{ bar.total|pluralize }}{% if bar.watched %} · {{ bar.watched }} watched{% endif %}">
-            {% if bar.unwatched %}<span class="pf-year-u" style="height:{{ bar.unwatched_pct }}%"></span>{% endif %}
-            {% if bar.watched %}<span class="pf-year-w" style="height:{{ bar.watched_pct }}%"></span>{% endif %}
+    <div class="dash-pair">
+      {% if career.bars|length > 1 %}
+        <section class="dash-tile dash-wide" aria-labelledby="pf-career-h">
+          <div class="dash-tile-head">
+            <h2 id="pf-career-h" class="dash-tile-title">Career by year</h2>
+            <div class="flex items-center gap-4 text-[13px] text-ink-dim">
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-primary"></span>You watched</span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full pf-year-u"></span>Not watched yet</span>
+            </div>
           </div>
-        {% endfor %}
-      </div>
-      <div class="pf-years-axis" aria-hidden="true">{% for year in career.labels %}<span>{{ year }}</span>{% endfor %}</div>
-    </section>
-  {% endif %}
+          <div class="pf-years" role="img" aria-label="Credits per release year, {{ career.labels.0 }} to {{ career.labels|last }}">
+            {% for bar in career.bars %}
+              <div class="pf-year spool-tooltip" data-tooltip="{{ bar.year }}, {{ bar.total }} credit{{ bar.total|pluralize }}{% if bar.watched %}, {{ bar.watched }} watched{% endif %}">
+                {% if bar.unwatched %}<span class="pf-year-u" style="height:{{ bar.unwatched_pct }}%"></span>{% endif %}
+                {% if bar.watched %}<span class="pf-year-w" style="height:{{ bar.watched_pct }}%"></span>{% endif %}
+              </div>
+            {% endfor %}
+          </div>
+          <div class="pf-years-axis" aria-hidden="true">{% for year in career.labels %}<span>{{ year }}</span>{% endfor %}</div>
+        </section>
+      {% endif %}
+      {% if stats.co_watchers %}
+        <section class="dash-tile dash-narrow" aria-labelledby="pf-home-h">
+          <h2 id="pf-home-h" class="dash-tile-title mb-4">At home</h2>
+          <ul class="ep-house">
+            {% for co in stats.co_watchers %}
+              <li class="ep-house-row">
+                {% include "tracker/partials/avatar.html" with profile=co.profile size="w-10 h-10" text="text-[15px]" %}
+                <span class="min-w-0"><span class="ep-house-name">{{ co.profile.display_name }}</span><span class="ep-house-note">{{ co.profile.display_name }} has watched {{ co.their_count }} of their titles. {% if co.count %}You have {{ co.count }} in common.{% else %}You have none in common.{% endif %}</span></span>
+              </li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endif %}
+    </div>
+  </div>
 
   {% if credits %}
-    <section class="section" id="filmography" data-pf data-limit-grid="18" data-limit-list="15">
+    <section class="section pf-credits" id="filmography" data-pf data-limit-grid="18" data-limit-list="15">
       <script>
         // Before first paint: pick the saved view so the other one never loads its images.
         try { var v = localStorage.getItem('spool-person-view'); if (v === 'list' || v === 'grid') document.getElementById('filmography').dataset.view = v; } catch (e) {}
       </script>
       <div class="section-head flex-wrap gap-y-3">
-        <h2 class="section-title">Filmography</h2>
+        <div class="pf-credits-lead">
+          <h2 class="section-title pf-credits-title">All credits</h2>
+          <div class="seg pf-dept-seg" role="group" aria-label="Department">
+            <button type="button" class="seg-item is-active" data-pf-tab="all" aria-pressed="true">All <span class="section-count">{{ credit_total }}</span></button>
+            {% for d in departments %}
+              <button type="button" class="seg-item" data-pf-tab="{{ d.key }}" aria-pressed="false">{{ d.label }} <span class="section-count">{{ d.total }}</span></button>
+            {% endfor %}
+          </div>
+        </div>
         <div class="flex flex-wrap items-center gap-2">
           <div class="seg" role="group" aria-label="Watched">
             <button type="button" class="seg-item is-active" data-pf-watch="all" aria-pressed="true">All</button>
@@ -173,24 +198,18 @@
         </div>
       </div>
 
-      <div class="tabs-line" role="group" aria-label="Department">
-        <button type="button" class="tab-line is-active" data-pf-tab="all" aria-pressed="true">All <span class="section-count">{{ credit_total }}</span></button>
-        {% for d in departments %}
-          <button type="button" class="tab-line" data-pf-tab="{{ d.key }}" aria-pressed="false">{{ d.label }} <span class="section-count">{{ d.total }}</span></button>
-        {% endfor %}
-      </div>
 
       <p class="text-[13px] text-ink-dim mt-3 empty-line" data-pf-empty hidden>Nothing matches these filters.</p>
 
-      <div class="pf-grid mt-5" data-pf-grid>
+      <div class="pf-grid pf-panel mt-5" data-pf-grid>
         {% for item in credits %}
           <div class="pf-item" data-pf-item data-depts="{{ item.departments|join:' ' }}" data-watched="{{ item.watched|yesno:'1,0' }}" data-type="{{ item.media_type }}" data-rating="{{ item.vote_average|default:0 }}" data-pop="{{ item.popularity }}" data-date="{{ item.release_date|default:'' }}" data-decade="{{ item.decade_label|default:'Undated' }}">
-            {% include "tracker/partials/discover_tile.html" with item=item eager=forloop.counter|in_list:"1,2,3,4,5,6,7,8" %}
+            {% include "tracker/partials/discover_tile.html" with item=item eager=False %}
           </div>
         {% endfor %}
       </div>
 
-      <div class="pf-list mt-5" data-pf-list>
+      <div class="pf-list pf-panel mt-5" data-pf-list>
         <table class="pf-table">
           <thead>
             <tr><th class="pf-c-year">Year</th><th class="pf-c-poster"><span class="sr-only">Poster</span></th><th>Title</th><th class="pf-c-role">Role</th><th class="pf-c-type">Type</th><th class="pf-c-rating">Rating</th><th class="pf-c-status">Your status</th><th class="pf-c-add"><span class="sr-only">Add to list</span></th></tr>
@@ -209,14 +228,14 @@
                 </td>
                 <td class="pf-c-title min-w-0">
                   <a href="{% if matched_title %}{% url 'title_detail' matched_title.pk %}{% else %}{{ preview_url }}{% endif %}" class="font-semibold hover:text-primary">{{ item.name }}</a>
-                  <div class="pf-meta-m text-[12.5px] text-ink-dim">{% if item.role_label %}{{ item.role_label }} &middot; {% endif %}{{ item.media_type|media_label }} &middot; {{ item.year|default:"—" }}{% if item.vote_average %} &middot; &#9733; {{ item.vote_average|floatformat:1 }}{% endif %}</div>
+                  <div class="pf-meta-m text-[12.5px] text-ink-dim">{% if item.role_label %}{{ item.role_label }}, {% endif %}{{ item.media_type|media_label }}, {{ item.year|default:"—" }}{% if item.vote_average %}, &#9733; {{ item.vote_average|floatformat:1 }}{% endif %}</div>
                 </td>
                 <td class="pf-c-role text-ink-dim">{{ item.role_label|default:"" }}</td>
                 <td class="pf-c-type"><span class="inline-flex items-center gap-1.5"><span class="type-dot {{ item.media_type|media_dot_class }}"></span>{{ item.media_type|media_label }}</span></td>
                 <td class="pf-c-rating tabular-nums">{% if item.vote_average %}<span class="text-primary">&#9733;</span> {{ item.vote_average|floatformat:1 }}{% else %}<span class="text-ink-faint">—</span>{% endif %}</td>
                 <td class="pf-c-status">
                   {% if item.in_progress %}
-                    <span class="font-semibold">Watching{% if item.progress.label %} &middot; {{ item.progress.label }}{% endif %}</span>
+                    <span class="font-semibold">Watching{% if item.progress.label %}, {{ item.progress.label }}{% endif %}</span>
                     <span class="progress-track mt-1.5 block"><span class="progress-fill progress-fill-success block" style="width:{{ item.progress.pct|default:0 }}%"></span></span>
                   {% elif item.watched %}
                     <span class="text-success font-semibold">Watched</span>{% with wc=discover_watch_count|get_item:key %}{% if wc > 1 %} <span class="text-ink-dim">&times;{{ wc }}</span>{% endif %}{% endwith %}

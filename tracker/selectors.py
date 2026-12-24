@@ -2,9 +2,11 @@
 spool-django-handoff.md §5 ("compute in a model method or manager, not in
 the template")."""
 
+import contextvars
 import logging
 import operator
 import zoneinfo
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from functools import reduce
@@ -107,7 +109,8 @@ def invalidate_profile_stats_cache(profile_id):
     today = timezone.localdate().isoformat()
     keys = [
         f"stats:quick:{profile_id}",
-        f"stats:monthly:{profile_id}:{today}",
+        f"nav:counts:{profile_id}",
+        f"stats:monthly:v2:{profile_id}:{today}",
         f"stats:on_this_day:{profile_id}:{today}:8",
         f"stats:overview:{profile_id}",
         f"stats:watch_time:{profile_id}",
@@ -115,7 +118,8 @@ def invalidate_profile_stats_cache(profile_id):
         f"stats:daily_breakdown:{profile_id}:7",
         f"stats:daily_average:{profile_id}:7",
         f"stats:peak_hours:{profile_id}",
-        f"stats:up_next:{profile_id}:4",
+        f"stats:up_next:v2:{profile_id}:4",
+        f"stats:extras:{profile_id}:{today}",
     ] + [
         f"stats:genre:{profile_id}:{mt}:{metric}"
         for mt in (MediaType.MOVIE, MediaType.TV, MediaType.ANIME)
@@ -318,7 +322,8 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
         api_key = instance_config.get_tmdb_api_key()
         with ThreadPoolExecutor(max_workers=len(tmdb_id_by_title_id)) as executor:
             future_to_title_id = {
-                executor.submit(tmdb.get_tv_details, tmdb_id, api_key): title_id
+                # copy_context: tmdb.cache_only() (the Dashboard) must reach the workers.
+                executor.submit(contextvars.copy_context().run, tmdb.get_tv_details, tmdb_id, api_key): title_id
                 for title_id, tmdb_id in tmdb_id_by_title_id.items()
             }
             for future, title_id in future_to_title_id.items():
@@ -371,6 +376,28 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
     # _episode_still_and_name's own docstring for why.
     season_cache = {}
 
+    # Walking past watched episodes (below) needs every in-progress show's
+    # per-episode play counts and its local episodes. Both are loaded once
+    # for all shows, the first time any row needs them, instead of two
+    # queries per show (which grew with the number of shows in progress).
+    walk = {}
+
+    def _walk_data():
+        if not walk:
+            counts = defaultdict(dict)
+            for title_id, episode_id, n in (
+                WatchEvent.objects.filter(profile=profile, episode__title_id__in=non_movie_title_ids)
+                .values_list("episode__title_id", "episode_id")
+                .annotate(n=Count("id"))
+                .order_by()
+            ):
+                counts[title_id][episode_id] = n
+            episodes = defaultdict(list)
+            for e in Episode.objects.filter(title_id__in=non_movie_title_ids).order_by("title_id", "season", "episode"):
+                episodes[e.title_id].append(e)
+            walk["counts"], walk["episodes"] = counts, episodes
+        return walk
+
     for progress in progresses:
         title = progress.title
         season = episode_number = episode_name = still_url = None
@@ -416,10 +443,16 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
                 # episodes are all watched is completed and leaves the row.
                 filler_keys = completion.filler_episode_keys(title, show_details_cache.get(title.id))
                 if filler_keys:
-                    completion.mark_canon_complete(profile, title, show_details_cache.get(title.id))
-                    if WatchProgress.objects.filter(
-                        pk=progress.pk, status=WatchProgress.Status.COMPLETED
-                    ).exists():
+                    # Every row here is WATCHING, and the watched episodes
+                    # come from the batched walk data: no query per anime.
+                    data = _walk_data()
+                    title_counts = data["counts"].get(title.id, {})
+                    watched_keys = {
+                        (e.season, e.episode) for e in data["episodes"].get(title.id, []) if title_counts.get(e.id)
+                    }
+                    if completion.mark_canon_complete(
+                        profile, title, show_details_cache.get(title.id), watched_keys=watched_keys, known_watching=True
+                    ):
                         continue
                 # Walking past watched (or filler) episodes: the show's watched
                 # counts and local episodes are each read once, on the first
@@ -433,17 +466,12 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
                         watch_count = watch_counts_by_episode.get(ep.id, 0)
                     else:
                         if title_watch_counts is None:
-                            title_watch_counts = dict(
-                                WatchEvent.objects.filter(profile=profile, episode__title=title)
-                                .values_list("episode_id")
-                                .annotate(n=Count("id"))
-                                .order_by()
-                            )
+                            title_watch_counts = _walk_data()["counts"].get(title.id, {})
                         watch_count = title_watch_counts.get(ep.id, 0)
                     if not watch_count and (ep.season, ep.episode) not in filler_keys:
                         break
                     if local_episodes is None:
-                        local_episodes = list(Episode.objects.filter(title=title).order_by("season", "episode"))
+                        local_episodes = _walk_data()["episodes"].get(title.id, [])
                     here = (ep.season, ep.episode)
                     next_ep = next((e for e in local_episodes if (e.season, e.episode) > here), None)
                     if next_ep is None:
@@ -502,7 +530,7 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
                         if typical_runtime and remaining_show_eps:
                             remaining_minutes = remaining_show_eps * typical_runtime
                             time_left = format_duration(remaining_minutes)
-                            caption += f" · {format_duration(remaining_minutes)} remaining"
+                            caption += f", {format_duration(remaining_minutes)} remaining"
                     else:
                         # Fallback: season-only remaining (original behavior)
                         remaining_eps = max(total_eps - ep.episode, 0)
@@ -511,7 +539,7 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
                         status_label = caption
                         if remaining_minutes:
                             time_left = format_duration(remaining_minutes)
-                            caption += f" · {format_duration(remaining_minutes)} remaining"
+                            caption += f", {format_duration(remaining_minutes)} remaining"
                 else:
                     caption = f"S{ep.season}E{ep.episode}"
 
@@ -682,11 +710,17 @@ def up_next(profile, limit=3):
                         else None
                     ),
                     "count": len(episodes) or 1,
+                    # The Dashboard tile's short forms (mockup 01): "S2E3"
+                    # for one episode, and the local release day.
+                    "short_caption": (
+                        f"S{episodes[0].season}E{episodes[0].episode}" if len(episodes) == 1 else caption
+                    ),
+                    "day": timezone.localtime(group["release_date"]).date(),
                 }
             )
         return items
 
-    return _cache_get_or_set(f"stats:up_next:{profile.id}:{limit}", DASHBOARD_STATS_TTL, _compute)
+    return _cache_get_or_set(f"stats:up_next:v2:{profile.id}:{limit}", DASHBOARD_STATS_TTL, _compute)
 
 
 def quick_stats(profile):
@@ -729,17 +763,59 @@ def quick_stats(profile):
 # Checked for equality, not >=, so a milestone banner fires the one day
 # it's actually reached rather than persisting on every visit afterward.
 STREAK_MILESTONES = {
-    7: "Seven days straight — that's a habit now.",
+    7: "Seven days straight. That's a habit now.",
     30: "Thirty days in a row. This isn't a phase.",
     100: "A hundred days straight. Impressive commitment.",
     365: "A full year without missing a day. Legendary.",
 }
 MOVIE_COUNT_MILESTONES = {
     25: "25 movies this year already.",
-    50: "50 movies this year — some people read books.",
+    50: "50 movies this year. Some people read books.",
     100: "100 movies this year. That's a full-time hobby.",
     200: "200 movies this year. At this point it's a lifestyle.",
 }
+
+
+NAV_COUNTS_TTL = 120
+
+
+def nav_counts(profile):
+    """The small figures in the navbar's Discover and Activity menus and the
+    account menu, all from data the app already keeps: movies watched, shows
+    and anime in progress, plays logged today, hours watched this month,
+    plays by the rest of the household today (only profiles that share
+    their activity) and badges earned. Cached briefly; a new play clears it
+    (invalidate_profile_stats_cache)."""
+    from .models import ProfileBadgeTier
+
+    def _compute():
+        today = timezone.localdate()
+        in_progress = dict(
+            WatchProgress.objects.filter(
+                profile=profile,
+                status=WatchProgress.Status.WATCHING,
+                title__media_type__in=[MediaType.TV, MediaType.ANIME],
+            )
+            .values_list("title__media_type")
+            .annotate(c=Count("id"))
+            .order_by()
+        )
+        return {
+            "movies_watched": WatchEvent.objects.filter(profile=profile, title__media_type=MediaType.MOVIE)
+            .values("title_id")
+            .distinct()
+            .count(),
+            "tv_watching": in_progress.get(MediaType.TV, 0),
+            "anime_watching": in_progress.get(MediaType.ANIME, 0),
+            "plays_today": WatchEvent.objects.filter(profile=profile, watched_at__date=today).count(),
+            "hours_this_month": monthly_stats(profile, today)["hours"],
+            "household_today": WatchEvent.objects.filter(profile__share_activity=True, watched_at__date=today)
+            .exclude(profile=profile)
+            .count(),
+            "badges_earned": ProfileBadgeTier.objects.filter(profile=profile).values("badge_key").distinct().count(),
+        }
+
+    return _cache_get_or_set(f"nav:counts:{profile.id}", NAV_COUNTS_TTL, _compute)
 
 
 def milestone_message(streak, movies_this_year):
@@ -1123,7 +1199,7 @@ def _attach_watch_event_display(events):
             event.caption = None
             continue
         event.still_url, name = _episode_still_and_name(event.title, ep, season_cache)
-        event.caption = f"S{ep.season}E{ep.episode}" + (f" · {name}" if name else "")
+        event.caption = f"S{ep.season}E{ep.episode}" + (f", {name}" if name else "")
 
 
 def recently_watched(profile, media_types, limit=12):
@@ -1419,7 +1495,7 @@ def _log_entries(
     entries = [
         {
             "profile": log.profile,
-            "action": f"{'Send' if log.direction == 'push' else 'Sync'} · {log.get_provider_display()}",
+            "action": f"{'Send' if log.direction == 'push' else 'Sync'}, {log.get_provider_display()}",
             "status": log.status,
             "item_count": log.item_count,
             "detail": "",
@@ -1480,9 +1556,9 @@ def _clock(moment):
 def _day_label(day, today):
     shown = f"{day.day} {day:%b}" + (f" {day.year}" if day.year != today.year else "")
     if day == today:
-        return f"Today · {shown}"
+        return f"Today, {shown}"
     if day == today - timedelta(days=1):
-        return f"Yesterday · {shown}"
+        return f"Yesterday, {shown}"
     return shown
 
 
@@ -1506,13 +1582,13 @@ def _cadence(timestamps):
 def _group_title(category, entries, day):
     first = entries[0]
     if category == "nightly":
-        return f"Nightly maintenance · {day.day} {day:%b}"
+        return f"Nightly maintenance, {day.day} {day:%b}"
     if category == "hourly":
-        return "Hourly jobs · MDBList refresh"
+        return "Hourly jobs, MDBList refresh"
     if category == "syncs":
         verb = "send" if first["direction"] == "push" else "sync"
-        label = first["action"].split(" · ", 1)[-1]
-        return f"{label} {verb} · {first['profile'].display_name}"
+        label = first["action"].split(", ", 1)[-1]
+        return f"{label} {verb}, {first['profile'].display_name}"
     return first["action"]
 
 
@@ -1551,13 +1627,13 @@ def _finish_group(group, now):
     elif group["state"] == "ok":
         group["pill"] = f"{total}/{total} ok"
     else:
-        group["pill"] = f"{'Failed' if group['state'] == 'failed' else 'Warning'} · {counts['ok']}/{total}"
+        group["pill"] = f"{'Failed' if group['state'] == 'failed' else 'Warning'}, {counts['ok']}/{total}"
     note = []
     if counts["failed"]:
         note.append(f"{counts['failed']} failed")
     if counts["not_run"]:
         note.append(f"{counts['not_run']} not run")
-    group["note"] = " · ".join(note)
+    group["note"] = ", ".join(note)
     group["problem"] = bool(counts["failed"] or counts["not_run"])
     group["open"] = bool(counts["failed"] or counts["not_run"] or counts["running"])
     # One square per job, in the order they ran (a "not run" job has no time,
@@ -1572,7 +1648,7 @@ def _finish_group(group, now):
     if group["category"] == "syncs" or group["category"] == "manual":
         cadence = _cadence(real)
         if cadence:
-            group["span"] = f"{cadence} · last {_clock(max(real))}"
+            group["span"] = f"{cadence}, last {_clock(max(real))}"
         elif len(real) > 1:
             group["span"] = f"{_clock(min(real))} to {_clock(max(real))}"
         elif real:
@@ -1942,8 +2018,30 @@ def monthly_stats(profile, today=None):
         def pct(media_type):
             return round(type_counts.get(media_type, 0) / total_events * 100) if total_events else 0
 
+        # Hours per ISO week for the weeks of this month so far (the
+        # Dashboard's This month bars), and how many movies were watched.
+        minutes_by_day = dict(
+            events.values_list("watched_at__date")
+            .annotate(m=Sum(Coalesce("episode__runtime_minutes", "title__runtime_minutes", 0)))
+            .order_by()
+        )
+        weeks = {}
+        day = month_start
+        while day <= today:
+            iso = day.isocalendar()
+            weeks.setdefault((iso[0], iso[1]), 0)
+            weeks[(iso[0], iso[1])] += minutes_by_day.get(day, 0) or 0
+            day += timedelta(days=1)
+        week_list = [{"label": f"W{w}", "hours": round(m / 60, 1)} for (_, w), m in weeks.items()]
+        peak = max((w["hours"] for w in week_list), default=0)
+        for w in week_list:
+            w["percent"] = round(w["hours"] / peak * 100) if peak else 0
+            w["is_peak"] = bool(peak) and w["hours"] == peak
+
         return {
             "hours": round(total_minutes / 60, 1),
+            "movies": events.filter(episode__isnull=True, title__media_type=MediaType.MOVIE).values("title_id").distinct().count(),
+            "weeks": week_list,
             "episodes_logged": events.filter(episode__isnull=False).count(),
             "pct_change_vs_last_month": pct_change,
             "split": {
@@ -1953,7 +2051,7 @@ def monthly_stats(profile, today=None):
             },
         }
 
-    return _cache_get_or_set(f"stats:monthly:{profile.id}:{today.isoformat()}", DASHBOARD_STATS_TTL, _compute)
+    return _cache_get_or_set(f"stats:monthly:v2:{profile.id}:{today.isoformat()}", DASHBOARD_STATS_TTL, _compute)
 
 
 def format_duration(total_minutes):
@@ -2139,7 +2237,7 @@ def popup_recent_groups(profile, now=None):
         row = {"title": title, "ago": sittings.ago_text(now - latest), "rating": None, "detail": ""}
         if title.media_type == MediaType.MOVIE:
             row["rating"] = next((e.user_rating for e in evs if e.user_rating), None)
-            row["detail"] = "Movie" + (f" · rated {row['rating']} / 10" if row["rating"] else "")
+            row["detail"] = "Movie" + (f", rated {row['rating']} / 10" if row["rating"] else "")
         else:
             plays = [
                 sittings.Play(e.watched_at, e.episode.season if e.episode else None, e.episode.episode if e.episode else None)
@@ -2148,7 +2246,7 @@ def popup_recent_groups(profile, now=None):
             multi_season = len({p.season for p in plays if p.episode is not None}) > 1
             n = len(sittings.group_sittings(plays))
             label = sittings.episodes_label(plays, multi_season)
-            row["detail"] = " · ".join(
+            row["detail"] = ", ".join(
                 part for part in (label, f"{n} sitting{'s' if n != 1 else ''}") if part
             )
         rows.append(row)
@@ -2248,12 +2346,12 @@ def genre_breakdown(profile, media_type, metric="items"):
         else:
             qs = qs.values("title__genres__name").annotate(value=Count("id")).order_by("-value")
 
-        unit = "movies" if media_type == MediaType.MOVIE else "episodes"
+        unit = ("movie", "movies") if media_type == MediaType.MOVIE else ("episode", "episodes")
         rows = [{"name": row["title__genres__name"], "value": row["value"]} for row in qs if row["value"]]
         total = sum(r["value"] for r in rows)
         for r in rows:
             r["pct"] = round(r["value"] / total * 100) if total else 0
-            r["display"] = format_duration_compact(r["value"]) if metric == "duration" else f"{r['value']} {unit}"
+            r["display"] = format_duration_compact(r["value"]) if metric == "duration" else f"{r['value']} {unit[0] if r['value'] == 1 else unit[1]}"
         return rows
 
     return _cache_get_or_set(f"stats:genre:{profile.id}:{media_type}:{metric}", STATS_PAGE_TTL, _compute)
@@ -3654,3 +3752,127 @@ def compare_profiles(profile_a, profile_b, genre_limit=8):
         "decades": _decade_columns(a, b),
         "match": taste_compatibility(profile_a, profile_b),
     }
+
+
+def month_grid(year, month, today, counts=None, picked=None):
+    """The weeks of a month for ui/month_calendar.html, Monday first, with
+    the neighbouring months' days filling the first and last week. counts
+    maps a date to how many releases fall on it (up to three dots drawn)."""
+    import calendar as _calendar
+    from datetime import date as _date
+
+    counts = counts or {}
+    weeks = []
+    for week in _calendar.Calendar(firstweekday=0).monthdatescalendar(year, month):
+        weeks.append([
+            {
+                "day": d,
+                "other": d.month != month,
+                "today": d == today,
+                "picked": picked is not None and d == picked and d != today,
+                "count": counts.get(d, 0),
+                "dots": range(min(3, counts.get(d, 0))),
+            }
+            for d in week
+        ])
+    return {
+        "label": _date(year, month, 1).strftime("%B %Y"),
+        "dows": ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+        "weeks": weeks,
+    }
+
+
+
+def names_phrase(names):
+    """"Maja", "Maja and Nik", "Maja, Nik and Eva"."""
+    names = [n for n in names if n]
+    if len(names) <= 1:
+        return names[0] if names else ""
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def household_popular(profile, limit=7):
+    """Titles the rest of the household has watched, for a new profile's
+    Dashboard (image 26): the titles most members watched first, then the
+    most recent. Only profiles that share their activity count. Each item:
+    {"title", "names": "Maja and Nik", "name_list": ["Maja", "Nik"]}. Local data only."""
+    others = {p.pk: p.display_name for p in Profile.objects.filter(share_activity=True).exclude(pk=profile.pk)}
+    if not others:
+        return []
+    rows = (
+        WatchEvent.objects.filter(profile_id__in=list(others))
+        .values("title_id", "profile_id")
+        .annotate(last=Max("watched_at"))
+        .order_by()
+    )
+    by_title = {}
+    for r in rows:
+        entry = by_title.setdefault(r["title_id"], {"profiles": set(), "last": r["last"]})
+        entry["profiles"].add(r["profile_id"])
+        entry["last"] = max(entry["last"], r["last"])
+    ranked = sorted(by_title.items(), key=lambda kv: (-len(kv[1]["profiles"]), -kv[1]["last"].timestamp()))[: limit * 2]
+    titles = {t.pk: t for t in Title.objects.filter(pk__in=[tid for tid, _ in ranked])}
+    out = []
+    for tid, entry in ranked:
+        title = titles.get(tid)
+        if title is None:
+            continue
+        names = sorted((others[pid] for pid in entry["profiles"]), key=str.lower)
+        out.append({"title": title, "names": names_phrase(names), "name_list": names})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def sync_failure_banners(profile):
+    """The "sync stopped" banners across the top of every page (mockup 29).
+
+    One per connected account whose latest finished runs in one direction
+    are SYNC_FAILURES_BEFORE_ALERT failures in a row: the same rule as the
+    sync-failed notification, so a one-off timeout stays in Logs only.
+    Only runs since the account was (re)connected count. Each banner has a
+    key made from the first failed run of the outage, so a dismissal (kept
+    in the browser) lasts until the next outage. One query, plus one per
+    connected account, and two more per banner shown."""
+    from .models import ExternalAccount, SyncLog
+    from .notifications import SYNC_FAILURES_BEFORE_ALERT
+
+    if profile is None:
+        return []
+    accounts = list(ExternalAccount.objects.filter(profile=profile).values_list("provider", "connected_at"))
+    names = dict(ExternalAccount.Provider.choices)
+    finished = [SyncLog.Status.SUCCESS, SyncLog.Status.FAILED]
+    banners = []
+    for provider, connected_at in accounts:
+        runs = list(
+            SyncLog.objects.filter(profile=profile, provider=provider, status__in=finished, started_at__gte=connected_at)
+            .order_by("-started_at", "-id")
+            .values("direction", "status", "started_at")[:12]
+        )
+        for direction in sorted({run["direction"] for run in runs}):
+            latest = [run for run in runs if run["direction"] == direction][:SYNC_FAILURES_BEFORE_ALERT]
+            if len(latest) < SYNC_FAILURES_BEFORE_ALERT or any(run["status"] != SyncLog.Status.FAILED for run in latest):
+                continue
+            outage = SyncLog.objects.filter(profile=profile, provider=provider, direction=direction, started_at__gte=connected_at)
+            last_ok = outage.filter(status=SyncLog.Status.SUCCESS).order_by("-started_at", "-id").values_list("started_at", flat=True).first()
+            failed = outage.filter(status=SyncLog.Status.FAILED)
+            if last_ok is not None:
+                failed = failed.filter(started_at__gt=last_ok)
+            first = failed.order_by("started_at", "id").values("id", "started_at").first()
+            since = first["started_at"] if first else latest[-1]["started_at"]
+            if timezone.now() - since < timedelta(minutes=1):
+                since_text = "just now"
+            else:
+                from django.utils.timesince import timesince
+
+                since_text = f"{timesince(since).split(',')[0]} ago"
+            banners.append({
+                "provider": provider,
+                "name": names.get(provider, provider.title()),
+                "failures": failed.count(),
+                "since": since,
+                "since_text": since_text,
+                "key": f"sync-{provider}-{direction}-{first['id'] if first else 0}",
+            })
+            break  # one banner per account is enough
+    return banners

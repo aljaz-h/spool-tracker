@@ -11,3 +11,7 @@ media/
 .git/
 .gitignore
 *.log
+# Local data and personal files, never committed or built into the image
+pw.db
+trakt-export-*.zip
+.claude/

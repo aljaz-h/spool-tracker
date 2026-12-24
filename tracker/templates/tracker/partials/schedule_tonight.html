@@ -5,7 +5,7 @@
     <div class="sch-eyebrow">{{ tonight.day|date:"l j M" }}</div>
     <div class="sch-big mt-1">{% if tonight.is_today %}Tonight{% elif tonight.is_tomorrow %}Tomorrow{% else %}{{ tonight.day|date:"l" }}{% endif %}</div>
     <div class="text-[12.5px] text-ink-dim mt-1.5">
-      {% if tonight.window %}{{ tonight.window.0|time:time_format_str }} to {{ tonight.window.1|time:time_format_str }} free{% if tonight.planned_label %} &middot; {{ tonight.planned_label }} planned{% endif %}{% elif tonight.planned_label %}{{ tonight.planned_label }} planned{% endif %}
+      {% if tonight.window %}{{ tonight.window.0|time:time_format_str }} to {{ tonight.window.1|time:time_format_str }} free{% if tonight.planned_label %}, {{ tonight.planned_label }} planned{% endif %}{% elif tonight.planned_label %}{{ tonight.planned_label }} planned{% endif %}
     </div>
     {% if tonight.bar %}
       <div class="sch-bar mt-3" role="img" aria-label="{{ tonight.planned_label }} planned">

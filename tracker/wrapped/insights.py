@@ -68,7 +68,7 @@ def rewatches(entries: list[HistoryEntry]) -> InsightCard | None:
         title="Rewatches",
         headline=f"{percent_text} of your time was rewatches",
         detail=f"Most rewatched: {top} ({plays[top]}×).",
-        chip=f"{percent_text} · {top} {plays[top]}×",
+        chip=f"{percent_text}, {top} {plays[top]}×",
     )
 
 
@@ -195,7 +195,7 @@ def binge(entries: list[HistoryEntry], tz) -> InsightCard | None:
         title="Busiest day",
         headline=f"{_plural(len(items), 'play')} on {_day(day)}",
         detail="",
-        chip=f"{len(items)} plays · {_day(day)}",
+        chip=f"{len(items)} plays, {_day(day)}",
     )
 
 

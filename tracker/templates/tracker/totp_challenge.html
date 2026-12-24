@@ -1,4 +1,4 @@
-{% load static %}
+{% load static icons %}
 {% comment %}
 Second step of login for a profile with 2FA on (Settings → Security) -
 password already checked by this point (SpoolLoginView.form_valid only
@@ -6,45 +6,90 @@ ever redirects here once form.get_user() succeeded), this is the only
 place that actually calls auth_login(). Standalone document, not
 extending base.html, same reasoning as login.html itself: nothing here
 runs as an authenticated session yet.
+
+Mockup 25: one real input (name="code") drawn as six cells with Alpine.
+The input stays the source of truth (no x-model), so digits typed or
+autofilled before Alpine starts are kept.
+Backup codes ("abcd-ef12") go through the same input: "Use a backup code"
+turns it into a plain wide text field, and without JS the plain field
+takes either kind of code. "Start again" goes back to the password step.
 {% endcomment %}
 <!doctype html>
 <html lang="en" data-theme="spool">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Verify it's you · Spool</title>
+  <title>Verify it's you | Spool</title>
   {% include "tracker/partials/pwa_head.html" %}
   {% include "tracker/partials/fonts_head.html" %}
   <link rel="stylesheet" href="{% static 'dist/app.css' %}">
+  <script defer src="{% static 'vendor/alpinejs.js' %}"></script>
 </head>
-<body class="bg-base-100 text-base-content min-h-screen flex flex-col items-center justify-center p-6">
-  <div class="w-full max-w-sm bg-base-200 rounded-2xl p-8 shadow-[0_24px_64px_rgba(0,0,0,0.5)]">
-    <div class="font-brand text-[36px] leading-none text-marquee">SPOOL</div>
-    <p class="text-ink-dim text-sm mt-1 mb-6">Enter the code from your authenticator app</p>
+<body class="auth-page{% if auth_art_url %} has-art{% endif %}">
+  {% if auth_art_url %}<div class="auth-art" aria-hidden="true"><img src="{{ auth_art_url }}" alt="" fetchpriority="high"></div>{% endif %}
+  <main id="main" class="auth-main">
+    <div
+      class="auth-card"
+      x-data="{
+        backup: false,
+        code: '',
+        focused: false,
+        get digits() { return this.code.replace(/\D/g, '').slice(0, 6); },
+        useBackup() { this.backup = true; this.code = ''; this.$refs.code.value = ''; this.$nextTick(() => this.$refs.code.focus()); },
+        useApp() { this.backup = false; this.code = ''; this.$refs.code.value = ''; this.$nextTick(() => this.$refs.code.focus()); },
+      }"
+    >
+      <div class="font-brand auth-brand">SPOOL</div>
+      <h1 class="auth-title">Check your authenticator</h1>
+      <p class="auth-sub">
+        <span x-show="!backup">Enter the 6-digit code from your app</span>
+        <span x-show="backup" x-cloak>Enter one of your backup codes</span>
+      </p>
 
-    {% if messages %}
-      {% for message in messages %}
-        <p class="text-error text-sm mb-3">{{ message }}</p>
-      {% endfor %}
-    {% endif %}
+      <form method="post">
+        {% csrf_token %}
+        {% if messages %}
+          <div class="auth-alert mt-6" role="alert" id="totp-error">
+            <span class="auth-alert-icon" aria-hidden="true">{% icon "triangle-alert" "w-6 h-6" %}</span>
+            <div class="min-w-0">
+              {% for message in messages %}<p class="{% if forloop.first %}auth-alert-title{% endif %}">{{ message }}</p>{% endfor %}
+            </div>
+          </div>
+        {% endif %}
 
-    <form method="post">
-      {% csrf_token %}
-      <label class="block text-xs text-ink-dim mb-1" for="id_code">6-digit code</label>
-      <input
-        type="text" name="code" id="id_code" autofocus required inputmode="numeric" autocomplete="one-time-code"
-        placeholder="123456" maxlength="12" class="input w-full mb-5 font-mono tracking-widest text-center text-lg"
-      >
-      <button type="submit" class="btn btn-primary w-full">Verify</button>
-    </form>
+        <div class="auth-code" :class="backup ? '' : 'is-cells'">
+          <label class="sr-only" for="id_code" x-text="backup ? 'Backup code' : '6-digit code'">6-digit code or backup code</label>
+          <div class="auth-code-cells" aria-hidden="true" x-show="!backup" x-cloak>
+            <template x-for="i in 6" :key="i">
+              <span
+                class="auth-code-cell"
+                :class="{ 'is-active': focused && (digits.length === i - 1 || (digits.length === 6 && i === 6)), 'is-invalid': {{ messages|yesno:'true,false' }} && !code }"
+                x-text="digits[i - 1] || ''"
+              ></span>
+            </template>
+          </div>
+          <input
+            type="text" name="code" id="id_code" x-ref="code" autofocus required
+            autocomplete="one-time-code" maxlength="12" spellcheck="false" autocapitalize="none"
+            :inputmode="backup ? 'text' : 'numeric'" inputmode="numeric"
+            x-init="code = $el.value; window.addEventListener('load', () => { code = $el.value })" @input="code = $el.value" @change="code = $el.value" @focus="focused = true" @blur="focused = false"
+            {% if messages %}aria-invalid="true" aria-describedby="totp-error"{% endif %}
+            class="input auth-input auth-code-input" :class="backup && 'is-backup'"
+          >
+        </div>
 
-    <div class="border-t border-dashed border-line my-5"></div>
+        <button type="submit" class="btn btn-primary auth-submit mt-6">Verify</button>
+      </form>
 
-    <p class="text-center text-xs text-ink-dim">Lost your device? Enter one of your backup codes above instead.</p>
-  </div>
+      <div class="auth-links">
+        <button type="button" class="auth-link" x-show="!backup" @click="useBackup()">Use a backup code</button>
+        <button type="button" class="auth-link" x-show="backup" x-cloak @click="useApp()">Use the code from your app</button>
+        <a href="{% url 'login' %}" class="auth-link">Start again</a>
+      </div>
+      <noscript><p class="auth-note">Lost your device? Enter one of your backup codes above instead.</p></noscript>
+    </div>
+  </main>
 
-  <div class="mt-5 text-center text-[12.5px] text-ink-faint">
-    spool.tracker &middot; v{{ app_version }} &middot; self-hosted
-  </div>
+  <p class="auth-foot">Spool {{ app_version }}, on your own server</p>
 </body>
 </html>

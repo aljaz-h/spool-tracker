@@ -1,34 +1,28 @@
 {% load icons tracker_extras %}
-{# context: top_titles (selectors.household_top_titles()) - the household's most-played titles over the last 7 days; always rendered, with an empty line in a quiet week, so the card is discoverable. #}
-<section>
-    <div class="flex items-baseline justify-between mb-2">
-      <h2 class="section-title !text-base">Household Top 5</h2>
-      <span class="text-xs text-ink-faint flex-none">Last 7 days</span>
-    </div>
-    <div class="rows">
+{# context: top_titles (selectors.household_top_titles()) - the household's most-played titles over the last 7 days, drawn as mockup 14's poster tile (its "Watched together" slot: the app has no co-watch data, so the tile keeps the real "Household top 5"). Always rendered, with an empty line in a quiet week, so the card is discoverable. #}
+<section class="dash-tile hh-side" aria-labelledby="hh-top-title">
+  <div class="dash-tile-head !mb-4">
+    <h2 id="hh-top-title" class="dash-tile-title">Household Top 5</h2>
+    <span class="text-sm text-ink-dim">Last 7 days</span>
+  </div>
+  {% if top_titles %}
+    <div class="hh-posters">
       {% for row in top_titles %}
-        <a href="{% url 'title_detail' row.title.pk %}" class="flex items-center gap-3 py-2.5 group">
-          <div class="w-9 aspect-[2/3] rounded-md relative overflow-hidden flex-none bg-base-300 {% if not row.title.poster_url %}{{ row.title.pk|gradient_class }}{% endif %}">
-            {% if row.title.poster_url %}
-              <img src="{{ row.title.poster_url|poster_size:"w92" }}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">
-            {% endif %}
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="text-[13.5px] font-medium truncate group-hover:text-white">{{ row.title.name }}</div>
-            <div class="text-[12px] text-ink-faint">{{ row.count }} play{{ row.count|pluralize }} logged this week</div>
-            <div class="flex items-center -space-x-1 mt-1">
-              {% for watcher in row.watchers|slice:":5" %}
-                {% if watcher.avatar_image %}
-                  <div class="w-4 h-4 rounded-full bg-cover bg-center ring-2 ring-base-100" style="background-image:url('{{ watcher.avatar_image.url }}')" title="{{ watcher.display_name }}"></div>
-                {% else %}
-                  <div class="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold ring-2 ring-base-100" style="background:{{ watcher.avatar_color }};color:{{ watcher.avatar_color|on_color }};" title="{{ watcher.display_name }}">{{ watcher.display_name|first|upper }}</div>
-                {% endif %}
-              {% endfor %}
-            </div>
-          </div>
+        <a href="{% url 'title_detail' row.title.pk %}" class="hh-poster group" title="{{ row.title.name }}: {{ row.count }} play{{ row.count|pluralize }} logged this week">
+          <span class="poster {% if not row.title.poster_url %}{{ row.title.pk|gradient_class }}{% endif %}">
+            {% if row.title.poster_url %}<img src="{{ row.title.poster_url|poster_size:"w185" }}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">{% endif %}
+            <span class="hh-poster-count tabular-nums">{{ row.count }}&times;</span>
+          </span>
+          <span class="sr-only">{{ row.title.name }}, {{ row.count }} play{{ row.count|pluralize }} logged this week</span>
+          <span class="hh-poster-who" aria-hidden="true">
+            {% for watcher in row.watchers|slice:":4" %}
+              {% include "tracker/partials/avatar.html" with profile=watcher size="w-5 h-5" text="text-[10px]" %}
+            {% endfor %}
+          </span>
         </a>
-      {% empty %}
-        <p class="text-[13.5px] text-ink-dim py-1">Nothing played by the household in the last 7 days yet.</p>
       {% endfor %}
     </div>
-  </section>
+  {% else %}
+    <p class="text-sm text-ink-dim">Nothing played by the household in the last 7 days yet.</p>
+  {% endif %}
+</section>

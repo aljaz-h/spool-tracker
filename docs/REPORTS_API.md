@@ -18,9 +18,9 @@ per-profile credential in a player's config.
 ## Opting in
 
 Nothing is ever visible through this API by default. Each profile decides
-for itself in Settings → Integrations → **Wrapped**:
+for itself in Settings → API and sharing → **External Wrapped app**:
 
-- **Share watch history with spool-wrapped** - the opt-in flag. A profile
+- **Share my history with an outside Wrapped app** - the opt-in flag. A profile
   that hasn't turned this on is completely absent from the API - the
   connected service never learns it exists, let alone what it watched.
   This is also the *only* opt-out mechanism: there's no separate "delete
@@ -36,7 +36,7 @@ for itself in Settings → Integrations → **Wrapped**:
 
 Unlike Scrobble API tokens (one per profile, self-service), this needs a
 **Reports API key** - one per external service, minted by an owner in
-Settings → Server Integrations. It authorizes read access to every
+Settings → Integrations. It authorizes read access to every
 opted-in profile at once; the key itself doesn't pick which profiles it
 can see; the opt-in flag above does. Revoking a key immediately 401s
 anything still using it.
@@ -137,7 +137,7 @@ docker compose exec web python manage.py enrich_titles_reports_metadata
 
 ## SSO ("Manage Wrapped")
 
-Settings → Server Integrations has a **Manage Wrapped** button for
+Settings → Integrations has a **Manage Wrapped** button for
 owners, once spool-wrapped's URL and a shared secret are set there (the
 same secret set in spool-wrapped's own config) - it signs a short-lived
 (60s), single-use token and redirects straight into spool-wrapped's admin

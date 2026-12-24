@@ -298,7 +298,7 @@ def _build_candidate(item, match, error, episode_lookup, existing_events):
             already = episode_id is not None and (existing_title.id, episode_id, item["watched_at"]) in existing_events
         if already:
             action = ImportCandidate.Action.NOOP_DUPLICATE
-            warning = "Already in your history — importing this would have no effect."
+            warning = "Already in your history. Importing this would have no effect."
             selected = False
 
     return {

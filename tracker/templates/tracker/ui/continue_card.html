@@ -1,0 +1,14 @@
+{% load icons %}{# Continue watching card. context: title; art_url (backdrop, else poster); line (e.g. "S2E6, name"); percent (0-100 or None); url. #}
+<div class="min-w-0">
+  <a href="{{ url }}" class="continue-card-art block">
+    {% if art_url %}<img src="{{ art_url }}" alt="" loading="lazy">{% endif %}
+    {% if percent is not None %}<span class="continue-card-bar"><span style="width:{{ percent }}%"></span></span>{% endif %}
+  </a>
+  <div class="continue-card-foot">
+    <div class="min-w-0 flex-1">
+      <div class="font-semibold truncate">{{ title.name }}</div>
+      {% if line %}<div class="text-ink-dim truncate">{{ line }}</div>{% endif %}
+    </div>
+    <span class="icon-ring" title="Mark watched">{% icon "check" "w-5 h-5" %}<span class="sr-only">Mark watched</span></span>
+  </div>
+</div>

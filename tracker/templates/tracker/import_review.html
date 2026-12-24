@@ -1,25 +1,24 @@
 {% extends "tracker/base.html" %}
-{% load ui %}{% block title %}Review import · Spool{% endblock %}
+{% load ui %}{% block title %}Review import | Spool{% endblock %}
 {% block content %}
 
   <div class="page-head !block">
     <h1 class="page-title">Review import</h1>
     <div class="page-subtitle">
-      {{ session.get_source_display }}{% if session.source_filename %} — {{ session.source_filename }}{% endif %}
-      · {{ session.get_status_display }}
+      {{ session.get_source_display }}{% if session.source_filename %}, {{ session.source_filename }}{% endif %}. {{ session.get_status_display }}
     </div>
   </div>
 
   {% include "tracker/partials/import_review_status.html" %}
 
   {% if session.status == "cancelled" %}
-    <div class="surface p-5 mb-6 text-ink-dim">This import was cancelled — nothing was imported.</div>
+    <div class="surface p-5 mb-6 text-ink-dim">This import was cancelled. Nothing was imported.</div>
   {% elif session.status == "expired" %}
     <div class="surface p-5 mb-6 text-ink-dim">This import session expired before it was reviewed.</div>
   {% endif %}
 
   {% if session.status != "scanning" and session.status != "failed" and session.status != "paused" %}
-    <div class="grid grid-cols-3 lg:grid-cols-6 gap-y-5 border-y border-line py-5 mb-7">
+    <div class="dash-tile !grid grid-cols-3 lg:grid-cols-6 gap-y-5 mb-6">
       <div>
         <div class="figure-label !mt-0 mb-1">Total</div>
         <div class="figure !text-2xl">{{ session.summary.total|default:0 }}</div>
@@ -50,7 +49,7 @@
       {% if restored %}
         <div class="surface p-5 mb-6 text-sm">Lists restored: <span class="font-semibold">{{ restored.lists }}</span> list{{ restored.lists|pluralize }}, <span class="font-semibold">{{ restored.items }}</span> title{{ restored.items|pluralize }} added.</div>
       {% elif bl and session.status != "completed" %}
-        <div class="surface p-5 mb-6 text-sm">This import also adds <span class="font-semibold">{{ bl.lists }}</span> list{{ bl.lists|pluralize }} ({{ bl.items }} title{{ bl.items|pluralize }}, Watchlist included) &mdash; restored when you import. Titles already on a list are left as they are.</div>
+        <div class="surface p-5 mb-6 text-sm">This import also adds <span class="font-semibold">{{ bl.lists }}</span> list{{ bl.lists|pluralize }} ({{ bl.items }} title{{ bl.items|pluralize }}, Watchlist included). They're restored when you import. Titles already on a list are left as they are.</div>
       {% endif %}
     {% endwith %}
     {% with sr=session.source_metadata.backup_season_ratings sr_done=session.source_metadata.backup_season_ratings_restored %}
@@ -65,8 +64,8 @@
       <div class="surface p-5 mb-6">
         <div class="text-lg">
           <span class="text-success font-semibold">{{ session.imported_items }}</span> imported
-          {% if session.skipped_items %}&middot; <span class="text-ink-dim">{{ session.skipped_items }}</span> skipped{% endif %}
-          {% if session.failed_items %}&middot; <span class="text-error">{{ session.failed_items }}</span> failed{% endif %}
+          {% if session.skipped_items %}, <span class="text-ink-dim">{{ session.skipped_items }}</span> skipped{% endif %}
+          {% if session.failed_items %}, <span class="text-error">{{ session.failed_items }}</span> failed{% endif %}
         </div>
       </div>
     {% endif %}
@@ -107,7 +106,7 @@
             <input type="hidden" name="scope" value="{{ scope }}">
             <input type="hidden" name="selected" value="1">
             <input type="hidden" name="next_qs" value="{{ full_query }}">
-            <button type="submit" class="btn btn-xs btn-soft">Select {{ label }}</button>
+            <button type="submit" class="btn btn-sm btn-soft">Select {{ label }}</button>
           </form>
         {% endfor %}
         <form method="post" action="{% url 'import_review_select_bulk' session.id %}" class="inline">
@@ -115,12 +114,12 @@
           <input type="hidden" name="scope" value="all">
           <input type="hidden" name="selected" value="0">
           <input type="hidden" name="next_qs" value="{{ full_query }}">
-          <button type="submit" class="btn btn-xs btn-soft">Select none</button>
+          <button type="submit" class="btn btn-sm btn-soft">Select none</button>
         </form>
       </div>
     {% endif %}
 
-    <div class="surface p-5 mb-6">
+    <div class="dash-tile mb-6">
       {% if not page_obj.object_list %}
         <div class="py-10 text-center text-ink-faint text-sm">Nothing matches these filters.</div>
       {% else %}
@@ -156,21 +155,21 @@
                       {% if candidate.year %}<span class="text-ink-faint">({{ candidate.year }})</span>{% endif %}
                       {% if candidate.matched_title %}<div class="text-[12px] text-ink-faint">→ {{ candidate.matched_title.name }}</div>{% endif %}
                     </td>
-                    <td class="py-2 pr-3 font-mono text-[12px]">{{ candidate.media_type }}</td>
+                    <td class="py-2 pr-3 text-ink-dim">{% if candidate.media_type == "tv" %}TV{% else %}{{ candidate.media_type|capfirst }}{% endif %}</td>
                     <td class="py-2 pr-3">{% if candidate.season %}{% epcode candidate.season candidate.episode %}{% else %}—{% endif %}</td>
-                    <td class="py-2 pr-3 font-mono text-[12px]">{{ candidate.watched_at|date:"Y-m-d H:i"|default:"—" }}</td>
+                    <td class="py-2 pr-3 tabular-nums text-ink-dim">{{ candidate.watched_at|date:"Y-m-d H:i"|default:"—" }}</td>
                     <td class="py-2 pr-3">{{ candidate.rating|default:"—" }}</td>
                     <td class="py-2 pr-3">
                       {% if candidate.status == "failed" %}
-                        <span class="text-error font-mono text-[12px]" title="{{ candidate.error }}">Error</span>
+                        <span class="text-error font-medium" title="{{ candidate.error }}">Error</span>
                       {% elif candidate.action == "noop_duplicate" %}
-                        <span class="text-ink-dim font-mono text-[12px]" title="{{ candidate.warning }}">Duplicate</span>
+                        <span class="text-ink-dim font-medium" title="{{ candidate.warning }}">Duplicate</span>
                       {% elif candidate.conflict_type %}
-                        <span class="text-warning font-mono text-[12px]">Conflict</span>
+                        <span class="text-warning font-medium">Conflict</span>
                       {% elif candidate.matched_title %}
-                        <span class="text-ink-dim font-mono text-[12px]">Existing</span>
+                        <span class="text-ink-dim font-medium">Existing</span>
                       {% else %}
-                        <span class="text-success font-mono text-[12px]">New</span>
+                        <span class="text-success font-medium">New</span>
                       {% endif %}
                     </td>
                   </tr>
@@ -187,7 +186,7 @@
       {% endif %}
 
       <div class="flex justify-between items-center flex-wrap gap-3 mt-3.5 px-1 pb-1">
-        <span class="text-xs text-ink-faint">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} · {{ page_obj.paginator.count }} rows</span>
+        <span class="text-xs text-ink-faint">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}, {{ page_obj.paginator.count }} rows</span>
         <div class="flex gap-1.5">
           {% if page_obj.has_previous %}
             <a href="?{{ base_query }}&page={{ page_obj.previous_page_number }}" class="btn btn-sm btn-ghost text-ink-dim">&larr; Prev</a>

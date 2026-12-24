@@ -1,52 +1,105 @@
 {% extends "tracker/base.html" %}
-{% load tracker_extras icons %}
-{% block title %}Lists · Spool{% endblock %}
+{% load tracker_extras icons ui %}
+{% block title %}Lists | Spool{% endblock %}
 {% block content %}
-<div x-data="{ showCreate: false }">
-
+<div x-data="{
+  showCreate: false,
+  who: 'all',
+  sort: 'mine',
+  ranks: {},
+  init() {
+    // Client-side sort (mockup 09): rank every card once per key; CSS order does the moving.
+    const cards = [...this.$el.querySelectorAll('[data-lst]')];
+    const rank = (cmp) => Object.fromEntries([...cards].sort(cmp).map((c, i) => [c.dataset.lst, i]));
+    this.ranks = {
+      mine: Object.fromEntries(cards.map((c, i) => [c.dataset.lst, i])),
+      updated: rank((x, y) => +y.dataset.updated - +x.dataset.updated),
+      name: rank((x, y) => x.dataset.name.localeCompare(y.dataset.name)),
+      size: rank((x, y) => +y.dataset.count - +x.dataset.count),
+    };
+  },
+  shows(el) { return this.who === 'all' || (this.who === 'mine' && el.dataset.mine === '1') || (this.who === 'shared' && el.dataset.shared === '1'); },
+}">
 
   <div class="page-head">
     <div>
       <h1 class="page-title">Lists</h1>
-      <p class="page-subtitle">{{ watchlists|length }} list{{ watchlists|length|pluralize }}</p>
+      <p class="page-subtitle">{{ watchlists|length }} list{{ watchlists|length|pluralize }}{% if shared_count %}, {{ shared_count }} shared with the household{% endif %}</p>
     </div>
-    <div class="flex gap-2">
+    <div class="flex flex-wrap gap-2">
       {% if watchlists %}
-        <a href="{% url 'surprise_me' %}?next={{ request.path|urlencode }}" class="btn btn-ghost btn-sm text-ink-dim">{% icon "sparkles" "w-4 h-4" %} Surprise me</a>
+        <a href="{% url 'surprise_me' %}?next={{ request.path|urlencode }}" class="pf-pill">{% icon "sparkles" "w-4 h-4" %}Surprise me</a>
       {% endif %}
-      {% if profile %}<button type="button" @click="showCreate = true" class="btn btn-primary btn-sm">+ New list</button>{% endif %}
+      {% if profile %}<button type="button" @click="showCreate = true" class="pf-pill is-primary">{% icon "plus" "w-4 h-4" %}New list</button>{% endif %}
     </div>
   </div>
 
   {% if not profile %}
     <p class="text-ink-faint text-sm">Your account isn't linked to a household profile yet.</p>
   {% else %}
-    {% if all_tags %}
-      <div class="flex flex-wrap gap-1 mb-8">
-        <a
-          href="{% url 'lists' %}"
-          class="px-3.5 h-8 inline-flex items-center rounded-full text-[13px] font-medium {% if not selected_tag %}bg-base-300 text-base-content{% else %}text-ink-dim hover:text-base-content hover:bg-base-200{% endif %}"
-        >All</a>
-        {% for tag in all_tags %}
-          <a
-            href="?tag={{ tag|urlencode }}"
-            class="px-3.5 h-8 inline-flex items-center rounded-full text-[13px] font-medium {% if tag == selected_tag %}bg-base-300 text-base-content{% else %}text-ink-dim hover:text-base-content hover:bg-base-200{% endif %}"
-          >{{ tag }}</a>
-        {% endfor %}
+    {% if watchlists or all_tags %}
+      <div class="lst-filters">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="seg" role="group" aria-label="Whose lists">
+            <button type="button" class="seg-item" :class="who === 'all' && 'is-active'" :aria-pressed="(who === 'all').toString()" @click="who = 'all'">All</button>
+            <button type="button" class="seg-item" :class="who === 'mine' && 'is-active'" :aria-pressed="(who === 'mine').toString()" @click="who = 'mine'">Mine</button>
+            <button type="button" class="seg-item" :class="who === 'shared' && 'is-active'" :aria-pressed="(who === 'shared').toString()" @click="who = 'shared'">Shared</button>
+          </div>
+          {% if selected_tag %}<a href="{% url 'lists' %}" class="lst-tag">All tags</a>{% endif %}
+          {% for tag in all_tags %}
+            <a href="?tag={{ tag|urlencode }}" class="lst-tag{% if tag == selected_tag %} is-active{% endif %}"{% if tag == selected_tag %} aria-current="true"{% endif %}>#{{ tag }}</a>
+          {% endfor %}
+        </div>
+        {% if watchlists|length > 1 %}
+          <label class="lst-sort">
+            <span class="text-ink-dim">Sort</span>
+            <select x-model="sort" aria-label="Sort lists">
+              <option value="mine">My order</option>
+              <option value="updated">Recently updated</option>
+              <option value="name">Name</option>
+              <option value="size">Most titles</option>
+            </select>
+            {% icon "chevron-down" "w-4 h-4" %}
+          </label>
+        {% endif %}
       </div>
     {% endif %}
     {% if watchlists %}
-      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-6 xl:gap-x-8 gap-y-10">
+      <div class="lst-grid">
         {% for wl in watchlists %}
-          {% include "tracker/partials/list_card.html" with wl=wl show_featured_toggle=profile.is_owner %}
+          <div class="lst-cell" data-lst="{{ wl.id }}" data-mine="{% if wl.profile_id == profile.pk %}1{% else %}0{% endif %}" data-shared="{{ wl.is_shared|yesno:'1,0' }}"
+               data-updated="{{ wl|list_updated_at|date:'U' }}" data-name="{{ wl.name|lower }}" data-count="{{ wl.items.all|length }}"
+               x-show="shows($el)" :style="'order:' + (ranks[sort] ? ranks[sort][$el.dataset.lst] : 0)">
+            {# The first two cards are on a phone screen at the start: their posters load at once, the first card's first. #}
+            {% if forloop.counter <= 2 %}
+              {% include "tracker/partials/list_card.html" with wl=wl show_featured_toggle=profile.is_owner eager=True priority=forloop.first %}
+            {% else %}
+              {% include "tracker/partials/list_card.html" with wl=wl show_featured_toggle=profile.is_owner %}
+            {% endif %}
+          </div>
         {% endfor %}
       </div>
+      <p class="text-[13px] text-ink-dim mt-6" x-show="who !== 'all' && ![...$root.querySelectorAll('[data-lst]')].some(el => shows(el))" x-cloak>No lists here.</p>
+
+      {% if added_lately %}
+        <section class="dash-tile lst-added" aria-labelledby="lst-added-h">
+          <div class="dash-tile-head"><h2 class="dash-tile-title" id="lst-added-h">Added lately</h2></div>
+          <div class="lst-added-row">
+            {% for t in added_lately %}
+              <a href="{% url 'title_detail' t.pk %}" class="lst-added-item group">
+                <span class="poster lst-added-poster {% if not t.poster_url %}{{ t.pk|gradient_class }}{% endif %}">
+                  {% if t.poster_url %}<img src="{{ t.poster_url|poster_size:"w342" }}" alt="" loading="lazy">{% endif %}
+                </span>
+                <span class="lst-added-name">{{ t.name }}</span>
+                <span class="lst-added-meta">{% with g=t.genres.all|first %}{% if g %}{{ g.name }}, {% endif %}{% endwith %}{{ t.year }}</span>
+              </a>
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
     {% else %}
-      <div class="empty py-20">
-        <div class="empty-title">No lists yet</div>
-        Collect titles into lists — a watchlist, comfort rewatches, something to share with the household.
-        <div class="mt-5"><button type="button" @click="showCreate = true" class="btn btn-primary btn-sm">+ New list</button></div>
-      </div>
+      {# Mockup 27 "Lists". #}
+      {% ui_empty_state "No lists yet" "Group titles your way, and share a list with someone at home." icon="list-checks" size="page" action_label="New list" action_icon="plus" action_attrs='@click="showCreate = true"' %}
     {% endif %}
   {% endif %}
 

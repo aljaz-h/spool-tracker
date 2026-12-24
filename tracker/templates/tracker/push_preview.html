@@ -1,5 +1,5 @@
 {% extends "tracker/base.html" %}
-{% block title %}Send to {{ provider_name }} · Spool{% endblock %}
+{% block title %}Send to {{ provider_name }} | Spool{% endblock %}
 {% block content %}
   {# context: provider, provider_name, preview (wetrakr_push.preview()), status (wetrakr_push.status()), options [(key, label, help, on, reviewed)], confirmed, needs_review, direction. What a send to a service would do, before anything is sent. #}
   <div class="max-w-xl mx-auto py-6">
@@ -92,7 +92,7 @@
         <a href="{% url 'settings' %}?tab=connected_apps" class="text-[13px] text-ink-dim hover:text-base-content">Not now</a>
       </form>
     {% else %}
-      <div class="mt-5"><a href="{% url 'settings' %}?tab=connected_apps" class="btn btn-sm btn-soft">Back to Connected Apps</a></div>
+      <div class="mt-5"><a href="{% url 'settings' %}?tab=connected_apps" class="btn btn-sm btn-soft">Back to Connected apps</a></div>
     {% endif %}
   </div>
 {% endblock %}

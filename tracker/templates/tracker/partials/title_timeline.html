@@ -28,7 +28,7 @@
       {% endfor %}
       <div class="tl-hours-track">
         {% for block in timeline.blocks %}
-          <div class="tl-block" style="left:{{ block.left }}%; width:{{ block.width }}%" title="{{ block.label }} · {{ block.time }}">{{ block.label }}</div>
+          <div class="tl-block" style="left:{{ block.left }}%; width:{{ block.width }}%" title="{{ block.label }}, {{ block.time }}">{{ block.label }}</div>
         {% endfor %}
       </div>
       <div class="tl-ruler"></div>
@@ -62,7 +62,7 @@
         <div class="tl-node" style="left:{{ node.left }}%; --w:{{ node.width }}%; --s:{{ node.size }}px">{% if node.count > 1 %}{{ node.count }}{% endif %}</div>
         <div class="tl-node-label" style="left:{{ node.center }}%">
           <strong>{{ node.dates }}</strong>
-          {% if node.episodes %}<span class="tl-code">{{ node.episodes }}</span>{% endif %}{% if node.sittings > 1 %} · {{ node.sittings }} sittings{% endif %}
+          {% if node.episodes %}<span class="tl-code">{{ node.episodes }}</span>{% endif %}{% if node.sittings > 1 %}, {{ node.sittings }} sittings{% endif %}
           {% if node.finale %}<span class="chip ml-1">finale</span>{% endif %}
         </div>
       {% endfor %}
@@ -90,7 +90,7 @@
         {% else %}
           <div class="tl-link{% if item.empty_years %} is-empty{% endif %}">
             <span class="tl-link-chip">{{ item.text }}</span>
-            {% if item.empty_years %}<span class="tl-link-note">{{ item.empty_years }} · nothing watched</span>{% endif %}
+            {% if item.empty_years %}<span class="tl-link-note">{{ item.empty_years }}, nothing watched</span>{% endif %}
           </div>
         {% endif %}
       {% endfor %}
@@ -116,7 +116,7 @@
 {% else %}
   <div class="flex items-baseline justify-between gap-3 mb-1">
     <h3 class="subhead">{% if title.media_type == "movie" %}All viewings{% else %}All plays{% endif %}</h3>
-    <span class="text-[12px] text-ink-dim">{% if title.media_type == "movie" %}{{ timeline.plays_count }} viewing{{ timeline.plays_count|pluralize }}{% else %}{{ timeline.sittings_count }} sitting{{ timeline.sittings_count|pluralize }} · {{ timeline.plays_count }} episode{{ timeline.plays_count|pluralize }}{% endif %}</span>
+    <span class="text-[12px] text-ink-dim">{% if title.media_type == "movie" %}{{ timeline.plays_count }} viewing{{ timeline.plays_count|pluralize }}{% else %}{{ timeline.sittings_count }} sitting{{ timeline.sittings_count|pluralize }}, {{ timeline.plays_count }} episode{{ timeline.plays_count|pluralize }}{% endif %}</span>
   </div>
   <div class="rows divide-y divide-line">
     {% for row in timeline.plays_list %}

@@ -127,11 +127,11 @@ def _release_label(title, episodes, release_type):
     if release_type == ReleaseSchedule.ReleaseType.MOVIE_RELEASE or not episodes:
         return title.name
     if len(episodes) > 1:
-        return f"{title.name} — {selectors.episode_range_caption(episodes)}"
+        return f"{title.name}: {selectors.episode_range_caption(episodes)}"
     episode = episodes[0]
     if release_type == ReleaseSchedule.ReleaseType.SEASON_PREMIERE:
-        return f"{title.name} — Season {episode.season} premiere"
-    return f"{title.name} — S{episode.season}E{episode.episode}"
+        return f"{title.name}: Season {episode.season} premiere"
+    return f"{title.name}: S{episode.season}E{episode.episode}"
 
 
 def generate_release_notifications(now=None, labels_out=None):

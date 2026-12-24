@@ -38,8 +38,8 @@ rewatch/undo/history actions apply regardless of completion state.
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    title="{% if in_progress %}Watching — manage plays{% else %}Watched — manage plays{% endif %}"
-    {% if footer %}aria-label="Mark next episode watched: {{ status_label }} {{ percent }}%{% if time_left %} · {{ time_left }}{% endif %}"{% endif %}
+    title="{% if in_progress %}Watching. Manage plays{% else %}Watched. Manage plays{% endif %}"
+    {% if footer %}aria-label="Mark next episode watched: {{ status_label }} {{ percent }}%{% if time_left %}, {{ time_left }}{% endif %}"{% endif %}
     class="{% if footer %}smark cw-foot{% if not in_progress %} is-complete{% endif %}{% elif compact %}w-10 self-stretch min-h-8 rounded-md border flex-none flex items-center justify-center gap-0.5 transition-colors {% if in_progress %}bg-info/90 border-info/60 text-info-content{% else %}bg-success/90 border-success/60 text-success-content{% endif %}{% else %}w-full h-8 rounded-md flex items-center justify-center gap-1 {% if in_progress %}bg-info/20 text-info hover:bg-info/30{% else %}bg-success/20 text-success hover:bg-success/30{% endif %}{% endif %}"
     {% if footer %}style="--fill: {{ percent|default:0 }}%"{% endif %}
   >{% if footer %}{% include "tracker/partials/cw_footer_label.html" %}{% else %}{% if in_progress %}{% icon "play" "w-4 h-4" %}{% else %}{% icon "check" "w-4 h-4" %}{% endif %}{% if watch_count > 1 %}<span class="font-mono {% if compact %}text-[9px]{% else %}text-[10px]{% endif %}">&times;{{ watch_count }}</span>{% endif %}{% endif %}</button>
@@ -68,7 +68,7 @@ rewatch/undo/history actions apply regardless of completion state.
     :aria-expanded="open.toString()"
     aria-haspopup="true"
     title="Mark as watched"
-    {% if footer %}aria-label="Mark next episode watched: {{ status_label }} {{ percent }}%{% if time_left %} · {{ time_left }}{% endif %}" style="--fill: {{ percent|default:0 }}%"{% endif %}
+    {% if footer %}aria-label="Mark next episode watched: {{ status_label }} {{ percent }}%{% if time_left %}, {{ time_left }}{% endif %}" style="--fill: {{ percent|default:0 }}%"{% endif %}
     class="{% if footer %}smark cw-foot{% elif compact %}w-10 self-stretch min-h-8 rounded-md border flex-none flex items-center justify-center transition-colors bg-black/55 border-white/15 text-white/85 hover:bg-black/75 hover:border-white/30{% else %}w-full h-8 rounded-md flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10{% endif %}"
   >{% if footer %}{% include "tracker/partials/cw_footer_label.html" %}{% else %}{% icon "check" "w-4 h-4" %}{% endif %}</button>
   <div

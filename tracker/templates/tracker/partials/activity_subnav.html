@@ -1,0 +1,6 @@
+{# Phase 6: the History / Stats / Household switch at the top of the Activity pages (mockups 11-14). context: current ("history"|"stats"|"household"); member (optional: another profile whose history/stats are being viewed - the links then stay on that profile). Household follows the navbar's own rule (hidden on a one-profile server, where /activity/ 404s). #}
+<nav class="seg act-subnav" aria-label="Activity">
+  <a href="{% if member %}{% url 'member_history' member.pk %}{% else %}{% url 'history' %}{% endif %}" class="seg-item"{% if current == "history" %} aria-current="page"{% endif %}>History</a>
+  <a href="{% if member %}{% url 'member_stats' member.pk %}{% else %}{% url 'stats' %}{% endif %}" class="seg-item"{% if current == "stats" %} aria-current="page"{% endif %}>Stats</a>
+  {% if show_activity_nav %}<a href="{% url 'activity' %}" class="seg-item"{% if current == "household" %} aria-current="page"{% endif %}>Household</a>{% endif %}
+</nav>

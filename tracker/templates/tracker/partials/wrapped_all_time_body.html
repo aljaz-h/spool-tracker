@@ -11,7 +11,7 @@
         {% for label, css, minutes, percent in stats.split %}<i class="yr-split-{{ css }}" style="flex-grow: {{ minutes }}" title="{{ label }}: {{ percent }}%"></i>{% endfor %}
       </div>
       <div class="yr-split-legend">
-        {% for label, css, minutes, percent in stats.split %}<div><i class="yr-split-{{ css }}"></i>{{ label }} &middot; {{ percent }}%<b>{{ minutes|duration_short }}</b></div>{% endfor %}
+        {% for label, css, minutes, percent in stats.split %}<div><i class="yr-split-{{ css }}"></i>{{ label }}, {{ percent }}%<b>{{ minutes|duration_short }}</b></div>{% endfor %}
       </div>
     </section>
 
@@ -40,7 +40,7 @@
     {% for section_key, section in sections %}
       <div class="yr-section-head" data-section="{{ section_key }}">
         <h2>{{ section.label }}</h2>
-        <div class="yr-section-meta">{{ section.total_titles|floatformat:"0g" }} {{ section.label|lower }} &middot; {{ section.total_plays|floatformat:"0g" }} plays &middot; {{ section.total_minutes|duration_short }}</div>
+        <div class="yr-section-meta">{{ section.total_titles|floatformat:"0g" }} {{ section.label|lower }}, {{ section.total_plays|floatformat:"0g" }} plays, {{ section.total_minutes|duration_short }}</div>
       </div>
       {% include "tracker/partials/wrapped_topblock.html" with section=section section_key=section_key heading="Your top "|add:section.label_lower by_time=False %}
       {% include "tracker/partials/wrapped_genres.html" with section=section section_key=section_key heading=section.singular|add:" genres, all time" %}

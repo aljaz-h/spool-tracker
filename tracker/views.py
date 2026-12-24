@@ -16,9 +16,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from functools import lru_cache
 from io import StringIO
+import itertools
 from itertools import groupby
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 import django
 import requests
@@ -34,15 +35,19 @@ from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Q
 from django.db.models.functions import TruncDate
-from django.http import FileResponse, Http404, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotFound, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.csrf import requires_csrf_token
+from django.template import loader as template_loader
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.views import View
 from django.views.decorators.http import require_GET, require_POST
 from itsdangerous import URLSafeTimedSerializer
 
+from .templatetags.tracker_extras import media_label, runtime_hm
 from . import (
     badges,
     completion,
@@ -95,6 +100,7 @@ from .models import (
     NuvioConnection,
     Profile,
     Recommendation,
+    ReleaseSchedule,
     SchedulePlan,
     SeasonRating,
     ServiceAPIKey,
@@ -245,62 +251,259 @@ def service_worker(request):
     return HttpResponse(_service_worker_source(), content_type="application/javascript")
 
 
+_OFFLINE_PAGE_PATH = Path(__file__).resolve().parent / "templates" / "offline.html"
+
+
+@lru_cache(maxsize=1)
+def _offline_page_source():
+    return _OFFLINE_PAGE_PATH.read_bytes()
+
+
+def offline_page(request):
+    """The page sw.js shows when a page can't load for lack of a connection
+    (mockup 29). Served as a plain file like service_worker above: no
+    login, no context processors, nothing about any profile, so the copy
+    the browser keeps holds no personal data."""
+    return HttpResponse(_offline_page_source(), content_type="text/html; charset=utf-8")
+
+
 @login_required
 def dashboard(request):
+    """Home (mockups 01 and 26). Nothing here waits on TMDB: the hero and the
+    Continue watching row are built inside tmdb.cache_only() from local data
+    plus whatever TMDB data is already cached, and if anything was missing
+    the block reloads itself once from dashboard_top with the full data.
+    Every other TMDB-backed tile loads on its own afterwards (lazy blocks).
+    A profile with no history and nothing in progress gets the new-profile
+    version (image 26)."""
     profile = Profile.objects.filter(user=request.user).first()
     context = {"profile": profile}
     if profile is not None:
+        has_history = (
+            WatchEvent.objects.filter(profile=profile).exists()
+            or WatchProgress.objects.filter(profile=profile).exists()
+        )
+        context["is_new"] = not has_history
         context["schedule_enabled"] = SchedulePlan.objects.filter(profile=profile, enabled=True).exists()
         stats = selectors.quick_stats(profile)
-        # No limit - this is now the full Watching list, not just a
-        # "continue watching" teaser, since Movies & TV / Anime becoming
-        # discovery pages means there's nowhere else for in-progress
-        # tracking to live.
-        continue_watching = selectors.continue_watching(profile, limit=None)
-        # Newest-first (selectors._visible_watchlist_items' own ordering),
-        # capped to one un-scrollable row (Dashboard redesign) - the full
-        # list still lives at "See all lists" (lists.html), so this only
-        # ever needs enough rows to fill the widest realistic viewport,
-        # not the whole Watchlist. watchlist_count keeps the header's
-        # "(295)" showing the true total even though only a handful render.
+        # Newest first, one row; the full list is on Lists. watchlist_count
+        # keeps the header's true total.
         watchlist_qs = selectors.library_watchlist(profile, [MediaType.MOVIE, MediaType.TV, MediaType.ANIME])
         watchlist_count = watchlist_qs.count()
         watchlist_items = list(watchlist_qs[:12])
-        # The Recommended rows, Recently Watched, Social Activity and On This
-        # Day (several TMDB-backed or heavier reads) are not built here: the
-        # page frame and the fast local rows above go out first, and each of
-        # those blocks loads on its own afterwards (dashboard_recommended,
-        # dashboard_recently_watched, dashboard_social_activity,
-        # dashboard_on_this_day below), behind a skeleton.
-        media_types = [MediaType.MOVIE, MediaType.TV, MediaType.ANIME]
-        start_watching = selectors.start_watching(profile, media_types)
+        top = {}
+        if has_history:
+            with tmdb.cache_only() as misses:
+                top = _dashboard_top_context(profile)
+            top["top_pending"] = bool(misses)
+        else:
+            context["household_popular"] = selectors.household_popular(profile)
+            context["household_popular_from"] = selectors.names_phrase(
+                sorted({n for i in context["household_popular"] for n in i["name_list"]}, key=str.lower)
+            )
+            context["poster_stack"] = [
+                i["title"] for i in context["household_popular"] if i["title"].poster_url
+            ][:5]
         all_titles = (
-            [item["title"] for item in continue_watching]
+            [item["title"] for item in top.get("continue_watching", [])]
             + [item.title for item in watchlist_items]
-            + start_watching
+            + [i["title"] for i in context.get("household_popular", [])]
         )
         context.update(
             {
-                "continue_watching": continue_watching,
+                **top,
                 "watchlist_items": watchlist_items,
                 "watchlist_count": watchlist_count,
-                "start_watching": start_watching,
                 "up_next": selectors.up_next(profile, limit=4),
                 "stats": stats,
                 "monthly_stats": selectors.monthly_stats(profile),
                 "milestone": selectors.milestone_message(stats["streak"], stats["movies_this_year"]),
                 "recommended_types": [
-                    (MediaType.MOVIE, "Recommended Movies"),
-                    (MediaType.TV, "Recommended TV"),
-                    (MediaType.ANIME, "Recommended Anime"),
+                    (MediaType.MOVIE, "Movies"),
+                    (MediaType.TV, "TV"),
+                    (MediaType.ANIME, "Anime"),
                 ],
                 "my_lists": list(WatchList.objects.filter(profile=profile).order_by("name")),
                 "featured_lists": selectors.featured_lists(),
+                "has_household": Profile.objects.exclude(pk=profile.pk).exists(),
                 **_recommendations_context(profile),
                 **selectors.poster_action_context(profile, all_titles),
             }
         )
+    if context.get("hero"):
+        context["page_has_hero"] = True
     return render(request, "tracker/dashboard.html", context)
+
+
+def _dashboard_hero(profile, item):
+    """The hero for the first Continue watching item: the show's (or movie's)
+    wide artwork, what is next, the meta line, the overview and how far
+    through the season you are. None when there is no wide artwork. Reads
+    TMDB through whatever mode the caller set (cache-only on the first
+    render)."""
+    title = item["title"]
+    is_movie = title.media_type == MediaType.MOVIE
+    tmdb_id = (title.external_ids or {}).get("tmdb")
+    details = None
+    if tmdb_id:
+        try:
+            details = tmdb.get_full_details("movie" if is_movie else "tv", tmdb_id)
+        except Exception:
+            details = None
+    details = details or {}
+    try:
+        fanart_backdrop = title.fanart_cache.backdrop_url
+    except Exception:
+        fanart_backdrop = ""
+    art = fanart_backdrop or details.get("backdrop_url") or ""
+    if not art:
+        return None
+    genres = [g.name for g in title.genres.all()][:2] or list(details.get("genres") or [])[:2]
+    score = ""
+    for r in title.ratings.all():
+        if r.source == "tmdb":
+            score = r.score
+    if not score and details.get("vote_average"):
+        score = f"{details['vote_average']:.1f}"
+    hero = {
+        "title": title, "item": item, "art": art, "overview": details.get("overview") or "",
+        "score": score, "year": title.year, "genres": ", ".join(genres), "is_movie": is_movie,
+    }
+    season, number = item.get("season"), item.get("episode_number")
+    if is_movie:
+        hero["eyebrow"] = f"Continue watching, {item['caption']}" if item.get("caption") else "Continue watching"
+        hero["runtime"] = f"{title.runtime_minutes} min" if title.runtime_minutes else ""
+    elif season:
+        ep_name = item.get("episode_name") or ""
+        hero["eyebrow"] = f"Next up, S{season}E{number}" + (f" {ep_name}" if ep_name else "")
+        hero["season_label"] = f"Season {season}"
+        episode = Episode.objects.filter(title=title, season=season, episode=number).first()
+        hero["runtime"] = f"{episode.runtime_minutes} min" if episode and episode.runtime_minutes else ""
+        season_data = None
+        if tmdb_id:
+            try:
+                season_data = tmdb.get_season_details(tmdb_id, season)
+            except Exception:
+                season_data = None
+        total = len((season_data or {}).get("episodes") or []) or Episode.objects.filter(title=title, season=season).count()
+        watched = (
+            WatchEvent.objects.filter(profile=profile, title=title, episode__season=season)
+            .values("episode_id").distinct().count()
+        )
+        if total:
+            hero["season_done"], hero["season_total"] = min(watched, total), total
+            hero["season_percent"] = round(min(watched, total) / total * 100)
+    else:
+        hero["eyebrow"] = "Continue watching"
+    return hero
+
+
+def _dashboard_top_context(profile):
+    """The hero plus the Continue watching row. Used by the Dashboard (inside
+    tmdb.cache_only()) and by dashboard_top (full data)."""
+    items = selectors.continue_watching(profile, limit=None)
+    hero = _dashboard_hero(profile, items[0]) if items else None
+    return {
+        "continue_watching": items,
+        "hero": hero,
+        "row_items": items[1:] if hero else items,
+    }
+
+
+@login_required
+def dashboard_top(request):
+    """The Dashboard's hero and Continue watching row with full TMDB data:
+    loaded once after the page when its first render missed the TMDB cache,
+    and again after the hero's Mark watched."""
+    profile = _dashboard_profile(request)
+    context = _dashboard_top_context(profile)
+    context.update(selectors.poster_action_context(profile, [i["title"] for i in context["continue_watching"]]))
+    context["profile"] = profile
+    return render(request, "tracker/partials/dashboard_top.html", context)
+
+
+@login_required
+def dashboard_trending(request):
+    """Trending this week (movies and shows, TMDB, cached). Nothing when
+    TMDB has nothing, so the tile goes away."""
+    profile = _dashboard_profile(request)
+    results = []
+    try:
+        movies = (tmdb.discover("movie", "trending") or {}).get("results") or []
+        shows = (tmdb.discover("tv", "trending") or {}).get("results") or []
+    except Exception:
+        movies, shows = [], []
+    for pair in itertools.zip_longest(movies[:6], shows[:6]):
+        results.extend(r for r in pair if r)
+    results = results[:12]
+    context = {
+        "items": results,
+        "my_lists": list(WatchList.objects.filter(profile=profile).order_by("name")),
+        **selectors.discover_action_context(profile, results),
+    }
+    return render(request, "tracker/partials/dashboard_trending.html", context)
+
+
+@login_required
+def discover_shelf(request, media_type):
+    """The row under the Discover grid (mockups 04-06), loaded after the page.
+    Movies: short films (TMDB, the Filters panel's own "Under 90 min" band,
+    cached). TV: the shows you are watching (local, TMDB cache only). Anime:
+    the next anime episodes out (local release schedule). Nothing to show, or
+    TMDB failing, renders nothing, so the tile goes away."""
+    if media_type not in ("movie", "tv", "anime"):
+        raise Http404
+    profile = _dashboard_profile(request)
+    context = {"media_type": media_type, "items": [], "progress_items": []}
+    if media_type == "movie":
+        try:
+            results = (tmdb.discover("movie", "popular", runtime_to=89) or {}).get("results") or []
+            genre_names = {g["id"]: g["name"] for g in tmdb.genres("movie") or []}
+        except Exception:
+            results, genre_names = [], {}
+        for r in results:
+            r["genre_name"] = next((genre_names[g] for g in r.get("genre_ids") or [] if g in genre_names), "")
+        context["items"] = [
+            {"name": r["name"], "url": reverse("title_preview", args=["movie", r["tmdb_id"]]),
+             "art": r.get("backdrop_url") or r.get("poster_url"),
+             "sub": ", ".join(str(x) for x in (r.get("genre_name"), r.get("year")) if x)}
+            for r in results if r.get("backdrop_url") or r.get("poster_url")
+        ][:4]
+        context["heading"] = "Under 90 minutes"
+        context["see_all"] = reverse("movies", args=["popular"]) + "?runtime_bucket=under_90"
+    elif media_type == "tv" and profile is not None:
+        with tmdb.cache_only():
+            items = selectors.continue_watching(profile, media_types=[MediaType.TV])
+        context["progress_items"] = items[:4]
+        context["heading"] = "Continue watching"
+        context["see_all"] = reverse("dashboard")
+        context.update(selectors.poster_action_context(profile, [i["title"] for i in items[:4]]))
+    elif profile is not None:
+        rows = [u for u in selectors.up_next(profile, limit=12) if u["title"].media_type == MediaType.ANIME][:4]
+        fanart = {
+            f.title_id: f.backdrop_url
+            for f in TitleFanartCache.objects.filter(title__in=[u["title"] for u in rows]).exclude(backdrop_url="")
+        }
+        context["items"] = [
+            {"name": u["title"].name, "url": reverse("title_detail", args=[u["title"].pk]),
+             "art": fanart.get(u["title"].pk) or u["title"].poster_url,
+             "sub": f'{u["short_caption"]}, {date_format(u["day"], "D j")}' if u.get("day") else u["caption"]}
+            for u in rows
+        ]
+        context["heading"] = "Airing next"
+        context["see_all"] = reverse("calendar")
+    return render(request, "tracker/partials/discover_shelf.html", context)
+
+
+@login_required
+def dashboard_start_watching(request):
+    """Start watching: watchlist titles worth starting now (TMDB trending or a
+    recent release, see selectors.start_watching). Loaded after the page."""
+    profile = _dashboard_profile(request)
+    titles = selectors.start_watching(profile, [MediaType.MOVIE, MediaType.TV, MediaType.ANIME])
+    context = {"start_watching": titles, "my_lists": list(WatchList.objects.filter(profile=profile).order_by("name")),
+               **selectors.poster_action_context(profile, titles)}
+    return render(request, "tracker/partials/dashboard_start_watching.html", context)
 
 
 DASHBOARD_RECOMMENDED_TITLES = {
@@ -329,6 +532,7 @@ def dashboard_recommended(request, media_type):
     context = {
         "row_title": DASHBOARD_RECOMMENDED_TITLES[media_type],
         "row": row,
+        "bare": request.GET.get("bare") == "1",
         "my_lists": list(WatchList.objects.filter(profile=profile).order_by("name")),
         **selectors.discover_action_context(profile, row["results"] if row else []),
     }
@@ -445,23 +649,197 @@ DISCOVER_THIRD_TAB = {
 
 @login_required
 def ui_kit(request):
-    """Every shared UI component on one page (templatetags/ui.py), with sample
-    data: the reference a page is checked against."""
+    """Every shared UI component on one page (templatetags/ui.py and the
+    partials under templates/tracker/ui/): the reference a page is checked
+    against. Everything a component shows about a title, an episode or a
+    person comes from this profile's own library and household; a control
+    shown in a given state (a pressed tile, a filled rating) is labelled as
+    a state, not passed off as a fact."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    import datetime as _dt
+
+    tz = selectors.profile_zoneinfo(profile)
+    now = timezone.now()
+    today = now.astimezone(tz).date()
+
+    own_ids = set(WatchEvent.objects.filter(profile=profile).values_list("title_id", flat=True)[:500])
+    own_ids |= set(WatchProgress.objects.filter(profile=profile).values_list("title_id", flat=True))
+    titles = list(
+        Title.objects.filter(pk__in=own_ids).exclude(poster_url="").select_related("fanart_cache").prefetch_related("genres", "ratings")[:12]
+    )
+    poster_ctx = selectors.poster_action_context(profile, titles[:7])
+
+    progress = {
+        p.title_id: p
+        for p in WatchProgress.objects.filter(profile=profile).select_related("title__fanart_cache", "current_episode")
+    }
+
+    def art(title):
+        cache = getattr(title, "fanart_cache", None)
+        return (cache.backdrop_url if cache and cache.backdrop_url else "") or title.poster_url
+
+    def first_with(status):
+        return next((p.title for p in progress.values() if p.status == status and p.title.poster_url), None)
+
+    show_status_examples = [
+        {"status": "not_started", "text": "No badge. The card stays as it is.",
+         "title": next((t for t in titles if t.media_type != "movie" and t.pk not in progress), None)},
+        {"status": "watching", "text": "Turns on with the first episode you watch.", "title": first_with(WatchProgress.Status.WATCHING)},
+        {"status": "completed", "text": "You have seen every episode that is out.", "title": first_with(WatchProgress.Status.COMPLETED)},
+        {"status": "new_season", "text": "A completed show has a new season out. Starting it turns this back to Watching.", "title": None},
+    ]
+
+    continue_cards = []
+    for p in [p for p in progress.values() if p.status == WatchProgress.Status.WATCHING][:2]:
+        ep = p.current_episode
+        line = f"S{ep.season}E{ep.episode}{', ' + ep.name if ep.name else ''}" if ep else ""
+        percent = round(p.position_seconds * 100 / p.duration_seconds) if p.duration_seconds else None
+        continue_cards.append({"title": p.title, "art_url": art(p.title), "line": line, "percent": percent})
+
+    # Episode rows: the show in progress, a few episodes around where you are.
+    episode_rows, episode_show = [], None
+    show_progress_row = next(
+        (p for p in progress.values() if p.title.media_type != "movie" and p.status == WatchProgress.Status.WATCHING), None
+    ) or next((p for p in progress.values() if p.title.media_type != "movie"), None)
+    if show_progress_row:
+        episode_show = show_progress_row.title
+        eps = list(Episode.objects.filter(title=episode_show).order_by("season", "episode"))
+        watched = set(WatchEvent.objects.filter(profile=profile, title=episode_show, episode__isnull=False).values_list("episode_id", flat=True))
+        airs = {
+            r.episode_id: r.release_date
+            for r in ReleaseSchedule.objects.filter(title=episode_show, episode__isnull=False)
+        }
+        watchers = {}
+        for ev in WatchEvent.objects.filter(title=episode_show, episode__isnull=False).select_related("profile"):
+            if ev.profile.pk == profile.pk or ev.profile.share_activity:
+                watchers.setdefault(ev.episode_id, {})[ev.profile.pk] = ev.profile
+        nxt = next((i for i, e in enumerate(eps) if e.pk not in watched), len(eps) - 1)
+        shown = eps[max(0, nxt - 1):nxt + 2]
+        # Stills and descriptions from TMDB's season data (cached; the same
+        # call the show page's episode list makes). Skipped if it fails.
+        season_eps = {}
+        show_tmdb_id = (episode_show.external_ids or {}).get("tmdb")
+        if show_tmdb_id:
+            for season in sorted({e.season for e in shown}):
+                try:
+                    data = tmdb.get_season_details(show_tmdb_id, season)
+                except Exception:
+                    data = None
+                for d in (data or {}).get("episodes") or []:
+                    season_eps[(season, d.get("episode_number"))] = d
+        for i, e in enumerate(shown, start=max(0, nxt - 1)):
+            aired = airs.get(e.pk)
+            tm = season_eps.get((e.season, e.episode), {})
+            # TMDB's season data fills what the library doesn't keep: the air
+            # date, the episode's own name and its score (all real, all cached).
+            tm_date = None
+            if not aired and tm.get("air_date"):
+                try:
+                    tm_date = _dt.date.fromisoformat(tm["air_date"])
+                except ValueError:
+                    tm_date = None
+            later = (aired is not None and aired > now) or (tm_date is not None and tm_date > today)
+            state = "done" if e.pk in watched else ("later" if later else ("next" if i == nxt else "open"))
+            generic = not e.name or e.name.strip().lower() == f"episode {e.episode}"
+            vote = tm.get("vote_average") or 0
+            episode_rows.append({
+                "number": e.episode, "name": (tm.get("name") if generic and tm.get("name") else e.name),
+                "date": aired.astimezone(tz) if aired else tm_date,
+                "sub": (f"Airs {(aired.astimezone(tz).date() if aired else tm_date):%b} {(aired.astimezone(tz).date() if aired else tm_date).day}"
+                        if later else ""),
+                "rating": f"{vote:.1f}" if vote else "",
+                "runtime": e.runtime_minutes, "art_url": art(episode_show), "state": state,
+                "still_url": tm.get("still_url"), "overview": "" if later else tm.get("overview", ""),
+                "people": list(watchers.get(e.pk, {}).values())[:3],
+            })
+        if episode_rows and not any(r["still_url"] or r["overview"] for r in episode_rows):
+            # No TMDB data here (no key, or offline): fill the rows with a
+            # labelled sample so the layout can still be checked. /ui-kit/ only.
+            for r in episode_rows:
+                r["sample"] = True
+                r["overview"] = (
+                    "Sample description. On a real page this is the episode's short summary from "
+                    "TMDB's season data, two lines at most."
+                )
+
+    scores_title = next((t for t in titles if t.ratings.all()), None)
+    scores = [{"value": r.score, "source": r.get_source_display()} for r in scores_title.ratings.all()] if scores_title else []
+
+    month_start = today.replace(day=1)
+    next_month = (month_start + timedelta(days=32)).replace(day=1)
+    counts = {}
+    for r in ReleaseSchedule.objects.filter(release_date__gte=_dt.datetime.combine(month_start, _dt.time(), tzinfo=tz),
+                                            release_date__lt=_dt.datetime.combine(next_month, _dt.time(), tzinfo=tz),
+                                            title_id__in=own_ids):
+        d = r.release_date.astimezone(tz).date()
+        counts[d] = counts.get(d, 0) + 1
+    picked = today + timedelta(days=3)
+    cal = selectors.month_grid(today.year, today.month, today, counts, picked if picked.month == today.month else None)
+
+    lists_by_title = set(WatchListItem.objects.filter(title__in=titles[:3]).values_list("title_id", flat=True))
+    search_results = [
+        {"title": t, "kind": t.get_media_type_display(), "url": reverse("title_detail", args=[t.pk]),
+         "note": "Watched" if poster_ctx["watched_by_title"].get(t.pk) else ("On a list" if t.pk in lists_by_title else "")}
+        for t in titles[:3]
+    ]
+
+    others = [p for p in Profile.objects.exclude(pk=profile.pk).order_by("pk")]
+    guide = planner.household_guide(profile, [profile, *others])
+    counts_nav = selectors.nav_counts(profile)
+
     return render(
         request,
         "tracker/ui_kit.html",
         {
+            "kit_profile": profile,
+            "kit_titles": titles,
+            "poster_titles": titles[:7],
+            **poster_ctx,
+            "show_status_examples": show_status_examples,
+            "continue_cards": continue_cards,
+            "episode_rows": episode_rows,
+            "episode_show": episode_show,
+            "scores": scores,
+            "sample_scores": [{"value": "8.4", "source": "TMDB"}, {"value": "8.7", "source": "IMDb"},
+                              {"value": "94%", "source": "Rotten Tomatoes"}, {"value": "82", "source": "Metacritic"}],
+            "scores_title": scores_title,
+            "cal": cal,
+            "search_results": search_results,
+            "recommend_to": others[0] if others else None,
+            "guide": guide,
+            "nav": counts_nav,
+            "toast_title": titles[0] if titles else None,
+            "swatches": [
+                ("Background", "#111112", "Page", "bg-page"), ("Surface", "#1b1b1d", "Cards, menus", "bg-surface"),
+                ("Raised", "#28282b", "Buttons, hover", "bg-raised"), ("Track", "#3a3a3e", "Progress, borders", "bg-track"),
+                ("Text", "#f1f1f2", "Text", "bg-ink"), ("Secondary", "#a0a1a6", "Metadata", "bg-ink-dim"),
+                ("Accent", "#e8a63c", "Next up, main action", "bg-amber"), ("Completed", "#6fbf8b", "Watched, completed", "bg-watched"),
+                ("Watching", "#8ec5f2", "Watching badge", "bg-watching"), ("Danger", "#ef8b80", "Remove, errors", "bg-danger"),
+            ],
+            "kit_icons": [
+                "home", "clapperboard", "tv", "sparkles", "calendar-days", "history", "list-checks", "bar-chart-3", "users",
+                "search", "bell", "settings", "plus", "check", "star", "play", "eye", "filter", "chevron-down",
+                "chevron-left", "chevron-right", "x", "ellipsis", "clock", "flame", "sort", "layout-grid", "list",
+                "trash-2", "pencil", "heart", "share",
+            ],
+            "sort_options": [
+                {"value": "", "label": "Popularity", "icon": "flame"}, {"value": "newest", "label": "Newest", "icon": "calendar-days"},
+                {"value": "rating", "label": "Rating", "icon": "star"}, {"value": "name", "label": "Name (A-Z)", "icon": "sort"},
+            ],
+            "year_options": [{"value": str(today.year), "label": str(today.year)}, {"value": str(today.year - 1), "label": str(today.year - 1)}],
             "medal_levels": [{"level": i + 1, "name": n, "floor": f"{f:,}"} for i, (n, f) in enumerate(badges.LEVELS)],
             "tabs": [
                 {"label": "Trending", "url": "#", "active": True}, {"label": "Popular", "url": "#"},
-                {"label": "Upcoming", "url": "#"}, {"label": "Top rated", "url": "#"},
+                {"label": "Top rated", "url": "#"},
             ],
             "ranges": [{"label": "Week", "url": "#", "active": True}, {"label": "3 days", "url": "#"}, {"label": "Day", "url": "#"}],
             "types": [
-                {"label": "All", "url": "#", "active": True}, {"label": "Movies", "url": "#"},
+                {"label": "All", "url": "#"}, {"label": "Movies", "url": "#", "active": True},
                 {"label": "TV", "url": "#"}, {"label": "Anime", "url": "#"},
             ],
-            "sort_options": [("new", "Newest first"), ("old", "Oldest first"), ("rated", "Highest rated")],
+            "select_options": [("new", "Newest first"), ("old", "Oldest first"), ("rated", "Highest rated")],
         },
     )
 
@@ -493,9 +871,41 @@ DISCOVER_SORT_LABELS = {
 def _discover_hero(tmdb_media_type, is_anime, api_key):
     """The hero's rotating top ten titles (see tmdb.hero_titles): the most popular
     ones for the page's type, whatever filters are active - the hero is
-    "what's trending", not a result of the filters."""
+    "what's trending", not a result of the filters. Kept for
+    DISCOVER_HERO_TTL under _discover_hero_key so the next page load can
+    render it inline (see discover)."""
     filters = {"genre_ids": [tmdb.ANIMATION_GENRE_ID], "origin_country": "JP"} if is_anime else {}
-    return tmdb.hero_titles(tmdb_media_type, api_key=api_key, **filters)
+    items = tmdb.hero_titles(tmdb_media_type, api_key=api_key, **filters)
+    if items:
+        from django.core.cache import cache
+
+        try:
+            cache.set(_discover_hero_key(tmdb_media_type, is_anime), items, DISCOVER_HERO_TTL)
+        except Exception:
+            logging.getLogger(__name__).warning("Could not cache the Discover hero", exc_info=True)
+    return items
+
+
+# The Discover hero's last answer. Rendering it inline (instead of behind
+# the ?_part=hero request) lets its first backdrop start with the page,
+# preloaded from <head>, so a phone doesn't wait for the page, then htmx,
+# then the part, before the largest image even starts. Only ever read from
+# the cache: a page load never waits on TMDB for it.
+DISCOVER_HERO_TTL = 30 * 60
+
+
+def _discover_hero_key(tmdb_media_type, is_anime):
+    return f"discover:hero:{tmdb_media_type}:{'anime' if is_anime else 'all'}"
+
+
+def _cached_discover_hero(tmdb_media_type, is_anime):
+    from django.core.cache import cache
+
+    try:
+        return cache.get(_discover_hero_key(tmdb_media_type, is_anime)) or []
+    except Exception:
+        logging.getLogger(__name__).warning("Could not read the cached Discover hero", exc_info=True)
+        return []
 
 
 @login_required
@@ -632,6 +1042,9 @@ def discover(request, media_type, category):
     page = {"results": [], "total_pages": 1}
     if part == "hero" and page_num == 1:
         hero_items = _discover_hero(tmdb_media_type, is_anime, api_key)
+    elif not part and page_num == 1:
+        # Copies, so the genre names added below never touch the cached list.
+        hero_items = [dict(item) for item in _cached_discover_hero(tmdb_media_type, is_anime)]
     elif part == "grid":
         page = tmdb.discover_by_decades(
             tmdb_media_type, category=category, page=page_num, decades=decades, item_count=item_count,
@@ -675,7 +1088,7 @@ def discover(request, media_type, category):
         "sort_label": DISCOVER_SORT_LABELS.get(category, "Sorted by popularity"),
         "type_key": media_type,
         "hero_items": hero_items,
-        "hero_lazy": not part and page_num == 1,
+        "hero_lazy": not part and page_num == 1 and not hero_items,
         "hero_url": part_url("hero"),
         "grid_lazy": not part,
         "grid_url": part_url("grid"),
@@ -778,7 +1191,8 @@ SEARCH_LIBRARY_LIMIT = 24
 # category (see _search_result_category) can actually take - a bad/stale
 # ?type= just falls back to "all" rather than raising or silently matching
 # nothing.
-SEARCH_TYPES = ("all", "movie", "tv", "anime")
+SEARCH_TYPES = ("all", "movie", "tv", "anime", "episodes", "people")
+SEARCH_SORTS = {"": "Best match", "newest": "Newest", "oldest": "Oldest", "rating": "Highest rated"}
 
 
 def _search_result_category(result):
@@ -788,7 +1202,7 @@ def _search_result_category(result):
     tmdb._normalize_result). Title.media_type already stores "anime" as
     its own value, so library results don't need this - only tmdb_results
     do."""
-    return "anime" if result["is_anime"] else result["media_type"]
+    return "anime" if result.get("is_anime") else result["media_type"]
 
 
 @login_required
@@ -824,11 +1238,19 @@ def search(request):
         "library_results": library_results,
         "tmdb_results": tmdb_results,
         "my_lists": list(WatchList.objects.filter(profile=profile).order_by("name")) if profile else [],
+        "search_tabs": [("all", "All"), ("movie", "Movies"), ("tv", "TV"), ("anime", "Anime"),
+                        ("episodes", "Episodes"), ("people", "People")],
+        "type_counts": {}, "sort": "", "sort_options": list(SEARCH_SORTS.items()),
+        "episodes": [], "people": [], "best": None,
+        # No TMDB key: only the library is searched; the empty tile says so.
+        "tmdb_missing": not tmdb._api_key(),
     }
     if query:
+        # The Episodes and People tabs show only their own tile.
+        title_type = selected_type if selected_type in ("all", "movie", "tv", "anime") else None
         library_results = selectors.search_library(
-            query, selected_type, limit=SEARCH_LIBRARY_LIMIT, variants=tmdb._query_variants(query)
-        )
+            query, title_type, limit=SEARCH_LIBRARY_LIMIT, variants=tmdb._query_variants(query)
+        ) if title_type else []
         if profile is not None and library_results:
             context.update(selectors.poster_action_context(profile, library_results))
         tmdb_response = tmdb.search(query, autocorrect=autocorrect)
@@ -860,7 +1282,204 @@ def search(request):
         ]
         context["library_results"] = library_results
         context["tmdb_results"] = tmdb_results
+        context.update(_search_page_extras(request, profile, query, selected_type, library_results, tmdb_results))
     return render(request, "tracker/search.html", context)
+
+
+def _search_page_extras(request, profile, query, selected_type, library_results, tmdb_results):
+    """Mockup 16's additions to the results page: the sort, the Best match
+    tile, matching episodes from the library, people (one TMDB person search
+    per submit, cached; nothing on failure) and the per-type counts on the
+    tabs. Only local data and cached TMDB data apart from the person search."""
+    sort = request.GET.get("sort", "")
+    if sort not in SEARCH_SORTS:
+        sort = ""
+    if sort:
+        def year_of(x):
+            return int(getattr(x, "year", None) or (x.get("year") if isinstance(x, dict) else 0) or 0)
+        if sort in ("newest", "oldest"):
+            library_results.sort(key=year_of, reverse=sort == "newest")
+            tmdb_results.sort(key=year_of, reverse=sort == "newest")
+        else:
+            tmdb_results.sort(key=lambda r: r.get("vote_average") or 0, reverse=True)
+    episodes = []
+    if profile is not None and selected_type in ("all", "episodes") and len(query) >= 2:
+        mine = WatchEvent.objects.filter(profile=profile).values("title_id")
+        matches = (
+            Episode.objects.filter(name__icontains=query, title_id__in=mine)
+            .select_related("title", "title__fanart_cache")
+            .order_by("title__name", "season", "episode")[:4]
+        )
+        watched_ids = set(
+            WatchEvent.objects.filter(profile=profile, episode__in=matches).values_list("episode_id", flat=True)
+        )
+        for ep in matches:
+            fanart = getattr(ep.title, "fanart_cache", None)
+            episodes.append({
+                "episode": ep,
+                "art": (fanart.backdrop_url if fanart else "") or ep.title.poster_url,
+                "watched": ep.pk in watched_ids,
+            })
+    people = tmdb.search_people(query) if selected_type in ("all", "people") and len(query) >= 2 else []
+    counts = {"movie": 0, "tv": 0, "anime": 0}
+    for t in library_results:
+        counts[t.media_type] = counts.get(t.media_type, 0) + 1
+    for r in tmdb_results:
+        cat = _search_result_category(r)
+        counts[cat] = counts.get(cat, 0) + 1
+    counts["episodes"] = len(episodes)
+    counts["people"] = len(people)
+    counts["all"] = len(library_results) + len(tmdb_results) + len(episodes) + len(people)
+    best = None
+    if selected_type in ("all", "movie", "tv", "anime"):
+        if library_results:
+            title = library_results[0]
+            details = {}
+            tmdb_id = (title.external_ids or {}).get("tmdb")
+            if tmdb_id:
+                with tmdb.cache_only():
+                    try:
+                        details = tmdb.get_full_details("movie" if title.media_type == MediaType.MOVIE else "tv", tmdb_id) or {}
+                    except Exception:
+                        details = {}
+            wp = (
+                WatchProgress.objects.filter(profile=profile, title=title).select_related("current_episode").first()
+                if profile else None
+            )
+            next_ep = wp.current_episode if wp and wp.status == WatchProgress.Status.WATCHING else None
+            best = {
+                "title": title, "name": title.name, "url": reverse("title_detail", args=[title.pk]),
+                "poster": title.poster_url, "kind": title.media_type, "year": title.year,
+                "genres": ", ".join(g.name for g in title.genres.all()[:2]) or ", ".join(list(details.get("genres") or [])[:2]),
+                "overview": details.get("overview") or "",
+                "score": f"{details['vote_average']:.1f}" if details.get("vote_average") else "",
+                "next_episode": next_ep,
+            }
+        elif tmdb_results:
+            r = tmdb_results[0]
+            kind = _search_result_category(r)
+            best = {
+                "title": None, "name": r["name"], "url": reverse("title_preview", args=[kind, r["tmdb_id"]]),
+                "poster": r.get("poster_url"), "kind": kind, "year": r.get("year"), "genres": "",
+                "overview": r.get("overview") or "",
+                "score": f"{r['vote_average']:.1f}" if r.get("vote_average") else "", "next_episode": None,
+            }
+    return {
+        "sort": sort, "sort_options": list(SEARCH_SORTS.items()), "episodes": episodes, "people": people,
+        "type_counts": counts, "best": best,
+    }
+
+
+QUICK_SEARCH_TYPES = ("all", "movie", "tv", "anime", "people", "lists")
+
+
+@login_required
+def search_quick(request):
+    """The search overlay's rows (partials/search_quick_results.html, mockup
+    15), asked for while typing (debounced in the browser). The library and
+    lists are local; TMDB titles come from tmdb.search (cached). People are
+    never looked up per keystroke: the People tab offers the full search
+    instead, where one person search runs on submit."""
+    profile = Profile.objects.filter(user=request.user).first()
+    query = request.GET.get("q", "").strip()
+    selected = request.GET.get("type", "all")
+    if selected not in QUICK_SEARCH_TYPES:
+        selected = "all"
+    context = {"query": query, "selected": selected, "library": [], "tmdb_rows": [], "lists": [],
+               "my_lists": list(WatchList.objects.filter(profile=profile).order_by("name")) if profile else []}
+    if len(query) < 2 or profile is None:
+        return render(request, "tracker/partials/search_quick_results.html", context)
+    media = selected if selected in ("movie", "tv", "anime") else "all"
+    if selected in ("all", "movie", "tv", "anime"):
+        titles = selectors.search_library(query, media, limit=5, variants=tmdb._query_variants(query))
+        progress = {
+            wp.title_id: wp
+            for wp in WatchProgress.objects.filter(profile=profile, title__in=titles).select_related("current_episode")
+        }
+        watchlisted = set(
+            WatchListItem.objects.filter(watchlist__profile=profile, watchlist__is_watchlist=True, title__in=titles)
+            .values_list("title_id", flat=True)
+        )
+        watched = set(
+            WatchEvent.objects.filter(profile=profile, title__in=titles).values_list("title_id", flat=True)
+        )
+        for t in titles:
+            wp = progress.get(t.pk)
+            bits = [media_label(t.media_type)] + ([str(t.year)] if t.year else [])
+            state = ""
+            nxt = None
+            if wp and wp.status == WatchProgress.Status.WATCHING:
+                # The Continue watching card's next episode, from cached TMDB data only.
+                with tmdb.cache_only():
+                    nxt = next(iter(selectors.continue_watching(profile, title_id=t.pk)), None)
+            if nxt and nxt.get("season") and nxt.get("episode_number"):
+                state = f"Up next: S{nxt['season']}E{nxt['episode_number']}"
+            elif wp and wp.status == WatchProgress.Status.WATCHING:
+                state = "Watching"
+            elif t.pk in watchlisted:
+                state = "On your watchlist"
+            elif t.pk in watched:
+                state = "Watched"
+            context["library"].append({
+                "title": t, "sub": ", ".join(bits) + (f". {state}" if state else ""),
+                "aside": runtime_hm(t.runtime_minutes) if t.media_type == MediaType.MOVIE and t.runtime_minutes else "",
+                "can_watch": t.media_type == MediaType.MOVIE or bool(wp),
+            })
+        try:
+            raw = tmdb.search(query)["results"]
+        except Exception:
+            raw = []
+        known = {(str((t.external_ids or {}).get("tmdb")), (t.external_ids or {}).get("tmdb_kind")) for t in titles}
+        rows = []
+        for r in raw:
+            if (str(r["tmdb_id"]), r["media_type"]) in known:
+                continue
+            if media != "all" and _search_result_category(r) != media:
+                continue
+            if Title.objects.filter(external_ids_q({"tmdb": str(r["tmdb_id"]), "tmdb_kind": r["media_type"]})).exists():
+                continue
+            rows.append(r)
+            if len(rows) >= 4:
+                break
+        context["tmdb_rows"] = rows
+    if selected in ("all", "lists"):
+        context["lists"] = list(
+            WatchList.objects.filter(Q(profile=profile) | Q(is_shared=True), name__icontains=query)
+            .annotate(item_count=Count("items"))
+            .order_by("name")[:3]
+        )
+    return render(request, "tracker/partials/search_quick_results.html", context)
+
+
+@login_required
+@require_POST
+def search_quick_watch(request, pk):
+    """The overlay's W key on a library row: a movie gets a watch now; a show
+    gets its next episode (the same one the Dashboard's Continue watching
+    card offers) marked watched now. 400 when there is no next episode to
+    pick, so the overlay can say to open the title instead."""
+    title = get_object_or_404(Title, pk=pk)
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    if title.media_type == MediaType.MOVIE:
+        WatchEvent.objects.create(profile=profile, title=title, watched_at=timezone.now())
+        rewatches.recompute_is_rewatch(profile, title, None)
+        completion.sync_watchlist_removal(profile, title)
+        recommendations.mark_title_watched(profile, title)
+        return JsonResponse({"ok": True, "label": f"Marked {title.name} watched"})
+    items = selectors.continue_watching(profile, title_id=title.pk)
+    item = items[0] if items else None
+    if not item or not item.get("season") or not item.get("episode_number"):
+        return JsonResponse({"ok": False, "label": "Open the title to pick an episode"}, status=400)
+    season, number = item["season"], item["episode_number"]
+    episode, _ = Episode.objects.get_or_create(title=title, season=season, episode=number)
+    WatchEvent.objects.create(profile=profile, title=title, episode=episode, watched_at=timezone.now())
+    rewatches.recompute_is_rewatch(profile, title, episode)
+    completion.sync_show_completion(profile, title, ensure_watching=True)
+    completion.sync_watchlist_removal(profile, title)
+    recommendations.mark_title_watched(profile, title)
+    return JsonResponse({"ok": True, "label": f"Marked S{season}E{number} of {title.name} watched"})
 
 
 def _title_display(title, details, fanart_images=None):
@@ -988,6 +1607,46 @@ def _episode_release_label(air_date_str):
         return f"In {weeks} week{'s' if weeks != 1 else ''}"
     months = round(delta_days / 30)
     return f"In {months} month{'s' if months != 1 else ''}"
+
+
+def _title_hero_eyebrow(details):
+    """The short amber line above a title page's heading (mockups 07/17),
+    only from real TMDB dates: a show's next episode ("S2E6 airs Sun 28
+    Dec"), a movie that is not out yet ("Out Fri 16 Jan"), or a movie that
+    came out in the last 90 days with no digital release yet ("In cinemas
+    now"). None otherwise, and the line is left out."""
+    if not details:
+        return None
+    today = timezone.localdate()
+    if details.get("media_type") == "movie":
+        released = _parse_tmdb_date(details.get("release_date"))
+        if released is None:
+            return None
+        if released > today:
+            return f"Out {date_format(released, 'D j M')}"
+        digital = details.get("digital_release_date")
+        if (today - released).days <= 90 and (digital is None or digital > today):
+            return "In cinemas now"
+        return None
+    nxt = details.get("next_episode_to_air") or {}
+    airs = _parse_tmdb_date(nxt.get("air_date"))
+    if airs and airs >= today and nxt.get("season_number") and nxt.get("episode_number"):
+        return f"S{nxt['season_number']}E{nxt['episode_number']} airs {date_format(airs, 'D j M')}"
+    return None
+
+
+def _title_next_episode(profile, title):
+    """The episode a show's hero "Mark SxEy watched" button logs: the same
+    next episode the Dashboard's Continue watching card offers
+    (selectors.continue_watching, scoped to this title; the TMDB season
+    data it reads is already cached by the page). None for a movie, a show
+    not started, or one with nothing left that has aired."""
+    if profile is None or title.media_type == MediaType.MOVIE:
+        return None
+    item = next(iter(selectors.continue_watching(profile, title_id=title.pk)), None)
+    if not item or not item.get("season") or not item.get("episode_number"):
+        return None
+    return {"season": item["season"], "episode": item["episode_number"]}
 
 
 def _release_info(details):
@@ -1833,6 +2492,8 @@ def title_detail(request, pk):
     }
     context["star_fill"] = _star_fill(context["latest_rating"])
     context["show_progress"] = show_progress.build(profile, title, details) if profile else None
+    context["hero_eyebrow"] = _title_hero_eyebrow(details)
+    context["next_ep"] = _title_next_episode(profile, title)
     # The rating popup under the poster stays open after one of its own
     # actions (the star, Clear, a season) - they redirect back with ?rating=open.
     context["rating_open"] = request.GET.get("rating") == "open"
@@ -2132,6 +2793,129 @@ def reply_to_recommendation(request, pk):
 
 
 @login_required
+def episode_detail(request, pk, season, episode_number):
+    """One episode's own page (mockup 20): its still as the hero, the
+    previous and next episodes, the season as a grid of stills, how TMDB
+    rates each episode of the season, who is in it, and the household's
+    progress on it. Everything TMDB-backed comes from calls the title page
+    already makes and caches (full details, the season, credits, where to
+    watch); when one fails that part is left out and the page still works
+    from the local Episode row. 404 for a movie or an episode neither
+    TMDB nor the library knows."""
+    title = get_object_or_404(Title, pk=pk)
+    if title.media_type == MediaType.MOVIE:
+        raise Http404
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    tmdb_id = title.external_ids.get("tmdb")
+    details = season_data = None
+    cast, providers = [], []
+    if tmdb_id:
+        media_type = tmdb.media_type_for(title)
+        details = tmdb.get_full_details(media_type, tmdb_id)
+        season_data = tmdb.get_season_details(tmdb_id, season)
+        cast = tmdb.get_credits(media_type, tmdb_id) or []
+        providers = tmdb.get_watch_providers(media_type, tmdb_id) or []
+    season_eps = (season_data or {}).get("episodes") or []
+    ep = next((e for e in season_eps if e.get("episode_number") == episode_number), None)
+    local = Episode.objects.filter(title=title, season=season, episode=episode_number).first()
+    if ep is None and local is None:
+        raise Http404
+    if ep is None:
+        ep = {"episode_number": episode_number, "name": local.name, "overview": "", "still_url": None,
+              "air_date": None, "runtime": None, "vote_average": None, "directors": [], "writers": [], "guest_stars": []}
+
+    watched_numbers = set(
+        WatchEvent.objects.filter(profile=profile, title=title, episode__season=season)
+        .values_list("episode__episode", flat=True)
+    )
+    watch_count = WatchEvent.objects.filter(
+        profile=profile, title=title, episode__season=season, episode__episode=episode_number
+    ).count()
+    today = timezone.localdate()
+    grid = []
+    for e in season_eps:
+        aired = _parse_tmdb_date(e.get("air_date"))
+        grid.append({
+            "number": e["episode_number"],
+            "name": e.get("name") or "",
+            "still_url": e.get("still_url"),
+            "aired": aired,
+            "out": aired is not None and aired <= today,
+            "watched": e["episode_number"] in watched_numbers,
+            "this": e["episode_number"] == episode_number,
+            "vote": round(e["vote_average"], 1) if e.get("vote_average") else None,
+        })
+    index = next((i for i, g in enumerate(grid) if g["this"]), None)
+    prev_ep = grid[index - 1] if index else None
+    next_ep = grid[index + 1] if index is not None and index + 1 < len(grid) else None
+    next_season = None
+    if next_ep is None and details:
+        if any(n == season + 1 for n, _count in details.get("seasons") or []):
+            next_season = season + 1
+    votes = [g for g in grid if g["vote"]]
+    top = max((g["vote"] for g in votes), default=0)
+    # Bar heights span the season's own range (lowest score a fifth of the
+    # way up), so small differences show; the real score is printed on top.
+    low = min((g["vote"] for g in votes), default=0) - 0.3
+    span = max(top - low, 0.1)
+    chart = [
+        {**g, "h": round(0.2 + 0.8 * (g["vote"] - low) / span, 3) if g["vote"] else 0} for g in grid
+    ] if len(votes) >= 2 else []
+
+    # The household: who has seen this episode, from real plays only.
+    profiles = list(Profile.objects.filter(Q(pk=profile.pk) | Q(share_activity=True)).order_by("display_name"))
+    seen = {}
+    for pid, watched_at in WatchEvent.objects.filter(
+        title=title, profile__in=profiles, episode__season=season, episode__episode=episode_number
+    ).order_by("watched_at").values_list("profile_id", "watched_at"):
+        seen.setdefault(pid, watched_at)
+    following = dict(
+        WatchProgress.objects.filter(title=title, profile__in=profiles).values_list("profile_id", "status")
+    )
+    household = []
+    if len(profiles) > 1:
+        for p in profiles:
+            if p.pk in seen:
+                note = f"Watched {date_format(timezone.localtime(seen[p.pk]), 'M j')}"
+            elif p.pk in following:
+                note = "Not seen it yet"
+            else:
+                note = "Not watching this show"
+            household.append({"profile": p, "is_you": p.pk == profile.pk, "note": note})
+
+    people = [{**c, "role": c.get("character") or ""} for c in cast] + [
+        {**g, "role": "Guest" if not g.get("character") else f"{g['character']}, guest"} for g in ep.get("guest_stars") or []
+    ]
+    still = ep.get("still_url")
+    total = next((count for n, count in (details or {}).get("seasons") or [] if n == season), None) or len(grid) or None
+    context = {
+        "title": title,
+        "profile": profile,
+        "details": details,
+        "season": season,
+        "ep": ep,
+        "aired": _parse_tmdb_date(ep.get("air_date")),
+        "hero_url": still.replace("/t/p/w500/", "/t/p/w1280/") if still else (details or {}).get("backdrop_url"),
+        "watch_count": watch_count,
+        "grid": grid,
+        "prev_ep": prev_ep,
+        "next_ep": next_ep,
+        "next_season": next_season,
+        "chart": chart,
+        "chart_top": top,
+        "people": people,
+        "household": household,
+        "providers": providers,
+        "total": total,
+        "networks": (details or {}).get("networks") or [],
+        "today": today,
+    }
+    return render(request, "tracker/episode_detail.html", context)
+
+
+@login_required
 def title_episodes(request, pk):
     """Re-renders just the episode browser (#episodes-panel) for a season
     switch - the season <select>'s own hx-get target, mirroring the
@@ -2240,7 +3024,11 @@ def _watching_card_oob(request, profile, title):
     Scoped to just this title (title_id=) rather than recomputing the
     whole Continue Watching list and picking one item back out of it -
     confirmed via django-silk that the unscoped version was a real
-    contributor to episode_mark_watched's own query count."""
+    contributor to episode_mark_watched's own query count. Skipped when the
+    action came from a title page, which has no Watching card (htmx would
+    log a missing-target error)."""
+    if _from_title_page(request):
+        return ""
     item = next(iter(selectors.continue_watching(profile, limit=None, title_id=title.pk)), None)
     if item is None:
         return ""
@@ -2476,9 +3264,12 @@ def episode_mark_watched(request, pk, season, episode_number):
             "preview_tmdb_id": None,
         },
     )
-    response.write(_history_card_oob(request, profile, title))
-    response.write(_hero_watched_button_oob(request, profile, title))
-    response.write(_watching_card_oob(request, profile, title))
+    # oob=0: the Dashboard hero (dashboard_top.html) reloads its own block
+    # afterwards and has none of these targets, so it asks for none.
+    if request.POST.get("oob") != "0":
+        response.write(_history_card_oob(request, profile, title))
+        response.write(_hero_watched_button_oob(request, profile, title))
+        response.write(_watching_card_oob(request, profile, title))
     return response
 
 
@@ -2651,6 +3442,11 @@ def _season_cards_and_completion(profile, title, details):
     return {"season_cards": season_cards, "show_completed": show_completed}
 
 
+def _from_title_page(request):
+    """True when an htmx request was sent from a title page (/titles/...)."""
+    return urlparse(request.headers.get("HX-Current-URL", "")).path.startswith("/titles/")
+
+
 def _hero_watched_button_oob(request, profile, title, episode_context=None):
     """Appended to an HTMX response body alongside the episode-panel/
     history-card fragments so the detail page's own hero "Watched"
@@ -2694,6 +3490,15 @@ def _hero_watched_button_oob(request, profile, title, episode_context=None):
             "oob": True,
         },
         request=request,
+    ) + (
+        # The hero's "Mark SxEy watched" button moves on to the next episode.
+        # It only exists on the title page, so only a request from there gets it.
+        render_to_string(
+            "tracker/partials/title_next_ep_button.html",
+            {"title": title, "next_ep": _title_next_episode(profile, title), "oob": True},
+            request=request,
+        )
+        if _from_title_page(request) else ""
     )
 
 
@@ -3120,7 +3925,7 @@ def _build_person_credits(credits):
             if role and role not in entry["roles"]:
                 entry["roles"].append(role)
     for entry in by_key.values():
-        entry["role_label"] = " · ".join(entry["roles"])
+        entry["role_label"] = ", ".join(entry["roles"])
         entry["popularity"] = entry.get("popularity") or 0
         entry["decade"] = int(entry["year"]) // 10 * 10 if entry.get("year") else None
     return list(by_key.values())
@@ -3614,8 +4419,15 @@ def _build_episode_group(title, run):
     total_episodes, completed_season, completed_series = selectors.episode_totals_for_group(
         title, (last_by_ep.season, last_by_ep.episode)
     )
+    # The tile's "remove one episode" buttons each post the group's other
+    # ids. Built here once rather than by a nested template loop, which was
+    # quadratic in the group size (a long binge rendered thousands of tags).
+    ids = [str(e.id) for e in run]
+    for e in run:
+        e.remaining_ids = ",".join(i for i in ids if i != str(e.id))
     return {
         "is_group": True,
+        "event_ids": ",".join(ids),
         "title": title,
         "count": len(run),
         "range_label": f"S{first_by_ep.season}E{first_by_ep.episode}–S{last_by_ep.season}E{last_by_ep.episode}",
@@ -4032,6 +4844,8 @@ def calendar_view(request):
         template = "tracker/partials/calendar_body.html"
     else:
         template = "tracker/calendar.html"
+        # Mockup 08 leads with My schedule; it opens first once the plan is on.
+        context["schedule_on"] = bool(profile) and SchedulePlan.objects.filter(profile=profile, enabled=True).exists()
     return render(request, template, context)
 
 
@@ -4171,8 +4985,32 @@ def lists(request):
         selected_tag = request.GET.get("tag", "")
         if selected_tag:
             watchlists = [wl for wl in watchlists if selected_tag in wl.tags]
+        # Mockup 09: a shared list shows who has added to it (real added_by, owner
+        # first); the header counts the shared ones; "Added lately" is the newest
+        # distinct titles across every list shown.
+        profiles_by_id = {p.pk: p for p in Profile.objects.all()}
+        for wl in watchlists:
+            members = []
+            if wl.is_shared:
+                for pid in [wl.profile_id] + [item.added_by_id for item in wl.items.all()]:
+                    person = profiles_by_id.get(pid)
+                    if person and person not in members:
+                        members.append(person)
+            wl.members = members if len(members) > 1 else []
+        added_lately, seen = [], set()
+        for item in (
+            WatchListItem.objects.filter(watchlist__in=watchlists)
+            .select_related("title").prefetch_related("title__genres").order_by("-added_at", "-pk")[:40]
+        ):
+            if item.title_id not in seen:
+                seen.add(item.title_id)
+                added_lately.append(item.title)
+            if len(added_lately) == 7:
+                break
         context.update({
             "watchlists": watchlists, "all_tags": all_tags, "selected_tag": selected_tag,
+            "shared_count": sum(1 for wl in watchlists if wl.is_shared),
+            "added_lately": added_lately if len(added_lately) >= 4 else [],
         })
     return render(request, "tracker/lists.html", context)
 
@@ -4770,7 +5608,7 @@ def _stats_compare_context(request, profile, viewer, genre_type, genre_metric):
             if badges.visible_to(viewer, p):
                 bits.append(f"Level {badges.level_info(p.badge_xp).level}")
             bits.append(f"Active {timesince(p.last_seen_at).split(',')[0].replace(chr(160), ' ')} ago" if p.last_seen_at else "No activity yet")
-            subtitle = " · ".join(bits)
+            subtitle = ", ".join(bits)
         else:
             subtitle = "Does not share activity"
         picker.append(
@@ -5034,6 +5872,40 @@ def _landing_page_url(page):
     return reverse("dashboard")
 
 
+def _auth_artwork_url():
+    """Wide artwork for the sign-in pages and the 404 (mockups 23-25, 28).
+    The sign-in page is public, so this never uses the household's own
+    library: it is a backdrop from TMDB's trending lists, read from the cache
+    only (tmdb.cache_only(), filled by the dashboard and Discover), so the
+    page never waits on TMDB. "" = the plain page. Only the picture is
+    shown: no title."""
+    import random
+
+    try:
+        with tmdb.cache_only():
+            # page_size=1: only TMDB's first page (the one the dashboard and
+            # the Movies/TV heroes fill), never the threaded extra pages,
+            # which don't see cache_only() and could go to the network.
+            for media_type in ("movie", "tv"):
+                results = (tmdb.discover(media_type, "trending", page=1, page_size=1) or {}).get("results") or []
+                pictures = [r["backdrop_url"] for r in results if r.get("backdrop_url")]
+                if pictures:
+                    return random.choice(pictures)
+    except Exception:
+        logging.getLogger(__name__).debug("No sign-in artwork", exc_info=True)
+    return ""
+
+
+@requires_csrf_token
+def page_not_found(request, exception):
+    """404.html, with the artwork of mockup 28 for a signed-in profile
+    (handler404). requires_csrf_token like Django's own handler: no view
+    middleware runs for a 404, and base.html's forms need the token."""
+    art = _auth_artwork_url() if request.user.is_authenticated else ""
+    body = template_loader.get_template("404.html").render({"err_art_url": art}, request)
+    return HttpResponseNotFound(body)
+
+
 class SpoolLoginView(auth_views.LoginView):
     """Same as Django's own LoginView, just honors the signed-in profile's
     default_landing_page (Settings → Appearance) instead of always
@@ -5044,11 +5916,17 @@ class SpoolLoginView(auth_views.LoginView):
 
     template_name = "tracker/login.html"
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["auth_art_url"] = _auth_artwork_url()
+        return context
+
     def post(self, request, *args, **kwargs):
         if ratelimit.is_rate_limited(request, "login", limit=10, window_seconds=300):
-            return HttpResponse(
-                "Too many login attempts. Please wait a few minutes and try again.", status=429
-            )
+            # The sign-in page itself, with its "Too many attempts" alert, still a 429.
+            self.object = None
+            context = self.get_context_data(form=self.get_form_class()(request), rate_limited=True)
+            return render(request, self.template_name, context, status=429)
         return super().post(request, *args, **kwargs)
 
     def form_valid(self, form):
@@ -5213,7 +6091,7 @@ def _connected_app_rows(external_accounts, nuvio_connection, configured):
          "description": "Sync watch history and continue-watching progress",
          "account": nuvio_connection,
          "account_label": (
-             f"{nuvio_connection.email}" + (f" · {nuvio_connection.nuvio_profile_name}" if nuvio_connection.nuvio_profile_name else "")
+             f"{nuvio_connection.email}" + (f", profile {nuvio_connection.nuvio_profile_name}" if nuvio_connection.nuvio_profile_name else "")
          ) if nuvio_connection else ""},
         {"key": "trakt", "name": "Trakt", "kind": "oauth", "icon": "trakt", "icon_class": "text-trakt",
          "description": "Sync watched history, ratings and lists", "connect_url": reverse("trakt_connect")},
@@ -5304,6 +6182,7 @@ def _settings_page_context(request, profile):
         "discover_regions": DISCOVER_REGIONS,
         "landing_pages": Profile.LandingPage.choices,
         "wrapped_card_stats": _wrapped_card_stats(),
+        "wrapped_preview": _wrapped_preview(profile),
         "trakt_configured": bool(instance_config.get_trakt_credentials()[0]),
         "simkl_configured": bool(instance_config.get_simkl_credentials()[0]),
         "wetrakr_configured": bool(instance_config.get_wetrakr_credentials()[0]),
@@ -5386,11 +6265,42 @@ def _settings_page_context(request, profile):
     return context
 
 
+# Settings has 12 sections (mockups 30-41). Tabs that were folded into
+# another section keep working: an old ?tab= link redirects to the section
+# that holds it now (logs_tab picks the Logs sub-tab, the fragment scrolls
+# to the card).
+SETTINGS_TAB_ALIASES = {
+    "security": ("account", "", "security"),
+    "danger": ("account", "", "danger-zone"),
+    "backups": ("data", "", "backups"),
+    "activity_log": ("logs", "changes", ""),
+    "query_performance": ("logs", "queries", ""),
+}
+
+
+def _settings_tab_alias_redirect(request):
+    """A redirect for a GET with an old settings ?tab= key, else None."""
+    if request.method != "GET":
+        return None
+    alias = SETTINGS_TAB_ALIASES.get(request.GET.get("tab", ""))
+    if alias is None:
+        return None
+    tab, logs_tab, fragment = alias
+    params = request.GET.copy()
+    params["tab"] = tab
+    if logs_tab:
+        params["logs_tab"] = logs_tab
+    url = f"{request.path}?{params.urlencode()}"
+    return redirect(url + (f"#{fragment}" if fragment else ""))
+
+
 @login_required
 def settings_view(request):
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None:
         raise Http404
+    if (alias := _settings_tab_alias_redirect(request)) is not None:
+        return alias
     return render(request, "tracker/settings.html", {**_settings_page_context(request, profile), "active_tab": "connected_apps"})
 
 
@@ -5494,6 +6404,8 @@ def admin_dashboard(request):
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None or not profile.is_owner:
         raise Http404
+    if (alias := _settings_tab_alias_redirect(request)) is not None:
+        return alias
     return render(request, "tracker/settings.html", {**_settings_page_context(request, profile), "active_tab": "profiles"})
 
 
@@ -5927,7 +6839,7 @@ def my_profile(request):
         elif request.FILES.get("avatar_image"):
             uploaded = request.FILES["avatar_image"]
             if uploaded.size > MAX_AVATAR_IMAGE_SIZE:
-                messages.error(request, "That image is too large — please use one under 5MB.")
+                messages.error(request, "That image is too large. Please use one under 5MB.")
                 return redirect("my_profile")
             if not _is_valid_image_upload(uploaded):
                 messages.error(request, "That file doesn't look like a valid image.")
@@ -5941,13 +6853,11 @@ def my_profile(request):
         return redirect("my_profile")
 
     if request.method == "POST" and request.POST.get("action") == "change_password":
-        # "Change password" lives on the Security tab, not Account - see
-        # settings_nav_button's own key="security" - so every redirect
-        # out of this branch carries ?tab=security (Alpine's tab state
-        # reads the URL param over the view's own hardcoded active_tab
-        # below, same precedence _settings_page_context's other callers
-        # already rely on) rather than landing back on Account.
-        security_tab_url = reverse("my_profile") + "?tab=security"
+        # "Change password" is in Account and security (the old Security
+        # tab), in its own card - every redirect out of this branch lands
+        # on that card (Alpine's tab state reads the URL param over the
+        # view's own hardcoded active_tab below).
+        security_tab_url = reverse("my_profile") + "?tab=account#security"
         if ratelimit.is_rate_limited(request, "change_password", limit=10, window_seconds=300):
             messages.error(request, "Too many attempts. Please wait a few minutes and try again.")
             return redirect(security_tab_url)
@@ -5971,6 +6881,8 @@ def my_profile(request):
             messages.success(request, "Password changed.")
         return redirect(security_tab_url)
 
+    if (alias := _settings_tab_alias_redirect(request)) is not None:
+        return alias
     return render(request, "tracker/settings.html", {**_settings_page_context(request, profile), "active_tab": "account"})
 
 
@@ -6029,7 +6941,7 @@ def enable_totp(request):
         context = _security_card_context(profile, error="Too many attempts. Please wait a few minutes and try again.")
         return render(request, "tracker/partials/settings_security_card.html", context)
     if not totp.verify_code(profile.totp_secret, request.POST.get("code", "")):
-        context = _security_card_context(profile, error="That code didn't match — check your authenticator app and try again.")
+        context = _security_card_context(profile, error="That code didn't match. Check your authenticator app and try again.")
         return render(request, "tracker/partials/settings_security_card.html", context)
     plain_codes = totp.generate_backup_codes()
     profile.totp_enabled = True
@@ -6085,7 +6997,7 @@ class TotpChallengeView(View):
     def get(self, request):
         if self._pending_user(request) is None:
             return redirect("login")
-        return render(request, self.template_name, {})
+        return render(request, self.template_name, {"auth_art_url": _auth_artwork_url()})
 
     def post(self, request):
         user = self._pending_user(request)
@@ -6093,7 +7005,7 @@ class TotpChallengeView(View):
             return redirect("login")
         if ratelimit.is_rate_limited(request, "totp_challenge", limit=10, window_seconds=300):
             messages.error(request, "Too many attempts. Please wait a few minutes and try again.")
-            return render(request, self.template_name, {})
+            return render(request, self.template_name, {"auth_art_url": _auth_artwork_url()})
         profile = Profile.objects.filter(user=user).first()
         code = request.POST.get("code", "")
         verified = totp.verify_code(profile.totp_secret, code)
@@ -6110,7 +7022,7 @@ class TotpChallengeView(View):
                 verified = True
         if not verified:
             messages.error(request, "That code didn't match. You can also use one of your backup codes.")
-            return render(request, self.template_name, {})
+            return render(request, self.template_name, {"auth_art_url": _auth_artwork_url()})
 
         remember_me = request.session.pop("pending_2fa_remember_me", True)
         next_url = request.session.pop("pending_2fa_next", "")
@@ -6129,7 +7041,7 @@ def delete_own_account(request):
         raise Http404
     other_owner_exists = Profile.objects.filter(user__is_superuser=True).exclude(pk=profile.pk).exists()
     if profile.is_owner and not other_owner_exists:
-        messages.error(request, "You're the only owner — promote another profile to owner first.")
+        messages.error(request, "You're the only owner. Promote another profile to owner first.")
         return redirect("my_profile")
 
     display_name = profile.display_name
@@ -6385,7 +7297,7 @@ def run_maintenance_task(request, task_key):
             profile=profile, action=action, provider=provider, status=DataLog.Status.RUNNING
         )
         _dispatch_sync_task_safely(task, [log.id])
-        messages.success(request, "Started — check the Logs tab in a bit.")
+        messages.success(request, "Started. Check the Logs tab in a bit.")
     else:
         buf = StringIO()
         call_command(task_key, stdout=buf)
@@ -6695,6 +7607,8 @@ def _group_notifications_for_panel(items):
         recent = [n for n in bucket if n.kind != Notification.Kind.UPCOMING_RELEASE]
         upcoming.sort(key=lambda n: n.release_schedule.release_date if n.release_schedule else n.created_at)
         result[category] = {
+            # The tab's unread count (the panel's "For you 3").
+            "unread": sum(1 for n in bucket if not n.read),
             "recent": _group_notifications_by_day(recent, lambda n: timezone.localtime(n.created_at).date()),
             "upcoming": _group_notifications_by_day(
                 upcoming,
@@ -6712,6 +7626,17 @@ def _render_notifications_panel(request, profile):
     response = render(request, "tracker/partials/notifications_panel.html", context)
     response.write(_notifications_badge_oob(request, profile))
     return response
+
+
+@login_required
+def nav_counts(request):
+    """The navbar menus' small figures (selectors.nav_counts), as out-of-band
+    spans. Loaded the first time a menu button is pointed at, so ordinary
+    page loads run none of these queries."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        return HttpResponse("")
+    return render(request, "tracker/partials/nav_counts.html", {"nc": selectors.nav_counts(profile)})
 
 
 @login_required
@@ -7137,7 +8062,7 @@ def oauth_connect(request, provider):
         if not api_key:
             messages.error(
                 request,
-                "TMDB isn't configured on this server — set a TMDB API key under "
+                "TMDB isn't configured on this server. Set a TMDB API key under "
                 "Settings → Server Integrations, or via TMDB_API_KEY in the "
                 "environment and restart.",
             )
@@ -7146,7 +8071,7 @@ def oauth_connect(request, provider):
         try:
             request_token = tmdb_account.create_request_token(api_key)
         except requests.RequestException:
-            messages.error(request, "Couldn't start the TMDB connection — please try again.")
+            messages.error(request, "Couldn't start the TMDB connection. Please try again.")
             return redirect("settings")
         # Survives only this one connect->approve->callback round trip -
         # read back and popped in oauth_callback below, never persisted
@@ -7158,7 +8083,7 @@ def oauth_connect(request, provider):
     if not client_id:
         messages.error(
             request,
-            f"{provider.title()} isn't configured on this server — set it up under "
+            f"{provider.title()} isn't configured on this server. Set it up under "
             f"Settings & Import → Admin, or via {provider.upper()}_CLIENT_ID / "
             f"{provider.upper()}_CLIENT_SECRET in the environment and restart.",
         )
@@ -7216,7 +8141,7 @@ def _finish_tmdb_connect(request, profile):
             profile=profile, action=DataLog.Action.TMDB_CONNECT, provider="tmdb", status=DataLog.Status.FAILED,
             error_message="Connection request expired or was invalid.",
         )
-        messages.error(request, "That connection request expired or was invalid — please try connecting again.")
+        messages.error(request, "That connection request expired or was invalid. Please try connecting again.")
         return redirect("settings")
 
     api_key = instance_config.get_tmdb_api_key()
@@ -7236,7 +8161,7 @@ def _finish_tmdb_connect(request, profile):
             profile=profile, action=DataLog.Action.TMDB_CONNECT, provider="tmdb", status=DataLog.Status.FAILED,
             error_message=f"TMDB request failed (HTTP {status})" if status else "TMDB request failed",
         )
-        messages.error(request, "Couldn't complete the TMDB connection — please try again.")
+        messages.error(request, "Couldn't complete the TMDB connection. Please try again.")
         return redirect("settings")
 
     account, created = ExternalAccount.objects.get_or_create(profile=profile, provider="tmdb")
@@ -7254,7 +8179,7 @@ def _finish_tmdb_connect(request, profile):
 
     if sync_direction.allows_pull(account):
         _dispatch_sync_task_safely(SYNC_TASKS["tmdb"], [profile.id])
-        messages.success(request, "Reconnected to TMDB — syncing your lists now.")
+        messages.success(request, "Reconnected to TMDB. Syncing your lists now.")
     else:
         messages.success(request, f"Reconnected to TMDB. It is set to \"{account.get_sync_direction_display()}\".")
     return redirect("settings")
@@ -7323,7 +8248,7 @@ def oauth_callback(request, provider):
             profile=profile, action=connect_action, provider=provider, status=DataLog.Status.FAILED,
             error_message="Connection request expired or was invalid (state mismatch).",
         )
-        messages.error(request, "That connection request expired or was invalid — please try connecting again.")
+        messages.error(request, "That connection request expired or was invalid. Please try connecting again.")
         return redirect("settings")
 
     code = request.GET.get("code")
@@ -7353,7 +8278,7 @@ def oauth_callback(request, provider):
             profile=profile, action=connect_action, provider=provider, status=DataLog.Status.FAILED,
             error_message=str(e)[:500],
         )
-        messages.error(request, f"Couldn't complete the {provider.title()} connection — please try again.")
+        messages.error(request, f"Couldn't complete the {provider.title()} connection. Please try again.")
         return redirect("settings")
 
     return _finish_oauth_connect(request, profile, provider, token_data, redirect_uri)
@@ -7399,7 +8324,7 @@ def _finish_oauth_connect(request, profile, provider, token_data, redirect_uri):
     # sync happens on the next daily beat run instead of immediately."
     if sync_direction.allows_pull(account):
         _dispatch_sync_task_safely(SYNC_TASKS[provider], [profile.id])
-        messages.success(request, f"Reconnected to {provider.title()} — syncing your history now.")
+        messages.success(request, f"Reconnected to {provider.title()}. Syncing your history now.")
     else:
         messages.success(request, f"Reconnected to {provider.title()}. It is set to \"{account.get_sync_direction_display()}\".")
     return redirect("settings")
@@ -7468,7 +8393,7 @@ def import_animexml_upload(request):
         messages.error(request, "Choose a file first.")
         return redirect("settings")
     if upload.size > MAX_CSV_IMPORT_SIZE:
-        messages.error(request, f'"{upload.name}" is too large — please upload a file under 50MB.')
+        messages.error(request, f'"{upload.name}" is too large. Please upload a file under 50MB.')
         return redirect("settings")
     if not upload.name.lower().endswith((".xml", ".xml.gz", ".gz")):
         messages.error(request, f'"{upload.name}" is not an .xml (or .xml.gz) file.')
@@ -7531,7 +8456,7 @@ def _finish_nuvio_connect(request, profile, email, refresh_token, nuvio_profile)
 
     if sync_direction.allows_pull(connection):
         _dispatch_sync_task_safely(SYNC_TASKS["nuvio"], [profile.id])
-        messages.success(request, "Reconnected to Nuvio — syncing your history now.")
+        messages.success(request, "Reconnected to Nuvio. Syncing your history now.")
     else:
         messages.success(request, f"Reconnected to Nuvio. It is set to \"{connection.get_sync_direction_display()}\".")
     return redirect("settings")
@@ -7564,7 +8489,7 @@ def nuvio_connect_submit(request):
             profile=profile, action=DataLog.Action.NUVIO_CONNECT, status=DataLog.Status.FAILED,
             error_message=str(e)[:500],
         )
-        messages.error(request, "Couldn't sign in to Nuvio — check your email and password and try again.")
+        messages.error(request, "Couldn't sign in to Nuvio. Check your email and password and try again.")
         return redirect("settings")
 
     if not profiles:
@@ -7596,7 +8521,7 @@ def nuvio_select_profile(request):
         raise Http404
     pending = request.session.get("nuvio_connect_pending")
     if not pending:
-        messages.error(request, "That Nuvio connection request expired — please try connecting again.")
+        messages.error(request, "That Nuvio connection request expired. Please try connecting again.")
         return redirect("settings")
 
     if request.method == "POST":
@@ -8077,7 +9002,7 @@ def import_csv_upload(request):
         messages.error(request, "Choose a file first.")
         return redirect("settings")
     if upload.size > MAX_CSV_IMPORT_SIZE:
-        messages.error(request, f'"{upload.name}" is too large — please upload a file under 50MB.')
+        messages.error(request, f'"{upload.name}" is too large. Please upload a file under 50MB.')
         return redirect("settings")
 
     kind = csv_import.detect_kind(upload.name)
@@ -8144,7 +9069,7 @@ def import_csv_upload(request):
 def import_csv_preview(request):
     pending = request.session.get("csv_import")
     if not pending:
-        messages.error(request, "No import in progress — upload a file to start.")
+        messages.error(request, "No import in progress. Upload a file to start.")
         return redirect("settings")
 
     sample_rows, sample_errors = _parse_pending_import(pending, limit=10)
@@ -8270,7 +9195,7 @@ def import_imdb_upload(request):
         messages.error(request, "Choose a file first.")
         return redirect("settings")
     if upload.size > MAX_CSV_IMPORT_SIZE:
-        messages.error(request, f'"{upload.name}" is too large — please upload a file under 50MB.')
+        messages.error(request, f'"{upload.name}" is too large. Please upload a file under 50MB.')
         return redirect("settings")
     if not upload.name.lower().endswith(".csv"):
         messages.error(request, f'"{upload.name}" isn\'t a .csv file.')
@@ -8314,10 +9239,10 @@ def import_letterboxd_upload(request):
         messages.error(request, "Choose a file first.")
         return redirect("settings")
     if upload.size > MAX_CSV_IMPORT_SIZE:
-        messages.error(request, f'"{upload.name}" is too large — please upload a file under 50MB.')
+        messages.error(request, f'"{upload.name}" is too large. Please upload a file under 50MB.')
         return redirect("settings")
     if not upload.name.lower().endswith(".zip"):
-        messages.error(request, f'"{upload.name}" isn\'t a .zip file — export your data from Letterboxd\'s Settings → Import and export first.')
+        messages.error(request, f'"{upload.name}" isn\'t a .zip file. Export your data from Letterboxd\'s Settings → Import and export first.')
         return redirect("settings")
 
     os.makedirs(CSV_IMPORT_DIR, exist_ok=True)
@@ -8335,7 +9260,7 @@ def import_letterboxd_upload(request):
         return redirect("settings")
     if not ({"watched.csv", "ratings.csv", "watchlist.csv", "diary.csv"} & names):
         os.remove(path)
-        messages.error(request, f'"{upload.name}" doesn\'t look like a Letterboxd export — no watched.csv, ratings.csv, or watchlist.csv found inside.')
+        messages.error(request, f'"{upload.name}" doesn\'t look like a Letterboxd export. No watched.csv, ratings.csv, or watchlist.csv found inside.')
         return redirect("settings")
 
     session = ImportSession.objects.create(
@@ -8362,7 +9287,7 @@ def import_tvtime_upload(request):
         messages.error(request, "Choose a file first.")
         return redirect("settings")
     if upload.size > MAX_CSV_IMPORT_SIZE:
-        messages.error(request, f'"{upload.name}" is too large — please upload a file under 50MB.')
+        messages.error(request, f'"{upload.name}" is too large. Please upload a file under 50MB.')
         return redirect("settings")
     if not upload.name.lower().endswith(".csv"):
         messages.error(request, f'"{upload.name}" isn\'t a .csv file.')
@@ -8579,7 +9504,7 @@ def import_review_cancel(request, session_id):
     session.completed_at = timezone.now()
     session.save(update_fields=["status", "completed_at"])
     import_pipeline.discard_session(session)
-    messages.info(request, "Import cancelled — nothing was imported.")
+    messages.info(request, "Import cancelled. Nothing was imported.")
     return redirect("settings")
 
 
@@ -8614,7 +9539,7 @@ def _backup_card_context(request, profile):
 
 
 def _redirect_to_backups():
-    return redirect(f"{reverse('settings')}?tab=backups")
+    return redirect(f"{reverse('settings')}?tab=data#backups")
 
 
 def _apply_backup_schedule(destination, post):
@@ -8840,6 +9765,16 @@ def transfer_activity_partial(request):
     if profile is None:
         raise Http404
     return render(request, "tracker/partials/transfer_activity.html", _transfer_activity_context(profile))
+
+
+def _wrapped_preview(profile):
+    from .wrapped import service as wrapped_service
+
+    try:
+        return wrapped_service.latest_preview(profile)
+    except Exception:
+        logging.getLogger(__name__).exception("Settings: couldn't look up the latest Wrapped recap")
+        return None
 
 
 def _wrapped_card_stats():

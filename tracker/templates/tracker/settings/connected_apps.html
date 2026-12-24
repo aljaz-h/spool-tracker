@@ -1,34 +1,51 @@
-{# Settings > Connected apps. Included by settings.html. Wide page: accounts that keep syncing - the ones connected, then the ones available. Files you bring in once are on Import and export. #}
+{# Settings > Connected apps (mockup 35). Included by settings.html. Accounts that keep syncing: the connected ones as tiles, two to a row, then the ones ready to connect and the ones the server owner still has to set up. Files you bring in once are on Import and backups. #}
 {% load tracker_extras icons settings_ui %}
-<div x-show="tab === 'connected_apps'" x-cloak>
-  <header class="s-page-head">
-    <h2 class="s-page-title">Connected apps</h2>
-    <p class="s-page-desc">Accounts that keep your history in sync on a schedule. To bring in a file once, use <a href="{% url 'settings' %}?tab=data" class="s-link">Import and export</a>.</p>
+<div x-show="tab === 'connected_apps'" x-cloak data-set-section="connected_apps" data-set-part="connected_apps">
+  <header class="s-page-head set-head">
+    <div class="min-w-0">
+      <h2 class="s-page-title">Connected apps</h2>
+      <p class="s-page-desc">Accounts that keep your history in sync on their own. To bring in a file once, use <a href="{% url 'settings' %}?tab=data" @click.prevent="setTab('data')" class="s-link">Import and backups</a>.</p>
+    </div>
   </header>
 
   {% comment %}
-    One flat list per section. A connected account is a card with its sync
-    controls (direction, schedule, last synced, Disconnect); an available one
-    is a row with a Connect button. The one amber button on the page is Sync
-    now, and only when a single account is connected (with several, they would
-    all compete for it, so they are secondary).
+    A connected account is a tile with its sync controls (direction, schedule,
+    last synced, the "..." menu with Review full import and Disconnect); the
+    others are rows with a Connect button. The one amber button on the page is
+    Sync now, and only when a single account is connected (with several, they
+    would all compete for it, so they are secondary).
   {% endcomment %}
-  <section class="s-section">
-    <h3 class="s-section-title">Connected</h3>
-    {% for row in connected_app_rows %}{% if row.connected %}
-      {% include "tracker/partials/connected_app_card.html" with row=row primary_sync=sole_connected_app %}
-    {% endif %}{% endfor %}
-    {% if not any_connected_app %}
-      <div class="s-card"><p class="px-5 py-4 text-[13px] text-ink-dim">Nothing is connected yet. Pick one below to start syncing.</p></div>
-    {% endif %}
-  </section>
+  <div class="set-stack">
+    <section aria-labelledby="set-connected-title">
+      <h3 id="set-connected-title" class="s-section-title sr-only">Connected</h3>
+      {% if any_connected_app %}
+        <div class="set-cols is-stretch">
+          {% for row in connected_app_rows %}{% if row.connected %}
+            {% include "tracker/partials/connected_app_card.html" with row=row primary_sync=sole_connected_app %}
+          {% endif %}{% endfor %}
+        </div>
+      {% else %}
+        <div class="s-card"><p class="text-[0.9375rem] text-ink-dim">Nothing is connected yet. Pick one below to start syncing.</p></div>
+      {% endif %}
+    </section>
 
-  <section class="s-section">
-    <h3 class="s-section-title">Available</h3>
-    <div class="s-card">
-      {% for row in connected_app_rows %}{% if not row.connected %}
-        {% include "tracker/partials/available_app_row.html" with row=row %}
-      {% endif %}{% endfor %}
-    </div>
-  </section>
+    <section class="s-card set-hide-empty" aria-labelledby="set-ready-title">
+      <h3 id="set-ready-title" class="s-section-title">Ready to connect</h3>
+      <div class="mt-2">
+        {% for row in connected_app_rows %}{% if not row.connected and row.configured %}
+          {% include "tracker/partials/available_app_row.html" with row=row %}
+        {% endif %}{% endfor %}
+      </div>
+    </section>
+
+    <section class="s-card set-hide-empty" aria-labelledby="set-needkey-title">
+      <h3 id="set-needkey-title" class="s-section-title">Need a key first</h3>
+      <p class="s-section-desc">{% if profile.is_owner %}Add the server's keys once and everyone at home can connect{% else %}Your server owner has to add these first{% endif %}</p>
+      <div class="mt-2">
+        {% for row in connected_app_rows %}{% if not row.connected and not row.configured %}
+          {% include "tracker/partials/available_app_row.html" with row=row %}
+        {% endif %}{% endfor %}
+      </div>
+    </section>
+  </div>
 </div>

@@ -1,69 +1,183 @@
 {% extends "tracker/base.html" %}
+{% load ui %}
 {% load tracker_extras icons %}
-{% block title %}{% if query %}"{{ query }}" · Search{% else %}Search{% endif %} · Spool{% endblock %}
+{% block title %}{% if query %}Search for "{{ query }}"{% else %}Search{% endif %} | Spool{% endblock %}
 {% block content %}
+{% comment %}
+  Search results (mockup 16). The box, the "showing results for" line, type tabs with counts and the
+  sort, then tiles: Best match | Episodes, In your library | People, More on TMDB. Episodes and People
+  are their own tabs too. Tiles with nothing in them are left out (their partner takes the row).
+{% endcomment %}
 
   <h1 class="sr-only">Search</h1>
-  <form method="get" action="{% url 'search' %}" role="search" class="field h-12 max-w-2xl mb-5 rounded-xl">
-    {% icon "search" "w-5 h-5 text-ink-faint flex-none" %}
+  <form method="get" action="{% url 'search' %}" role="search" class="sr-field">
+    {% icon "search" "w-6 h-6 text-ink-dim flex-none" %}
     <input
       type="text" name="q" value="{{ query }}" autofocus
       aria-label="Search"
       placeholder="Search movies, TV, anime… e.g. &quot;avengers 2012&quot;"
-      class="!text-base"
     >
     {% if selected_type and selected_type != "all" %}<input type="hidden" name="type" value="{{ selected_type }}">{% endif %}
+    {% if sort %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+    {% if query %}<a href="{% url 'search' %}" class="sr-clear" aria-label="Clear the search">{% icon "x" "w-5 h-5" %}</a>{% endif %}
   </form>
 
   {% if not query %}
-    <div class="empty py-20">
-      <div class="empty-title">Search your library and TMDB</div>
-      Type a title above — add a year to narrow it down.
-    </div>
+    {% ui_empty_state "Search your library and TMDB" "Type a title above. Add a year to narrow it down." icon="search" size="page" %}
   {% else %}
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-8">
+    <p class="sr-said">
       {% if corrected_query %}
-        <p class="text-sm text-ink-dim">Showing results for <span class="text-base-content font-medium">“{{ corrected_query }}”</span> &middot; <a href="?q={{ query|urlencode }}&type={{ selected_type }}&autocorrect=0" class="text-primary hover:underline">Search instead for “{{ query }}”</a></p>
+        Showing results for <span class="text-base-content font-semibold">{{ corrected_query }}</span>. <a href="?q={{ query|urlencode }}&type={{ selected_type }}&autocorrect=0" class="sr-instead">Search instead for “{{ query }}”</a>
       {% else %}
-        <p class="text-sm text-ink-dim">Results for <span class="text-base-content font-medium">“{{ query }}”</span></p>
+        Results for <span class="text-base-content font-semibold">“{{ query }}”</span>
       {% endif %}
-      <nav class="seg" aria-label="Media type">
-        <a href="?q={{ query|urlencode }}&type=all{% if not autocorrect %}&autocorrect=0{% endif %}" class="seg-item {% if selected_type == "all" %}is-active{% endif %}">All</a>
-        <a href="?q={{ query|urlencode }}&type=movie{% if not autocorrect %}&autocorrect=0{% endif %}" class="seg-item {% if selected_type == "movie" %}is-active{% endif %}">Movies</a>
-        <a href="?q={{ query|urlencode }}&type=tv{% if not autocorrect %}&autocorrect=0{% endif %}" class="seg-item {% if selected_type == "tv" %}is-active{% endif %}">TV</a>
-        <a href="?q={{ query|urlencode }}&type=anime{% if not autocorrect %}&autocorrect=0{% endif %}" class="seg-item {% if selected_type == "anime" %}is-active{% endif %}">Anime</a>
+    </p>
+
+    <div class="discover-toolbar">
+      <nav class="seg discover-tabs" aria-label="Media type">
+        {% for key, label in search_tabs %}
+          <a href="?q={{ query|urlencode }}&type={{ key }}{% if not autocorrect %}&autocorrect=0{% endif %}{% if sort %}&sort={{ sort }}{% endif %}" class="seg-item {% if selected_type == key %}is-active{% endif %}"{% if selected_type == key %} aria-current="page"{% endif %}>{{ label }}<span class="seg-count">{{ type_counts|get_item:key|default:0 }}</span></a>
+        {% endfor %}
       </nav>
+      <form method="get" class="flex-none">
+        <input type="hidden" name="q" value="{{ query }}">
+        <input type="hidden" name="type" value="{{ selected_type }}">
+        {% if not autocorrect %}<input type="hidden" name="autocorrect" value="0">{% endif %}
+        <label class="discover-sort">
+          <span>Sort</span>
+          <select name="sort" onchange="this.form.requestSubmit()">
+            {% for value, label in sort_options %}<option value="{{ value }}"{% if value == sort %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+      </form>
     </div>
 
-    <section class="section">
-      <div class="section-head">
-        <h2 class="section-title">In your library{% if library_results %}<span class="section-count">{{ library_results|length }}</span>{% endif %}</h2>
+    {% if not library_results and not tmdb_results and not episodes and not people %}
+      {# Mockup 27 "No search results": nothing in any tile, so one empty tile instead of four. #}
+      <div class="mt-6">
+{% if tmdb_missing %}
+        {% ui_empty_state "Nothing for “"|add:query|add:"”" "Only your library was searched: no TMDB API key is set up. An owner can add one in Settings, Integrations." icon="search" size="page" %}
+        {% else %}
+        {% ui_empty_state "Nothing for “"|add:query|add:"”" "Check the spelling, or add a year to narrow it down." icon="search" size="page" %}
+        {% endif %}
       </div>
-      {% if library_results %}
-        <div class="media-grid">
-          {% for title in library_results %}
-            {% include "tracker/partials/poster_card.html" with title=title width_class="w-full" %}
-          {% endfor %}
-        </div>
-      {% else %}
-        <p class="text-sm text-ink-faint">Nothing in your library matches “{{ query }}”.</p>
+    {% else %}
+    <div class="dash-rows !mt-0">
+      {% if selected_type != "people" %}
+      <div class="dash-pair">
+        {% if best and selected_type != "episodes" %}
+          <section class="dash-tile sr-best" aria-labelledby="sr-best-title">
+            <a href="{{ best.url }}" class="sr-best-poster {% if not best.poster and best.title %}{{ best.title.pk|gradient_class }}{% endif %}" tabindex="-1" aria-hidden="true">
+              {% if best.poster %}<img src="{{ best.poster|poster_size:"w342" }}" alt="">{% endif %}
+            </a>
+            <div class="sr-best-body">
+              <p class="text-[15px] text-ink-dim">Best match</p>
+              <h2 id="sr-best-title" class="sr-best-title"><a href="{{ best.url }}">{{ best.name }}</a></h2>
+              <div class="dash-hero-meta !mt-2">
+                {% if best.score %}<span class="dash-hero-score" title="TMDB score">{{ best.score }}</span>{% endif %}
+                <span>{{ best.kind|media_label }}{% if best.year %}, {{ best.year }}{% endif %}</span>
+                {% if best.genres %}<span>{{ best.genres }}</span>{% endif %}
+              </div>
+              {% if best.overview %}<p class="sr-best-overview">{{ best.overview }}</p>{% endif %}
+              <div class="flex flex-wrap gap-2 mt-5">
+                {% if best.next_episode %}
+                  <button type="button" class="btn btn-primary min-h-11"
+                    hx-post="{% url 'episode_mark_watched' best.title.pk best.next_episode.season best.next_episode.episode %}"
+                    hx-vals='{"when": "now", "id_suffix": "-best", "oob": "0"}' hx-swap="none"
+                    hx-on::after-request="if (event.detail.successful) window.location.reload()">{% icon "check" "ico-sm w-4 h-4" %}Mark {% epcode best.next_episode.season best.next_episode.episode plain=True %} watched</button>
+                  <a href="{{ best.url }}?season={{ best.next_episode.season }}" class="btn btn-soft min-h-11">All episodes</a>
+                {% else %}
+                  <a href="{{ best.url }}" class="btn {% if best.title %}btn-soft{% else %}btn-primary{% endif %} min-h-11">View details</a>
+                {% endif %}
+              </div>
+            </div>
+          </section>
+        {% endif %}
+        {% if episodes %}
+          <section class="dash-tile {% if best and selected_type != 'episodes' %}sr-half{% endif %}" aria-labelledby="sr-episodes">
+            <div class="dash-tile-head">
+              <h2 id="sr-episodes" class="dash-tile-title">Episodes</h2>
+              {% if selected_type != "episodes" %}<a href="?q={{ query|urlencode }}&type=episodes" class="dash-tile-link">All {{ episodes|length }}</a>{% endif %}
+            </div>
+            <div class="dash-list">
+              {% for row in episodes %}
+                {% episode_detail_url row.episode.title.pk row.episode.season row.episode.episode as ep_url %}
+                <a href="{{ ep_url }}" class="dash-list-row">
+                  <span class="sr-ep-art">{% if row.art %}<img src="{{ row.art|poster_size:"w300" }}" alt="" loading="lazy">{% endif %}</span>
+                  <span class="min-w-0 flex-1">
+                    <span class="dash-list-name block truncate">{{ row.episode.name|mark_query:query }}</span>
+                    <span class="dash-list-sub block truncate">{{ row.episode.title.name }} {% epcode row.episode.season row.episode.episode plain=True %}{% if row.watched %}, watched{% endif %}</span>
+                  </span>
+                </a>
+              {% endfor %}
+            </div>
+          </section>
+        {% elif selected_type == "episodes" %}
+          <p class="text-sm text-ink-faint">No episode in your library is called “{{ query }}”.</p>
+        {% endif %}
+      </div>
       {% endif %}
-    </section>
 
-    <section class="section">
-      <div class="section-head">
-        <h2 class="section-title">More on TMDB</h2>
+      {% if selected_type != "episodes" %}
+      <div class="dash-pair">
+        {% if selected_type != "people" %}
+          <section class="dash-tile dash-wide" aria-labelledby="sr-library">
+            <div class="dash-tile-head">
+              <h2 id="sr-library" class="dash-tile-title">In your library{% if library_results %}<span class="dash-tile-count">{{ library_results|length }}</span>{% endif %}</h2>
+            </div>
+            {% if library_results %}
+              <div class="media-grid">
+                {% for title in library_results %}
+                  {% include "tracker/partials/poster_card.html" with title=title width_class="w-full" %}
+                {% endfor %}
+              </div>
+            {% else %}
+              <p class="text-sm text-ink-faint">Nothing in your library matches “{{ query }}”.</p>
+            {% endif %}
+          </section>
+        {% endif %}
+        {% if people %}
+          <section id="people" class="dash-tile {% if selected_type != 'people' %}dash-narrow{% endif %}" aria-labelledby="sr-people">
+            <div class="dash-tile-head">
+              <h2 id="sr-people" class="dash-tile-title">People</h2>
+              {% if selected_type != "people" %}<a href="?q={{ query|urlencode }}&type=people" class="dash-tile-link">All {{ people|length }}</a>{% endif %}
+            </div>
+            <div class="dash-list">
+              {% for p in people %}
+                <a href="{% url 'person_detail' p.tmdb_id %}" class="dash-list-row">
+                  <span class="sr-face">{% if p.photo_url %}<img src="{{ p.photo_url }}" alt="" loading="lazy">{% else %}{{ p.name|slice:":1" }}{% endif %}</span>
+                  <span class="min-w-0 flex-1">
+                    <span class="dash-list-name block truncate">{{ p.name|mark_query:query }}</span>
+                    <span class="dash-list-sub block truncate">{% if p.department == "Acting" %}Actor{% elif p.department == "Directing" %}Director{% else %}{{ p.department|default:"Person" }}{% endif %}{% if p.known_for %}, known for {{ p.known_for }} title{{ p.known_for|pluralize }}{% endif %}</span>
+                  </span>
+                </a>
+              {% endfor %}
+            </div>
+          </section>
+        {% elif selected_type == "people" %}
+          <p class="text-sm text-ink-faint">No people found for “{{ query }}”.</p>
+        {% endif %}
       </div>
-      {% if tmdb_results %}
-        <div class="media-grid">
-          {% for item in tmdb_results %}
-            {% include "tracker/partials/discover_tile.html" with item=item %}
-          {% endfor %}
-        </div>
-      {% else %}
-        <p class="text-sm text-ink-faint">Nothing new found on TMDB for “{{ query }}” — check that a TMDB API key is configured in Settings.</p>
       {% endif %}
-    </section>
+
+      {% if selected_type != "episodes" and selected_type != "people" %}
+        <section class="dash-tile" aria-labelledby="sr-tmdb">
+          <div class="dash-tile-head">
+            <h2 id="sr-tmdb" class="dash-tile-title">More on TMDB</h2>
+          </div>
+          {% if tmdb_results %}
+            <div class="media-grid">
+              {% for item in tmdb_results %}
+                {% include "tracker/partials/discover_tile.html" with item=item %}
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="text-sm text-ink-faint">Nothing new found on TMDB for “{{ query }}”. Check that a TMDB API key is configured in Settings.</p>
+          {% endif %}
+        </section>
+      {% endif %}
+    </div>
+    {% endif %}
   {% endif %}
 
 {% endblock %}

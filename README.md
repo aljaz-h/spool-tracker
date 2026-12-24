@@ -23,14 +23,15 @@
 
 ## Screenshots
 
-Every screenshot below is a real render of the app against seeded demo
-data (`manage.py seed_demo`) - nothing mocked up.
+Every screenshot below is a real render of the app, nothing mocked up. The
+household in them is made up: four demo profiles with generated watch
+history for real TMDB titles, so no real person's data is shown.
 
 |  |  |
 |---|---|
-| ![Dashboard](docs/images/screenshots/dashboard.png) Dashboard - streak, up next, watching, watchlist | ![Movies & TV](docs/images/screenshots/discover.png) Movies & TV - trending/popular/upcoming/top rated, live from TMDB |
-| ![Title detail](docs/images/screenshots/title-detail.png) Title detail - cast, lists, recommend-to-a-housemate | ![Stats](docs/images/screenshots/stats.png) Stats - streaks, genre breakdown, watch time |
-| ![History](docs/images/screenshots/history.png) History - every play, day-grouped, filterable | ![Activity](docs/images/screenshots/activity.png) Activity - household feed and leaderboard |
+| ![Dashboard](docs/images/screenshots/dashboard.png) Dashboard - continue watching, up next, your lists | ![Discover](docs/images/screenshots/discover.png) Discover - a trending showcase, then popular/upcoming/top rated, live from TMDB |
+| ![Title detail](docs/images/screenshots/title-detail.png) Title detail - episodes, cast and crew, lists, recommend-to-a-housemate | ![Stats](docs/images/screenshots/stats.png) Stats - watch time by month, streaks, level and badges |
+| ![History](docs/images/screenshots/history.png) History - a year heatmap, then every play, day-grouped, filterable | ![Activity](docs/images/screenshots/activity.png) Activity - household feed and leaderboard |
 
 <p align="center"><img src="docs/images/screenshots/calendar.png" alt="Calendar" width="720"><br>Calendar - episodes, season premieres, and movie releases from what you're watching and your watchlists</p>
 
@@ -46,7 +47,8 @@ account.
 ## Features
 
 - Dashboard: continue watching, up next, recently added to lists, quick stats
-- Movies & TV / Anime library views with Watching / Watchlist / History tabs
+- Quick search from anywhere: press `/`, type, pick a result with the arrow keys
+- Discover for movies, TV and anime: a trending showcase, then trending / popular / upcoming / top rated from TMDB, with filters and Hide watched
 - Full watch history with filters, pagination, and per-item removal
 - Calendar of upcoming episodes/season premieres/movie releases, synced nightly from TMDB for anything you're watching, have watchlisted, or have watch history for
 - Shared and private lists (shared lists are creator-only for edit/delete)

@@ -1,9 +1,9 @@
-{# context: social_activity (selectors.social_activity()), show_activity_nav (context processor). What the other profiles in the household watched most recently, capped to 5; nothing when there is none. #}
+{# context: social_activity (selectors.social_activity(): only profiles that share their activity), show_activity_nav (context processor). The Dashboard's At home tile: what the rest of the household did most recently, capped to 5; nothing at all when there is none, so the tile goes away. #}
 {% if social_activity %}
-  <section>
-    <div class="section-head">
-      <h2 class="section-title section-title-sm">Social Activity</h2>
-      {% if show_activity_nav %}<a href="{% url 'activity' %}" class="section-link">All activity &rarr;</a>{% endif %}
+  <section class="dash-tile dash-narrow" aria-labelledby="dash-at-home">
+    <div class="dash-tile-head">
+      <h2 id="dash-at-home" class="dash-tile-title">At home<span class="sr-only">, Social Activity</span></h2>
+      {% if show_activity_nav %}<a href="{% url 'activity' %}" class="dash-tile-link">Activity</a>{% endif %}
     </div>
     <div class="rows">
       {% for event in social_activity|slice:":5" %}

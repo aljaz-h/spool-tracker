@@ -1,0 +1,12 @@
+{% load tracker_extras %}{# Results under the search field. context: results (list of {title, kind, note, url}). note is something the app knows: "8/10" episodes, "On list". #}
+<div class="search-results" role="listbox" aria-label="Results">
+  {% for r in results %}
+    <a href="{{ r.url }}" class="search-result" role="option"{% if forloop.first %} aria-selected="true"{% endif %}>
+      <span class="search-result-art">{% if r.title.poster_url %}<img src="{{ r.title.poster_url|poster_size:"w92" }}" alt="" loading="lazy">{% endif %}</span>
+      <span class="min-w-0"><span class="search-result-name block">{{ r.title.name }}</span><span class="block text-ink-dim">{{ r.kind }}, {{ r.title.year }}</span></span>
+      {% if r.note %}<span class="search-result-note">{{ r.note }}</span>{% endif %}
+    </a>
+  {% empty %}
+    <p class="px-3 py-2 text-ink-dim">No matches.</p>
+  {% endfor %}
+</div>

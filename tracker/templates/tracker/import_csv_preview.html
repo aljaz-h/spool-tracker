@@ -1,14 +1,13 @@
 {% extends "tracker/base.html" %}
 {% load ui %}{% load tracker_extras %}
-{% block title %}Preview CSV import · Spool{% endblock %}
+{% block title %}Preview CSV import | Spool{% endblock %}
 {% block content %}
 
 
   <div class="page-head !block">
     <h1 class="page-title">Preview import</h1>
     <div class="text-ink-dim text-sm mt-1">
-      {{ filename }} —
-      {% if kind == "csv" %}confirm the column mapping before importing{% else %}confirm what was detected before importing{% endif %}
+      {{ filename }}. {% if kind == "csv" %}Confirm the column mapping before importing.{% else %}Confirm what was detected before importing.{% endif %}
     </div>
   </div>
 
@@ -21,7 +20,7 @@
   {% if kind == "csv" %}
     <div class="surface p-5 mb-5">
       <h3 class="text-lg mb-1">Column mapping</h3>
-      <div class="text-ink-dim text-xs mb-4">Detected automatically from your file's headers — adjust any that guessed wrong, then refresh the preview below.</div>
+      <div class="text-ink-dim text-xs mb-4">Detected automatically from your file's headers. Adjust any that guessed wrong, then refresh the preview below.</div>
       <form method="post" action="{% url 'import_csv_remap' %}" class="grid grid-cols-2 md:grid-cols-4 gap-3.5">
         {% csrf_token %}
         {% for field in fields %}
@@ -30,7 +29,7 @@
               {{ field }}{% if field in required_fields %} <span class="text-error">*</span>{% endif %}
             </label>
             <select name="map_{{ field }}" aria-label="Column for {{ field }}" class="select select-sm w-full">
-              <option value="">— none —</option>
+              <option value="">None</option>
               {% for header in headers %}
                 <option value="{{ header }}" {% if header == mapping|get_item:field %}selected{% endif %}>{{ header }}</option>
               {% endfor %}
@@ -53,7 +52,7 @@
         <table class="w-full text-[12.5px]">
           <thead>
             <tr class="text-left text-ink-dim border-b border-line">
-              <th class="py-2 pr-3 font-mono text-[12px]">Row</th>
+              <th class="py-2 pr-3 tabular-nums text-ink-dim">Row</th>
               <th class="py-2 pr-3">Title</th>
               <th class="py-2 pr-3">Type</th>
               <th class="py-2 pr-3">Year</th>
@@ -65,12 +64,12 @@
           <tbody>
             {% for row in sample_rows %}
               <tr class="border-b border-line last:border-b-0">
-                <td class="py-2 pr-3 font-mono text-[12px] text-ink-faint">{{ row.row }}</td>
+                <td class="py-2 pr-3 tabular-nums text-ink-faint">{{ row.row }}</td>
                 <td class="py-2 pr-3">{{ row.title }}</td>
-                <td class="py-2 pr-3 font-mono text-[12px]">{{ row.media_type }}</td>
+                <td class="py-2 pr-3 tabular-nums text-ink-dim">{{ row.media_type }}</td>
                 <td class="py-2 pr-3">{{ row.year|default:"—" }}</td>
                 <td class="py-2 pr-3">{% if row.season %}{% epcode row.season row.episode %}{% else %}—{% endif %}</td>
-                <td class="py-2 pr-3 font-mono text-[12px]">{{ row.watched_at|date:"Y-m-d H:i" }}</td>
+                <td class="py-2 pr-3 tabular-nums text-ink-dim">{{ row.watched_at|date:"Y-m-d H:i" }}</td>
                 <td class="py-2 pr-3">{{ row.rating|default:"—" }}</td>
               </tr>
             {% endfor %}

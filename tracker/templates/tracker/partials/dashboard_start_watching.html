@@ -1,0 +1,15 @@
+{% load tracker_extras %}
+{# context: start_watching (selectors.start_watching(): watchlist titles worth starting now), my_lists plus selectors.poster_action_context()'s keys. Nothing at all when there is nothing to suggest, so the tile goes away. #}
+{% if start_watching %}
+  <section class="dash-tile dash-wide" aria-labelledby="dash-start-watching">
+    <div class="dash-tile-head">
+      <h2 id="dash-start-watching" class="dash-tile-title">Start watching</h2>
+      <a href="{% url 'lists' %}" class="dash-tile-link">Watchlist</a>
+    </div>
+    <div class="media-row">
+      {% for title in start_watching %}
+        {% include "tracker/partials/poster_card.html" with title=title show_ratings=True width_class="min-w-0" %}
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}

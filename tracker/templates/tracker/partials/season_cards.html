@@ -96,7 +96,7 @@
         {% else %}
           {% with rating=season_ratings|get_item:card.number %}
             {% if rating %}<span class="text-primary font-semibold">&#9733; {{ rating|floatformat:1 }}</span>{% endif %}
-            {% if rating and card.air_date %} · {% endif %}
+            {% if rating and card.air_date %}, {% endif %}
           {% endwith %}
           {% if card.air_date %}{{ card.air_date|date:"M j, Y" }}{% endif %}
         {% endif %}
@@ -112,7 +112,7 @@
           <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
             <div class="min-w-0">
               <div class="font-semibold text-sm">Mark episodes</div>
-              <div class="text-xs text-ink-faint truncate">Season {{ card.number }} · {{ episodes_title_name }}</div>
+              <div class="text-xs text-ink-faint truncate">Season {{ card.number }}, {{ episodes_title_name }}</div>
             </div>
             <button type="button" @click="close()" title="Close" aria-label="Close" class="text-ink-faint hover:text-base-content leading-none p-0.5 flex-none">{% icon "x" "w-4 h-4" %}</button>
           </div>
