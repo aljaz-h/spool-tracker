@@ -1,0 +1,18 @@
+{% extends "tracker/errors/error_base.html" %}
+{% comment %}
+  Forbidden (mockup 29, top row). Django's own permission_denied handler
+  renders this. Spool itself answers 404 for owner-only pages (see 404.html),
+  so this shows only where something raises PermissionDenied. It names
+  no owner (the mockup's owner name is sample text).
+{% endcomment %}
+{% block title %}No access | Spool{% endblock %}
+{% block content %}
+<section class="err-panel" aria-labelledby="err-title">
+  <p class="err-code" aria-hidden="true">403</p>
+  <h1 id="err-title" class="err-title">You can't open this</h1>
+  <p class="err-text">This page isn't open to your profile. Ask an owner of this server if you need it.</p>
+  <div class="err-actions">
+    <a href="/" class="btn btn-primary err-btn">Go home</a>
+  </div>
+</section>
+{% endblock %}

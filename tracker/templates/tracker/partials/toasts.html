@@ -1,4 +1,4 @@
-{% comment %}
+{% load icons %}{% comment %}
   context: none explicit - reads Django's own `messages` context variable,
   present on every request via django.contrib.messages.context_processors.
   Included once from base.html (outside {% block content %}) so it survives
@@ -7,21 +7,23 @@
   a full-page template directly or redirects to one, so the message store
   is always drained by a real full page load, never by an htmx partial
   swap that would miss this container.
+
+  Look (mockup 29, "After you do something"): the raised card of ui_toast,
+  an icon in the message's colour (coral warning for errors, amber warning,
+  green check for success), the text, and a dismiss button. A message with
+  line breaks shows its first line as the title and the rest dimmer.
 {% endcomment %}
 {% if messages %}
-  <div id="toast-stack" aria-live="polite" class="fixed top-[4.5rem] inset-x-4 sm:inset-x-auto sm:right-4 sm:w-80 z-[100] flex flex-col gap-2 pointer-events-none">
+  <div id="toast-stack" aria-live="polite" class="toast-stack fixed top-[4.5rem] lg:top-[6rem] inset-x-4 sm:inset-x-auto sm:right-4 sm:w-[27rem] z-[100] flex flex-col gap-2.5 pointer-events-none">
     {% for message in messages %}
       <div
         data-toast
-        role="status"
-        class="spool-toast pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm shadow-lg
-          {% if message.tags == 'success' %}bg-success/15 border-success/30 text-success
-          {% elif message.tags == 'warning' %}bg-warning/15 border-warning/30 text-warning
-          {% elif message.tags == 'error' %}bg-error/15 border-error/30 text-error
-          {% else %}bg-info/15 border-info/30 text-info{% endif %}"
+        role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}"
+        class="spool-toast ui-toast {% if message.tags == 'error' %}ui-toast-error{% elif message.tags == 'success' %}ui-toast-success{% elif message.tags == 'warning' %}ui-toast-warning{% endif %}"
       >
-        <div class="flex-1 leading-snug">{{ message|linebreaksbr }}</div>
-        <button type="button" class="flex-none opacity-70 hover:opacity-100 leading-none p-0.5 -m-0.5 cursor-pointer" aria-label="Dismiss">&times;</button>
+        <span class="toast-icon {% if message.tags == 'error' %}text-error{% elif message.tags == 'warning' %}text-primary{% elif message.tags == 'success' %}text-success{% else %}text-ink-dim{% endif %}" aria-hidden="true">{% if message.tags == 'error' or message.tags == 'warning' %}{% icon "triangle-alert" "w-6 h-6" %}{% elif message.tags == 'success' %}{% icon "circle-check" "w-6 h-6" %}{% else %}{% icon "bell" "w-6 h-6" %}{% endif %}</span>
+        <div class="toast-body">{{ message|linebreaksbr }}</div>
+        <button type="button" class="toast-close" aria-label="Dismiss">{% icon "x" "ico-sm w-4 h-4" %}</button>
       </div>
     {% endfor %}
   </div>
@@ -29,14 +31,21 @@
     // One-shot: this partial is only ever rendered as part of a full page
     // load (see the comment above), so there's no re-swap case to re-arm
     // for - unlike base.html's own <script>, which registers listeners
-    // that need to survive the whole session.
+    // that need to survive the whole session. Each one leaves after 5
+    // seconds, paused while the pointer or keyboard focus is on it.
     document.querySelectorAll('#toast-stack [data-toast]').forEach((el) => {
+      let timer = null;
       const dismiss = () => {
         el.classList.add('spool-toast-leaving');
         setTimeout(() => el.remove(), 200);
       };
-      el.querySelector('button').addEventListener('click', dismiss);
-      setTimeout(dismiss, 5000);
+      const arm = () => { clearTimeout(timer); timer = setTimeout(dismiss, 5000); };
+      el.querySelector('.toast-close').addEventListener('click', dismiss);
+      el.addEventListener('mouseenter', () => clearTimeout(timer));
+      el.addEventListener('mouseleave', arm);
+      el.addEventListener('focusin', () => clearTimeout(timer));
+      el.addEventListener('focusout', arm);
+      arm();
     });
   </script>
 {% endif %}

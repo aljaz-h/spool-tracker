@@ -1,0 +1,11 @@
+{% load icons %}{# A pill that opens a menu of choices. context: key ("Sort"); options (list of {value, label, icon, url}); current (value); id. Escape and outside click close it. #}
+<div class="relative inline-block" x-data="{ open: false }" @keydown.escape.stop="open = false; $refs.btn.focus()" @click.outside="open = false">
+  <button type="button" x-ref="btn" class="pill-select" aria-haspopup="true" :aria-expanded="open" aria-controls="{{ id }}" @click="open = !open">
+    <span class="pill-select-key">{{ key }}</span>{% for o in options %}{% if o.value == current %}<span>{{ o.label }}</span>{% endif %}{% endfor %}{% icon "chevron-down" "w-4 h-4" %}
+  </button>
+  <div id="{{ id }}" class="menu-surface nav-menu nav-menu-start" x-show="open" x-cloak>
+    {% for o in options %}
+      <a href="{{ o.url|default:"#" }}" class="menu-row"{% if o.value == current %} aria-current="true"{% endif %}>{% if o.icon %}{% icon o.icon "ico-menu w-5 h-5" %}{% endif %}<span class="menu-row-label">{{ o.label }}</span>{% if o.value == current %}<span class="menu-row-check">{% icon "check" "w-4 h-4" %}</span>{% endif %}</a>
+    {% endfor %}
+  </div>
+</div>

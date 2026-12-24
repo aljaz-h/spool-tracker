@@ -8,7 +8,7 @@
           <p class="s-row-help">Added {{ device.created_at|date:"j M Y" }}{% if device.last_used_at %}, last notified {{ device.last_used_at|date:"j M Y" }}{% endif %}</p>
         </div>
         <div class="s-row-control">
-          <button type="button" class="s-btn px-3"
+          <button type="button" class="s-btn"
             hx-post="{% url 'push_device_remove' device.pk %}" hx-target="#push-devices" hx-swap="innerHTML"
             aria-label="Remove {{ device.label }}">Remove</button>
         </div>
@@ -16,5 +16,5 @@
     {% endfor %}
   </ul>
 {% else %}
-  <p class="s-help px-5 py-3 m-0">No devices yet. Turn notifications on from the device you want them on.</p>
+  <p class="s-help !mt-1">No devices yet. Turn notifications on from the device you want them on.</p>
 {% endif %}

@@ -1,0 +1,10 @@
+{% load icons %}
+{# context: uri, service. The redirect address to register with a backup provider, with Copy (Settings > Integrations, mockup 39). #}
+<div class="mt-4" x-data="{ copied: false }">
+  <div class="s-label">Redirect address</div>
+  <div class="set-key !max-w-none">
+    <span class="min-w-0 truncate" title="{{ uri }}">{{ uri }}</span>
+    <button type="button" class="set-key-copy" @click="navigator.clipboard?.writeText('{{ uri|escapejs }}'); copied = true; setTimeout(() => copied = false, 1500)">{% icon "copy" "w-4 h-4" %}<span x-text="copied ? 'Copied' : 'Copy'">Copy</span></button>
+  </div>
+  <p class="s-help">Give this to {{ service }} when you create the app.</p>
+</div>

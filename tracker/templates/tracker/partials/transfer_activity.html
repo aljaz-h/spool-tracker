@@ -1,71 +1,66 @@
 {% load icons %}
-{# context: transfer_sessions (ImportSession list with .label/.progress_pct/.progress_text), running_backups, transfer_polling - Settings → Import & Export's "Activity" card (views._transfer_activity_context). Re-fetches itself every 3s only while an import is scanning/importing or a backup is running, so leaving and coming back always shows where things got to. Renders an empty placeholder when there's nothing to show. #}
+{# context: transfer_sessions (ImportSession list with .label/.progress_pct/.progress_text), running_backups, export_jobs, transfer_polling - Settings > Import and backups' "In progress" tile (mockup 36, views._transfer_activity_context). Re-fetches itself every 3s only while an import is scanning/importing or a backup is running, so leaving and coming back always shows where things got to. Renders an empty placeholder when there's nothing to show. #}
 <div
   id="transfer-activity" class="contents"
   {% if transfer_polling %}hx-get="{% url 'transfer_activity' %}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}
 >
   {% if transfer_sessions or running_backups or export_jobs %}
-    <section class="s-section">
-      <div class="flex items-center justify-between gap-3 mb-3">
-        <h3 class="s-section-title !mb-0">Activity</h3>
-        {% if transfer_polling %}<span class="s-badge is-off">In progress</span>{% endif %}
+    <section class="s-card" aria-labelledby="set-activity-title">
+      <div class="set-tile-head !mb-1">
+        <div>
+          <h3 id="set-activity-title" class="s-section-title">In progress</h3>
+          <p class="s-section-desc">You can leave this page. You'll get a notification when there's something to do.</p>
+        </div>
+        {% if transfer_polling %}<span class="s-badge is-off">Running</span>{% endif %}
       </div>
-      <p class="s-section-desc !mt-0">Imports and backups keep running if you leave this page. You'll get a notification when there's something to do.</p>
-      <div class="s-card">
 
       {% for b in running_backups %}
-        <div class="px-5 py-3.5 border-b border-line last:border-b-0">
-          <div class="flex items-center gap-3">
-            <span class="text-info flex-none">{% icon "server" "w-4 h-4" %}</span>
-            <div class="flex-1 min-w-0 text-sm font-semibold truncate">Backing up to {{ b.get_kind_display }}</div>
-            <span class="text-xs text-ink-dim flex-none">Running</span>
+        <div class="set-item">
+          <span class="set-ico text-info" aria-hidden="true">{% icon "refresh-cw" "w-5 h-5" %}</span>
+          <div class="set-item-text">
+            <div class="set-item-title truncate">Backing up to {{ b.get_kind_display }}</div>
+            <div class="set-progress"><div class="set-progress-fill w-1/3 animate-pulse"></div></div>
           </div>
-          <div class="progress-track mt-2 overflow-hidden"><div class="progress-fill w-1/3 animate-pulse"></div></div>
         </div>
       {% endfor %}
 
       {% for j in export_jobs %}
-        <div class="px-5 py-3.5 border-b border-line last:border-b-0">
-          <div class="flex items-center gap-3">
-            <span class="flex-none {% if j.status == 'failed' %}text-error{% elif j.status == 'ready' %}text-success{% else %}text-primary{% endif %}">{% if j.status == 'ready' %}{% icon "check" "w-4 h-4" %}{% elif j.status == 'failed' %}{% icon "triangle-alert" "w-4 h-4" %}{% else %}{% icon "download" "w-4 h-4" %}{% endif %}</span>
-            <div class="flex-1 min-w-0">
-              <div class="text-sm font-semibold truncate">{{ j.label }}</div>
-              <div class="text-xs {% if j.status == 'failed' %}text-error{% else %}text-ink-dim{% endif %} truncate">{% if j.status == 'ready' %}{{ j.summary.done }} of {{ j.summary.counted }} kinds of data. {{ j.summary.left_out }}{% elif j.status == 'failed' %}Could not be built{% else %}Building{% endif %} &middot; started {{ j.created_at|timesince }} ago</div>
-            </div>
-            {% if j.status == 'ready' %}<a href="{% url 'export_job_download' j.id %}" class="s-btn flex-none">Download</a>{% endif %}
+        <div class="set-item">
+          <span class="set-ico {% if j.status == 'failed' %}text-error{% elif j.status == 'ready' %}text-success{% else %}text-ink-dim{% endif %}" aria-hidden="true">{% if j.status == 'ready' %}{% icon "circle-check" "w-6 h-6" %}{% elif j.status == 'failed' %}{% icon "triangle-alert" "w-5 h-5" %}{% else %}{% icon "refresh-cw" "w-5 h-5" %}{% endif %}</span>
+          <div class="set-item-text">
+            <div class="set-item-title truncate">{{ j.label }}</div>
+            {% if j.status == 'queued' or j.status == 'running' %}<div class="set-progress"><div class="set-progress-fill w-1/3 animate-pulse"></div></div>{% endif %}
+            <div class="set-item-sub truncate {% if j.status == 'failed' %}!text-error{% endif %}">{% if j.status == 'ready' %}{{ j.summary.done }} of {{ j.summary.counted }} kinds of data. {{ j.summary.left_out }}{% elif j.status == 'failed' %}Could not be built{% else %}Building{% endif %}, started {{ j.created_at|timesince }} ago</div>
           </div>
-          {% if j.status == 'queued' or j.status == 'running' %}<div class="progress-track mt-2 overflow-hidden"><div class="progress-fill w-1/3 animate-pulse"></div></div>{% endif %}
+          {% if j.status == 'ready' %}<a href="{% url 'export_job_download' j.id %}" class="s-btn flex-none">Download</a>{% endif %}
         </div>
       {% endfor %}
 
       {% for s in transfer_sessions %}
-        <div class="px-5 py-3.5 border-b border-line last:border-b-0">
-          <div class="flex items-center gap-3">
-            <span class="flex-none {% if s.status == 'failed' %}text-error{% elif s.status == 'completed' %}text-success{% else %}text-primary{% endif %}">{% if s.status == 'completed' %}{% icon "check" "w-4 h-4" %}{% elif s.status == 'failed' %}{% icon "triangle-alert" "w-4 h-4" %}{% else %}{% icon "upload" "w-4 h-4" %}{% endif %}</span>
-            <div class="flex-1 min-w-0">
-              <div class="text-sm font-semibold truncate">{{ s.label }}</div>
-              <div class="text-xs {% if s.status == 'failed' %}text-error{% else %}text-ink-dim{% endif %} truncate">{{ s.progress_text }} &middot; started {{ s.created_at|timesince }} ago</div>
-            </div>
-            {% if s.status == 'ready' %}
-              <a href="{% url 'import_review' s.id %}" class="s-btn flex-none">Review</a>
-            {% elif s.status == 'scanning' or s.status == 'importing' %}
-              <a href="{% url 'import_review' s.id %}" class="s-btn flex-none">Open</a>
-            {% else %}
-              <a href="{% url 'import_review' s.id %}" class="s-btn s-btn-ghost flex-none">View</a>
+        <div class="set-item">
+          <span class="set-ico {% if s.status == 'failed' %}text-error{% elif s.status == 'completed' %}text-success{% else %}text-ink-dim{% endif %}" aria-hidden="true">{% if s.status == 'completed' %}{% icon "circle-check" "w-6 h-6" %}{% elif s.status == 'failed' %}{% icon "triangle-alert" "w-5 h-5" %}{% else %}{% icon "refresh-cw" "w-5 h-5" %}{% endif %}</span>
+          <div class="set-item-text">
+            <div class="set-item-title truncate">{{ s.label }}</div>
+            {% if s.status == 'scanning' or s.status == 'importing' %}
+              <div class="set-progress">
+                {% if s.progress_pct is not None %}
+                  <div class="set-progress-fill" style="width: {{ s.progress_pct }}%"></div>
+                {% else %}
+                  <div class="set-progress-fill w-1/3 animate-pulse"></div>
+                {% endif %}
+              </div>
             {% endif %}
+            <div class="set-item-sub truncate {% if s.status == 'failed' %}!text-error{% endif %}">{{ s.progress_text }}, started {{ s.created_at|timesince }} ago</div>
           </div>
-          {% if s.status == 'scanning' or s.status == 'importing' %}
-            <div class="progress-track mt-2 overflow-hidden">
-              {% if s.progress_pct is not None %}
-                <div class="progress-fill" style="width: {{ s.progress_pct }}%"></div>
-              {% else %}
-                <div class="progress-fill w-1/3 animate-pulse"></div>
-              {% endif %}
-            </div>
+          {% if s.status == 'ready' %}
+            <a href="{% url 'import_review' s.id %}" class="s-btn flex-none">Review</a>
+          {% elif s.status == 'scanning' or s.status == 'importing' %}
+            <a href="{% url 'import_review' s.id %}" class="s-btn flex-none">Open</a>
+          {% else %}
+            <a href="{% url 'import_review' s.id %}" class="s-btn flex-none">View</a>
           {% endif %}
         </div>
       {% endfor %}
-      </div>
     </section>
   {% endif %}
 </div>

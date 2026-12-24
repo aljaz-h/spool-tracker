@@ -10,7 +10,7 @@
       <div class="sprog-row">
         <div class="sprog-side">
           <span class="sprog-pct">{{ show_progress.percent }}%</span>
-          <span class="sprog-sub">{% if show_progress.state == "start" %}0 of {{ show_progress.total }} ep{% else %}{{ show_progress.watched_minutes|runtime_hm }} &middot; {{ show_progress.watched }} ep{% endif %}</span>
+          <span class="sprog-sub">{% if show_progress.state == "start" %}0 of {{ show_progress.total }} ep{% else %}{{ show_progress.watched_minutes|runtime_hm }}, {{ show_progress.watched }} ep{% endif %}</span>
         </div>
         <div class="sprog-side sprog-side-right">
           {% if show_progress.state == "start" %}
@@ -21,7 +21,7 @@
             <span class="sprog-label">All caught up</span>
           {% else %}
             <span class="sprog-label">Left</span>
-            <span class="sprog-sub">{{ show_progress.left_minutes|runtime_hm }} &middot; {{ show_progress.left }} ep</span>
+            <span class="sprog-sub">{{ show_progress.left_minutes|runtime_hm }}, {{ show_progress.left }} ep</span>
           {% endif %}
         </div>
       </div>

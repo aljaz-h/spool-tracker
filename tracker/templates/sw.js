@@ -9,10 +9,24 @@
 // would risk showing stale watch history/lists instead of speeding
 // anything up WhiteNoise's own immutable, hash-named asset URLs don't
 // already cover client-side.
-const CACHE_NAME = "spool-static-v1";
+//
+// One exception: the offline page (mockup 29). It is stored when the worker
+// installs, together with the stylesheet and font it uses, and shown only
+// when a page navigation fails because there is no connection. A page that
+// loads (even with an error status) is passed through as it is. The offline
+// page is a plain file with nothing about anyone in it (views.offline_page),
+// and no page or API response is ever stored. There is no offline queue.
+const CACHE_NAME = "spool-static-v2";
+const OFFLINE_URL = "/offline/";
+const OFFLINE_ASSETS = [OFFLINE_URL, "/static/dist/app.css", "/static/fonts/figtree-latin-var.woff2"];
 
-self.addEventListener("install", () => {
-  self.skipWaiting();
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(OFFLINE_ASSETS))
+      .catch(() => undefined)
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener("activate", (event) => {
@@ -25,6 +39,14 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
+  if (event.request.mode === "navigate" && event.request.method === "GET" && url.origin === self.location.origin) {
+    event.respondWith(
+      fetch(event.request).catch(() =>
+        caches.open(CACHE_NAME).then((cache) => cache.match(OFFLINE_URL)).then((page) => page || Response.error())
+      )
+    );
+    return;
+  }
   if (event.request.method !== "GET" || url.origin !== self.location.origin || !url.pathname.startsWith("/static/")) {
     return;
   }

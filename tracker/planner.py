@@ -849,6 +849,79 @@ def tonight_context(profile, plan, now=None):
     return None
 
 
+def household_guide(viewer, profiles, day=None, now=None):
+    """One evening of the household's schedules side by side (the schedule
+    guide, ui/schedule_guide.html). Read-only: it never builds or tops up a
+    plan. A row's line is only what the plan's window really says ("Free
+    19:30 to 23:00"); nobody's whereabouts are guessed. A block is "shared"
+    when another shown member has the same title planned at an overlapping
+    time. Other members are only shown when they share their activity.
+    Returns None when no shown member has a schedule turned on."""
+    now = now or timezone.now()
+    tz = selectors.profile_zoneinfo(viewer)
+    day = day or now.astimezone(tz).date()
+    shown = [p for p in profiles if p.pk == viewer.pk or p.share_activity]
+    plans = {
+        plan.profile_id: plan
+        for plan in SchedulePlan.objects.filter(profile__in=shown, enabled=True)
+    }
+    if not plans:
+        return None
+    day_start, day_end = _at(day, datetime.time(0, 0), tz), _at(day + timedelta(days=1), datetime.time(0, 0), tz)
+    slots = list(
+        ScheduledSlot.objects.filter(profile_id__in=plans, start__gte=day_start, start__lt=day_end)
+        .exclude(status=ScheduledSlot.Status.MOVED)
+        .select_related("title")
+        .prefetch_related("episodes")
+    )
+    rows = []
+    for profile in shown:
+        plan = plans.get(profile.pk)
+        if not plan:
+            continue
+        window = window_for(plan, day.weekday())
+        own = [s for s in slots if s.profile_id == profile.pk]
+        views = []
+        for slot in own:
+            view = _slot_view(slot, now, tz, lambda s: True)
+            view["with"] = [
+                p for p in shown
+                if p.pk != profile.pk and any(
+                    o.profile_id == p.pk and o.title_id == slot.title_id and o.start < slot.end and slot.start < o.end
+                    for o in slots
+                )
+            ]
+            views.append(view)
+        rows.append({"profile": profile, "window": window, "slots": views})
+
+    # The hour range drawn: every window and block, rounded out to whole hours.
+    starts = [r["window"][0].hour for r in rows if r["window"]] + [v["start"].hour for r in rows for v in r["slots"]]
+    ends = [
+        (t.hour + (1 if t.minute else 0))
+        for t in [r["window"][1] for r in rows if r["window"]] + [v["end"].timetz() for r in rows for v in r["slots"] if v["end"].date() == day]
+    ]
+    first = min(starts) if starts else 18
+    last = max(ends) if ends else 23
+    if any(v["end"].date() > day for r in rows for v in r["slots"]):
+        last = 24
+    last = max(last, first + 1)
+    span = (last - first) * 60
+
+    def pct(minutes):
+        return round(max(0, min(span, minutes - first * 60)) * 100 / span, 3)
+
+    for row in rows:
+        if row["window"]:
+            s, e = row["window"]
+            row["free"] = {"left": pct(s.hour * 60 + s.minute), "width": pct(e.hour * 60 + e.minute) - pct(s.hour * 60 + s.minute)}
+        for v in row["slots"]:
+            a = v["start"].hour * 60 + v["start"].minute
+            b = (24 * 60) if v["end"].date() > day else v["end"].hour * 60 + v["end"].minute
+            v["left"], v["width"] = pct(a), pct(b) - pct(a)
+    hours = [{"label": f"{h:02d}:00", "left": pct(h * 60)} for h in range(first, last)]
+    return {"day": day, "rows": rows, "hours": hours}
+
+
 def remaining_minutes(profile, plan, now=None):
     """(minutes, titles counted) still to watch across the plan's lists:
     released episodes and movies only - nothing unaired or upcoming."""

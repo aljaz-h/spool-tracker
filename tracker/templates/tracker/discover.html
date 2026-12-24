@@ -1,6 +1,8 @@
 {% extends "tracker/base.html" %}
 {% load ui %}{% load tracker_extras icons %}
-{% block title %}{{ page_title }} · Spool{% endblock %}
+{% block title %}{{ page_title }} | Spool{% endblock %}
+{% block body_attrs %}{% if hero_lazy or hero_items %} data-hero{% endif %}{% endblock %}
+{% block hero_preload %}{% if hero_items %}{% hero_preload hero_items.0.backdrop_url %}{% endif %}{% endblock %}
 {% block content %}
 
 <div>
@@ -15,21 +17,11 @@
       hx-get="{{ hero_url }}" hx-trigger="load, retry" hx-swap="outerHTML"
       @htmx:before-request="failed = false" @htmx:response-error="failed = true" @htmx:send-error="failed = true"
     >
-      <section x-show="!failed" class="discover-hero bleed -mt-6 sm:-mt-8 lg:-mt-10 mb-8" role="status" aria-busy="true">
+      <section x-show="!failed" class="discover-hero bleed mb-8" role="status" aria-busy="true">
         <span class="sr-only">Loading trending titles</span>
         <div class="skel absolute inset-0 !rounded-none" aria-hidden="true"></div>
-        <div class="discover-hero-head page">
-          <h1 class="page-title">{{ page_title }}</h1>
-          <p class="page-subtitle">{{ page_blurb }}</p>
-        </div>
       </section>
       <div x-show="failed" x-cloak role="alert" class="mb-6">
-        <div class="page-head !mb-3">
-          <div>
-            <h1 class="page-title">{{ page_title }}</h1>
-            <p class="page-subtitle">{{ page_blurb }}</p>
-          </div>
-        </div>
         <p class="text-sm text-ink-dim">Couldn't load what's trending.</p>
         <button type="button" class="btn btn-soft min-h-11 mt-2" @click="htmx.trigger($el.closest('[hx-get]'), 'retry')">Try again</button>
       </div>
@@ -39,13 +31,18 @@
   {% endif %}
 
   {% comment %}
-    Toolbar: category tabs on the left (underline tabs - the page's own
-    sub-navigation), the Filters popover trigger on the right. Active
+    Toolbar (mockup 04): the page title and the category tabs as pills on
+    the left, Hide watched / Filters / Sort / layout on the right. Active
     filters show as removable chips underneath (see below).
   {% endcomment %}
-  <div class="flex items-end justify-between gap-4 mb-7 border-b border-line">
-    {% ui_tabs category_tabs "underline" "Category" "!border-b-0 min-w-0" %}
-    <div class="pb-2 flex-none flex items-center gap-4">
+  {% comment %}Phone-only Movies/TV/Anime switch. It sits below the hero so the see-through header never covers it.{% endcomment %}
+  {% include "tracker/partials/discover_type_switcher.html" %}
+  <div class="discover-toolbar">
+    <div class="discover-toolbar-start">
+      <h1 class="discover-title">{{ page_title }}</h1>
+      {% ui_tabs category_tabs "segmented" "Category" "discover-tabs" %}
+    </div>
+    <div class="flex-none flex items-center gap-3 flex-wrap">
     {% if not is_collections %}
       {% comment %}
         "Hide watched" is the Watched Display preference set to Hide (the same
@@ -357,9 +354,9 @@
         data-discover-layout before first paint and app.css lays the same tiles out
         as rows.
       {% endcomment %}
-      <label class="flex items-center gap-2 text-sm text-ink-dim max-sm:hidden">
-        Sort
-        <select name="sort" form="discover-filters-form" class="select select-sm w-auto text-base-content min-h-11" onchange="this.form.requestSubmit()">
+      <label class="discover-sort max-sm:hidden">
+        <span>Sort</span>
+        <select name="sort" form="discover-filters-form" onchange="this.form.requestSubmit()">
           {% for value, sort_name in sort_options %}<option value="{{ value }}"{% if value == selected_sort %} selected{% endif %}>{{ sort_name }}</option>{% endfor %}
         </select>
       </label>
@@ -372,10 +369,17 @@
   </div>
 
   {% include "tracker/partials/discover_active_filters.html" %}
-{% if grid_lazy %}
+  <div class="discover-panel">
+  {% if grid_lazy %}
     {% include "tracker/partials/lazy_block.html" with url=grid_url trigger="load" skeleton="tracker/partials/skeleton_discover_grid.html" heading="" label="titles" %}
   {% else %}
     {% include "tracker/partials/discover_grid.html" %}
+  {% endif %}
+  </div>
+  {% if not is_collections %}
+    {# Under 90 minutes / Continue watching / Airing next (mockups 04-06). #}
+    {% url 'discover_shelf' type_key as shelf_url %}
+    {% include "tracker/partials/lazy_block.html" with url=shelf_url trigger="intersect once" wrapper_class="dash-tile discover-shelf" skeleton="tracker/partials/skeleton_tile_posters.html" heading="" label="this row" %}
   {% endif %}
 
 </div>

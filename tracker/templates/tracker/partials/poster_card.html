@@ -36,7 +36,7 @@ to avoid triggering navigation.
   remove reveal in the top-right corner on hover/focus (first tap on
   touch, see base.html's watch-progress-card handlers).
   {% endcomment %}
-  <div class="{{ width_class|default:"w-[280px] flex-none" }} discover-tile watch-progress-card media-card cw-card" id="watch-progress-card-{{ title.pk }}" {% if oob %}hx-swap-oob="true"{% endif %}>
+  <div class="{{ width_class|default:"w-[280px] flex-none" }} discover-tile watch-progress-card media-card cw-card" id="watch-progress-card-{{ title.pk }}" style="--cw-fill: {{ progress.percent|default:0 }}%" {% if oob %}hx-swap-oob="true"{% endif %}>
     <div class="media-card-art">
       <div class="backdrop cw-art {% if not progress.still_url %}{{ title.pk|gradient_class }}{% endif %}">
         {% if progress.still_url %}
@@ -50,9 +50,9 @@ to avoid triggering navigation.
         <div class="absolute inset-x-0 bottom-0 z-10 px-3 pb-3 pointer-events-none">
           <div class="text-[16px] font-bold text-white truncate leading-tight">{{ title.name }}</div>
           {% if progress.season %}
-            <div class="text-[12px] text-white/70 truncate mt-0.5">{% epcode progress.season progress.episode_number %}{% if progress.episode_name %} · {{ progress.episode_name }}{% endif %}</div>
+            <div class="text-[12px] text-white/70 truncate mt-0.5">{% epcode progress.season progress.episode_number %}{% if progress.episode_name %}, {{ progress.episode_name }}{% endif %}</div>
           {% else %}
-            <div class="text-[12px] text-white/70 truncate mt-0.5">{{ title.media_type|media_label }}{% if title.year %} · {{ title.year }}{% endif %}</div>
+            <div class="text-[12px] text-white/70 truncate mt-0.5">{{ title.media_type|media_label }}{% if title.year %}, {{ title.year }}{% endif %}</div>
           {% endif %}
         </div>
       </div>
@@ -99,17 +99,19 @@ to avoid triggering navigation.
   {% with w=watched_by_title|get_item:title.pk ip=in_progress_by_title|get_item:title.pk wc=watch_count_by_title|get_item:title.pk %}
   <div class="{{ width_class|default:"w-[168px] flex-none" }} discover-tile media-card">
     <div class="media-card-art">
-      <a href="{{ detail_url }}" class="poster block {% if not title.poster_url %}{{ title.pk|gradient_class }}{% endif %}" tabindex="-1" aria-hidden="true" aria-label="{{ title.name }}">
+      <a href="{{ detail_url }}" class="poster block" tabindex="-1" aria-hidden="true" aria-label="{{ title.name }}">
         {% if title.poster_url %}
           <img src="{{ title.poster_url|poster_size:"w342" }}" srcset="{{ title.poster_url|poster_srcset }}" alt="" {% if eager %}fetchpriority="high"{% else %}loading="lazy"{% endif %} class="absolute inset-0">
+        {% else %}
+          <span class="poster-missing">{% if title.media_type == "movie" %}{% icon "clapperboard" "w-8 h-8" %}{% else %}{% icon "tv" "w-8 h-8" %}{% endif %}<span class="poster-missing-name">{{ title.name }}</span></span>
         {% endif %}
         {% if ip %}
-          <span class="card-state card-state-progress" title="Watching">&#9654;</span>
+          <span class="card-state card-state-progress" title="Watching">{% icon "play-fill" "w-3 h-3" %}<span class="sr-only">Watching</span></span>
         {% elif w %}
-          <span class="card-state card-state-watched" title="Watched{% if wc > 1 %} {{ wc }} times{% endif %}">&#10003;{% if wc > 1 %}<span>{{ wc }}</span>{% endif %}</span>
+          <span class="card-state card-state-watched" title="Watched{% if wc > 1 %} {{ wc }} times{% endif %}">{% icon "check" "ico-sm w-3.5 h-3.5" %}{% if wc > 1 %}<span>{{ wc }}</span>{% endif %}<span class="sr-only">Watched</span></span>
         {% endif %}
         {% if event_profile %}
-          <span class="absolute top-1.5 right-1.5 z-10 flex items-center gap-1 rounded-full bg-black/75 pl-0.5 pr-2 py-0.5 max-w-[80%] pointer-events-none">
+          <span class="absolute top-1.5 left-1.5 z-10 flex items-center gap-1 rounded-full bg-black/75 pl-0.5 pr-2 py-0.5 max-w-[80%] pointer-events-none">
             {% if event_profile.avatar_image %}
               <span class="w-4 h-4 rounded-full bg-cover bg-center flex-none" style="background-image:url('{{ event_profile.avatar_image.url }}')"></span>
             {% else %}

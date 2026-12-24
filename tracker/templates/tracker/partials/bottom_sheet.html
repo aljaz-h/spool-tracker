@@ -24,7 +24,7 @@
   role="dialog"
   aria-modal="true"
   aria-label="More"
-  class="lg:hidden fixed inset-x-0 bottom-0 z-50 bg-base-200 rounded-t-2xl shadow-2xl pb-[max(1rem,env(safe-area-inset-bottom))]"
+  class="lg:hidden fixed inset-x-0 bottom-0 z-50 bg-base-200 rounded-t-3xl shadow-2xl pb-[max(1rem,env(safe-area-inset-bottom))]"
   x-data="{ dragY: 0, dragging: false, startY: 0 }"
   @touchstart="dragging = true; dragY = 0; startY = $event.touches[0].clientY"
   @touchmove.prevent="if (dragging) { dragY = Math.max(0, $event.touches[0].clientY - startY); $el.style.transform = `translateY(${dragY}px)` }"
@@ -60,113 +60,50 @@
 
   {% comment %}
     "You" sheet, opened from the bottom nav's avatar tab: who you are
-    (avatar, name, a link to your profile), then the library pages the
-    four other tabs don't cover, friends, and Settings / Log out last.
+    (avatar, name, level - opens your profile), then the pages the other
+    tabs don't cover (the same set as the navbar's Activity and account
+    menus), the household, and Settings / Sign out last.
   {% endcomment %}
   <div class="flex items-center justify-between gap-3 px-5 pb-3">
     {% url 'my_profile' as profile_url %}
-    <a href="{{ profile_url }}" @click="bottomSheetOpen = false" class="flex items-center gap-3 min-w-0 group">
-      {% if active_profile %}
-        <span class="w-11 h-11 rounded-full flex-none flex items-center justify-center text-base font-bold border-2 {% if active_profile.avatar_image %}bg-cover bg-center{% endif %}" style="border-color:{{ active_profile.avatar_color }};{% if active_profile.avatar_image %}background-image:url('{{ active_profile.avatar_image.url }}'){% else %}background:{{ active_profile.avatar_color }};color:{{ active_profile.avatar_color|on_color }};{% endif %}">{% if not active_profile.avatar_image %}{{ active_profile.display_name|first|upper }}{% endif %}</span>
-      {% endif %}
+    <a href="{{ profile_url }}" @click="bottomSheetOpen = false" class="flex items-center gap-3 min-w-0">
+      {% if active_profile %}{% include "tracker/partials/avatar.html" with profile=active_profile size="w-12 h-12" text="text-lg" %}{% endif %}
       <span class="min-w-0">
-        <h2 class="text-base font-semibold truncate">{% if active_profile %}{{ active_profile.display_name }}{% else %}You{% endif %}</h2>
-        <span class="block text-[13px] text-ink-dim group-hover:text-primary">View profile &rarr;</span>
+        <h2 class="text-[17px] font-bold truncate">{% if active_profile %}{{ active_profile.display_name }}{% else %}You{% endif %}</h2>
+        <span class="block text-sm text-ink-dim truncate">{% if my_level %}Level {{ my_level.level }}, {{ my_level.name }}{% else %}Your profile{% endif %}</span>
       </span>
     </a>
-    <button
-      type="button"
-      @click="bottomSheetOpen = false"
-      aria-label="Close"
-      class="w-9 h-9 flex-none flex items-center justify-center rounded-lg text-ink-dim hover:text-base-content"
-    >
-      {% icon "x" "w-4 h-4" %}
-    </button>
+    <button type="button" @click="bottomSheetOpen = false" aria-label="Close" class="icon-plain text-ink-dim flex-none">{% icon "x" "w-5 h-5" %}</button>
   </div>
-
   <nav class="px-3 pb-2 flex flex-col" aria-label="Library">
-    {% url 'calendar' as calendar_url %}
-    <a href="{{ calendar_url }}" @click="bottomSheetOpen = false" class="sheet-row">{% icon "calendar-days" "w-5 h-5 text-ink-dim" %}Calendar</a>
-    {% url 'history' as history_url %}
-    <a href="{{ history_url }}" @click="bottomSheetOpen = false" class="sheet-row">{% icon "history" "w-5 h-5 text-ink-dim" %}History</a>
-    {% url 'lists' as lists_url %}
-    <a href="{{ lists_url }}" @click="bottomSheetOpen = false" class="sheet-row">{% icon "list-checks" "w-5 h-5 text-ink-dim" %}Lists</a>
-    {% url 'stats' as stats_url %}
-    <a href="{{ stats_url }}" @click="bottomSheetOpen = false" class="sheet-row">{% icon "bar-chart-3" "w-5 h-5 text-ink-dim" %}Stats</a>
-    {% if show_activity_nav %}
-      {% url 'activity' as activity_url %}
-      <a href="{{ activity_url }}" @click="bottomSheetOpen = false" class="sheet-row">{% icon "users" "w-5 h-5 text-ink-dim" %}Activity</a>
-    {% endif %}
+    <a href="{% url 'calendar' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "calendar-days" "ico-menu w-5 h-5" %}<span class="menu-row-label">Calendar</span></a>
+    <a href="{% url 'lists' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "list-checks" "ico-menu w-5 h-5" %}<span class="menu-row-label">Lists</span></a>
+    <a href="{% url 'history' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "history" "ico-menu w-5 h-5" %}<span class="menu-row-label">History</span></a>
+    <a href="{% url 'stats' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "bar-chart-3" "ico-menu w-5 h-5" %}<span class="menu-row-label">Stats</span></a>
+    {% if show_activity_nav %}<a href="{% url 'activity' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "users" "ico-menu w-5 h-5" %}<span class="menu-row-label">Household activity</span></a>{% endif %}
+    <a href="{% url 'badges' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "medal" "ico-menu w-5 h-5" %}<span class="menu-row-label">Badges</span></a>
+    <a href="{% url 'wrapped' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "star" "ico-menu w-5 h-5" %}<span class="menu-row-label">Wrapped</span></a>
   </nav>
   {% if other_profiles %}
-    {% comment %}
-      Same list/action topbar.html's own Friends dropdown renders
-      (profile_popup_modal, a single <dialog> living in topbar.html -
-      reachable here too since id="..." elements are addressable as
-      plain globals, same as that dropdown's own onclick already relies
-      on) - just laid out as an inline list instead of a small floating
-      panel, which wouldn't read well stacked on top of an already
-      full-width sheet.
-
-      Collapsed by default to a single toggle row (tap anywhere on it to
-      expand into the full name/last-active list below, sharing this
-      same card rather than sitting in its own separate block) - showing
-      every friend's full row here always ate a lot of vertical space on
-      a household with more than a couple of people. No avatar circles/
-      count-overflow logic to keep in sync with the row's own measured
-      width here - just the one line of text plus a chevron that flips
-      with the expanded state, same rotate-180 pattern settings.html's
-      own mobile nav dropdown uses.
-
-      grid-cols-[1fr_auto_1fr] (not equal 1fr/1fr/1fr thirds) is
-      deliberate - it's what actually keeps "N Friends" visually
-      centered on the row as a whole regardless of how wide "Friends" or
-      the chevron end up being either side of it, the same "flanked by
-      two equal flexible tracks" trick this needs since the two sides
-      aren't the same width. justify-self-end (a grid-item property)
-      positions the chevron's own span, rather than wrapping it in a
-      nested flex container and justify-end-ing its child - confirmed
-      live that the flex+justify-end version put the icon at its span's
-      *start* specifically once rotate-180 was also active, not the
-      end (unclear why, but real and reproducible); pinning position at
-      the grid level sidesteps whatever that interaction was entirely.
-    {% endcomment %}
-    <div class="px-5 pb-4" x-data="{ expanded: false }">
-      {% if active_profile %}
-        <div class="bg-base-300 rounded-xl p-1 mb-3">
-          <div class="px-3 pt-2 pb-1 text-xs font-semibold text-ink-dim">Me</div>
-          {% include "tracker/partials/friend_row.html" with p=active_profile close="bottomSheetOpen = false" stacked=True me=True %}
-        </div>
-      {% endif %}
-      <div class="bg-base-300 rounded-xl overflow-hidden">
-        <button
-          type="button"
-          @click="expanded = !expanded"
-          :aria-expanded="expanded.toString()"
-          class="w-full grid grid-cols-[1fr_auto_1fr] items-center text-ink-dim hover:text-base-content px-4 py-3 transition-colors"
-        >
-          <span class="text-xs font-semibold justify-self-start">Friends</span>
-          <span class="text-xs font-semibold justify-self-center">{{ other_profiles|length }} Friend{{ other_profiles|length|pluralize }}</span>
-          <span class="justify-self-end transition-transform" :class="expanded ? 'rotate-180' : ''">
-            {% icon "chevron-down" "w-4 h-4" %}
-          </span>
-        </button>
-
-        <div x-show="expanded" x-cloak class="border-t border-line flex flex-col p-1">
-          {% for p in other_profiles %}
-            {% include "tracker/partials/friend_row.html" with p=p close="bottomSheetOpen = false" stacked=True %}
-          {% endfor %}
-        </div>
+    {# The household, folded to one row so a big household doesn't fill the sheet. #}
+    <div class="px-3 pb-2" x-data="{ expanded: false }">
+      <button type="button" @click="expanded = !expanded" :aria-expanded="expanded.toString()" class="menu-row w-full">
+        {% icon "users" "ico-menu w-5 h-5" %}<span class="menu-row-label">Household</span><span class="menu-row-hint">{{ other_profiles|length }} other{{ other_profiles|length|pluralize }}</span>
+        <span class="transition-transform text-ink-dim" :class="expanded ? 'rotate-180' : ''">{% icon "chevron-down" "ico-sm w-4 h-4" %}</span>
+      </button>
+      <div x-show="expanded" x-cloak class="flex flex-col pt-1">
+        {% for p in other_profiles %}
+          {% include "tracker/partials/friend_row.html" with p=p close="bottomSheetOpen = false" stacked=True %}
+        {% endfor %}
       </div>
     </div>
   {% endif %}
-  <div class="mx-6 h-px bg-line"></div>
-  <nav class="px-3 pt-2 pb-4 flex flex-col" aria-label="Account">
-    {% url 'settings' as settings_url %}
-    <a href="{{ settings_url }}" @click="bottomSheetOpen = false" class="sheet-row">{% icon "settings" "w-5 h-5 text-ink-dim" %}Settings</a>
+  <div class="menu-sep" role="separator"></div>
+  <nav class="px-3 pt-1 pb-4 flex flex-col" aria-label="Account">
+    <a href="{% url 'settings' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "settings" "ico-menu w-5 h-5" %}<span class="menu-row-label">Settings</span></a>
     <form method="post" action="{% url 'logout' %}">
       {% csrf_token %}
-      <button type="submit" class="sheet-row w-full text-left">{% icon "log-out" "w-5 h-5 text-ink-dim" %}Log out</button>
+      <button type="submit" class="menu-row w-full">{% icon "log-out" "ico-menu w-5 h-5" %}<span class="menu-row-label">Sign out</span></button>
     </form>
   </nav>
 </div>

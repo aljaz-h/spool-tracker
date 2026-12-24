@@ -1,6 +1,6 @@
 {% extends "tracker/base.html" %}
 {% load icons %}
-{% block title %}Export to {{ fmt_label }} · Spool{% endblock %}
+{% block title %}Export to {{ fmt_label }} | Spool{% endblock %}
 {% block content %}
   {# context: fmt, fmt_label, blurb, summary ({items, done, counted}), will/partly/wont/nothing (lists of {label, text, reason}), percent. What an export in another service's layout would hold, before it is downloaded. #}
   <div class="max-w-xl mx-auto py-6">
@@ -73,7 +73,7 @@
     {% endif %}
 
     {% if background %}
-      <p class="text-[12.5px] text-ink-dim mt-5">Your library is big, so the file is built in the background. You will get a notification with the download link, and it also shows under Activity on the Import and export page for {{ keep_days }} days.</p>
+      <p class="text-[12.5px] text-ink-dim mt-5">Your library is big, so the file is built in the background. You will get a notification with the download link, and it also shows under Activity on the Import and backups page for {{ keep_days }} days.</p>
     {% endif %}
 
     <form method="post" action="{% url 'export_format_download' fmt %}" class="flex items-center gap-3 mt-6">

@@ -69,7 +69,7 @@
     @click="bottomSheetOpen = true"
     :aria-expanded="bottomSheetOpen.toString()"
     aria-haspopup="dialog"
-    class="dock-tab{% if url_name|in_list:'my_profile,settings,calendar,history,member_history,lists,list_detail,stats,member_stats,activity' %} is-active{% endif %}"
+    class="dock-tab{% if url_name|in_list:'my_profile,settings,calendar,history,member_history,lists,list_detail,stats,member_stats,activity,badges,badge_detail' %} is-active{% endif %}"
     :class="bottomSheetOpen && 'is-active'"
   >
     {% if active_profile %}

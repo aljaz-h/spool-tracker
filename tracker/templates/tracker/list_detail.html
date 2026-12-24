@@ -1,6 +1,6 @@
 {% extends "tracker/base.html" %}
 {% load icons %}
-{% block title %}{{ watchlist.name }} · Spool{% endblock %}
+{% block title %}{{ watchlist.name }} | Spool{% endblock %}
 {% block content %}
 {% comment %}
   drawer-toggle/drawer-content/drawer-side must stay flat siblings under
@@ -14,12 +14,13 @@
   <div class="drawer-content">
 
 
-    <div class="flex justify-between items-end flex-wrap gap-4 mb-7">
+    <div class="lst-head">
       <div class="min-w-0">
-        <a href="{% url 'lists' %}" class="text-[13px] text-ink-dim hover:text-base-content">&larr; Lists</a>
-        <h1 class="page-title mt-2">{{ watchlist.name }}</h1>
-        <div class="text-ink-dim text-sm mt-2 flex items-center gap-1.5 flex-wrap">
-          {{ total_count }} title{{ total_count|pluralize }} ·
+        <a href="{% url 'lists' %}" class="lst-crumb">{% icon "chevron-left" "ico-sm w-4 h-4" %}Lists</a>
+        <h1 class="page-title mt-1">{{ watchlist.name }}</h1>
+        <div class="text-ink-dim text-[15px] mt-2 flex items-center gap-1.5 flex-wrap">
+          {% if watchlist.is_shared %}{% icon "users" "w-4 h-4" %}{% else %}{% icon "lock" "w-4 h-4" %}{% endif %}
+          {{ total_count }} title{{ total_count|pluralize }},
           {% if can_manage %}
             {# Only the list's own creator can (un)share it - can_manage, not is_owner, unlike the Featured Lists star which is an owner-only curation power (list_card.html). #}
             <form method="post" action="{% url 'toggle_list_shared' watchlist.id %}">
@@ -29,14 +30,13 @@
                 class="inline-flex items-center gap-1 hover:text-base-content underline decoration-dotted underline-offset-2 cursor-pointer min-h-6"
                 title="{% if watchlist.is_shared %}Make private{% else %}Share with household{% endif %}"
               >
-                {% if watchlist.is_shared %}{% icon "users" "w-3.5 h-3.5" %} shared{% else %}{% icon "eye-off" "w-3.5 h-3.5" %} private{% endif %}
-              </button>
+                {% if watchlist.is_shared %}shared{% else %}private{% endif %}</button>,
             </form>
           {% else %}
-            {% if watchlist.is_shared %}shared{% else %}private{% endif %}
+            <span>{% if watchlist.is_shared %}shared{% else %}private{% endif %},</span>
           {% endif %}
-          · by {{ watchlist.profile.display_name }}
-          {% if editors and not can_manage %}· editors: {% for p in editors %}{{ p.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}
+          by {{ watchlist.profile.display_name }}
+          {% if editors and not can_manage %}, editors: {% for p in editors %}{{ p.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}
         </div>
         {% if can_manage and watchlist.is_shared and not watchlist.is_watchlist and editor_candidates %}
           <details class="mt-2 text-[13px]">
@@ -58,13 +58,13 @@
         {% endif %}
         <div class="flex flex-wrap items-center gap-1.5 mt-2" x-data="{ editingTags: false }">
           {% for tag in watchlist.tags %}
-            <span class="text-xs text-ink-dim">#{{ tag }}</span>
+            <span class="lst-chip">#{{ tag }}</span>
           {% endfor %}
           {% if can_manage %}
             <button
               type="button" @click="editingTags = true" x-show="!editingTags"
-              class="text-[12px] text-ink-faint hover:text-base-content underline decoration-dotted underline-offset-2 min-h-6"
-            >{% if watchlist.tags %}edit tags{% else %}+ add tags{% endif %}</button>
+              class="lst-chip lst-chip-btn"
+            >{% if watchlist.tags %}Edit tags{% else %}{% icon "plus" "w-3.5 h-3.5" %}Add tags{% endif %}</button>
             <form
               method="post" action="{% url 'update_list_tags' watchlist.id %}"
               x-show="editingTags" x-cloak class="flex items-center gap-1.5"
@@ -80,34 +80,37 @@
           {% endif %}
         </div>
       </div>
-      <div class="flex gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         {% if total_count %}
           <button
             type="button"
-            class="btn btn-sm btn-soft"
+            class="pf-pill"
             hx-get="{% url 'watchlist_roulette' watchlist.id %}"
             hx-target="#roulette-modal-content"
             hx-swap="innerHTML"
             hx-on::after-request="document.getElementById('roulette_modal').showModal()"
-          >{% icon "refresh-cw" "w-4 h-4" %} Spin</button>
+          >{% icon "refresh-cw" "w-4 h-4" %}Spin</button>
         {% endif %}
         {% if can_edit %}
-          <button @click="showSearch = !showSearch" class="btn btn-primary btn-sm">+ Add title</button>
+          <button type="button" @click="showSearch = !showSearch" class="pf-pill is-primary">+ Add title</button>
         {% endif %}
-        {% if can_manage %}
-          {% if not watchlist.is_watchlist %}
-            {# The auto-managed Watchlist can't be deleted - see views.delete_list. #}
-            <form method="post" action="{% url 'delete_list' watchlist.id %}" onsubmit="return confirm('Delete \'{{ watchlist.name|escapejs }}\'? This can\'t be undone.');">
-              {% csrf_token %}
-              <button type="submit" class="btn btn-sm btn-ghost text-ink-dim hover:text-error">Delete list</button>
-            </form>
-          {% endif %}
+        {% if can_manage and not watchlist.is_watchlist %}
+          {# The auto-managed Watchlist can't be deleted - see views.delete_list. Mockup 10 keeps Delete behind the "more" button. #}
+          <div class="relative" x-data="{ more: false }" @click.outside="more = false" @keydown.escape.window="more = false">
+            <button type="button" class="sch-nav" aria-label="More list actions" aria-haspopup="true" :aria-expanded="more.toString()" @click="more = !more">{% icon "ellipsis" "w-5 h-5" %}</button>
+            <div x-show="more" x-cloak class="menu-surface absolute right-0 top-full mt-2 z-30 w-48 p-1.5 rounded-2xl">
+              <form method="post" action="{% url 'delete_list' watchlist.id %}" onsubmit="return confirm('Delete \'{{ watchlist.name|escapejs }}\'? This can\'t be undone.');">
+                {% csrf_token %}
+                <button type="submit" class="w-full text-left px-3 min-h-11 rounded-xl text-[14px] text-error hover:bg-base-300">Delete list</button>
+              </form>
+            </div>
+          </div>
         {% endif %}
       </div>
     </div>
 
     {% if can_edit %}
-      <div x-show="showSearch" x-cloak class="surface p-4 mb-7 max-w-2xl">
+      <div x-show="showSearch" x-cloak class="dash-tile mb-6 max-w-2xl">
         <input
           type="search" name="q" aria-label="Search titles to add" placeholder="Search titles to add…" autocomplete="off"
           hx-get="{% url 'search_titles' watchlist.id %}" hx-trigger="input changed delay:200ms" hx-target="#search-results"
@@ -129,7 +132,7 @@
       hx-get="{% url 'list_stats' watchlist.id %}?tiles={{ stats_tiles }}" hx-trigger="load, retry, list-changed from:body" hx-swap="innerHTML"
       @htmx:before-request="failed = false" @htmx:response-error="failed = true" @htmx:send-error="failed = true"
     >
-      <div x-show="!failed">{% include "tracker/partials/skeleton_list_stats.html" %}</div>
+      <div x-show="!failed">{% if total_count %}{% include "tracker/partials/skeleton_list_stats.html" %}{% endif %}</div>
       <div x-show="failed" x-cloak role="alert" class="mb-7">
         <p class="text-sm text-ink-dim">Couldn't load the list stats.</p>
         <button type="button" class="btn btn-soft min-h-11 mt-2" @click="htmx.trigger($el.closest('[hx-get]'), 'retry')">Try again</button>
@@ -180,7 +183,6 @@
       </div>
     </div>
   </div>
-</div>
 
 <dialog id="roulette_modal" class="modal" aria-labelledby="roulette-modal-heading">
   <div class="modal-box bg-base-200 rounded-2xl p-5 max-w-sm">

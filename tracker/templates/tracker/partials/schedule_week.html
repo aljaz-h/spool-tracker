@@ -51,7 +51,7 @@
                 {% elif slot.waiting %}<span class="sch-tag text-info">Waiting</span>
                 {% elif slot.is_next %}<span class="sch-tag text-base-content">Next</span>{% endif %}
                 <a href="{% url 'title_detail' slot.title.pk %}" class="sch-slot-title">{{ slot.title.name }}</a>
-                <div class="sch-slot-meta">{{ slot.start|time:time_format_str }} &middot; {{ slot.label }}{% if slot.height > 70 %} &middot; {{ slot.duration }}{% endif %}</div>
+                <div class="sch-slot-meta">{{ slot.start|time:time_format_str }}, {{ slot.label }}{% if slot.height > 70 %}, {{ slot.duration }}{% endif %}</div>
               </div>
               {% if slot.actionable %}
                 <div class="sch-slot-actions">

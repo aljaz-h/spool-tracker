@@ -1,6 +1,16 @@
 {% load tracker_extras %}
-{# context: row_title, row (selectors.recommended_for_you_batch()'s per-type result, or None), my_lists plus selectors.discover_action_context()'s keys. One Recommended row; renders nothing when there is nothing to recommend, so the skeleton just goes away. #}
-{% if row %}
+{# context: row_title, row (selectors.recommended_for_you_batch()'s per-type result, or None), bare (the Dashboard's Recommended for you tile: just the posters, or a short note when there is nothing), my_lists plus selectors.discover_action_context()'s keys. #}
+{% if bare %}
+  {% if row and row.results %}
+    <div class="media-row">
+      {% for item in row.results %}
+        {% include "tracker/partials/discover_tile.html" with item=item %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="text-ink-dim">Nothing to recommend yet. Watch and rate a few more titles.</p>
+  {% endif %}
+{% elif row %}
   <section class="section">
     <div class="section-head">
       <h2 class="section-title">{{ row_title }}</h2>

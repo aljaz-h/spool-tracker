@@ -4,7 +4,7 @@
     <div class="sch-eyebrow">{{ summary.tonight.label }}</div>
     {% if summary.tonight.planned %}
       <div class="sch-big mt-1">{{ summary.tonight.planned }}</div>
-      <div class="text-[12.5px] text-ink-dim mt-1.5">{{ summary.tonight.titles }} title{{ summary.tonight.titles|pluralize }}{% if summary.tonight.window %} &middot; {{ summary.tonight.window.0|time:time_format_str }} to {{ summary.tonight.window.1|time:time_format_str }} free{% endif %}</div>
+      <div class="text-[12.5px] text-ink-dim mt-1.5">{{ summary.tonight.titles }} title{{ summary.tonight.titles|pluralize }}{% if summary.tonight.window %}, {{ summary.tonight.window.0|time:time_format_str }} to {{ summary.tonight.window.1|time:time_format_str }} free{% endif %}</div>
     {% else %}
       <div class="sch-big mt-1 text-ink-faint">Nothing</div>
       <div class="text-[12.5px] text-ink-dim mt-1.5">{% if summary.tonight.window %}{{ summary.tonight.window.0|time:time_format_str }} to {{ summary.tonight.window.1|time:time_format_str }} free{% else %}No free time planned{% endif %}</div>
@@ -19,6 +19,6 @@
   <div class="py-4 md:pl-6 min-w-0">
     <div class="sch-eyebrow">{{ summary.week.label }}</div>
     <div class="sch-big mt-1">{{ summary.week.slots }} slot{{ summary.week.slots|pluralize }}</div>
-    <div class="text-[12.5px] text-ink-dim mt-1.5">{{ summary.week.on_track }} on track{% if summary.week.moved %} &middot; {{ summary.week.moved }} moved to next slot{% endif %}</div>
+    <div class="text-[12.5px] text-ink-dim mt-1.5">{{ summary.week.on_track }} on track{% if summary.week.moved %}, {{ summary.week.moved }} moved to next slot{% endif %}</div>
   </div>
 </div>

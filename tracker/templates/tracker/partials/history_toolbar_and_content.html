@@ -1,30 +1,30 @@
 {% load icons %}
-{# context: same as history.html's own top-level context - this is the "everything that needs to stay in sync with the current filters" region: the toolbar (type toggle, search, Filters button + its active-filter dot, Select toggle) and the results below it. Swapped as one unit (not just #history-content) so the Filters dot and the type toggle's checked state never go stale after a period/sort/search change. #}
+{# context: same as history.html's own top-level context - this is the "everything that needs to stay in sync with the current filters" region: the toolbar (type toggle, search, Who picker, Filters button + its active-filter count, Select toggle) and the results below it. Swapped as one unit (not just #history-content) so the Filters count and the type toggle's checked state never go stale after a period/sort/search change. #}
 <form
   hx-get="{{ history_base_url }}"
   hx-target="#history-page"
   hx-trigger="change"
   hx-push-url="true"
-  class="flex justify-between items-center flex-wrap gap-3 mb-7"
+  class="hist-toolbar"
 >
-  <div class="flex items-center gap-3 flex-wrap">
+  <div class="flex items-center gap-2.5 flex-wrap min-w-0">
     {% comment %}
       has-checked: (CSS, not a server-rendered class) so the active pill
       updates the instant it's clicked, not only once the HTMX response
       swaps this whole region back in.
     {% endcomment %}
-    <div class="seg">
+    <div class="seg" role="radiogroup" aria-label="Type">
       <label class="seg-item cursor-pointer">
-        <input type="radio" name="type" value="all" class="hidden" {% if type_filter == "all" %}checked{% endif %}>All
+        <input type="radio" name="type" value="all" class="sr-only" {% if type_filter == "all" %}checked{% endif %}>All
       </label>
       <label class="seg-item cursor-pointer">
-        <input type="radio" name="type" value="movie" class="hidden" {% if type_filter == "movie" %}checked{% endif %}>Movies
+        <input type="radio" name="type" value="movie" class="sr-only" {% if type_filter == "movie" %}checked{% endif %}>Movies
       </label>
       <label class="seg-item cursor-pointer">
-        <input type="radio" name="type" value="tv" class="hidden" {% if type_filter == "tv" %}checked{% endif %}>TV
+        <input type="radio" name="type" value="tv" class="sr-only" {% if type_filter == "tv" %}checked{% endif %}>TV
       </label>
       <label class="seg-item cursor-pointer">
-        <input type="radio" name="type" value="anime" class="hidden" {% if type_filter == "anime" %}checked{% endif %}>Anime
+        <input type="radio" name="type" value="anime" class="sr-only" {% if type_filter == "anime" %}checked{% endif %}>Anime
       </label>
     </div>
     {% comment %}
@@ -37,34 +37,51 @@
       hx-trigger="change" listener, which would otherwise double-fire
       the request.
     {% endcomment %}
-    <div class="field w-48 sm:w-64">
-      {% icon "search" "w-3.5 h-3.5 text-ink-faint flex-none" %}
+    <label class="field hist-search">
+      {% icon "search" "w-4 h-4 text-ink-dim flex-none" %}
       <input
         type="text" name="q" value="{{ query }}"
-        placeholder="Search history…"
+        placeholder="Search history"
         aria-label="Search history"
         hx-trigger="input changed delay:400ms, search"
         @change.stop=""
       >
-    </div>
+    </label>
   </div>
   <input type="hidden" name="title" value="{{ title_filter.pk|default:"" }}">
   <div class="flex gap-2.5 flex-wrap items-center">
     {% comment %}
+      Who: the household profiles whose history you can open (your own,
+      plus anyone who shares their activity - the same rule as
+      member_history). There is no combined "Everyone" history, so the
+      picker switches between profiles. No name: it navigates, it is not
+      one of the form's filters.
+    {% endcomment %}
+    {% if all_profiles|length > 1 and active_profile %}
+      <label class="lst-sort">
+        <span class="text-ink-dim">Who</span>
+        <select aria-label="Whose history" @change.stop="window.location.href = $event.target.value">
+          {% for p in all_profiles %}
+            {% if p.pk == active_profile.pk %}
+              <option value="{% url 'history' %}" {% if p.pk == profile.pk %}selected{% endif %}>{{ p.display_name }} (you)</option>
+            {% elif p.share_activity %}
+              <option value="{% url 'member_history' p.pk %}" {% if p.pk == profile.pk %}selected{% endif %}>{{ p.display_name }}</option>
+            {% endif %}
+          {% endfor %}
+        </select>
+        {% icon "chevron-down" "ico-sm w-4 h-4" %}
+      </label>
+    {% endif %}
+    {% comment %}
       Same Alpine popover pattern as Discover's own Filters panel (see
       discover.html's own comment for why this isn't a daisyUI drawer -
       the permanent will-change:transform daisyUI's .drawer-side sets
-      blurs text on Windows Chrome/Edge). Period/sort now live right
-      inside this same <form> as type/search/title - the old drawer
-      needed them split out into a separate DOM branch (daisyUI's
-      CSS-only drawer requires drawer-side to be a literal sibling of
-      the drawer checkbox, which ruled out one shared <form>, hence the
-      old hx-include bridging both directions); a plain Alpine popover
-      has no such constraint. @scroll.window closes it too - the
-      trigger sits in the ordinary scrolling page (not a sticky header
-      like the topbar's own dropdowns), so the panel's once-computed
-      top/left would otherwise stay stuck at that original screen
-      position as the page scrolls past it.
+      blurs text on Windows Chrome/Edge). Period/sort live right inside
+      this same <form> as type/search/title. @scroll.window closes it -
+      the trigger sits in the ordinary scrolling page (not a sticky
+      header like the topbar's own dropdowns), so the panel's once-
+      computed top/left would otherwise stay stuck at that original
+      screen position as the page scrolls past it.
     {% endcomment %}
     <div class="relative" @click.outside="open = false" @scroll.window.passive="onScroll()" @keydown.escape.window="open = false" x-data="{
       open: false,
@@ -74,27 +91,25 @@
         this.btn = button;
         this.open = !this.open;
         if (!this.open) return;
-        this.$nextTick(() => window.positionPopover(button, this.$refs.panel, 224, false, 'right'));
+        this.$nextTick(() => window.positionPopover(button, this.$refs.panel, 256, false, 'right'));
       },
     }">
-      <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="btn btn-sm btn-ghost gap-1.5 cursor-pointer text-ink-dim hover:text-base-content">
-        {% icon "filter" "w-3.5 h-3.5" %}
+      <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="pf-pill hist-pill">
+        {% icon "sliders" "w-4 h-4" %}
         Filters
-        {% if period != "all" or sort != "new" %}
-          <span class="w-1.5 h-1.5 rounded-full bg-base-content/80"></span>
-        {% endif %}
+        {% if period != "all" and sort != "new" %}<span class="count-badge" aria-label="2 active">2</span>{% elif period != "all" or sort != "new" %}<span class="count-badge" aria-label="1 active">1</span>{% endif %}
       </button>
-      <div x-ref="panel" x-show="open" x-cloak class="fixed w-56 menu-surface z-40 flex flex-col">
+      <div x-ref="panel" x-show="open" x-cloak class="fixed w-64 menu-surface z-40 flex flex-col">
         <div class="flex items-center justify-between px-4 pt-4 pb-2">
           <h2 class="text-sm font-semibold">Filters</h2>
-          <button type="button" @click="open = false" aria-label="Close filters" class="btn btn-xs btn-circle btn-ghost cursor-pointer">
-            {% icon "x" "w-3.5 h-3.5" %}
+          <button type="button" @click="open = false" aria-label="Close filters" class="btn btn-sm btn-circle btn-ghost cursor-pointer">
+            {% icon "x" "w-4 h-4" %}
           </button>
         </div>
         <div class="flex flex-col gap-4 px-4 pb-4">
-          <div>
-            <div class="text-xs text-ink-dim mb-1.5 font-medium">Period</div>
-            <select name="period" aria-label="Period" class="select select-sm w-full">
+          <label class="block">
+            <span class="block text-sm text-ink-dim mb-1.5">Period</span>
+            <select name="period" aria-label="Period" class="select w-full rounded-full">
               <option value="all" {% if period == "all" %}selected{% endif %}>All time</option>
               <option value="today" {% if period == "today" %}selected{% endif %}>Today</option>
               <option value="yesterday" {% if period == "yesterday" %}selected{% endif %}>Yesterday</option>
@@ -102,16 +117,16 @@
               <option value="30" {% if period == "30" %}selected{% endif %}>Last 30 days</option>
               <option value="365" {% if period == "365" %}selected{% endif %}>Last year</option>
             </select>
-          </div>
-          <div>
-            <div class="text-xs text-ink-dim mb-1.5 font-medium">Sort</div>
-            <select name="sort" aria-label="Sort" class="select select-sm w-full">
+          </label>
+          <label class="block">
+            <span class="block text-sm text-ink-dim mb-1.5">Sort</span>
+            <select name="sort" aria-label="Sort" class="select w-full rounded-full">
               <option value="new" {% if sort == "new" %}selected{% endif %}>Newest first</option>
               <option value="old" {% if sort == "old" %}selected{% endif %}>Oldest first</option>
               <option value="most_watched" {% if sort == "most_watched" %}selected{% endif %}>Most watched</option>
               <option value="least_watched" {% if sort == "least_watched" %}selected{% endif %}>Least watched</option>
             </select>
-          </div>
+          </label>
         </div>
       </div>
     </div>
@@ -119,9 +134,10 @@
       <button
         type="button"
         @click="selecting = !selecting; selectedCount = 0"
-        class="btn btn-sm"
-        :class="selecting ? 'btn-primary' : 'btn-soft'"
-      ><span x-text="selecting ? 'Cancel' : 'Select'"></span></button>
+        class="pf-pill hist-pill"
+        :class="selecting && 'is-primary'"
+        :aria-pressed="selecting.toString()"
+      ><span x-text="selecting ? 'Cancel' : 'Select'">Select</span></button>
     {% endif %}
   </div>
 </form>

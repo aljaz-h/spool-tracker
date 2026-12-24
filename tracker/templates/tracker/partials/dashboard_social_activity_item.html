@@ -18,7 +18,7 @@
       <span class="font-medium text-base-content group-hover:text-white">{{ event.title.name }}{% if event.episode %} <span class="font-mono text-[12px] text-ink-dim">{{ event.episode|epcode_text }}</span>{% endif %}</span>
       {% if event.user_rating %}<span class="text-base-content">&#9733;{{ event.user_rating }}</span>{% endif %}
     </div>
-    <div class="text-[12.5px] text-ink-faint mt-0.5">{{ event.watched_at|timesince }} ago{% if event.source %} · {{ event.get_source_display }}{% endif %}</div>
+    <div class="text-[12.5px] text-ink-faint mt-0.5">{{ event.watched_at|timesince }} ago{% if event.source %}, {{ event.get_source_display }}{% endif %}</div>
   </div>
   <div class="w-8 aspect-[2/3] rounded relative overflow-hidden flex-none bg-base-300 {% if not event.title.poster_url %}{{ event.title.pk|gradient_class }}{% endif %}">
     {% if event.title.poster_url %}

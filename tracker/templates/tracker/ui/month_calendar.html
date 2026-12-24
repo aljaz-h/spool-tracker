@@ -1,0 +1,18 @@
+{% load icons %}{# Month grid. context: cal (selectors.month_grid): label, weeks, prev_url, next_url. #}
+<div>
+  <div class="flex items-center justify-between mb-4">
+    <a href="{{ cal.prev_url|default:"#" }}" class="icon-plain" aria-label="Previous month">{% icon "chevron-left" "w-5 h-5" %}</a>
+    <div class="font-semibold text-lg">{{ cal.label }}</div>
+    <a href="{{ cal.next_url|default:"#" }}" class="icon-plain" aria-label="Next month">{% icon "chevron-right" "w-5 h-5" %}</a>
+  </div>
+  <div class="month-cal">
+    {% for d in cal.dows %}<div class="month-cal-dow">{{ d }}</div>{% endfor %}
+    {% for week in cal.weeks %}{% for c in week %}
+      <div class="month-cal-day{% if c.other %} is-other{% endif %}{% if c.today %} is-today{% endif %}{% if c.picked %} is-picked{% endif %}"{% if c.today %} aria-current="date"{% endif %}>
+        <span>{{ c.day.day }}</span>
+        <span class="month-cal-dots">{% for _ in c.dots %}<span></span>{% endfor %}</span>
+        {% if c.count %}<span class="sr-only">{{ c.count }} release{{ c.count|pluralize }}</span>{% endif %}
+      </div>
+    {% endfor %}{% endfor %}
+  </div>
+</div>

@@ -1,4 +1,4 @@
-{% comment %}
+{% load icons %}{% comment %}
   context: wrapper_class (optional: classes for the block's own element - "section" where it sits between .section siblings, so their spacing still applies), url (the partial view to load), trigger ("load" for a block above the fold, "intersect once" for one below it), skeleton (template path of its placeholder), heading (the section title, shown on the skeleton and the error), label (what the error message says couldn't load).
   A block that arrives after the page: the skeleton shows first, the response replaces this whole element, and if the request fails there is a message and a Try again button instead of a gap that never fills.
 {% endcomment %}
@@ -10,8 +10,13 @@
 >
   <div x-show="!failed">{% include skeleton %}</div>
   <div x-show="failed" x-cloak role="alert">
-    {% if heading %}<div class="section-head"><h2 class="section-title">{{ heading }}</h2></div>{% endif %}
-    <p class="text-sm text-ink-dim">Couldn't load {{ label }}.</p>
-    <button type="button" class="btn btn-soft min-h-11 mt-2" @click="htmx.trigger($el.closest('[hx-get]'), 'retry')">Try again</button>
+    {% if heading %}<div class="dash-tile-head"><h2 class="dash-tile-title">{{ heading }}</h2></div>{% endif %}
+    {# Mockup 29, "Couldn't load this": the rest of the page still works. #}
+    <div class="lazy-error">
+      <span class="lazy-error-icon" aria-hidden="true">{% icon "cloud-off" "w-9 h-9" %}</span>
+      <p class="lazy-error-title">Couldn't load {{ label }}</p>
+      <p class="lazy-error-text">The rest of the page is fine.</p>
+      <button type="button" class="btn btn-soft min-h-11" @click="htmx.trigger($el.closest('[hx-get]'), 'retry')">{% icon "refresh-cw" "w-4 h-4" %}Try again</button>
+    </div>
   </div>
 </div>

@@ -1,4 +1,4 @@
-{% load icons tracker_extras %}
+{% load icons tracker_extras ui %}
 {# context: watchlist, can_edit, can_reorder, items, page_obj, base_query - can_reorder (only true in the fully unfiltered/manual-order view, see views._list_detail_context) gates the drag handles: dragging a subset of a filtered view can't unambiguously reposition items relative to whatever's hidden. Drag-and-drop only ever reorders within the current page (views.reorder_list splices that page's new order back into the full list server-side) - dragging an item onto a different page isn't supported. #}
 <div id="list-items">
 <div class="media-grid">
@@ -66,12 +66,25 @@
       {% endif %}
     </div>
   {% empty %}
-    <div class="empty col-span-full"><div class="empty-title">Nothing on this list yet</div>Add a title to get it started.</div>
+    {# Mockup 27 "Watchlist": the whole grid is one empty tile. A list that has titles but none left after the type / Hide watched filters says so instead. #}
+    <div class="col-span-full">
+      {% if watchlist.items.exists %}
+        {% url 'list_detail' watchlist.id as list_url %}
+        {% ui_empty_state "Nothing matches" "None of the titles on this list fit the type or Hide watched filter." icon="sliders" size="page" action_label="Show everything" action_url=list_url action_primary=False %}
+      {% else %}
+        {% url 'movies' category="trending" as browse_url %}
+        {% if can_edit %}
+          {% ui_empty_state watchlist.is_watchlist|yesno:"Nothing on your watchlist,Nothing on this list yet" "Add anything you want to see later. The plus on every poster puts it here." icon="list-checks" size="page" action_label="Browse movies" action_url=browse_url %}
+        {% else %}
+          {% ui_empty_state "Nothing on this list yet" "Titles show up here once they are added to it." icon="list-checks" size="page" %}
+        {% endif %}
+      {% endif %}
+    </div>
   {% endfor %}
 </div>
 {% if page_obj.paginator.num_pages > 1 %}
   <div class="flex justify-between items-center flex-wrap gap-3 mt-10 pt-5 border-t border-line">
-    <span class="text-xs text-ink-faint">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} · {{ page_obj.paginator.count }} title{{ page_obj.paginator.count|pluralize }}</span>
+    <span class="text-xs text-ink-faint">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}, {{ page_obj.paginator.count }} title{{ page_obj.paginator.count|pluralize }}</span>
     <div class="flex gap-1.5">
       {% if page_obj.has_previous %}
         <a href="{% url 'list_detail' watchlist.id %}?{{ base_query }}&page={{ page_obj.previous_page_number }}" hx-get="{% url 'list_detail' watchlist.id %}?{{ base_query }}&page={{ page_obj.previous_page_number }}" hx-target="#list-items" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}" hx-push-url="true"

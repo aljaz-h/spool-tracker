@@ -1,87 +1,44 @@
 {% load tracker_extras icons %}
 {# context: received_recommendations (list of Recommendation, pending, newest first), my_lists (list of WatchList), list_membership (dict: title pk -> set of watchlist pk already containing it) #}
 {% comment %}
-Sidebar panel - same column as On This Day/Social Activity/Monthly Stats,
-not a full-width banner. Narrow enough that thumb+text+actions read
-better stacked than side-by-side, unlike the rest of the dashboard's wide
-rows.
-
-One recommendation at a time (Alpine's own `active` index, x-show over
-every card already rendered in this same response) rather than a list -
-all `received_recommendations` still render into the DOM up front, just
-all-but-one hidden, so no extra request is needed to page through them. A
-dismiss/reply/add-to-list action still re-renders this whole partial as
-one outerHTML swap, same as before - Alpine's `active` state doesn't
-survive that (a fresh x-data), so it resets to the first (now-current)
-card rather than trying to remember a position that may no longer exist
-once the list has shrunk.
+  The Dashboard's "Recommended at home" tile (mockup 01): what people in the household recommended to this profile,
+  as a row of posters with who it is from. Each keeps its actions under the poster: add to a list, reply, dismiss;
+  a mystery recommendation shows "Open it" until it is opened. Every action re-renders this whole partial
+  (#recommendations-block, outerHTML). Nothing at all when there are none, so the partner tile takes the row.
 {% endcomment %}
 {% if received_recommendations %}
-  <section id="recommendations-block" class="surface p-4" x-data="{ active: 0 }" aria-label="Recommended by Friends">
-    <h2 class="text-[15px] font-semibold">Recommended by Friends</h2>
-    <div class="flex items-center justify-between gap-2 mt-1 mb-3">
-      <span class="chip">{% if received_recommendations|length > 1 %}{{ received_recommendations|length }} New{% else %}New{% endif %}</span>
-      {% if received_recommendations|length > 1 %}
-        <div class="flex items-center gap-1">
-          <button type="button" @click="active = (active - 1 + {{ received_recommendations|length }}) % {{ received_recommendations|length }}" aria-label="Previous recommendation" class="w-6 h-6 rounded-full flex items-center justify-center text-ink-dim hover:text-base-content hover:bg-base-300 cursor-pointer">{% icon "chevron-left" "w-3.5 h-3.5" %}</button>
-          <span class="text-[12px] text-ink-faint tabular-nums" x-text="(active + 1) + ' / {{ received_recommendations|length }}'"></span>
-          <button type="button" @click="active = (active + 1) % {{ received_recommendations|length }}" aria-label="Next recommendation" class="w-6 h-6 rounded-full flex items-center justify-center text-ink-dim hover:text-base-content hover:bg-base-300 cursor-pointer">{% icon "chevron-right" "w-3.5 h-3.5" %}</button>
-        </div>
-      {% endif %}
+  <section id="recommendations-block" class="dash-tile dash-wide" aria-labelledby="dash-rec-home">
+    <div class="dash-tile-head">
+      <h2 id="dash-rec-home" class="dash-tile-title">Recommended at home<span class="sr-only">, Recommended by Friends</span>{% if received_recommendations|length > 1 %}<span class="dash-tile-count">{{ received_recommendations|length }} new</span>{% endif %}</h2>
     </div>
-    {% for rec in received_recommendations %}
-      <div x-show="active === {{ forloop.counter0 }}" {% if not forloop.first %}x-cloak{% endif %}>
-        {% if rec.is_blind and not rec.revealed %}
-          <div class="flex items-center gap-3">
-            <div class="w-16 aspect-[2/3] rounded-lg relative overflow-hidden flex-none bg-base-300 flex items-center justify-center">
-              <span class="text-4xl">&#127873;</span>
+    <div class="media-row">
+      {% for rec in received_recommendations %}
+        <div class="min-w-0">
+          {% if rec.is_blind and not rec.revealed %}
+            <div class="aspect-[2/3] rounded-[11px] bg-base-300 flex flex-col items-center justify-center gap-3 p-3 text-center">
+              <span class="text-4xl" aria-hidden="true">&#127873;</span>
+              <form hx-post="{% url 'reveal_recommendation' rec.pk %}" hx-target="#recommendations-block" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-soft">Open it</button>
+              </form>
             </div>
-            <div class="min-w-0 flex-1">
-              <div class="text-sm font-semibold">Mystery recommendation</div>
-              <div class="text-[12px] text-ink-dim mt-0.5">from {{ rec.from_profile.display_name }} &middot; {{ rec.created_at|timesince }} ago</div>
-            </div>
-          </div>
-          <div class="flex items-center gap-1.5 mt-3">
-            <form class="flex-1" hx-post="{% url 'reveal_recommendation' rec.pk %}" hx-target="#recommendations-block" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}">
-              {% csrf_token %}
-              <button type="submit" class="btn btn-sm btn-soft btn-block">Open it</button>
-            </form>
-            <form hx-post="{% url 'dismiss_recommendation' rec.pk %}" hx-target="#recommendations-block" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}">
-              {% csrf_token %}
-              <button type="submit" aria-label="Dismiss" data-tooltip="Dismiss" class="btn btn-sm btn-soft btn-square spool-tooltip">{% icon "x" "w-3.5 h-3.5" %}</button>
-            </form>
-          </div>
-        {% else %}
-          <div class="flex items-center gap-3">
-            <a href="{% url 'title_detail' rec.title.pk %}" class="w-16 aspect-[2/3] rounded-lg relative overflow-hidden flex-none {% if not rec.title.poster_url %}{{ rec.title.pk|gradient_class }}{% endif %}">
-              {% if rec.title.poster_url %}
-                <img src="{{ rec.title.poster_url|poster_size:"w185" }}" alt="{{ rec.title.name }}" loading="lazy" class="absolute inset-0 w-full h-full object-cover">
-              {% endif %}
-              {% if rec.is_blind %}
-                <span class="absolute bottom-0.5 left-0.5 z-10 text-xs" title="Was a mystery recommendation">&#127873;</span>
-              {% endif %}
+            <div class="mt-2.5 text-[15px] font-semibold truncate">Mystery recommendation</div>
+            <div class="text-sm text-ink-dim truncate">From {{ rec.from_profile.display_name }}, {{ rec.created_at|timesince }} ago</div>
+          {% else %}
+            <a href="{% url 'title_detail' rec.title.pk %}" class="block aspect-[2/3] rounded-[11px] relative overflow-hidden bg-base-300 {% if not rec.title.poster_url %}{{ rec.title.pk|gradient_class }}{% endif %}">
+              {% if rec.title.poster_url %}<img src="{{ rec.title.poster_url|poster_size:"w342" }}" alt="{{ rec.title.name }}" loading="lazy" class="absolute inset-0 w-full h-full object-cover">{% endif %}
+              {% if rec.is_blind %}<span class="absolute bottom-1 left-1 z-10 text-xs" title="Was a mystery recommendation">&#127873;</span>{% endif %}
             </a>
-            <div class="min-w-0 flex-1">
-              <a href="{% url 'title_detail' rec.title.pk %}" class="text-sm font-semibold truncate block hover:text-base-content transition-colors">{{ rec.title.name }}</a>
-              <div class="meta meta-sm mt-0.5"><span>{{ rec.title.media_type|media_label }}</span>{% if rec.title.year %}<span>{{ rec.title.year }}</span>{% endif %}</div>
-              <div class="flex items-center gap-1.5 mt-1">
-                {% if rec.from_profile.avatar_image %}
-                  <div class="w-4 h-4 rounded-full bg-cover bg-center flex-none" style="background-image:url('{{ rec.from_profile.avatar_image.url }}')"></div>
-                {% else %}
-                  <div class="w-4 h-4 rounded-full flex items-center justify-center font-mono text-[9px] font-semibold flex-none" style="background:{{ rec.from_profile.avatar_color }};color:{{ rec.from_profile.avatar_color|on_color }};">{{ rec.from_profile.display_name|first|upper }}</div>
-                {% endif %}
-                <span class="text-[12px] text-ink-dim truncate">by <b class="text-base-content">{{ rec.from_profile.display_name }}</b></span>
-              </div>
-            </div>
-          </div>
-          {% if rec.replied_at %}
-            <div class="text-[12px] text-ink-dim mt-2 truncate">
-              {% if rec.reply_reaction %}{{ rec.get_reply_reaction_display }}{% endif %}{% if rec.reply_reaction and rec.reply_message %} &middot; {% endif %}{% if rec.reply_message %}&ldquo;{{ rec.reply_message }}&rdquo;{% endif %}
-            </div>
+            <a href="{% url 'title_detail' rec.title.pk %}" class="mt-2.5 block text-[15px] font-semibold truncate hover:underline">{{ rec.title.name }}</a>
+            <div class="text-sm text-ink-dim truncate">From {{ rec.from_profile.display_name }}</div>
+            {% if rec.replied_at %}
+              <div class="text-sm text-ink-dim mt-0.5 truncate">{% if rec.reply_reaction %}{{ rec.get_reply_reaction_display }}{% endif %}{% if rec.reply_reaction and rec.reply_message %}, {% endif %}{% if rec.reply_message %}&ldquo;{{ rec.reply_message }}&rdquo;{% endif %}</div>
+            {% endif %}
           {% endif %}
-          <div class="flex items-center gap-1.5 mt-3">
+          <div class="flex items-center gap-1.5 mt-2">
+            {% if not rec.is_blind or rec.revealed %}
             {% with in_list_ids=list_membership|get_item:rec.title.pk %}
-              <div class="relative flex-1" x-data="{
+              <div class="relative flex-none" x-data="{
                 open: false,
                 togglePanel(button) {
                   this.open = !this.open;
@@ -94,8 +51,9 @@ once the list has shrunk.
                   @click="togglePanel($el)"
                   :aria-expanded="open.toString()"
                   aria-haspopup="true"
-                  class="btn btn-sm btn-block border-none {% if in_list_ids %}btn-soft text-success{% else %}btn-primary{% endif %}"
-                >{% if in_list_ids %}&#10003; On {{ in_list_ids|length }} list{{ in_list_ids|length|pluralize }}{% else %}{% icon "list-checks" "w-3.5 h-3.5" %}Add to Watchlist{% endif %}</button>
+                  title="{% if in_list_ids %}On {{ in_list_ids|length }} list{{ in_list_ids|length|pluralize }}{% else %}Add to Watchlist{% endif %}"
+                  class="btn btn-sm btn-soft btn-square {% if in_list_ids %}text-success{% endif %}"
+                >{% if in_list_ids %}{% icon "check" "ico-sm w-4 h-4" %}<span class="sr-only">On {{ in_list_ids|length }} list{{ in_list_ids|length|pluralize }}</span>{% else %}{% icon "list-checks" "w-4 h-4" %}<span class="sr-only">Add to Watchlist</span>{% endif %}</button>
                 <div
                   x-ref="panel"
                   x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
@@ -117,7 +75,7 @@ once the list has shrunk.
                           <span class="w-7 h-7 rounded-md flex items-center justify-center flex-none {% if list.id in in_list_ids %}bg-selected text-white{% else %}bg-base-300 text-ink-dim{% endif %}">{% if list.id in in_list_ids %}{% icon "check" "w-4 h-4" %}{% else %}{% icon "list-checks" "w-4 h-4" %}{% endif %}</span>
                           <span class="min-w-0 flex-1">
                             <span class="block text-[13px] font-semibold truncate">{{ list.name }}</span>
-                            <span class="block text-[12px] text-ink-faint">{% if list.id in in_list_ids %}In this list — tap to remove{% else %}Add to this list{% endif %}</span>
+                            <span class="block text-[12px] text-ink-faint">{% if list.id in in_list_ids %}In this list. Tap to remove{% else %}Add to this list{% endif %}</span>
                           </span>
                         </button>
                       </form>
@@ -181,13 +139,14 @@ once the list has shrunk.
                 </div>
               </div>
             {% endif %}
+            {% endif %}
             <form hx-post="{% url 'dismiss_recommendation' rec.pk %}" hx-target="#recommendations-block" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}">
               {% csrf_token %}
-              <button type="submit" aria-label="Dismiss" data-tooltip="Dismiss" class="btn btn-sm btn-soft btn-square spool-tooltip">{% icon "x" "w-3.5 h-3.5" %}</button>
+              <button type="submit" aria-label="Dismiss" title="Dismiss" class="btn btn-sm btn-soft btn-square">{% icon "x" "ico-sm w-4 h-4" %}</button>
             </form>
           </div>
-        {% endif %}
-      </div>
-    {% endfor %}
+        </div>
+      {% endfor %}
+    </div>
   </section>
 {% endif %}

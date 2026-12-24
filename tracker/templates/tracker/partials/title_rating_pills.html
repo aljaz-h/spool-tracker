@@ -1,15 +1,21 @@
 {% load icons %}
-{# context: title, profile, latest_rating, tmdb_pill, mdblist_ratings, mdblist_pending #}
+{# context: title, profile, latest_rating, tmdb_pill, mdblist_ratings, mdblist_pending. The Scores card's figures (mockups 07/17): your rating first, then each source's score, big, with its name under it. Re-fetches itself every 3s while MDBList is still loading. #}
 <div
   id="rating-pills-{{ title.pk }}"
-  class="flex items-center gap-3"
+  class="tl-scores"
   {% if mdblist_pending %}hx-get="{% url 'title_rating_pills_partial' title.pk %}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}
 >
-  {% include "tracker/partials/pill_badges.html" with ratings=title.ratings.all user_rating=latest_rating tmdb_pill=tmdb_pill mdblist_ratings=mdblist_ratings %}
+  <div class="ext-scores">
+    {% if latest_rating %}<div class="ext-score is-you" title="Your rating"><span class="ext-score-value">{{ latest_rating }}</span><span class="ext-score-source">You</span></div>{% endif %}
+    {% if tmdb_pill %}<div class="ext-score" title="{{ tmdb_pill.label }}"><span class="ext-score-value">{{ tmdb_pill.display }}</span><span class="ext-score-source">{{ tmdb_pill.label }}</span></div>{% endif %}
+    {% for p in mdblist_ratings %}<div class="ext-score" title="{{ p.label }}"><span class="ext-score-value">{{ p.display }}{% if p.unit == "%" %}%{% endif %}</span><span class="ext-score-source">{{ p.label }}</span></div>{% endfor %}
+    {% for r in title.ratings.all %}<div class="ext-score" title="{{ r.get_source_display }}"><span class="ext-score-value">{{ r.score }}</span><span class="ext-score-source">{{ r.get_source_display }}</span></div>{% endfor %}
+    {% if not latest_rating and not tmdb_pill and not mdblist_ratings and not title.ratings.all %}<p class="text-ink-dim">No scores yet.</p>{% endif %}
+  </div>
   {% if profile.is_owner and title %}
-    <form method="post" action="{% url 'title_refresh_mdblist_ratings' title.pk %}">
+    <form method="post" action="{% url 'title_refresh_mdblist_ratings' title.pk %}" class="tl-scores-refresh">
       {% csrf_token %}
-      <button type="submit" title="MDBList ratings (IMDb/RT/Metacritic/Trakt) load automatically the first time this title is viewed - this forces an early re-fetch outside the normal schedule" aria-label="Refresh ratings" class="text-ink-faint hover:text-base-content inline-flex items-center justify-center w-6 h-6 -m-1.5">{% icon "refresh-cw" "w-3 h-3" %}</button>
+      <button type="submit" title="MDBList ratings (IMDb/RT/Metacritic/Trakt) load automatically the first time this title is viewed - this forces an early re-fetch outside the normal schedule" aria-label="Refresh ratings" class="text-ink-faint hover:text-base-content inline-flex items-center justify-center w-8 h-8">{% icon "refresh-cw" "w-3.5 h-3.5" %}</button>
     </form>
   {% endif %}
 </div>

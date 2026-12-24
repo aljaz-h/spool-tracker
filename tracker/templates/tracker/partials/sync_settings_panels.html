@@ -1,117 +1,118 @@
 {% load icons tracker_extras settings_ui %}
-{# context: provider (str), account (a connected ExternalAccount/NuvioConnection that pulls). The rows, status strip and footer of a sync service's SettingsCard - the header (logo, name, account, Connected pill) belongs to the caller. #}
+{# context: provider (str), account (a connected ExternalAccount/NuvioConnection), primary_sync (bool). The rows and footer of a connected app's tile (mockup 35): Direction, Check for new activity, Import my lists (Trakt), what is waiting to be sent, then Synced X ago, the "..." menu (Review full import, Disconnect) and Sync now. The head (logo, name, Connected) belongs to the caller. #}
 {% direction_choices provider as direction_options %}
 {% direction_help provider account as direction_text %}
-<form method="post" action="{% url 'save_sync_direction' provider %}" x-data="{ changed: false }" @change="changed = true">
-  {% csrf_token %}
-  {% settings_row title="Sync direction" help=direction_text %}
-    <select name="sync_direction" class="s-select" aria-label="What {{ provider|title }} may do">
-      {% for value, label, help in direction_options %}<option value="{{ value }}" {% if account.sync_direction == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
-    </select>
-    <button type="submit" class="s-btn" x-show="changed" x-cloak>Save</button>
-  {% endsettings_row %}
-</form>
-
-{% if account|pulls or account|pushes %}
-  {% schedule_options account as sched %}
-  <form
-    method="post" action="{% url 'save_sync_schedule' provider %}"
-    hx-post="{% url 'save_sync_schedule' provider %}" hx-trigger="change delay:100ms" hx-swap="none"
-    x-data="{ choice: '{{ sched.0 }}', saved: false }"
-    @htmx:after-request="if ($event.detail.successful) { saved = true; setTimeout(() => saved = false, 2000) }"
-  >
+<div class="set-rows">
+  <form method="post" action="{% url 'save_sync_direction' provider %}" x-data="{ changed: false }" @change="changed = true">
     {% csrf_token %}
-    {% if provider == "nuvio" %}<input type="hidden" name="sync_every_minutes" :value="choice.startsWith('m') ? choice.slice(1) : 0">{% endif %}
-    <input type="hidden" name="sync_interval_days" :value="choice.startsWith('d') ? choice.slice(1) : 1">
-    {% settings_row title="Sync schedule" help="How often Spool checks for new activity. Changes save automatically." %}
-      <span class="s-saved" x-show="saved" x-cloak role="status">Saved</span>
-      <input type="time" name="sync_time" value="{{ account.sync_hour|stringformat:'02d' }}:{{ account.sync_minute|stringformat:'02d' }}" class="s-input" aria-label="Time of day to sync" x-show="choice.startsWith('d')" x-cloak>
-      <select class="s-select" x-model="choice" aria-label="How often to sync {{ provider|title }}">
-        {% for value, label in sched.1 %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+    {% settings_row title="Direction" help=direction_text %}
+      <select name="sync_direction" class="s-select" aria-label="What {{ provider|title }} may do">
+        {% for value, label, help in direction_options %}<option value="{{ value }}" {% if account.sync_direction == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
+      <button type="submit" class="s-btn s-btn-ghost" x-show="changed" x-cloak>Save</button>
     {% endsettings_row %}
-    {% if provider == "trakt" %}
-      {% settings_row title="Import my lists" help="Also import your Trakt Watchlist and custom lists." %}
-        <input type="checkbox" name="import_lists" class="checkbox" aria-label="Import my Trakt lists" {% if account.import_lists %}checked{% endif %}>
-      {% endsettings_row %}
-    {% endif %}
   </form>
-{% endif %}
 
-{% if provider|can_push and account|pushes %}
-  <div class="s-strip">
-    {% if account.push_confirmed_at %}
-      <div class="text-[13px] text-ink-dim">Last sent: {% if account.last_pushed_at %}{{ account.last_pushed_at|timesince }} ago{% else %}not yet{% endif %}</div>
-      <div class="flex items-center gap-2 flex-wrap">
-        <a href="{% url 'push_preview' provider %}" class="s-btn">What is pending</a>
-        <form method="post" action="{% url 'push_now' provider %}">
+  {% if account|pulls or account|pushes %}
+    {% schedule_options account as sched %}
+    <form
+      method="post" action="{% url 'save_sync_schedule' provider %}"
+      hx-post="{% url 'save_sync_schedule' provider %}" hx-trigger="change delay:100ms" hx-swap="none"
+      x-data="{ choice: '{{ sched.0 }}', saved: false }"
+      @htmx:after-request="if ($event.detail.successful) { saved = true; setTimeout(() => saved = false, 2000) }"
+    >
+      {% csrf_token %}
+      {% if provider == "nuvio" %}<input type="hidden" name="sync_every_minutes" :value="choice.startsWith('m') ? choice.slice(1) : 0">{% endif %}
+      <input type="hidden" name="sync_interval_days" :value="choice.startsWith('d') ? choice.slice(1) : 1">
+      {% settings_row title="Check for new activity" %}
+        <span class="s-saved" x-show="saved" x-cloak role="status">Saved</span>
+        <input type="time" name="sync_time" value="{{ account.sync_hour|stringformat:'02d' }}:{{ account.sync_minute|stringformat:'02d' }}" class="s-input set-time" aria-label="Time of day to sync" x-show="choice.startsWith('d')" x-cloak>
+        <select class="s-select" x-model="choice" aria-label="How often to sync {{ provider|title }}">
+          {% for value, label in sched.1 %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+        </select>
+      {% endsettings_row %}
+      {% if provider == "trakt" %}
+        {% settings_row title="Import my lists" help="Your watchlist and own lists too." %}
+          <label class="flex flex-none min-h-11 min-w-11 items-center justify-end cursor-pointer">
+            <input type="checkbox" role="switch" name="import_lists" class="toggle toggle-primary" aria-label="Import my Trakt lists" {% if account.import_lists %}checked{% endif %}>
+          </label>
+        {% endsettings_row %}
+      {% endif %}
+    </form>
+  {% endif %}
+
+  {% if provider|can_push and account|pushes %}
+    {% push_status account as pstat %}
+    <div class="s-row">
+      {% if account.push_confirmed_at %}
+        <div class="s-row-text">
+          <div class="s-row-title">Sending to {{ provider|title }}</div>
+          <p class="s-row-help">Last sent {% if account.last_pushed_at %}{{ account.last_pushed_at|timesince }} ago{% else %}not yet{% endif %}</p>
+        </div>
+        <div class="s-row-control flex-wrap">
+          <a href="{% url 'push_preview' provider %}" class="s-btn">What is pending</a>
+          <form method="post" action="{% url 'push_now' provider %}">
+            {% csrf_token %}
+            <button type="submit" class="s-btn">Send now</button>
+          </form>
+        </div>
+      {% else %}
+        <div class="s-row-text">
+          <div class="s-row-title">Sending to {{ provider|title }}</div>
+          <p class="s-row-help text-warning">Nothing is sent until you have reviewed it.</p>
+        </div>
+        <div class="s-row-control"><a href="{% url 'push_preview' provider %}" class="s-btn">Review what will be sent</a></div>
+      {% endif %}
+    </div>
+    {% if pstat.uncertain %}
+      <div class="s-row">
+        <p class="s-row-text s-row-help text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed. {{ pstat.uncertain|pluralize:"It was,They were" }} not retried automatically, because that could count {{ pstat.uncertain|pluralize:"it,them" }} twice.</p>
+        <form method="post" action="{% url 'push_retry_uncertain' provider %}" class="s-row-control" onsubmit="return confirm('Retry the rewatches that were not confirmed? Any that WeTrakr did log will be counted twice.');">
           {% csrf_token %}
-          <button type="submit" class="s-btn">Send now</button>
+          <button type="submit" class="s-btn">Retry anyway</button>
         </form>
       </div>
-    {% else %}
-      <div class="text-[13px] text-warning">Nothing is sent until you have reviewed it.</div>
-      <a href="{% url 'push_preview' provider %}" class="s-btn">Review what will be sent</a>
     {% endif %}
-  </div>
-{% endif %}
+    {% if pstat.unreviewed and account.push_confirmed_at %}
+      <div class="s-row">
+        <p class="s-row-text s-row-help text-warning">New options are waiting for your review. They are not used until you confirm them.</p>
+        <div class="s-row-control"><a href="{% url 'push_preview' provider %}" class="s-btn">Review</a></div>
+      </div>
+    {% endif %}
+    {% if pstat.no_id_titles %}
+      <div class="s-row">
+        <p class="s-row-text s-row-help">{{ pstat.no_id_titles|length }} title{{ pstat.no_id_titles|length|pluralize }} {{ account.get_provider_display }} cannot identify, so {{ pstat.no_id_titles|length|pluralize:"its watches are,their watches are" }} not sent.</p>
+        <div class="s-row-control"><a href="{% url 'push_preview' provider %}" class="s-btn">See which</a></div>
+      </div>
+    {% endif %}
+  {% endif %}
+</div>
 
-{% if provider|can_push and account|pushes %}
-  {% push_status account as pstat %}
-  {% if pstat.uncertain %}
-    <div class="s-strip">
-      <div class="text-[13px] text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed. {{ pstat.uncertain|pluralize:"It was,They were" }} not retried automatically, because that could count {{ pstat.uncertain|pluralize:"it,them" }} twice.</div>
-      <form method="post" action="{% url 'push_retry_uncertain' provider %}" onsubmit="return confirm('Retry the rewatches that were not confirmed? Any that WeTrakr did log will be counted twice.');">
-        {% csrf_token %}
-        <button type="submit" class="s-btn">Retry anyway</button>
-      </form>
-    </div>
-  {% endif %}
-  {% if pstat.unreviewed and account.push_confirmed_at %}
-    <div class="s-strip">
-      <div class="text-[13px] text-warning">New options are waiting for your review. They are not used until you confirm them.</div>
-      <a href="{% url 'push_preview' provider %}" class="s-btn">Review</a>
-    </div>
-  {% endif %}
-  {% if pstat.no_id_titles %}
-    <div class="s-strip">
-      <div class="text-[13px] text-ink-dim">{{ pstat.no_id_titles|length }} title{{ pstat.no_id_titles|length|pluralize }} {{ account.get_provider_display }} cannot identify, so {{ pstat.no_id_titles|length|pluralize:"its watches are,their watches are" }} not sent.</div>
-      <a href="{% url 'push_preview' provider %}" class="s-btn">See which</a>
-    </div>
-  {% endif %}
-{% endif %}
-
-{% if account|pulls %}
-  {% sync_is_stale account as stale %}
-  <div class="s-strip{% if stale %} is-stale{% endif %}">
-    <div class="flex items-center gap-3 min-w-0">
-      <span class="s-strip-icon" aria-hidden="true">{% icon "clock" "w-[18px] h-[18px]" %}</span>
-      <div class="min-w-0">
-        <div class="text-[12px] text-ink-faint">Last synced</div>
-        <div class="s-strip-time text-[14px] font-semibold">{% if account.last_synced_at %}{{ account.last_synced_at|timesince }} ago{% else %}Never{% endif %}</div>
+{% sync_is_stale account as stale %}
+<div class="set-app-foot{% if stale %} is-stale{% endif %}">
+  <span class="set-app-synced">{% icon "clock" "w-4 h-4 flex-none" %}{% if account.last_synced_at %}Synced {{ account.last_synced_at|timesince }} ago{% else %}Never synced{% endif %}</span>
+  <div class="flex items-center gap-1.5">
+    <div class="relative" x-data="{ more: false }" @click.outside="more = false" @keydown.escape="more = false; $refs.moreBtn.focus()">
+      <button type="button" x-ref="moreBtn" class="s-btn s-btn-icon" aria-label="More {{ provider|title }} actions" aria-haspopup="true" :aria-expanded="more.toString()" @click="more = !more">{% icon "ellipsis" "w-5 h-5" %}</button>
+      <div x-show="more" x-cloak class="menu-surface set-menu">
+        {% if account|pulls %}
+          <form method="post" action="{% url 'trigger_import_review' provider %}">
+            {% csrf_token %}
+            <button type="submit" class="set-menu-row" title="Scan and review a full import before anything's written, same as a first connection does">Review full import</button>
+          </form>
+        {% endif %}
+        <form method="post" action="{% url 'disconnect_provider' provider %}" onsubmit="return confirm('Disconnect {{ provider|title }}? Future syncs stop; history already imported stays.');">
+          {% csrf_token %}
+          <button type="submit" class="set-menu-row is-danger">{% icon "unlink" "w-4 h-4" %}Disconnect</button>
+        </form>
+        <p class="set-menu-note">Disconnecting keeps everything already imported.</p>
       </div>
     </div>
-    <div class="flex items-center gap-2 flex-wrap">
-      <form method="post" action="{% url 'trigger_import_review' provider %}">
-        {% csrf_token %}
-        <button type="submit" class="s-btn" title="Scan and review a full import before anything's written, same as a first connection does">Review full import</button>
-      </form>
+    {% if account|pulls %}
       <form method="post" action="{% url 'trigger_manual_sync' provider %}">
         {% csrf_token %}
         <button type="submit" class="s-btn{% if primary_sync %} s-btn-primary{% endif %}">{% icon "refresh-cw" "w-4 h-4" %}Sync now</button>
       </form>
-    </div>
+    {% endif %}
   </div>
-{% else %}
-  <div class="s-strip">
-    <div class="text-[13px] text-ink-dim">Last synced: {% if account.last_synced_at %}{{ account.last_synced_at|timesince }} ago{% else %}never{% endif %}</div>
-  </div>
-{% endif %}
-
-<div class="s-foot">
-  <form method="post" action="{% url 'disconnect_provider' provider %}" onsubmit="return confirm('Disconnect {{ provider|title }}? Future syncs stop; history already imported stays.');">
-    {% csrf_token %}
-    <button type="submit" class="s-btn s-btn-danger">{% icon "unlink" "w-4 h-4" %}Disconnect</button>
-  </form>
-  <span class="text-[12.5px] text-ink-dim">Disconnecting keeps everything already imported.</span>
 </div>

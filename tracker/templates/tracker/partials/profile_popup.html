@@ -50,7 +50,7 @@
           <div class="min-w-0 flex-1">
             <div class="text-xs font-semibold text-ink-dim">Currently watching</div>
             <div class="text-sm font-semibold truncate">{{ watching.name }}</div>
-            <div class="text-[12px] text-ink-dim truncate">{{ target.watching_label }}{% if target.watching_changed_at %} &middot; {{ target.watching_changed_at|timesince }} ago{% endif %}</div>
+            <div class="text-[12px] text-ink-dim truncate">{{ target.watching_label }}{% if target.watching_changed_at %}, {{ target.watching_changed_at|timesince }} ago{% endif %}</div>
           </div>
         </a>
       {% endif %}
@@ -78,7 +78,7 @@
       <div><dd class="text-xl font-bold tabular-nums leading-none">{{ movies_watched }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Movies</dt></div>
       <div><dd class="text-xl font-bold tabular-nums leading-none">{{ shows_completed }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Shows finished</dt></div>
       <div><dd class="text-xl font-bold tabular-nums leading-none">{{ watch_hours }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Watch time</dt></div>
-      <div><dd class="text-xl font-bold tabular-nums leading-none">{{ current_streak }} day{{ current_streak|pluralize }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Streak{% if longest_streak %} · best {{ longest_streak }}{% endif %}</dt></div>
+      <div><dd class="text-xl font-bold tabular-nums leading-none">{{ current_streak }} day{{ current_streak|pluralize }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Streak{% if longest_streak %}, best {{ longest_streak }}{% endif %}</dt></div>
     </dl>
 
     <section class="mt-5 pt-5 border-t border-line" aria-labelledby="popup-time-heading">

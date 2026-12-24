@@ -7,7 +7,7 @@
     {% for r in rows %}
       <div class="min-w-0">
         <dt class="flex items-center gap-1.5 text-[13.5px] font-semibold"><span class="w-2 h-2 rounded-full flex-none bg-{{ r.type }}" aria-hidden="true"></span>{{ r.label }}</dt>
-        <dd class="text-[12.5px] text-ink-dim mt-0.5">{{ r.time }} &middot; {{ r.count }}</dd>
+        <dd class="text-[12.5px] text-ink-dim mt-0.5">{{ r.time }}, {{ r.count }}</dd>
       </div>
     {% endfor %}
   </dl>

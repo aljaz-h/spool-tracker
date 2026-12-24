@@ -9,6 +9,6 @@
 {% else %}
   <div class="sch-big">{{ estimate.date|date:"j M Y" }}</div>
   <p class="text-[12.5px] text-ink-dim mt-1.5 leading-snug">
-    {{ estimate.titles }} title{{ estimate.titles|pluralize }} &middot; {{ estimate.hours_label }} left, released only
+    {{ estimate.titles }} title{{ estimate.titles|pluralize }}, {{ estimate.hours_label }} left, released only
   </p>
 {% endif %}

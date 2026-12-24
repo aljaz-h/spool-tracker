@@ -77,8 +77,8 @@ Profile.objects.create(user=User.objects.get(username='<the username you just cr
 "
 ```
 
-Additional household members can be added afterward from Settings & Import →
-Profiles → "+ Add profile", no shell access needed.
+Additional household members can be added afterward from Settings →
+Profiles → "Create profile", no shell access needed.
 
 ## Deploying without cloning the repo (pre-built image)
 

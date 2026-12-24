@@ -15,6 +15,8 @@ match found, network error - so a lookup failure never blocks whatever
 it's attached to.
 """
 
+import contextlib
+import contextvars
 import datetime
 import hashlib
 import itertools
@@ -396,6 +398,28 @@ def _ttl_for(path):
     return _CACHE_TTL
 
 
+# Cache-only mode (cache_only() below): while it is active, a request whose
+# result isn't cached returns the same "nothing came back" value a failed
+# request does, without touching the network, and records the path. The
+# Dashboard renders inside it so a cold TMDB cache never holds the page up;
+# it then loads the full version of whatever missed afterwards.
+_CACHE_ONLY = contextvars.ContextVar("tmdb_cache_only", default=None)
+
+
+@contextlib.contextmanager
+def cache_only():
+    """with tmdb.cache_only() as misses: ... - inside, TMDB calls answer from
+    the cache or not at all; misses is the list of paths that weren't
+    cached. Thread pools must run their jobs with contextvars.copy_context()
+    for the mode to reach worker threads."""
+    misses = []
+    token = _CACHE_ONLY.set(misses)
+    try:
+        yield misses
+    finally:
+        _CACHE_ONLY.reset(token)
+
+
 def _list_request(path, params=None, api_key=None, ttl=None):
     """ttl overrides the per-endpoint default from _ttl_for(). api_key lets a caller resolve it once and pass it through, rather
     than each call hitting _api_key()'s own InstanceConfig.load() DB read -
@@ -427,6 +451,10 @@ def _list_request(path, params=None, api_key=None, ttl=None):
         cached, cache_ok = None, False
     if cached is not None:
         return cached
+    misses = _CACHE_ONLY.get()
+    if misses is not None:
+        misses.append(path)
+        return empty
 
     # Request coalescing: gunicorn runs several workers/threads, so a cold
     # key would otherwise be fetched by all of them at once. Whoever wins
@@ -1276,6 +1304,48 @@ def _extract_certification(data, is_movie):
 
 RELEASE_TYPE_DIGITAL = 4
 
+_RELEASE_TYPE_LABELS = {1: "Premiere", 2: "Limited release", 3: "In cinemas", 4: "Digital", 5: "Physical", 6: "TV"}
+
+
+def _iso_date(value):
+    """datetime.date from TMDB's "2024-05-01T00:00:00.000Z" (or plain date) string, None when absent or bad."""
+    try:
+        return datetime.date.fromisoformat((value or "")[:10])
+    except ValueError:
+        return None
+
+
+def _extract_age_ratings(data, is_movie):
+    """A movie's age rating in every country TMDB has one for (the title
+    page's "Age ratings" tab), from the same append_to_response=release_dates
+    payload _extract_certification reads its US rating from. One row per
+    country: the cinema release when it carries a rating, else the first
+    rated release. Only countries with a known name are listed, the
+    United States first, then by name. Movies only; [] when TMDB has none."""
+    if not is_movie:
+        return []
+    rows = []
+    for country in (data.get("release_dates") or {}).get("results") or []:
+        code = country.get("iso_3166_1")
+        if code not in _ISO_COUNTRY_NAMES:
+            continue
+        rated = [rd for rd in country.get("release_dates") or [] if (rd.get("certification") or "").strip()]
+        if not rated:
+            continue
+        pick = next((rd for rd in rated if rd.get("type") == 3), rated[0])
+        rows.append({
+            "code": code,
+            "name": _ISO_COUNTRY_NAMES[code],
+            "flag": country_flag(code),
+            "rating": pick["certification"].strip(),
+            "release": _RELEASE_TYPE_LABELS.get(pick.get("type"), ""),
+            "date": _iso_date(pick.get("release_date")),
+            "note": (pick.get("note") or "").strip(),
+            "descriptors": [d for d in pick.get("descriptors") or [] if isinstance(d, str) and d.strip()],
+        })
+    rows.sort(key=lambda r: (r["code"] != "US", r["name"]))
+    return rows
+
 
 def _extract_digital_release(data):
     """The US digital release date (release type 4) as a datetime.date, from
@@ -1394,6 +1464,8 @@ def get_full_details(media_type, tmdb_id, api_key=None):
     "vote_count", "original_language", "status": str|None,
     "certification": str|None (US age rating - "PG-13"/"R" for a movie,
     "TV-14"/"TV-MA" for a show; see _extract_certification),
+    "age_ratings": list (movie only, every country's rating; see
+    _extract_age_ratings, [] for a show),
     "release_date": str|None (movie, raw YYYY-MM-DD, distinct from the
     truncated "year" above), "first_air_date"/"last_air_date": str|None
     (tv, raw YYYY-MM-DD - a show's own run may not fit in a single date
@@ -1494,6 +1566,7 @@ def get_full_details(media_type, tmdb_id, api_key=None):
         "original_language_display": language_display(data.get("original_language")),
         "status": data.get("status"),
         "certification": _extract_certification(data, is_movie),
+        "age_ratings": _extract_age_ratings(data, is_movie),
         "release_date": date if is_movie else None,
         "digital_release_date": digital_release_date,
         "digital_release_upcoming": bool(digital_release_date and digital_release_date > datetime.date.today()),
@@ -1698,6 +1771,31 @@ def get_popular_premieres(media_type, year, api_key=None):
         return list(pool.map(month_top, range(1, 13)))
 
 
+def search_people(query, limit=6, api_key=None):
+    """The search results page's People tile (mockup 16): TMDB's person search
+    for `query`, cached like any list. Each: {"tmdb_id", "name", "department",
+    "photo_url", "known_for"} with known_for the count of titles TMDB lists for
+    them. [] on any failure - the tile just goes away. Called once per search
+    submit, never while typing."""
+    query = (query or "").strip()
+    if not query:
+        return []
+    try:
+        data = _list_request("search/person", {"query": query, "include_adult": "false"}, api_key=api_key)
+    except Exception:
+        return []
+    people = []
+    for person in (data or {}).get("results") or []:
+        people.append({
+            "tmdb_id": person.get("id"),
+            "name": person.get("name") or "",
+            "department": person.get("known_for_department") or "",
+            "photo_url": f"https://image.tmdb.org/t/p/w185{person['profile_path']}" if person.get("profile_path") else "",
+            "known_for": len(person.get("known_for") or []),
+        })
+    return [p for p in people if p["tmdb_id"] and p["name"]][:limit]
+
+
 def get_person_photo(name, api_key=None):
     """A portrait URL (w342) for the best TMDB person match for `name`, or "" -
     for Wrapped's featured-person cards. One cached search per name."""
@@ -1712,7 +1810,7 @@ def get_person_photo(name, api_key=None):
 
 
 def get_season_details(tmdb_id, season_number):
-    """{"episodes": [{"episode_number", "name", "still_url", "air_date", "runtime", "vote_average"}, ...]}
+    """{"episodes": [{"episode_number", "name", "overview", "still_url", "air_date", "runtime", "vote_average"}, ...]}
     or None if nothing came back. Always the /tv/ endpoint regardless of
     the title's own media_type - anime is matched against TMDB's tv
     catalog same as any other show (see media_type_for()), and seasons
@@ -1735,13 +1833,39 @@ def get_season_details(tmdb_id, season_number):
             {
                 "episode_number": ep.get("episode_number"),
                 "name": ep.get("name") or "",
+                # The short description, from the same season response (no extra call).
+                "overview": (ep.get("overview") or "").strip(),
                 "still_url": f"{IMAGE_BASE}{still_path}" if still_path else None,
                 "air_date": ep.get("air_date"),
                 "runtime": ep.get("runtime"),
                 "vote_average": ep.get("vote_average"),
+                # The episode page's people (same response, no extra call):
+                # its directors and writers, and its guest stars.
+                "directors": _episode_crew(ep, "Director"),
+                "writers": _episode_crew(ep, "Writer", "Screenplay", "Teleplay", "Story"),
+                "guest_stars": [
+                    {
+                        "name": g.get("name") or "",
+                        "character": (g.get("character") or "").strip(),
+                        "profile_url": f"{PROFILE_BASE}{g['profile_path']}" if g.get("profile_path") else None,
+                        "tmdb_person_id": g.get("id"),
+                    }
+                    for g in ep.get("guest_stars") or []
+                    if g.get("name")
+                ],
             }
         )
     return {"episodes": episodes}
+
+
+def _episode_crew(ep, *jobs):
+    """[{"name", "tmdb_person_id"}, ...] - one episode's crew with any of these jobs, each person once."""
+    seen, people = set(), []
+    for c in ep.get("crew") or []:
+        if c.get("job") in jobs and c.get("name") and c.get("id") not in seen:
+            seen.add(c.get("id"))
+            people.append({"name": c["name"], "tmdb_person_id": c.get("id")})
+    return people
 
 
 def get_watch_providers(media_type, tmdb_id, region="US", api_key=None):

@@ -1,234 +1,174 @@
 # Design System: Spool
 
-Spool is a self-hosted household watch tracker — movies, TV, and anime —
-built as the private, ad-free alternative to Trakt/Simkl. It's a Django +
-HTMX + Alpine.js server-rendered app (Tailwind 4 + daisyUI). Every value
-below is the shipping theme in `static/src/app.css`, and the component
-classes named here are defined there too — reuse them rather than
-re-spelling utility strings in templates.
+Spool is a self-hosted household watch tracker for movies, TV and anime. It is
+a Django + HTMX + Alpine.js server-rendered app (Tailwind 4 + daisyUI). Every
+value below is the shipping theme in `static/src/app.css`, and the component
+classes named here are defined there too. Reuse them rather than re-spelling
+utility strings in templates. `/ui-kit/` shows every shared part with this
+profile's own data; check a page against it.
 
 ## 1. Direction
 
-A dark, cinematic, media-first tracker. Artwork carries the visual
-character; the interface around it stays quiet. Spool is a **tracker
-first** and a browser second, so watch state, progress, ratings and
-history stay easy to scan at a glance.
+Dark, neutral and media-first. Artwork carries the colour; the interface
+around it is grey. Spool is a tracker first and a browser second, so watch
+state, progress, ratings and history stay easy to scan.
 
-- **Content sits on the page.** Sections are separated by spacing,
-  headings and the occasional hairline — not by wrapping everything in a
-  bordered card. A card is used only when the thing *is* a card (a
-  poster, a continue-watching tile, a recommendation, a sign-in form).
-- **No cards inside cards**, no generic "four KPI boxes" rows, no
-  glassmorphism, glow, neon, decorative gradients or blobs.
-- **Layout follows content:** media → poster grids, episodes → compact
-  rows, history → day-grouped poster wall (the classic Trakt history),
-  activity → timeline rows, continue watching → 16:9
-  landscape cards, stats → grouped figures and charts, settings →
-  restrained forms.
-- **Motion is opt-in** (Settings → Appearance, off by default) and
-  `prefers-reduced-motion` always wins. When on: 150–250ms, ease/ease-out,
-  opacity/small translate/scale ≤ 1.02 only.
+- **Content sits on tiles.** A section is a `.panel` tile (surface colour,
+  24px radius, no border) on the page colour, or plain content on the page.
+  No cards inside cards.
+- **Neutral greys only.** No tinted backgrounds, no coloured left borders,
+  no gradients except the fade over hero artwork.
+- **Hero only where there is artwork:** dashboard, discover, show, movie,
+  episode and person pages, plus the artwork behind sign in and 404. They
+  set `{% block body_attrs %}data-hero{% endblock %}`, which turns the
+  header transparent over the art. Every other page uses the plain page
+  colour and a solid header.
+- **Motion is opt-in** (Settings → Preferences → Appearance, "Interface animations", off by default) and
+  `prefers-reduced-motion` always wins. When on: 150-250ms, opacity and
+  small translate or scale only.
 
-## 2. Color
+## 2. Colour
 
-Tokens live in the `spool` daisyUI theme and `@theme` block in `app.css`.
-Never hard-code hexes in templates.
+Tokens live in the `spool` daisyUI theme and the `@theme` block in
+`app.css`. Never hard-code hexes in templates.
 
 | Token | Value | Use |
 |---|---|---|
-| `base-100` | `#0b0d11` | Page background (never pure black) |
-| `base-200` | `#13151a` | Surfaces: real cards, inputs, menus |
-| `base-300` | `#1b1e25` | Raised/hover, progress tracks, chips |
-| `line` | `#23262d` | The one hairline color |
-| `ink` / `base-content` | `#eceef2` | Primary text |
-| `ink-dim` | `#a6aab8` | Secondary text, metadata |
-| `ink-faint` | `#8a8fa0` | Tertiary text, placeholders (5.2:1 on `base-200`, AA) |
-| `primary` | `#e8a63c` | Spool amber — active nav, primary CTA, progress, focus, selection |
-| `movie` / `tv` / `anime` | amber / `#8b85d6` / `#3fa9a0` | Media type — dots, chart series, split bars |
-| `success` / `error` / `info` | `#5bd58a` / `#f0604a` / `#6fb7ce` | Watched/complete, destructive, informational/in progress |
+| `page` / `base-100` | `#111112` | Page background |
+| `surface` / `base-200` | `#1b1b1d` | Tiles, cards, menus |
+| `raised` / `base-300` | `#28282b` | Buttons, inputs, hover |
+| `track` / `line-strong` | `#3a3a3e` | Progress tracks, selected rows, borders |
+| `line` | `#2c2c2f` | The one hairline |
+| `ink` / `base-content` | `#f1f1f2` | Text |
+| `ink-dim` | `#a0a1a6` | Metadata, secondary text |
+| `ink-faint` | `#8d8e94` | Placeholders, other-month days (AA on surface) |
+| `amber` / `primary` | `#e8a63c` on `#1d1303` | Next up, the main action, focus, today |
+| `amber-soft` | `#33291a` | Selected chips, filled rating boxes, New season |
+| `watched` / `success` | `#6fbf8b` | Watched, completed |
+| `watching` / `info` | `#8ec5f2` | Watching |
+| `danger` / `error` | `#ef8b80` | Remove, errors |
 
-Amber is used **selectively** so it stays important: the active nav item,
-the one primary action, progress fills, focus rings, today/selected
-states. It is not a decoration color. Movie/TV/Anime colors communicate
-type, never decorate large areas. Rating-source brand marks (IMDb, RT,
-Trakt, MAL, Metacritic, TMDB) appear only as small marks next to their
-own scores.
+Show statuses (TV and anime only; movies are watched or not): Not started
+(raised, dim), Watching (light blue), Completed (green), New season
+(amber). Use `{% ui_show_status %}`.
+
+Media types have no colour of their own. Where a chart must tell them
+apart: amber `movie` `#e8a63c`, `tv` `#8f929b`, `anime` `#5a5d65`, always
+with a text label.
 
 ## 3. Typography
 
-- **Public Sans** for the whole interface, headings included
-  (`--font-display` is Public Sans now). Page title `.page-title`
-  28px phone / 33px desktop, 700; section heading `.section-title`
-  19/21px, 650; media/card title 15px/600; body 14–15px; metadata 13px
-  `ink-dim`. `text-xs` is remapped to 12.5px, so tiny text (11–12px) is
-  reserved for chips, badges and keyboard hints.
-- Hierarchy comes from size *and* tone: titles in `base-content`,
-  metadata in `ink-dim`, only truly tertiary text in `ink-faint`.
+- **Figtree** (variable, 300-900, self-hosted) for the whole interface,
+  headings at 700. Page title 2.25rem, section title 1.5rem, tile title
+  1.1875rem, card title 1rem/600, body 1rem, metadata `ink-dim`.
 - **Bebas Neue** (`.font-brand`) only for the SPOOL wordmark.
-- **JetBrains Mono** only for episode codes (`S01E04`), timestamps where
-  alignment matters, and technical values (API keys, versions). Ordinary
-  numbers use Public Sans with `tabular-nums`.
-- Title case over UPPERCASE; no letter-spaced uppercase labels (the
-  Bebas Neue wordmark and display figures are the only uppercase).
+- **JetBrains Mono** only for technical values (API keys, tokens). Episode
+  codes and figures use Figtree with `tabular-nums`.
+- Metadata joins with commas: "Anime, 2023", "S2E6, 52 min" (`.meta`).
+  No middle dots.
+- Sentence case everywhere. No letter-spaced uppercase labels.
 
-## 4. Shape & depth
+## 4. Shape and depth
 
-Radius scale (remapped in `@theme` so old and new markup agree): posters,
-buttons, inputs 8px (`rounded-lg`); cards 10–12px (`rounded-xl`/`2xl`);
-large panels ≤ 14px; full pills only for chips, filter chips, segmented
-controls and avatars. Shadows only on floating things — menus/popovers
-(`.menu-surface`), modals, the poster in the title hero.
+Tiles 24px (`rounded-3xl`, `.panel`), cards and menus 16-20px, posters
+11px (`rounded-lg`). Buttons, inputs, chips, segmented controls and the
+navbar are full pills. Shadows only on floating things (menus, popovers,
+modals).
 
 ## 5. Shell
 
-- **Application grid** (tokens in `app.css` `@theme`): top bar
-  `--spacing-topbar` 60px desktop / 56px phone, content gutters 16 / 24 /
-  40px (phone / tablet / desktop, set once on `.page`), content capped at
-  1920px. `.bleed` breaks a band out to the full window (title hero and
-  its tab bar) with a `.page` inside to keep the content on the grid. Main + rail layouts use one shape everywhere: `minmax(0,1fr)`
-  plus a 288–340px rail with a 48–64px gap (Home, title pages, Activity).
-  Sections are 44px apart on phones, 56px on desktop. A page header sits
-  32px above its first section, 24px when a tab/filter row follows it;
-  a section heading sits 16px above its content.
-- **Pinned UI** is at most: top bar + one sticky strip (title tabs or a
-  day heading) + the phone bottom nav — under 20% of the viewport. On
-  short viewports (landscape phones, under 520px tall) only the bottom
-  nav stays fixed.
-- **Desktop (lg+):** one top bar (`topbar.html`) — wordmark, then text
-  links Home · Movies / TV Shows / Anime · Calendar / History / Lists /
-  Stats / Activity (`nav_top_item.html`; the current page gets full-
-  brightness text and a 2px amber underline on the bar's bottom edge),
-  then search (a field from xl, an icon from lg; press `/` to focus),
-  notifications, household and the profile menu, which holds Settings.
-- **Footer:** version and the TMDB / Jikan / AniFiller credit on every
-  page (TMDB's terms require the credit).
-- **Below lg:** a solid bottom nav docked to the screen edge (Home, Browse,
-  Search, Alerts, You; hairline on top, no blur, no floating capsule) plus
-  the You sheet; the top bar keeps the wordmark and account icons.
-- **Fonts:** Bebas Neue, Public Sans and JetBrains Mono are bundled in
-  `static/fonts` (woff2, `@font-face` at the top of `app.css`); nothing is
-  loaded from Google Fonts. Preload only what shows above the fold.
-- **Content width:** `.page` caps content at 1920px and owns the gutters;
-  reading-heavy pages (Activity, Notifications, Settings)
-  constrain themselves further. Pages never re-add their own side
-  padding.
+- **Header** (`topbar.html`, `.app-header`): 88px from lg, 64px below.
+  The SPOOL wordmark on the left; a centred pill (`.nav-pill`) with Home,
+  Discover (menu: Movies, TV shows, Anime with a count each), Calendar,
+  Lists and Activity (menu: History, Stats, Household); on the right
+  search, notifications, household and the account menu. Menus close on
+  Escape (focus returns to their button) and on an outside click. No
+  divider lines in the bar, no icons in boxes in menus.
+- **Below lg:** the bottom nav (Home, Browse, Search, Alerts, You) and the
+  You sheet; the header keeps the wordmark and household button.
+- **Footer** (`.app-footer`): version and household size, then the data
+  credits (TMDB, Tenrai, TVmaze, AniFiller; TMDB's terms require it).
+- **Grid:** `.page` owns the gutters (16 / 24 / 40px) and caps content at
+  1920px. Never add side padding inside a page.
+- **Fonts and icons are self-hosted:** `static/fonts` (licences next to
+  the files) and `static/icons` (Phosphor regular, `LICENSES/`). Icons keep
+  the app's old file names as the API (`{% icon "settings" %}`); the `.ph`
+  class adds a stroke on the 256 viewBox (round joins): 4.2 for normal
+  icons, 3.7 in the navbar (`.ico-nav`, 21px), 3.9 in dropdown menus
+  (`.ico-menu`, 20px), 5.5 for small arrows and ticks inside pills, buttons
+  and badges (`.ico-sm`). Filled icons (`*-fill`) and brand logos get none.
 
-## 6. Components (app.css)
+## 6. Components
 
-- **Page/section headers:** `.page-head`, `.page-title`, `.page-subtitle`,
-  `.section`, `.section-head`, `.section-title`, `.section-count`,
-  `.section-link` ("View all →"), `.subhead`.
-- **Media cards:** `discover_tile.html` (TMDB items) and
-  `poster_card.html` (library titles) share one structure — `.poster`
-  artwork, `.media-title` + one `.meta` line underneath, a persistent
-  `.card-state` marker for watched/in-progress, and a `.card-actions` bar
-  (watched / list) revealed over the poster on hover/focus or first tap.
-  `.card-actions` must stay a sibling of the overflow-hidden poster —
-  its popovers are `position: fixed`.
-- **Landscape cards:** Continue Watching (`poster_card.html` with
-  `progress`) and Recently Watched (`watch_event_card.html`) — 16:9 art,
-  bottom scrim with title/episode, 3px amber progress line.
-- **Title page:** poster-led hero spanning the window (`.bleed`): the
-  backdrop shows on the right and fades into the page on the left; a
-  large poster on the left; then the type label, title, labelled facts
-  (`.hero-facts` - sentence-case label in `ink-dim`, bright value: Directed by /
-  Released / Runtime / Seasons / Rated / Status), genre chips, ratings, overview,
-  actions, show progress and the main cast as portrait cards
-  (`title_person.html`). Below: a main panel with tabs (Episodes /
-  Overview = media, details, collection / Cast & Crew / Your activity)
-  beside a rail of panels (`.title-rail > section`: your rating, where
-  to watch, recommend, More Like This). Tabs are Alpine state
-  mirrored to the URL hash; every panel stays in the DOM so HTMX targets
-  keep working. Shows open on Episodes, movies on Overview. Long seasons
-  show 12 episodes plus "Show all"; when "up next" (or a linked episode)
-  is further in, only a window around it is shown. On phones the poster
-  sits beside the title, the main panel loses its card background and
-  the rail only shows under Overview.
-- **Person page:** a header panel (dimmed collage of their best-known
-  posters, big portrait, department chips, born line, bio, two actions and
-  a stats card), then Known for (six `discover_tile`s with a role line),
-  Career by year (bars drawn in the page: amber watched, grey not) and one
-  Filmography - tabs by department, watched and type filters, sort, and a
-  grid (by decade) or list (table) view that is remembered. Filtering and
-  sorting run in the browser over what the server rendered
-  (`static/js/person-filmography.js`); a title appears once however many
-  departments it is under. Chips here are plain: no amber.
-- **History:** each day is a heading (with its totals, pinned while you
-  scroll it) over a `.media-grid` of plays — `history_tile.html` (poster
-  with the episode code, title, episode name or year · time) and
-  `history_group_tile.html` (one card per binge: episode range on the
-  poster, count badge with a per-episode remove menu, session strip).
-  Kept deliberately different from Activity's timeline rows.
-- **Lists:** `list_card.html` — 16:9 collage of the first four posters,
-  name, then count · sharing · last updated · owner. Three columns on
-  desktop; creating a list is the page's primary button, never a card.
-- **Grids/rows:** `.media-grid` (responsive auto-fill posters),
-  `.media-row` / `.landscape-row` (one row: sideways scroll on phones,
-  with the next item deliberately peeking; clamped single grid row from
-  sm), `.media-row-sm` for rows inside a narrower column. Poster density
-  is a tracker's, not a streaming homepage's: 3 columns on phones, ~170px
-  posters on desktop (5 across at 1366px, 6 at 1440px). `.rows` (a
-  list grouped by spacing, hover wash per row — no hairlines).
-- **Metadata:** `.meta` renders "2024 · Movie · 2h 14m" from plain spans
-  and never shows a dot at the start of a wrapped line (each item's dot
-  sits in a slot that `clip-path` trims at the line start);
-  `.type-dot` + `media_label`/`media_dot_class` filters for media type.
-  Prefer this over badges.
-- **Focus:** a 2px amber ring everywhere; inside clipping containers
-  (tab strips, sideways rows) it is drawn inset so it is never cut off.
-- **Chips:** `.chip` (12px) (+ `-primary/-success/-error/-info/-tv/-anime/
-  -movie/-scrim`) only for state worth isolating: status, filler/recap,
-  season finale, sync state. `.filter-chip` for removable active filters.
-- **Buttons:** one filled amber `btn-primary` per screen at most; everything
-  else is `btn-soft` or `btn-ghost`. A list of equivalent actions (Connect
-  buttons, provider rows) uses `btn-soft` throughout. On touch screens
-  small controls keep their look but get a 44px hit area (`.hit-44`,
-  `@media (pointer: coarse)`).
-- **Controls:** `.seg`/`.seg-item` segmented control (type switches),
-  `.tabs-line`/`.tab-line` underline tabs (in-page categories),
-  `.toolbar`, `.field` (icon + input), daisyUI `btn` at `btn-sm`
-  (`btn-primary` solid amber, `btn-soft` dark surface, `btn-ghost` quiet).
-- **Ratings:** `pill_badges.html` — your rating first in amber, then each
-  source's mark + score on one line, no boxed pills.
-- **Episodes:** `title_episodes.html` — season poster picker, then one
-  compact row per episode; watched rows recede, the first unwatched
-  episode after a watched one is marked "Up next" (`.ep-row` CSS).
-- **Loading:** a block that arrives after first paint shows a skeleton the
-  size and shape of the real thing (`.skel`, `partials/skeleton_*.html`),
-  never a spinner or a bare "Loading...". The faint sweep is a loading
-  signal, not decoration, so it is the one looping animation allowed; it
-  stops under `prefers-reduced-motion`. An empty result is not a skeleton:
-  it stays the one-line `.empty` message.
-- **Empty states:** `.empty` + `.empty-title` — short heading, one plain
-  sentence, optional action.
-- **Figures:** `.figure` / `.figure-label` for headline numbers (Stats,
-  This Month).
+All in `app.css` and shown on `/ui-kit/`. Tags are in
+`templatetags/ui.py`, partials in `templates/tracker/ui/`.
+
+- **Buttons:** `.btn-primary` (amber, one per screen), `.btn-soft`
+  (raised), `.btn-ghost`, `.btn-danger` (coral text). Icon buttons:
+  `.icon-ring` (outlined circle) and `.icon-plain`.
+- **Poster card** (`partials/poster_card.html`, `discover_tile.html`):
+  poster, title, one meta line; the state badge (`.card-state`) top right:
+  blue play for watching, green check for watched, amber for new season.
+  Actions appear on hover, focus or first tap.
+- **Continue card** (`ui/continue_card.html`): 16:9 backdrop with an amber
+  progress line, title and episode under it, a mark-watched ring.
+- **Show status** (`ui_show_status`), **tracking tiles**
+  (`ui_track_tiles`), **rating boxes 1-10** (`ui_rate_boxes`),
+  **external scores** (`ui_ext_scores`, only real scores).
+- **Episode row** (`ui/episode_row.html`): still, number and name, date,
+  runtime, who watched it, and one action: green check (watched), amber
+  (up next, on a raised row), clock (not out yet).
+- **Schedule guide** (`ui/schedule_guide.html`, data from
+  `planner.household_guide`): one row per member with their real free
+  window ("Free 19:30 to 23:00"); amber blocks are watched together.
+  Never guess where someone is.
+- **Search** (`ui_search`, `ui/search_results.html`), **pill select**
+  (`ui/pill_select.html`), **menus** (`.menu-surface`, `.menu-row`,
+  `.menu-row-key` for W, R, L, `.menu-sep`, `.menu-row-danger`).
+- **Tabs and filters:** `.tabs-line` (amber underline), `.seg` pills,
+  `.fchip` / `.filter-chip`, `.pager` (amber current page), the dual range
+  slider (amber fill, white thumbs).
+- **Month calendar** (`ui/month_calendar.html`, `selectors.month_grid`):
+  today an amber disc, the picked day an amber ring, up to three dots.
+- **Fields:** raised pills with an amber focus ring; an error turns the
+  ring coral and the message replaces the help text.
+- **Messages:** `ui_toast` (optional icon and an amber action, e.g. Undo),
+  `ui_banner`, `ui_empty_state`, `ui_skeleton`.
+- **Loading:** a skeleton the shape of the real thing, never a spinner.
+  Its sweep is the one looping animation and stops under reduced motion.
 
 ## 7. Anti-patterns
 
-- No light mode, no pure black, no fourth media-type color.
-- No bordered card around every section, no cards inside cards, no
-  uppercase metadata pills where a `.meta` line would do.
-- No hairline between every row or section — spacing groups; a border
-  is for real navigation edges (tabs, the shell) or form grouping.
-- No glow, neon, glassmorphism, large decorative gradients or blobs. The one
-  exception is the phone tab bar, a floating frosted-glass capsule.
-- No idle/looping animation; nothing that moves unless the user acted
-  (the loading skeleton's sweep is the one exception).
-- No AI-copy clichés; Spool's copy stays plain and specific.
+- No light theme. No colour per media type outside charts.
+- No tinted backgrounds, no coloured left borders, no gradients except
+  the hero fade, no glow or glass except the frosted navbar pill and
+  phone bar.
+- No cards inside cards. No hairline between every row.
+- No invented data: titles, people, numbers and artwork come from the
+  app; a missing poster shows the plain raised colour.
+- No idle animation. Plain, specific copy.
 
 ## 8. Settings
 
 Every Settings page is built from nine shared pieces (`app.css`, the `.s-*`
 classes; templates under `tracker/templates/tracker/settings/` and `partials/`).
-Small grey text is `#a6aab8` or lighter, labels are sentence case, and amber is
+These rules hold on every section.
+Small grey text is `ink-dim` (`#a0a1a6`) or lighter, labels are sentence case, and amber is
 only for the one primary action and for things that are switched on.
 
-1. **Page frame.** `settings_page_head.html`: a title and a one-line
-   description, then panels. The same header on every page, no icon tile on the
-   page itself. Two content widths only: narrow (720px) for forms, toggles and
-   lists, wide (1040px) for Profile, Notifications, Connected apps, Import and
-   export, Logs and Query performance (`wideTabs` in `settings.html`).
+1. **Page frame.** `settings.html` is one page with 12 sections in three
+   groups: Personal (Account and security, Preferences, Notifications, My
+   schedule, Wrapped), Data (Connected apps, Import and backups, API and
+   sharing) and Server, for owners only (Profiles, Integrations, Maintenance,
+   Logs). Logs has three tabs: Jobs and syncs, Profile changes, Slow queries.
+   On a desktop the section nav is a 262px sticky column on the left
+   (`.set-layout`, `.set-side`) and the section fills the rest. There is one
+   content width, no narrow or wide variant. On a phone the nav folds into a
+   menu above the section. Each section starts with `settings_page_head.html`
+   (a title and a one-line description, no icon tile), then its panels
+   (`.set-stack`). Old `?tab=` keys of folded sections (security, danger,
+   backups, activity_log, query_performance) redirect to their new place
+   (`views.SETTINGS_TAB_ALIASES`).
 2. **Setting rows.** `settings_card` + `settings_row`: label and one-line help
    on the left, the control on the right, one panel per section, hairline
    dividers, at least 64px tall.

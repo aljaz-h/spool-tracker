@@ -11,3 +11,7 @@ media/
 *.log
 .DS_Store
 backups/
+# Local data and personal files, never committed or built into the image
+pw.db
+trakt-export-*.zip
+.claude/

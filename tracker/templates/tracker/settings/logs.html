@@ -1,9 +1,16 @@
-{# Settings > logs. Included by settings.html. #}
+{# Settings > Logs (owners, mockup 41). Included by settings.html inside {% if profile.is_owner %}. Three sub-tabs: Jobs and syncs (the run log, filters and sort), Profile changes (who added, removed, promoted or demoted a profile; old ?tab=activity_log) and Slow queries (old ?tab=query_performance), picked by ?logs_tab=. #}
 {% load tracker_extras icons settings_ui %}
-<div x-show="tab === 'logs'" x-cloak>
-  {% include "tracker/partials/settings_page_head.html" with title="Logs" description="Syncs, connects, imports (including ones still running or awaiting review), exports and backups for every profile, most recent first. Owners only." %}
+<div x-show="tab === 'logs'" x-cloak data-set-section="logs" data-set-part="logs">
+  {% include "tracker/partials/settings_page_head.html" with title="Logs" description="Syncs, imports, exports, backups and jobs for every profile. Only owners see this." %}
 
-  <div class="flex items-center justify-between gap-2.5 flex-wrap mb-3.5">
+  <div class="set-logs-bar">
+    <div class="seg" role="tablist" aria-label="Logs">
+      <button type="button" role="tab" class="seg-item" :aria-selected="(logsTab === 'jobs').toString()" :class="logsTab === 'jobs' && 'is-active'" @click="setLogsTab('jobs')">Jobs and syncs</button>
+      <button type="button" role="tab" class="seg-item" :aria-selected="(logsTab === 'changes').toString()" :class="logsTab === 'changes' && 'is-active'" @click="setLogsTab('changes')">Profile changes</button>
+      <button type="button" role="tab" class="seg-item" :aria-selected="(logsTab === 'queries').toString()" :class="logsTab === 'queries' && 'is-active'" @click="setLogsTab('queries')">Slow queries</button>
+    </div>
+
+  <div class="flex items-center gap-2 flex-wrap" x-show="logsTab === 'jobs'">
     {% comment %}
       Same fixed-position popover pattern as Discover's own
       Filters button (tracker/templates/tracker/discover.html) -
@@ -23,15 +30,15 @@
         this.$nextTick(() => window.positionPopover(button, this.$refs.panel, 384, false));
       },
     }">
-      <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="btn btn-sm btn-soft gap-1.5 cursor-pointer">
-        {% icon "filter" "w-3.5 h-3.5" %}
+      <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="s-btn cursor-pointer">
+        {% icon "filter" "w-4 h-4" %}
         Filters
         {% if log_profile_id or log_action_type or log_provider or log_status or log_date_from or log_date_to %}
           <span class="w-1.5 h-1.5 rounded-full bg-base-content"></span>
         {% endif %}
       </button>
 
-      <div x-ref="panel" x-show="open" x-cloak class="fixed w-96 max-h-[75vh] overflow-y-auto bg-base-300 border border-line rounded-lg shadow-2xl shadow-black/60 z-40 flex flex-col">
+      <div x-ref="panel" x-show="open" x-cloak class="menu-surface fixed w-96 max-h-[75vh] overflow-y-auto rounded-3xl z-40 flex flex-col">
         <div class="flex items-center justify-between px-5 pt-5 pb-3">
           <h2 class="text-base font-semibold">Filters</h2>
           <button type="button" @click="open = false" aria-label="Close filters" class="btn btn-sm btn-circle btn-ghost cursor-pointer">
@@ -65,7 +72,7 @@
           </div>
 
           <div>
-            <div class="text-xs text-ink-dim mb-1.5 font-medium">Action Type</div>
+            <div class="text-xs text-ink-dim mb-1.5 font-medium">Action type</div>
             <div class="flex flex-wrap gap-1.5">
               <label class="text-xs font-medium bg-base-300 text-ink-dim rounded-full px-3 py-1.5 cursor-pointer hover:text-base-content has-[:checked]:bg-base-100 has-[:checked]:text-base-content has-[:checked]:ring-1 has-[:checked]:ring-base-content/30">
                 <input type="radio" name="log_action_type" value="" class="sr-only" {% if not log_action_type %}checked{% endif %}>
@@ -113,7 +120,7 @@
           </div>
 
           <div>
-            <div class="text-xs text-ink-dim mb-1.5 font-medium">Date Range</div>
+            <div class="text-xs text-ink-dim mb-1.5 font-medium">Date range</div>
             <div class="flex items-center gap-2 mb-2">
               <input type="date" name="log_date_from" aria-label="From date" x-model="dateFrom" class="input input-sm text-xs flex-1">
               <span class="text-ink-faint text-xs">–</span>
@@ -128,7 +135,7 @@
           </div>
         </form>
 
-        <div class="sticky bottom-0 px-5 pb-5 pt-4 bg-base-200 border-t border-line flex items-center gap-3">
+        <div class="sticky bottom-0 px-5 pb-5 pt-4 bg-inherit border-t border-line flex items-center gap-3">
           <button type="submit" form="logs-filters-form" class="btn btn-sm btn-primary flex-1">Apply filters</button>
           <a href="?tab=logs{% if log_sort == "oldest" %}&log_sort=oldest{% endif %}{% if log_view %}&log_view={{ log_view }}{% endif %}" class="btn btn-sm btn-ghost">Clear all</a>
         </div>
@@ -145,12 +152,23 @@
       <input type="hidden" name="log_date_to" value="{{ log_date_to }}">
       <input type="hidden" name="log_view" value="{{ log_view }}">
       <input type="hidden" name="log_category" value="{{ log_category }}">
-      <select name="log_sort" aria-label="Sort" onchange="this.form.submit()" class="select select-sm text-xs">
+      <select name="log_sort" aria-label="Sort" onchange="this.form.submit()" class="s-select">
         <option value="newest" {% if log_sort == "newest" %}selected{% endif %}>Newest first</option>
         <option value="oldest" {% if log_sort == "oldest" %}selected{% endif %}>Oldest first</option>
       </select>
     </form>
   </div>
+  </div>
 
-  {% include "tracker/partials/settings_logs_table.html" %}
+  <div x-show="logsTab === 'jobs'">
+    {% include "tracker/partials/settings_logs_table.html" %}
+  </div>
+
+  <div x-show="logsTab === 'changes'" x-cloak data-set-part="activity_log">
+    {% include "tracker/settings/activity_log.html" %}
+  </div>
+
+  <div x-show="logsTab === 'queries'" x-cloak data-set-part="query_performance">
+    {% include "tracker/settings/query_performance.html" %}
+  </div>
 </div>

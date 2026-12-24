@@ -1,19 +1,26 @@
-{% load static %}
-<!doctype html>
-<html lang="en" data-theme="spool">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Not found · Spool</title>
-  {% include "tracker/partials/fonts_head.html" %}
-  <link rel="stylesheet" href="{% static 'dist/app.css' %}">
-</head>
-<body class="bg-base-100 text-base-content min-h-screen flex items-center justify-center p-6">
-  <main id="main" class="text-center max-w-sm">
-    <div class="font-brand text-[36px] leading-none text-marquee mb-6">SPOOL</div>
-    <h1 class="text-5xl font-bold text-ink-dim mb-2 tabular-nums">404</h1>
-    <p class="text-ink-dim text-sm mb-6">That page doesn't exist, or you don't have access to it.</p>
-    <a href="/" class="btn btn-primary">Back to Dashboard</a>
-  </main>
-</body>
-</html>
+{% extends active_profile|yesno:"tracker/base.html,tracker/errors/error_base.html" %}{% load icons %}
+{% comment %}
+  Page not found (mockup 28). Django renders this with the request, so the
+  context processors run: signed in, it sits in the app shell (navbar, the
+  hero header over the artwork); signed out, in the plain error shell.
+  Owner-only pages also answer 404 to everyone else, hence "or you might
+  not have access to it". err_art_url (optional, from a handler404 if one
+  passes it) is real artwork already in the app's data; without it the
+  page is the plain colour.
+{% endcomment %}
+{% block title %}Page not found | Spool{% endblock %}
+{% block body_attrs %}{% if err_art_url %} data-hero{% endif %}{% endblock %}
+{% block content %}
+<section class="err-hero{% if err_art_url %} has-art{% endif %}" aria-labelledby="err-title">
+  {% if err_art_url %}<div class="err-art" aria-hidden="true"><img src="{{ err_art_url }}" alt=""></div>{% endif %}
+  <div class="err-hero-inner">
+    <p class="err-code" aria-hidden="true">404</p>
+    <h1 id="err-title" class="err-title">That page isn't here</h1>
+    <p class="err-text">It may have moved, or you might not have access to it.</p>
+    <div class="err-actions">
+      <a href="/" class="btn btn-primary err-btn">Go home</a>
+      {% if active_profile %}<a href="{% url 'search' %}" class="btn btn-soft err-btn" onclick="if (document.getElementById('sq-root')) { event.preventDefault(); window.dispatchEvent(new CustomEvent('spool:search')); }">{% icon "search" "w-5 h-5" %}Search</a>{% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}

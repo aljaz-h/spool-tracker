@@ -1,4 +1,15 @@
-{# context: person (dict with name, profile_url, tmdb_person_id), role (str - character or job), grid (bool, optional - fills its grid cell instead of a fixed-width scroll-row tile). A portrait photo card: photo, then name and role under it. #}
+{# context: person (dict with name, profile_url, tmdb_person_id), role (str - character or job), grid (bool, optional - fills its grid cell instead of a fixed-width scroll-row tile), card (bool, optional - the title page's cast cards: a wider portrait, name and role left-aligned under it, mockups 07/17/18). A portrait photo card: photo, then name and role under it. #}
+{% if card %}{% if person.tmdb_person_id %}<a href="{% url 'person_detail' person.tmdb_person_id %}" class="tl-person group">{% else %}<div class="tl-person">{% endif %}
+  <div class="tl-person-photo">
+    {% if person.profile_url %}
+      <img src="{{ person.profile_url }}" alt="" loading="lazy">
+    {% else %}
+      <span aria-hidden="true">{{ person.name|first|upper }}</span>
+    {% endif %}
+  </div>
+  <div class="tl-person-name">{{ person.name }}</div>
+  {% if role %}<div class="tl-person-role">{{ role }}</div>{% endif %}
+{% if person.tmdb_person_id %}</a>{% else %}</div>{% endif %}{% else %}
 {% if person.tmdb_person_id %}<a href="{% url 'person_detail' person.tmdb_person_id %}" class="{% if grid %}min-w-0{% else %}w-[92px] lg:w-[100px] flex-none{% endif %} group block">{% else %}<div class="{% if grid %}min-w-0{% else %}w-[92px] lg:w-[100px] flex-none{% endif %}">{% endif %}
   <div class="aspect-[3/4] rounded-lg relative overflow-hidden bg-base-300 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]">
     {% if person.profile_url %}
@@ -9,4 +20,4 @@
   </div>
   <div class="text-[13px] font-semibold mt-2 text-center leading-tight line-clamp-2 group-hover:text-white">{{ person.name }}</div>
   {% if role %}<div class="text-[12px] text-ink-dim text-center leading-tight line-clamp-2 mt-0.5">{{ role }}</div>{% endif %}
-{% if person.tmdb_person_id %}</a>{% else %}</div>{% endif %}
+{% if person.tmdb_person_id %}</a>{% else %}</div>{% endif %}{% endif %}

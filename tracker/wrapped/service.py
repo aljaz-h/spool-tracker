@@ -254,7 +254,7 @@ def all_time_context(profile):
         "insight_cards": extra.cards(INSIGHT_ORDER),
         "sections": sections,
         "chart_data": chart,
-        "since_line": f"Since {stats.first_year} · {stats.days_on_spool:,} days on Spool" if stats.has_data else "",
+        "since_line": f"Since {stats.first_year}, {stats.days_on_spool:,} days on Spool" if stats.has_data else "",
         "cover_tiles": [
             ("Movies", f"{stats.movie_titles:,}"), ("Shows", f"{stats.show_titles:,}"),
             ("Episodes", f"{stats.episodes:,}"), ("Time watched", stats.time_display),
@@ -467,6 +467,27 @@ def saved_reports(profile):
         }
         for r in reports
     ]
+
+
+def latest_preview(profile):
+    """The newest saved monthly or yearly recap image, for the Preview card in
+    Settings > Wrapped (mockup 34). None when the profile has no recap whose
+    image is still on disk, and the card is then left out."""
+    reports = WrappedReport.objects.filter(
+        profile=profile,
+        status=WrappedReport.Status.SUCCESS,
+        kind__in=[WrappedReport.Kind.MONTHLY, WrappedReport.Kind.YEARLY],
+        token__isnull=False,
+    ).exclude(token="").order_by("-since", "-created_at")[:5]
+    for report in reports:
+        if (render.generated_dir() / f"{report.token}.png").is_file():
+            return {
+                "report": report,
+                "label": report.period_label,
+                "image_url": reverse("wrapped_image", args=[report.token]),
+                "url": page_url(report.kind, report.since.year, report.since.month),
+            }
+    return None
 
 
 def generate(profile, kind, year, month=None, deliver=True, fmt=render.DEFAULT_FORMAT, hidden=None):

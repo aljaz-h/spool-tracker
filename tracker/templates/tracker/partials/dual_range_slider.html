@@ -28,22 +28,29 @@ mid-drag, so the thumb visibly sailed straight through the other one
 even though the submitted value was technically clamped. Constraining
 min/max is a real HTML5 input-level constraint the browser enforces
 live during the drag itself, not just on release.
+
+Because each input's range is only part of the whole (min to the other
+thumb's value), each input is also only that part of the track wide
+(the from-input from the left edge, the to-input from the right), so a
+thumb's native position still lands where the fill bar says it is.
 {% endcomment %}
 <div>
   {% if label %}<div class="text-[12px] text-ink-dim mb-4 font-semibold">{{ label }}</div>{% endif %}
   <div class="relative h-4 {% if not label %}mt-1{% endif %}" x-data="{ _min: {{ min }}, _max: {{ max }} }">
-    <div class="absolute top-1/2 inset-x-0 h-1.5 -translate-y-1/2 rounded-full bg-base-100"></div>
+    <div class="absolute top-1/2 inset-x-0 h-1.5 -translate-y-1/2 rounded-full bg-track"></div>
     <div
       x-cloak
-      class="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-base-content/60"
+      class="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-primary"
       :style="`left:calc(${(({{ from_var }} - _min) / (_max - _min))} * (100% - 16px) + 8px); right:calc(100% - (${(({{ to_var }} - _min) / (_max - _min))} * (100% - 16px) + 8px))`"
     ></div>
 
     <input type="range" name="{{ name_from }}" aria-label="From" min="{{ min }}" :max="{{ to_var }}" step="{{ step|default:1 }}"
       x-model.number="{{ from_var }}"
-      class="dual-range-thumb absolute inset-x-0 top-1/2 h-5 w-full -translate-y-1/2 cursor-pointer appearance-none bg-transparent pointer-events-none">
+      :style="`width:calc(${(({{ to_var }} - _min) / (_max - _min))} * (100% - 16px) + 16px)`"
+      class="dual-range-thumb absolute left-0 top-1/2 h-5 w-full -translate-y-1/2 cursor-pointer appearance-none bg-transparent pointer-events-none">
     <input type="range" name="{{ name_to }}" aria-label="To" :min="{{ from_var }}" max="{{ max }}" step="{{ step|default:1 }}"
       x-model.number="{{ to_var }}"
-      class="dual-range-thumb absolute inset-x-0 top-1/2 h-5 w-full -translate-y-1/2 cursor-pointer appearance-none bg-transparent pointer-events-none">
+      :style="`width:calc(${((_max - {{ from_var }}) / (_max - _min))} * (100% - 16px) + 16px)`"
+      class="dual-range-thumb absolute right-0 top-1/2 h-5 w-full -translate-y-1/2 cursor-pointer appearance-none bg-transparent pointer-events-none">
   </div>
 </div>

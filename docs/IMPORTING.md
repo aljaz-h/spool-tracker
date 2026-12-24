@@ -36,7 +36,7 @@
      through, consistently.
 3. Put the client ID/secret in `.env` and restart the web service:
    `docker compose up -d --force-recreate web`
-4. Settings & Import → Connect. Connecting does **not** start reading your
+4. Settings → Connected apps → Connect. Connecting does **not** start reading your
    history: it first asks what Spool may do with the account (below). If you
    choose to import, a scan takes you to **Import Review** (the same page
    CSV/JSON/ZIP imports use) to select what to bring in before anything's
@@ -47,7 +47,7 @@
    another reviewed import on demand without touching the scheduled sync.
 
 **Sync direction.** Every connected service has a **Sync** setting on its
-card in Settings → Connected Apps, chosen when you first connect and
+card in Settings → Connected apps, chosen when you first connect and
 changeable any time:
 
 - **Import into Spool** - what Spool has always done: new watches, ratings
@@ -192,7 +192,7 @@ built from a third-party open-source reference implementation
 ([github.com/ellite/scrob](https://github.com/ellite/scrob)), not official
 docs, and unverified against a live account from this environment. It
 could change or break without notice; a failed sync shows up in
-Settings & Import → Logs with whatever error the API actually returned.
+Settings → Logs with whatever error the API actually returned.
 
 ### TMDB
 
@@ -200,7 +200,7 @@ TMDB works differently from Trakt/Simkl/WeTrakr above: there's no separate
 app/redirect URI to register at all. If `TMDB_API_KEY` is already set (the
 same key the Movies & TV / Anime / Calendar pages already use — see
 [Configuration](CONFIGURATION.md)), connecting your TMDB account from
-Settings & Import → Connect just works — TMDB's own auth flow takes a
+Settings → Connected apps → Connect just works — TMDB's own auth flow takes a
 callback URL as a plain request parameter rather than a pre-registered one,
 so there's nothing to configure on themoviedb.org beyond the API key you
 probably already have.
@@ -223,7 +223,7 @@ same **Import Review** page every other source uses.
    direct-host distinction — it's `/import/mal/callback/` here).
 3. Put the client ID/secret in `.env` as `MAL_CLIENT_ID` / `MAL_CLIENT_SECRET`
    and restart the web service: `docker compose up -d --force-recreate web`
-4. Settings & Import → Connect.
+4. Settings → Connected apps → Connect.
 
 MyAnimeList's anime list carries a status (watching/completed/on
 hold/dropped/plan to watch), a score, and a cumulative episodes-watched
@@ -247,7 +247,7 @@ import.
 No server setup at all - both publish a person's anime list by username, so
 there is nothing for the server owner to register.
 
-1. Settings → Connected Apps (or Import & Export) → type your AniList or Kitsu
+1. Settings → Connected apps (or Import and backups) → type your AniList or Kitsu
    username → Connect. The name is checked first, so a typo or a private list
    is reported straight away. (For Kitsu use the name in your profile address.)
 2. Choose what it may do (read, or connected but not syncing). Reading starts
@@ -264,7 +264,7 @@ connection key on, and otherwise by name and year.
 
 ### Anime list file (XML)
 
-Settings → Import & Export → **Anime list file (XML)**. Upload the file
+Settings → Import and backups → the **Anime list** tile. Upload the file
 MyAnimeList's own **Export my list** makes (`.xml` or `.xml.gz`), or an
 AniList/Kitsu list converted to that format. It goes through Import Review like
 everything else. MyAnimeList's export doesn't say *when* you watched something:
@@ -273,7 +273,7 @@ day of the import.
 
 ## Importing a CSV, JSON, or ZIP file
 
-Settings & Import → CSV file. Works with a `.csv`, `.json`, or `.zip` file
+Settings → Import and backups → the **Another tracker** tile. Works with a `.csv`, `.json`, or `.zip` file
 (up to 50MB) — Trakt's or Simkl's own CSV export, Trakt's "Export now" zip,
 or a generic CSV/JSON. CSV headers are matched case-insensitively with
 common aliases (`title`/`name`, `type`/`media_type`, `date`/`watched_date`,
@@ -305,12 +305,12 @@ sync — or reviewing the same file twice — won't create duplicates.
 None of the three has a public API Spool can sync against, so these all
 work by uploading an export file you download yourself — same Import
 Review flow as above (nothing written until you confirm), just with
-dedicated buttons in Settings & Import since none of their formats are
+dedicated tiles in Settings → Import and backups since none of their formats are
 the generic CSV shape.
 
 **IMDb** — imdb.com/list/ratings for your ratings export, imdb.com/watchlist
 for your watchlist export; each has its own **Export** button. Upload
-either CSV under **Import & Export**'s IMDb card — which one it is gets
+either CSV on the IMDb tile in **Import and backups** — which one it is gets
 detected from its columns automatically, no need to pick.
 
 IMDb's ratings export is the only "watched" signal it has at all — there's
@@ -351,7 +351,7 @@ is unused.
 
 ## Exporting for another service
 
-Settings > Import and export > **Export for another service** has a card for Trakt, Letterboxd and IMDb. **Export** opens a preview first: "X of Y kinds of data will be exported", with what goes in (with real counts), what is only partly in (and why) and what the format cannot hold (and why). Kinds you have none of are not counted against the format. **Download** then builds the ZIP and logs it in Settings > Logs. The preview and the file come out of the same code, so their counts agree. Everything is per profile. The older exports (Spool CSV, Trakt JSON, full backup) are unchanged.
+Settings > Import and backups > Export > **For another service** has a card for Trakt, Letterboxd and IMDb. **Export** opens a preview first: "X of Y kinds of data will be exported", with what goes in (with real counts), what is only partly in (and why) and what the format cannot hold (and why). Kinds you have none of are not counted against the format. **Download** then builds the ZIP and logs it in Settings > Logs. The preview and the file come out of the same code, so their counts agree. Everything is per profile. The older exports (Spool CSV, Trakt JSON, full backup) are unchanged.
 
 All three files are written from the layouts described below; **none has been tried on the real service yet** (Letterboxd's and IMDb's exact columns could not be checked against their own pages), so treat a first import as a test.
 
@@ -372,7 +372,7 @@ All three files are written from the layouts described below; **none has been tr
 - **Letterboxd ZIP** holds `diary.csv` (Title, Year, imdbID, tmdbID, WatchedDate, Rating, Rewatch, Tags) and `watchlist.csv` (Title, Year, imdbID, tmdbID). Films only; an anime film counts as a film. WatchedDate is the day in your profile's time zone. Spool's Letterboxd import now also reads a `diary.csv` in this import layout (the `diary.csv` in Letterboxd's own account export is still ignored: its films are in `watched.csv`) and a `Title` column in the watchlist, so the file round-trips.
 - **IMDb ZIP** holds `ratings.csv`, `watchlist.csv` and one CSV per list, in IMDb's own export columns. Only titles with an IMDb ID can go in; the rest are skipped and counted in the preview. Runtime, genres and directors come from what Spool has; IMDb Rating, Num Votes and Release Date are left blank. Spool's IMDb import reads the movie ratings and the watchlist back (it does not take a series rating, as before).
 - **Missing IMDb IDs.** The Letterboxd and IMDb files lean on IMDb IDs, and Spool only has one for a title that came from an IMDb or TV Time import. Their previews say how many titles have none and offer **Fill in missing IDs**: a background job asks TMDB for each title's IMDb ID, one request per title and only once (a title TMDB has none for is remembered as checked). It only looks at titles in your own history, ratings, Watchlist and lists, stops if TMDB stops answering, and shows up in Settings > Logs as Fill IMDb IDs. The export works either way: Letterboxd matches rows without an IMDb ID by TMDB ID or title and year, and the IMDb file skips them (the preview counts them).
-- **Big libraries.** Over 5,000 plays and list rows, Download hands the build to a background worker instead of making you wait. You get a notification (and a card under Activity on Import and export) with what was exported and left out, and a Download link that works for 7 days. The file is only available to the profile that asked for it.
+- **Big libraries.** Over 5,000 plays and list rows, Download hands the build to a background worker instead of making you wait. You get a notification (and a card under Activity on Import and backups) with what was exported and left out, and a Download link that works for 7 days. The file is only available to the profile that asked for it.
 - **A show's rating.** Spool keeps a show's rating on its latest rated watch, so a show gets one rating (the latest) and episodes are not rated one by one.
 
 ## Posters

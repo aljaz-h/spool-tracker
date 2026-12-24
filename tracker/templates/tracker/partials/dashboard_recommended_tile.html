@@ -1,0 +1,19 @@
+{% comment %}
+  Recommended for you (Movies / TV / Anime, TMDB, loads late; each tab asks dashboard_recommended with ?bare=1).
+  Used by the full Dashboard and, when the profile picked genres, the new-profile one.
+  context: recommended_types
+{% endcomment %}
+<section class="dash-tile dash-wide" aria-labelledby="dash-recommended" x-data="{ kind: 'movie' }">
+  <div class="dash-tile-head">
+    <h2 id="dash-recommended" class="dash-tile-title">Recommended for you</h2>
+    <div class="seg" role="group" aria-label="Recommendations for">
+      {% for media_type, label in recommended_types %}
+        <button type="button" class="seg-item" :aria-pressed="(kind === '{{ media_type }}').toString()" @click="kind = '{{ media_type }}'"
+          hx-get="{% url 'dashboard_recommended' media_type %}?bare=1" hx-target="#dash-recommended-body" hx-swap="innerHTML">{{ label }}</button>
+      {% endfor %}
+    </div>
+  </div>
+  <div id="dash-recommended-body" hx-get="{% url 'dashboard_recommended' 'movie' %}?bare=1" hx-trigger="intersect once" hx-swap="innerHTML">
+    {% include "tracker/partials/skeleton_tile_posters.html" with bare=True %}
+  </div>
+</section>

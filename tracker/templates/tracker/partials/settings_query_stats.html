@@ -47,7 +47,7 @@
                   <span>Total <strong class="tabular-nums text-base-content">{{ q.total_ms }} ms</strong></span>
                   <span>Max <strong class="tabular-nums text-base-content">{{ q.max_ms }} ms</strong></span>
                   <span>Cache <strong class="tabular-nums text-base-content">{% if q.cache_hit_pct is not None %}{{ q.cache_hit_pct }}%{% else %}&ndash;{% endif %}</strong></span>
-                  {% if q.slow %}<span class="s-badge is-failed">Slow &middot; avg over {{ slow_ms }} ms</span>{% endif %}
+                  {% if q.slow %}<span class="s-badge is-failed">Slow, avg over {{ slow_ms }} ms</span>{% endif %}
                 </div>
                 <div class="flex items-center gap-4 mt-1.5 text-[12.5px] font-semibold">
                   <button type="button" class="s-link" @click="open = !open" :aria-expanded="open.toString()"><span x-text="open ? 'Hide SQL' : 'Show SQL'">Show SQL</span></button>

@@ -1,97 +1,128 @@
 {% load icons %}
 {# context: plan, week/tonight/summary (when plan.enabled), settings, days, start, prev_start/next_start/home_start/is_home, sync_sources, time_format_str. Calendar -> My schedule: swaps itself (outerHTML) on every navigation and settings change. No cards: hairlines only, like Stats. #}
-<div id="schedule-pane" class="relative" hx-indicator="#schedule-pane">
+<div id="schedule-pane" class="relative" hx-indicator="#schedule-pane"
+  x-data="{
+    settingsOpen: (() => { try { return sessionStorage.getItem('spool-sch-settings') === '1' } catch (e) { return false } })(),
+    toggleSettings() {
+      this.settingsOpen = !this.settingsOpen;
+      try { sessionStorage.setItem('spool-sch-settings', this.settingsOpen ? '1' : '0') } catch (e) {}
+      if (this.settingsOpen) this.$nextTick(() => document.getElementById('sch-settings')?.scrollIntoView({behavior: 'smooth', block: 'start'}));
+    },
+  }">
   {# Shown while any request from this pane is in flight, so nothing is clicked twice and it is clear something is happening. #}
   <div class="sch-veil" role="status" aria-live="polite"><span class="sch-veil-pill"><span class="spool-spinner" aria-hidden="true"></span>Updating your schedule&hellip;</span></div>
   {% if not plan.enabled %}
+    {# Mockup 27 "My schedule": the empty tile. The setup fields stay, folded under "Choose lists and times first"; they are sent with the form either way. #}
     <form
-      class="max-w-2xl border-t border-line pt-6 sm:pt-8" method="post" action="{% url 'schedule_toggle' %}"
+      class="empty-page sch-off" method="post" action="{% url 'schedule_toggle' %}"
       hx-post="{% url 'schedule_toggle' %}" hx-target="#schedule-pane" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]"
     >
       {% csrf_token %}
       <input type="hidden" name="setup" value="1">
       <input type="hidden" name="enabled" value="1">
       <input type="hidden" name="days" value="{{ days }}">
-      <div class="sch-eyebrow">My schedule</div>
-      <h2 class="text-2xl font-semibold mt-1">A plan for what to watch, and when</h2>
-      <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">
-        Turn your lists into an evening-by-evening plan. Slots tick themselves off when a matching watch arrives from Trakt, Simkl, Nuvio,
-        the Scrobble API or an import. Off by default and just for you; everything below can be changed later.
-      </p>
-      <div class="mt-5">
-        {% include "tracker/partials/schedule_fields.html" with setup=True %}
+      <span class="empty-page-icon" aria-hidden="true">{% icon "clock" "w-11 h-11" %}</span>
+      <h2 class="empty-page-title">Tonight is open</h2>
+      <p class="empty-page-text">Tell Spool when you're free and it fits your watchlist in.</p>
+      <div class="empty-page-actions">
+        <button type="submit" class="btn btn-primary min-h-11">Turn on My schedule</button>
       </div>
-      <button type="submit" class="btn btn-primary btn-sm min-h-11 mt-6">Turn on My schedule</button>
+      <details class="sch-off-setup">
+        <summary>Choose lists and times first</summary>
+        <p class="text-[14px] text-ink-dim mt-4 leading-relaxed">
+          Turn your lists into an evening-by-evening plan. Slots tick themselves off when a matching watch arrives from Trakt, Simkl, Nuvio,
+          the Scrobble API or an import. Off by default and just for you; everything below can be changed later.
+        </p>
+        <div class="mt-5">
+          {% include "tracker/partials/schedule_fields.html" with setup=True %}
+        </div>
+      </details>
     </form>
   {% else %}
-    <div class="grid gap-x-8 gap-y-8 lg:grid-cols-[minmax(0,1fr)_23.5rem] items-stretch border-t border-line">
-      <section class="min-w-0 flex flex-col pt-6">
-        {% include "tracker/partials/schedule_summary.html" %}
+    {# Mockup 08: the pane's own actions sit at the right of the Calendar tab row (absolute on sm+, see .sch-toolbar). #}
+    <div class="sch-toolbar">
+      <button type="button" class="pf-pill" aria-controls="sch-settings" :aria-expanded="settingsOpen.toString()" :class="settingsOpen && 'is-on'" @click="toggleSettings()">{% icon "settings" "w-4 h-4" %}Plan settings</button>
+      {% if plan.mode == "manual" %}
+        <button type="button" class="pf-pill is-primary" @click="const t = document.getElementById('sch-add'); t?.scrollIntoView({behavior: 'smooth', block: 'center'}); t?.querySelector('input, select')?.focus({preventScroll: true})">{% icon "plus" "w-4 h-4" %}Add to schedule</button>
+      {% endif %}
+    </div>
 
+    {% if guide %}
+      <section class="dash-tile sch-home" aria-labelledby="sch-home-h">
+        <div class="dash-tile-head">
+          <h2 class="dash-tile-title" id="sch-home-h">{% if guide.day == week.now_day %}Tonight at home{% else %}{{ guide.day|date:"l" }} at home{% endif %}</h2>
+          <span class="dash-tile-note">{{ guide.day|date:"l, F j" }}</span>
+        </div>
+        {% include "tracker/ui/schedule_guide.html" %}
+      </section>
+    {% endif %}
+
+    <div class="sch-layout grid gap-5 lg:grid-cols-[minmax(0,1fr)_23.5rem] items-stretch">
+      <section class="dash-tile sch-week-tile min-w-0 flex flex-col">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <h2 class="sch-heading">
-            {% if days == 7 %}Week of {{ week.start_day|date:"j M" }}{% elif days == 1 %}{{ week.start_day|date:"l j M" }}{% else %}{{ week.start_day|date:"j M" }} &ndash; {{ week.end_day|date:"j M" }}{% endif %}
+          <h2 class="dash-tile-title">
+            {% if days == 7 and is_home %}Your week{% elif days == 7 %}Week of {{ week.start_day|date:"j M" }}{% elif days == 1 %}{{ week.start_day|date:"l j M" }}{% else %}{{ week.start_day|date:"j M" }} &ndash; {{ week.end_day|date:"j M" }}{% endif %}
           </h2>
           <div class="flex flex-wrap items-center gap-2">
             <div class="seg" role="group" aria-label="Days shown">
               {% for value, label in day_options %}
                 <button
-                  type="button" class="seg-item min-h-11 {% if days|stringformat:'s' == value %}is-active{% endif %}"
+                  type="button" class="seg-item {% if days|stringformat:'s' == value %}is-active{% endif %}"
                   hx-get="{% url 'schedule_pane' %}?days={{ value }}&start={{ home_start|date:'Y-m-d' }}" hx-target="#schedule-pane" hx-swap="outerHTML"
                   @click="(() => { try { localStorage.setItem('spool-schedule-days', '{{ value }}') } catch (e) {} })()"
                 >{{ label }}</button>
               {% endfor %}
             </div>
             <div class="flex items-center gap-1">
-              <button type="button" class="btn btn-sm btn-ghost btn-square min-h-11 min-w-11" aria-label="Previous"
+              <button type="button" class="sch-nav" aria-label="Previous"
                 hx-get="{% url 'schedule_pane' %}?days={{ days }}&start={{ prev_start|date:'Y-m-d' }}" hx-target="#schedule-pane" hx-swap="outerHTML">{% icon "chevron-left" "w-4 h-4" %}</button>
-              <button type="button" class="btn btn-sm btn-soft min-h-11 {% if is_home %}pointer-events-none opacity-70{% endif %}"
-                hx-get="{% url 'schedule_pane' %}?days={{ days }}&start={{ home_start|date:'Y-m-d' }}" hx-target="#schedule-pane" hx-swap="outerHTML">{% if days == 7 %}This week{% else %}Today{% endif %}</button>
-              <button type="button" class="btn btn-sm btn-ghost btn-square min-h-11 min-w-11" aria-label="Next"
+              {% if not is_home %}
+                <button type="button" class="pf-pill"
+                  hx-get="{% url 'schedule_pane' %}?days={{ days }}&start={{ home_start|date:'Y-m-d' }}" hx-target="#schedule-pane" hx-swap="outerHTML">{% if days == 7 %}This week{% else %}Today{% endif %}</button>
+              {% endif %}
+              <button type="button" class="sch-nav" aria-label="Next"
                 hx-get="{% url 'schedule_pane' %}?days={{ days }}&start={{ next_start|date:'Y-m-d' }}" hx-target="#schedule-pane" hx-swap="outerHTML">{% icon "chevron-right" "w-4 h-4" %}</button>
             </div>
             {% if plan.mode == "auto" %}
-              <button type="button" class="btn btn-sm btn-soft min-h-11" title="Throw away the planned slots that have not started and plan them again"
+              <button type="button" class="pf-pill" title="Throw away the planned slots that have not started and plan them again"
                 hx-post="{% url 'schedule_rebuild' %}" hx-vals='{"days": "{{ days }}", "start": "{{ start|date:"Y-m-d" }}"}' hx-target="#schedule-pane" hx-swap="outerHTML" hx-disabled-elt="this">{% icon "refresh-cw" "w-4 h-4" %}Rebuild {% if days == 7 %}week{% else %}plan{% endif %}</button>
             {% endif %}
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 mt-3 mb-3 text-[12px] text-ink-dim">
+        <div class="mt-4">{% include "tracker/partials/schedule_summary.html" %}</div>
+
+        <div class="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 mb-3 text-[12px] text-ink-dim">
           <div class="flex items-center gap-3.5">
             <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-movie"></span>Movie</span>
             <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-tv"></span>TV</span>
             <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-anime"></span>Anime</span>
           </div>
-          <div class="flex items-center gap-3 font-mono text-[11px]">
-            <span><span class="text-success">Done</span> synced</span>
+          <div class="flex items-center gap-3">
+            <span><span class="text-success">Done</span>, synced</span>
             <span><span class="text-info">Waiting</span> for sync</span>
-            <span><span class="text-ink-dim">Moved</span> to next slot</span>
+            <span><span class="text-ink-dim">Moved</span> to the next slot</span>
           </div>
         </div>
 
         {% include "tracker/partials/schedule_week.html" %}
       </section>
 
-      <aside class="min-w-0 flex flex-col lg:border-l lg:border-line lg:pl-8 divide-y divide-line [&>*]:py-6">
-        <div id="schedule-tonight-card">
+      <aside class="min-w-0 flex flex-col gap-5">
+        <div id="schedule-tonight-card" class="dash-tile">
           {% include "tracker/partials/schedule_tonight.html" with target="pane" %}
         </div>
 
         {% if plan.mode == "manual" %}
-          <div>
-            <h3 class="sch-eyebrow mb-3">Add to schedule</h3>
+          <section class="dash-tile" id="sch-add" aria-labelledby="sch-add-h">
+            <h2 class="dash-tile-title mb-3" id="sch-add-h">Add to schedule</h2>
             {% include "tracker/partials/schedule_add.html" %}
-          </div>
+          </section>
         {% endif %}
 
-        <div>
-          <h3 class="sch-block-title mb-4">Plan settings</h3>
-          {% include "tracker/partials/schedule_settings.html" with variant="sidebar" %}
-        </div>
 
-        <div>
-          <h3 class="sch-eyebrow mb-2.5">Watch sync</h3>
+        <section class="dash-tile" aria-labelledby="sch-sync-h">
+          <h2 class="dash-tile-title mb-2.5" id="sch-sync-h">Watch sync</h2>
           {% if sync_sources %}
             <ul class="flex flex-col gap-1.5 text-[13px]">
               {% for source in sync_sources %}
@@ -107,8 +138,19 @@
           {% else %}
             <p class="text-[13px] text-ink-dim leading-snug">No watch sync connected. Slots tick off when you log the watch in Spool, or with the buttons on a slot.</p>
           {% endif %}
-        </div>
+        </section>
       </aside>
     </div>
+
+    {# Plan settings (mockup 08: behind the "Plan settings" button). Opened from the toolbar; stays open across the pane's own swaps. #}
+    <section class="dash-tile sch-settings scroll-mt-28" id="sch-settings" aria-labelledby="sch-settings-h" x-show="settingsOpen" x-cloak>
+      <div class="dash-tile-head">
+        <h2 class="dash-tile-title" id="sch-settings-h">Plan settings</h2>
+        <button type="button" class="sch-nav" aria-label="Close plan settings" @click="toggleSettings()">{% icon "x" "w-4 h-4" %}</button>
+      </div>
+      <div class="sch-settings-body">
+        {% include "tracker/partials/schedule_settings.html" with variant="sidebar" %}
+      </div>
+    </section>
   {% endif %}
 </div>

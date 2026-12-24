@@ -1,0 +1,108 @@
+{% load tracker_extras icons %}
+{% comment %}
+  The Dashboard for a profile with no history yet (mockup 26): a welcome, three ways to start (import a file, connect
+  an app, find one title), what the rest of the household watches (only profiles that share their activity; left out
+  in a one-person household) and Trending this week (TMDB, loads late). The poster stack uses the household's real
+  posters and is left out when there are none. Anything this profile already has (a watchlist, recommendations from
+  the household, upcoming releases, Tonight when My schedule is on, the household's Featured lists, Recommended for you once genres are picked) still shows below.
+  context: profile, household_popular (selectors.household_popular()), poster_stack, watchlist_items/watchlist_count,
+  up_next, received_recommendations, plus the action contexts.
+{% endcomment %}
+<section class="dash-welcome" aria-labelledby="dash-welcome-title">
+  <div class="min-w-0">
+    <h1 id="dash-welcome-title" class="dash-welcome-title">Welcome, {{ profile.display_name }}</h1>
+    <p class="dash-welcome-text">There's nothing here yet. Bring in what you've already watched, or start with one title.</p>
+  </div>
+  {% if poster_stack %}
+    <div class="dash-stack" aria-hidden="true">
+      {% for t in poster_stack %}<img src="{{ t.poster_url|poster_size:"w342" }}" alt="" loading="lazy">{% endfor %}
+    </div>
+  {% endif %}
+</section>
+
+<div class="dash-starts">
+  <section class="dash-tile">
+    <span class="dash-start-icon">{% icon "upload" "w-7 h-7" %}</span>
+    <h2 class="dash-start-title">Bring your history</h2>
+    <p class="dash-start-text">Import a file from Trakt, Simkl, Letterboxd, IMDb and others.</p>
+    <div class="mt-auto pt-6"><a href="{% url 'settings' %}?tab=data" class="btn btn-primary min-h-11">Import a file</a></div>
+  </section>
+  <section class="dash-tile">
+    <span class="dash-start-icon">{% icon "plug" "w-7 h-7" %}</span>
+    <h2 class="dash-start-title">Connect an app</h2>
+    <p class="dash-start-text">Keep Spool in sync with Trakt, Nuvio, AniList and more.</p>
+    <div class="mt-auto pt-6"><a href="{% url 'settings' %}?tab=connected_apps" class="btn btn-soft min-h-11">Connect an app</a></div>
+  </section>
+  <section class="dash-tile">
+    <span class="dash-start-icon">{% icon "search" "w-7 h-7" %}</span>
+    <h2 class="dash-start-title">Start with one title</h2>
+    <p class="dash-start-text">Find something you're watching now and mark where you are.</p>
+    <div class="mt-auto pt-6"><a href="{% url 'search' %}" class="btn btn-soft min-h-11">Search</a></div>
+  </section>
+</div>
+
+<div class="dash-rows">
+  {% if household_popular %}
+    <section class="dash-tile" aria-labelledby="dash-household-popular">
+      <div class="dash-tile-head">
+        <h2 id="dash-household-popular" class="dash-tile-title">Popular with your household</h2>
+        {% if household_popular_from %}<span class="dash-tile-link">From {{ household_popular_from }}</span>{% endif %}
+      </div>
+      <div class="media-row">
+        {% for entry in household_popular %}
+          <a href="{% url 'title_detail' entry.title.pk %}" class="min-w-0 group">
+            <span class="block aspect-[2/3] rounded-[11px] relative overflow-hidden bg-base-300 {% if not entry.title.poster_url %}{{ entry.title.pk|gradient_class }}{% endif %}">
+              {% if entry.title.poster_url %}<img src="{{ entry.title.poster_url|poster_size:"w342" }}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">{% endif %}
+            </span>
+            <span class="mt-2.5 block text-[15px] font-semibold truncate group-hover:underline">{{ entry.title.name }}</span>
+            <span class="block text-sm text-ink-dim truncate">{{ entry.names }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
+  {% url 'dashboard_trending' as trending_url %}
+  {% include "tracker/partials/lazy_block.html" with url=trending_url trigger="load" wrapper_class="dash-tile" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Trending this week" label="what's trending" %}
+
+  {% if received_recommendations %}
+    <div class="dash-pair">{% include "tracker/partials/dashboard_recommendations.html" %}</div>
+  {% endif %}
+  {% if watchlist_items or up_next %}
+    <div class="dash-pair">
+      {% if watchlist_items %}
+        <section class="dash-tile dash-wide" aria-labelledby="dash-watchlist">
+          <div class="dash-tile-head">
+            <h2 id="dash-watchlist" class="dash-tile-title">Watchlist<span class="dash-tile-count">{{ watchlist_count }}</span></h2>
+            <a href="{% url 'lists' %}" class="dash-tile-link">See all</a>
+          </div>
+          <div class="media-row">
+            {% for item in watchlist_items %}
+              {% include "tracker/partials/poster_card.html" with title=item.title show_ratings=True width_class="min-w-0" %}
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+      {% include "tracker/partials/dashboard_up_next.html" %}
+    </div>
+  {% endif %}
+  {# Kept from the full Dashboard for a profile that already set them up: Tonight (My schedule on) and the household's Featured lists. #}
+  {% if schedule_enabled %}
+    <div class="dash-pair">
+      <section class="dash-tile dash-narrow" aria-labelledby="dash-tonight">
+        <div class="dash-tile-head">
+          <h2 id="dash-tonight" class="dash-tile-title">Tonight</h2>
+          <a href="{% url 'calendar' %}?tab=schedule" class="dash-tile-link">My schedule</a>
+        </div>
+        <div class="dash-tonight" hx-get="{% url 'schedule_tonight' %}" hx-trigger="load" hx-swap="innerHTML">
+          {% include "tracker/partials/skeleton_tonight.html" %}
+        </div>
+      </section>
+    </div>
+  {% endif %}
+  {# A profile that picked genres already gets recommendations before it has any history. #}
+  {% if profile.preferred_genre_ids %}
+    <div class="dash-pair">{% include "tracker/partials/dashboard_recommended_tile.html" %}</div>
+  {% endif %}
+  {% include "tracker/partials/dashboard_featured_lists.html" %}
+</div>

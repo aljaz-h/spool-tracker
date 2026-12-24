@@ -1,98 +1,142 @@
 {% extends "tracker/base.html" %}
-{% load tracker_extras icons %}
-{% block title %}Notifications · Spool{% endblock %}
+{% load tracker_extras icons ui %}
+{% block title %}Notifications | Spool{% endblock %}
 {% block content %}
+{% comment %}
+  The full notifications page (mockup 03). context: page_obj (30 per page),
+  has_notifications, groups (views._group_notifications_for_panel over this
+  page's rows - used here for the day labels and the "Coming up" rail).
 
-  <div class="max-w-3xl">
-    <div class="page-head !mb-6">
-      <div>
-        <h1 class="page-title">Notifications</h1>
-        <p class="page-subtitle">Everything from the header bell, beyond what fits in the dropdown.</p>
-      </div>
+  The feed is this page's rows regrouped by local day, every category
+  together; the rail on the left filters them client-side (data-cat on each
+  row). Upcoming releases are not in the feed: they sit in "Coming up" on
+  the right, sorted by release date, exactly as the bell panel does it
+  (a reminder whose date has passed is left out there, as before).
+
+  Day label: each day's date is looked up in the view's personal and
+  system groups (both carry the same local date); when both have the day,
+  the second label is hidden with CSS (.ntf-day-label > span + span).
+{% endcomment %}
+{% now "Y-m-d" as today_key %}
+<div class="ntf-page" x-data="{
+    cat: 'all',
+    unread: { all: 0, releases: 0, household: 0, system: 0 },
+    total: { all: 0, releases: 0, household: 0, system: 0 },
+    init() {
+      this.$el.querySelectorAll('[data-ntf-item], [data-ntf-soon]').forEach((el) => {
+        const c = el.dataset.cat;
+        const isUnread = el.hasAttribute('data-unread');
+        const inFeed = el.hasAttribute('data-ntf-item');
+        if (inFeed) this.total.all++;
+        if (isUnread) this.unread.all++;
+        if (c in this.total) { if (inFeed) this.total[c]++; if (isUnread) this.unread[c]++; }
+      });
+    },
+    shows(c) { return this.cat === 'all' || this.cat === c; },
+  }">
+  <header class="ntf-head">
+    <div class="min-w-0">
+      <h1 class="page-title">Notifications</h1>
+      <p class="page-subtitle">New episodes, releases, recommendations from your household and news from the server</p>
     </div>
+    <div class="ntf-actions">
+      {% if has_notifications %}
+        <form method="post" action="{% url 'mark_all_notifications_read' %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button type="submit" class="btn btn-soft min-h-11">{% icon "check" "w-4 h-4" %}Mark all read</button>
+        </form>
+        <form method="post" action="{% url 'clear_all_notifications' %}" onsubmit="return confirm('Clear all notifications? This can\'t be undone.');">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button type="submit" class="btn btn-soft min-h-11">{% icon "trash-2" "w-4 h-4" %}Clear all</button>
+        </form>
+      {% endif %}
+      <a href="{% url 'settings' %}?tab=notifications" class="btn btn-soft min-h-11">{% icon "settings" "w-4 h-4" %}Settings</a>
+    </div>
+  </header>
 
-    <div x-data="{ category: 'personal' }">
-    {% if has_notifications %}
-      <div class="flex items-center justify-between gap-3 flex-wrap pb-4">
-        <div class="seg">
-          <button
-            type="button" @click="category = 'personal'"
-            class="seg-item cursor-pointer"
-            :class="category === 'personal' && 'is-active'"
-          >{% icon "sparkles" "w-3.5 h-3.5" %}For you</button>
-          <button
-            type="button" @click="category = 'system'"
-            class="seg-item cursor-pointer"
-            :class="category === 'system' && 'is-active'"
-          >{% icon "bell" "w-3.5 h-3.5" %}System</button>
-        </div>
-        <div class="flex items-center gap-2">
-          <form method="post" action="{% url 'mark_all_notifications_read' %}">
-            {% csrf_token %}
-            <input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <button type="submit" class="btn btn-sm btn-ghost text-ink-dim">{% icon "eye" "w-3.5 h-3.5" %}Mark all read</button>
-          </form>
-          <form method="post" action="{% url 'clear_all_notifications' %}" onsubmit="return confirm('Clear all notifications? This can\'t be undone.');">
-            {% csrf_token %}
-            <input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <button type="submit" class="btn btn-sm btn-ghost text-ink-dim hover:text-error">{% icon "eraser" "w-3.5 h-3.5" %}Clear all</button>
-          </form>
-        </div>
-      </div>
-    {% endif %}
-    <div class="border-t border-line">
-      {% if not has_notifications %}
-        <div class="empty py-16"><div class="empty-title">All caught up</div>Nothing new to see here.</div>
-      {% else %}
-        <div x-show="category === 'personal'">
-          {% if not groups.personal.recent and not groups.personal.upcoming %}
-            <div class="px-4 py-10 text-center text-ink-faint text-sm">Nothing here yet.</div>
-          {% endif %}
-          {% for group in groups.personal.recent %}
-            <div class="px-4 pt-4 pb-1.5 text-xs font-semibold text-ink-dim">{{ group.date|notif_day_label }}</div>
-            {% for n in group.items %}{% include "tracker/partials/notification_row.html" with n=n dismiss_next=request.get_full_path %}{% endfor %}
-          {% endfor %}
-          {% if groups.personal.upcoming %}
-            <div class="px-4 pt-5 pb-1.5 text-xs font-semibold text-ink-dim border-t border-line">Upcoming</div>
-            {% for group in groups.personal.upcoming %}
-              <div class="px-4 py-1.5 text-xs font-semibold text-ink-dim">{{ group.date|notif_day_label }}</div>
-              {% for n in group.items %}{% include "tracker/partials/notification_row.html" with n=n dismiss_next=request.get_full_path %}{% endfor %}
+  {% if not has_notifications %}
+    {% url 'settings' as settings_url %}
+    <div class="ntf-empty">
+      {% ui_empty_state "You're all caught up" text="New episodes, recommendations and server news land here." icon="bell" size="page" action_label="Choose what you hear about" action_url=settings_url|add:"?tab=notifications" action_primary=False %}
+    </div>
+  {% else %}
+    <div class="ntf-layout{% if groups.personal.upcoming %} has-rail{% endif %}">
+      <nav class="ntf-cats" aria-label="Show">
+        <button type="button" class="ntf-cat" @click="cat = 'all'" :aria-pressed="(cat === 'all').toString()">
+          {% icon "bell" "w-5 h-5" %}<span class="flex-1">All</span>
+          <span class="count-dot" x-show="unread.all" x-text="unread.all" x-cloak></span>
+        </button>
+        <button type="button" class="ntf-cat" @click="cat = 'releases'" :aria-pressed="(cat === 'releases').toString()">
+          {% icon "calendar-days" "w-5 h-5" %}<span class="flex-1">Releases</span>
+          <span class="count-dot" x-show="unread.releases" x-text="unread.releases" x-cloak></span>
+        </button>
+        <button type="button" class="ntf-cat" @click="cat = 'household'" :aria-pressed="(cat === 'household').toString()">
+          {% icon "users" "w-5 h-5" %}<span class="flex-1">Household</span>
+          <span class="count-dot" x-show="unread.household" x-text="unread.household" x-cloak></span>
+        </button>
+        <button type="button" class="ntf-cat" @click="cat = 'system'" :aria-pressed="(cat === 'system').toString()">
+          {% icon "settings" "w-5 h-5" %}<span class="flex-1">System</span>
+          <span class="count-dot" x-show="unread.system" x-text="unread.system" x-cloak></span>
+        </button>
+      </nav>
+
+      <div class="ntf-feed">
+        {% regroup page_obj.object_list by created_at|date:"Y-m-d" as days %}
+        {% for day in days %}
+          <section class="ntf-day">
+            <h2 class="ntf-day-label">
+              {% for g in groups.personal.recent %}{% if g.date|date:"Y-m-d" == day.grouper %}<span>{{ g.date|notif_day_label }}</span>{% endif %}{% endfor %}
+              {% for g in groups.system.recent %}{% if g.date|date:"Y-m-d" == day.grouper %}<span>{{ g.date|notif_day_label }}</span>{% endif %}{% endfor %}
+            </h2>
+            {% for n in day.list %}
+              {% if n.kind != "upcoming_release" %}
+                {% include "tracker/partials/notification_page_row.html" with n=n is_today=day.grouper|eq:today_key %}
+              {% endif %}
             {% endfor %}
-          {% endif %}
-        </div>
-        <div x-show="category === 'system'">
-          {% if not groups.system.recent %}
-            <div class="px-4 py-10 text-center text-ink-faint text-sm">Nothing here yet.</div>
-          {% endif %}
-          {% for group in groups.system.recent %}
-            <div class="px-4 pt-4 pb-1.5 text-xs font-semibold text-ink-dim">{{ group.date|notif_day_label }}</div>
-            {% for n in group.items %}{% include "tracker/partials/notification_row.html" with n=n dismiss_next=request.get_full_path %}{% endfor %}
+          </section>
+        {% endfor %}
+        <p class="ntf-none" x-show="(cat === 'all' ? total.all : total[cat]) === 0" x-cloak>Nothing here on this page.</p>
+
+        {% if page_obj and page_obj.paginator.num_pages > 1 %}
+          {% ui_pagination page_obj.number page_obj.paginator.num_pages %}
+        {% endif %}
+      </div>
+
+      {% if groups.personal.upcoming %}
+        <aside class="ntf-soon" aria-labelledby="ntf-soon-title">
+          <div class="ntf-soon-head">
+            <h2 id="ntf-soon-title" class="ntf-soon-title">Coming up</h2>
+            <a href="{% url 'calendar' %}" class="ntf-soon-link">Calendar</a>
+          </div>
+          {% for group in groups.personal.upcoming %}
+            <div class="ntf-soon-day">{{ group.date|notif_day_label }}</div>
+            {% for n in group.items %}
+              <div class="ntf-soon-item{% if not n.read %} is-unread{% endif %}" data-notification-row data-ntf-soon data-cat="releases"{% if not n.read %} data-unread{% endif %}>
+                <div class="ntf-soon-art {% if n.title and not n.title.poster_url %}{{ n.title.pk|gradient_class }}{% elif not n.title %}bg-base-300{% endif %}">
+                  {% if n.title and n.title.poster_url %}<img src="{{ n.title.poster_url|poster_size:"w92" }}" alt="" loading="lazy">{% elif not n.title %}{% icon "calendar-days" "w-4 h-4" %}{% endif %}
+                </div>
+                <div class="min-w-0 flex-1">
+                  {% if n.title %}<a href="{% url 'title_detail' n.title.pk %}" class="ntf-soon-name">{{ n.display_message }}</a>{% else %}<span class="ntf-soon-name">{{ n.display_message }}</span>{% endif %}
+                </div>
+                {% if n.release_schedule and n.release_schedule.has_exact_time %}
+                  <span class="ntf-soon-time">{% if active_profile.time_format == "24h" %}{{ n.release_schedule.release_date|time:"H:i" }}{% else %}{{ n.release_schedule.release_date|time:"g:i A" }}{% endif %}</span>
+                {% endif %}
+                {% if not n.read %}
+                  <span class="sr-only">Unread.</span>
+                  <form method="post" action="{% url 'mark_notification_read' n.pk %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button type="submit" title="Dismiss" aria-label="Dismiss notification" class="ntf-dismiss is-small">{% icon "x" "w-3.5 h-3.5" %}</button>
+                  </form>
+                {% endif %}
+              </div>
+            {% endfor %}
           {% endfor %}
-        </div>
+        </aside>
       {% endif %}
     </div>
-
-    {% if page_obj and page_obj.paginator.num_pages > 1 %}
-      <div class="flex justify-between items-center flex-wrap gap-3 mt-8 pt-5 border-t border-line">
-        <span class="text-xs text-ink-faint">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} · {{ page_obj.paginator.count }} notification{{ page_obj.paginator.count|pluralize }}</span>
-        <div class="flex gap-1.5">
-          {% if page_obj.has_previous %}
-            <a href="?page={{ page_obj.previous_page_number }}" class="btn btn-sm btn-ghost text-ink-dim">&larr; Prev</a>
-          {% endif %}
-          {% for num in page_obj.paginator.page_range %}
-            {% if num == page_obj.number %}
-              <span class="btn btn-sm btn-square bg-primary/15 border-transparent text-primary" aria-current="page">{{ num }}</span>
-            {% elif num >= page_obj.number|add:"-2" and num <= page_obj.number|add:"2" %}
-              <a href="?page={{ num }}" class="btn btn-sm btn-square btn-ghost text-ink-dim">{{ num }}</a>
-            {% endif %}
-          {% endfor %}
-          {% if page_obj.has_next %}
-            <a href="?page={{ page_obj.next_page_number }}" class="btn btn-sm btn-ghost text-ink-dim">Next &rarr;</a>
-          {% endif %}
-        </div>
-      </div>
-    {% endif %}
-    </div>
-  </div>
-
+  {% endif %}
+</div>
 {% endblock %}

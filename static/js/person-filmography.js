@@ -45,7 +45,7 @@
     const title = document.createElement('h3');
     title.textContent = label;
     const count = document.createElement('span');
-    count.textContent = `${items.length} credit${items.length === 1 ? '' : 's'} · ${watched} watched`;
+    count.textContent = `${items.length} credit${items.length === 1 ? '' : 's'}, ${watched} watched`;
     heading.append(title, count);
     return heading;
   }

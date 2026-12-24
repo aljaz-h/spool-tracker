@@ -1,0 +1,19 @@
+{% extends "tracker/errors/error_base.html" %}
+{% comment %}
+  A form that failed Django's CSRF check (settings.CSRF_FAILURE_VIEW is the
+  default, which renders 403_csrf.html when it exists). Nearly always a page
+  left open too long, or a sign-in form from before a restart: say so and
+  offer the way back. The technical reason stays in the server log.
+{% endcomment %}
+{% block title %}Form expired | Spool{% endblock %}
+{% block content %}
+<section class="err-panel" aria-labelledby="err-title">
+  <p class="err-code" aria-hidden="true">403</p>
+  <h1 id="err-title" class="err-title">That form expired</h1>
+  <p class="err-text">Nothing was saved. Go back, reload the page and try again. If it keeps happening, check that cookies are on for this site.</p>
+  <div class="err-actions">
+    <button type="button" class="btn btn-primary err-btn" onclick="history.length > 1 ? history.back() : location.assign('/')">Go back</button>
+    <a href="/" class="btn btn-soft err-btn">Go home</a>
+  </div>
+</section>
+{% endblock %}

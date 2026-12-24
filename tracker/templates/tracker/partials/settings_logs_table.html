@@ -8,17 +8,17 @@
     hx-trigger="every 4s" hx-swap="outerHTML"
   {% endif %}
 >
-  <div class="flex items-center justify-between gap-3 flex-wrap mb-3.5">
-    <div class="inline-flex p-0.5 rounded-lg bg-base-300 border border-line text-xs font-medium" role="group" aria-label="Log view">
-      <a href="{{ logs_view_links.grouped }}" {% if logs_grouped %}aria-current="true"{% endif %} class="px-3 py-1.5 rounded-md {% if logs_grouped %}bg-base-100 text-base-content{% else %}text-ink-dim hover:text-base-content{% endif %}">Grouped</a>
-      <a href="{{ logs_view_links.flat }}" {% if not logs_grouped %}aria-current="true"{% endif %} class="px-3 py-1.5 rounded-md {% if not logs_grouped %}bg-base-100 text-base-content{% else %}text-ink-dim hover:text-base-content{% endif %}">Flat list</a>
+  <div class="flex items-center justify-between gap-3 flex-wrap mb-4">
+    <div class="seg" role="group" aria-label="Log view">
+      <a href="{{ logs_view_links.grouped }}" {% if logs_grouped %}aria-current="true"{% endif %} class="seg-item{% if logs_grouped %} is-active{% endif %}">Grouped</a>
+      <a href="{{ logs_view_links.flat }}" {% if not logs_grouped %}aria-current="true"{% endif %} class="seg-item{% if not logs_grouped %} is-active{% endif %}">Flat list</a>
     </div>
 
     {% if logs_grouped %}
       <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Category">
-        <a href="{{ logs_all_url }}" {% if not log_category %}aria-current="true"{% endif %} class="text-xs font-medium rounded-full px-3 py-1.5 {% if not log_category %}bg-base-100 text-base-content ring-1 ring-base-content/30{% else %}bg-base-300 text-ink-dim hover:text-base-content{% endif %}">All</a>
+        <a href="{{ logs_all_url }}" {% if not log_category %}aria-current="true"{% endif %} class="set-chip">All</a>
         {% for chip in logs_category_links %}
-          <a href="{{ chip.url }}" {% if chip.active %}aria-current="true"{% endif %} class="text-xs font-medium rounded-full px-3 py-1.5 {% if chip.active %}bg-base-100 text-base-content ring-1 ring-base-content/30{% else %}bg-base-300 text-ink-dim hover:text-base-content{% endif %}">{{ chip.label }}{% if chip.count %} <span class="opacity-70">{{ chip.count }}</span>{% endif %}</a>
+          <a href="{{ chip.url }}" {% if chip.active %}aria-current="true"{% endif %} class="set-chip">{{ chip.label }}{% if chip.count %} <span class="set-chip-count">{{ chip.count }}</span>{% endif %}</a>
         {% endfor %}
       </div>
       <button type="button" class="s-btn" @click="allOpen = !allOpen; $dispatch('logs-set-open', allOpen)" x-text="allOpen ? 'Collapse all' : 'Expand all'">Expand all</button>
@@ -26,21 +26,20 @@
   </div>
 
   {% if failure_streaks %}
-    <div class="flex flex-col gap-2.5 mb-5">
+    <div class="flex flex-col gap-2.5 mb-4">
       {% for streak in failure_streaks %}
-        <div class="flex items-center justify-between gap-4 flex-wrap bg-error/10 border border-error/30 rounded-xl px-4 py-3">
-          <div class="text-[13px] text-error flex items-start gap-2">
-            {% icon "x" "w-4 h-4 mt-0.5 flex-none" %}
-            <span>
-              <span class="font-semibold">{{ streak.provider|title }} sync</span> has failed {{ streak.count }} time{{ streak.count|pluralize }} in a row since {{ streak.since|date:"M j" }}{% if streak.profile_id != profile.id %} for {{ streak.profile.display_name }}{% endif %}
-              {% if streak.looks_like_auth_failure %} — the access token may have expired or been revoked.{% else %} — check the error details below.{% endif %}
-            </span>
+        <div class="banner banner-warning" role="status">
+          <span class="banner-icon text-error" aria-hidden="true">{% icon "circle-x" "w-6 h-6" %}</span>
+          <div class="min-w-0 flex-1">
+            <p class="banner-title">{{ streak.provider|title }} sync has failed {{ streak.count }} time{{ streak.count|pluralize }} in a row</p>
+            <p class="banner-text">Since {{ streak.since|date:"M j" }}{% if streak.profile_id != profile.id %}, for {{ streak.profile.display_name }}{% endif %}.
+              {% if streak.looks_like_auth_failure %}The access token may have expired or been revoked.{% else %}Check the error details below.{% endif %}</p>
           </div>
           {% if streak.profile_id == profile.id and streak.looks_like_auth_failure %}
             {% if streak.provider == "trakt" %}
-              <a href="{% url 'trakt_connect' %}" class="s-btn s-btn-danger shrink-0">Reconnect Trakt →</a>
+              <a href="{% url 'trakt_connect' %}" class="s-btn shrink-0">Reconnect Trakt</a>
             {% elif streak.provider == "simkl" %}
-              <a href="{% url 'simkl_connect' %}" class="s-btn s-btn-danger shrink-0">Reconnect Simkl →</a>
+              <a href="{% url 'simkl_connect' %}" class="s-btn shrink-0">Reconnect Simkl</a>
             {% endif %}
           {% endif %}
         </div>
@@ -49,15 +48,18 @@
   {% endif %}
 
   {% if logs_grouped and logs_summary.problem_count %}
-    <div class="flex items-center justify-between gap-4 flex-wrap s-attention rounded-xl px-4 py-3 mb-5">
-      <div class="text-[13px] text-coral min-w-0">
-        <span class="font-semibold">Needs attention.</span>
-        {% for sentence in logs_summary.problem_sentences %}<span class="mr-3">{{ sentence }}</span>{% empty %}<span>{{ logs_summary.problem_count }} run{{ logs_summary.problem_count|pluralize }} need{{ logs_summary.problem_count|pluralize:"s," }} a look, marked in red below.</span>{% endfor %}
-        {% if logs_summary.problem_more %}<span>+{{ logs_summary.problem_more }} more</span>{% endif %}
+    <div class="banner banner-warning mb-4" role="status">
+      <span class="banner-icon" aria-hidden="true">{% icon "triangle-alert" "w-6 h-6" %}</span>
+      <div class="min-w-0 flex-1">
+        <p class="banner-title">Needs attention.</p>
+        <p class="banner-text">
+          {% for sentence in logs_summary.problem_sentences %}<span class="mr-2">{{ sentence }}</span>{% empty %}<span>{{ logs_summary.problem_count }} run{{ logs_summary.problem_count|pluralize }} need{{ logs_summary.problem_count|pluralize:"s," }} a look, marked in red below.</span>{% endfor %}
+          {% if logs_summary.problem_more %}<span>+{{ logs_summary.problem_more }} more</span>{% endif %}
+        </p>
       </div>
       <div class="flex gap-2 shrink-0">
-        <button type="button" class="s-btn px-4" @click="onlyProblems = !onlyProblems" x-text="onlyProblems ? 'Show all' : 'Show problems'">Show problems</button>
-        <button type="button" class="s-btn px-4"
+        <button type="button" class="s-btn" @click="onlyProblems = !onlyProblems" x-text="onlyProblems ? 'Show all' : 'Show problems'">Show problems</button>
+        <button type="button" class="s-btn"
           hx-post="{% url 'logs_attention_dismiss' %}?{{ logs_query_string }}" hx-target="#logs-table-region" hx-swap="outerHTML"
           aria-label="Dismiss the needs attention notice">Dismiss</button>
       </div>
@@ -65,40 +67,37 @@
   {% endif %}
 
   {% if not logs_page.object_list %}
-    <div class="py-10 text-center text-ink-faint text-sm">Nothing logged yet.</div>
+    <div class="s-card"><p class="py-6 text-center text-[0.9375rem] text-ink-dim">Nothing logged yet.</p></div>
   {% elif logs_grouped %}
-    <div class="flex flex-col gap-2.5">
+    <div class="flex flex-col gap-3">
       {% for group in logs_page.object_list %}
         {% ifchanged group.day_label %}
-          <div class="flex items-center gap-3 {% if not forloop.first %}mt-3{% endif %} text-xs text-ink-faint" x-show="!onlyProblems || {{ group.problem|yesno:'true,false' }}"><span>{{ group.day_label }}</span><span class="h-px flex-1 bg-line"></span></div>
+          <div class="set-logs-day {% if not forloop.first %}mt-3{% endif %}" x-show="!onlyProblems || {{ group.problem|yesno:'true,false' }}">{{ group.day_label }}</div>
         {% endifchanged %}
         <section
           x-data="{ open: {{ group.open|yesno:'true,false' }} }"
           @logs-set-open.window="open = $event.detail"
           x-show="!onlyProblems || {{ group.problem|yesno:'true,false' }}"
-          class="rounded-xl border {% if group.state == 'failed' %}border-error/50{% elif group.state == 'warning' %}border-coral/50{% else %}border-line{% endif %} bg-base-200"
+          class="set-run" data-state="{{ group.state }}"
         >
-          <button type="button" @click="open = !open" :aria-expanded="open.toString()" class="w-full flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-left cursor-pointer">
-            <span class="flex items-center gap-3 min-w-0 flex-1 basis-56">
-              <span class="text-ink-faint text-xs w-3 flex-none" x-text="open ? '▾' : '▸'" aria-hidden="true">▸</span>
-              <span class="min-w-0">
-                <span class="block text-[13px] font-semibold truncate">{{ group.title }}</span>
-                <span class="block text-[12px] text-ink-faint font-mono">{{ group.span }}</span>
-              </span>
+          <button type="button" @click="open = !open" :aria-expanded="open.toString()" class="set-run-head">
+            <span class="set-run-icon" aria-hidden="true">
+              {% if group.state == 'ok' %}{% icon "circle-check" "w-7 h-7" %}{% elif group.state == 'failed' %}{% icon "circle-x" "w-7 h-7" %}{% elif group.state == 'warning' %}{% icon "triangle-alert" "w-7 h-7" %}{% else %}{% icon "refresh-cw" "w-6 h-6" %}{% endif %}
             </span>
-            <span class="flex items-center gap-2 flex-none">
-              <span class="font-mono text-[12px] rounded-full border px-2.5 py-0.5
-                {% if group.state == 'ok' %}border-success/40 text-success bg-success/10
-                {% elif group.state == 'failed' %}border-error/50 text-error bg-error/10
-                {% elif group.state == 'warning' %}border-coral/50 text-coral bg-coral/10
-                {% else %}border-info/50 text-info bg-info/10{% endif %}">{{ group.pill }}</span>
-              {% if group.note and group.total > 1 %}<span class="font-mono text-[12px] rounded-full border border-line text-ink-dim px-2.5 py-0.5">{{ group.note }}</span>{% endif %}
+            <span class="min-w-0 flex-1 basis-56">
+              <span class="block set-run-title truncate">{{ group.title }}</span>
+              <span class="block set-item-sub tabular-nums">{{ group.span }}</span>
             </span>
-            <span class="flex items-center justify-end gap-[3px] flex-1 basis-40 min-h-[8px]" aria-hidden="true">
-              {% for square in group.squares %}<span class="w-2 h-2 rounded-[2px] {% if square == 'ok' %}bg-success{% elif square == 'failed' %}bg-error{% elif square == 'running' %}bg-info{% elif square == 'not_run' %}border border-dashed border-ink-faint{% else %}bg-warning{% endif %}"></span>{% endfor %}
+            <span class="set-run-dots" aria-hidden="true">
+              {% for square in group.squares %}<span class="set-dot is-{{ square }}"></span>{% endfor %}
             </span>
+            <span class="flex items-center gap-2 flex-none text-[0.875rem] text-ink-dim">
+              <span class="set-run-pill">{{ group.pill }}</span>
+              {% if group.note and group.total > 1 %}<span>{{ group.note }}</span>{% endif %}
+            </span>
+            <span class="set-run-chev" :class="open && 'rotate-180'" aria-hidden="true">{% icon "chevron-down" "w-5 h-5" %}</span>
           </button>
-          <div x-show="open" x-cloak class="border-t border-line">
+          <div x-show="open" x-cloak class="set-run-body">
             {% include "tracker/partials/settings_logs_entries.html" with entries=group.entries %}
           </div>
         </section>
@@ -106,17 +105,17 @@
     </div>
 
     <div class="flex justify-between items-center flex-wrap gap-3 mt-3.5 px-2 pb-1">
-      <span class="text-xs text-ink-faint">Grouped: {{ logs_page.paginator.count }} run{{ logs_page.paginator.count|pluralize }} · {{ logs_summary.entry_count }} entries</span>
+      <span class="text-[0.875rem] text-ink-dim">{{ logs_page.paginator.count }} run{{ logs_page.paginator.count|pluralize }}, {{ logs_summary.entry_count }} entries</span>
       <div class="flex items-center gap-3">
-        <span class="text-xs text-ink-faint">Page {{ logs_page.number }} of {{ logs_page.paginator.num_pages }}</span>
+        <span class="text-[0.875rem] text-ink-dim">Page {{ logs_page.number }} of {{ logs_page.paginator.num_pages }}</span>
         {% include "tracker/partials/settings_logs_pager.html" %}
       </div>
     </div>
   {% else %}
-    {% include "tracker/partials/settings_logs_entries.html" with entries=logs_page.object_list %}
+    <div class="s-card !px-2 !py-2">{% include "tracker/partials/settings_logs_entries.html" with entries=logs_page.object_list %}</div>
 
     <div class="flex justify-between items-center flex-wrap gap-3 mt-3.5 px-2 pb-1">
-      <span class="text-xs text-ink-faint">Page {{ logs_page.number }} of {{ logs_page.paginator.num_pages }} · {{ logs_page.paginator.count }} entries</span>
+      <span class="text-[0.875rem] text-ink-dim">Page {{ logs_page.number }} of {{ logs_page.paginator.num_pages }}, {{ logs_page.paginator.count }} entries</span>
       {% include "tracker/partials/settings_logs_pager.html" %}
     </div>
   {% endif %}

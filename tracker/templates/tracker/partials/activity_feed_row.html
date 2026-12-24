@@ -1,0 +1,131 @@
+{% load ui icons tracker_extras activity_ui %}
+{# Household page row (mockup 14). context: item (one entry from selectors.activity_feed() - watched/rated/added_to_list, or a *_group collapsed summary), time_format_str. The page's row: avatar and time, artwork, the sentence and a meta line, and on the right the rating, a finished/binge chip or View list. #}
+<div class="hh-row">
+  <div class="hh-who">
+    {% comment %}
+    Opens the same profile_popup_modal the header's own Friends dropdown
+    does (topbar.html) - one <dialog> shared across the whole app.
+    {% endcomment %}
+    <button
+      type="button"
+      onclick="profile_popup_modal.showModal()"
+      hx-get="{% url 'profile_popup' item.profile.id %}"
+      hx-target="#profile-popup-content"
+      hx-swap="innerHTML"
+      title="{{ item.profile.display_name }}" aria-label="{{ item.profile.display_name }}"
+      class="hh-avatar"
+    >
+      {% include "tracker/partials/avatar.html" with profile=item.profile size="w-9 h-9" text="text-[13px]" %}
+    </button>
+    <span class="hh-time">{{ item.timestamp|time:time_format_str }}</span>
+  </div>
+
+  {% if item.kind == "watched" or item.kind == "rated" %}
+    {% if item.episode %}
+      {% episode_detail_url item.title.pk item.episode.season item.episode.episode as detail_url %}
+    {% else %}
+      {% url 'title_detail' item.title.pk as detail_url %}
+    {% endif %}
+    <a href="{{ detail_url }}" aria-label="{{ item.title.name }}" tabindex="-1" class="hh-art {% if not item.title.poster_url %}{{ item.title.pk|gradient_class }}{% endif %}">
+      {% if item.title.poster_url %}<img src="{{ item.title.poster_url|poster_size:"w185" }}" alt="" loading="lazy">{% endif %}
+    </a>
+    <div class="hh-body">
+      <div class="hh-line">
+        <b>{{ item.profile.display_name }}</b>
+        {% if item.kind == "rated" %}rated{% else %}watched{% endif %}
+        <a href="{{ detail_url }}" class="hh-title">{{ item.title.name }}</a>
+      </div>
+      <div class="hh-meta">
+        <span class="inline-flex items-center gap-1.5"><span class="type-dot {{ item.title.media_type|media_dot_class }}"></span>{{ item.title.media_type|media_label }}</span>
+        {% if item.episode %}<span>{% epcode item.episode.season item.episode.episode plain=True %}{% if item.episode.name %}, {{ item.episode.name }}{% endif %}</span>
+        {% elif item.title.runtime_minutes %}<span>{{ item.title.runtime_minutes|runtime_hm }}</span>{% endif %}
+        {% if item.source_display %}<span>{{ item.source_display }}</span>{% endif %}
+      </div>
+    </div>
+    <div class="hh-end">
+      {% if item.rating %}<span class="hh-rating">{% icon "star-fill" "w-5 h-5" %}<b>{{ item.rating }}</b>/10</span>{% endif %}
+      {% comment %}
+        A lone (ungrouped) episode watch gets the same completed-season/
+        series check a binge group already does below. See
+        selectors.episode_totals_for_group's docstring.
+      {% endcomment %}
+      {% if item.completed_series %}<span class="hh-chip is-done">Series finished</span>
+      {% elif item.completed_season %}<span class="hh-chip is-done">Season {{ item.episode.season }} finished</span>{% endif %}
+    </div>
+
+  {% elif item.kind == "watched_group" %}
+    <a href="{% url 'title_detail' item.title.pk %}" aria-label="{{ item.title.name }}" tabindex="-1" class="hh-art {% if not item.title.poster_url %}{{ item.title.pk|gradient_class }}{% endif %}">
+      {% if item.title.poster_url %}<img src="{{ item.title.poster_url|poster_size:"w185" }}" alt="" loading="lazy">{% endif %}
+    </a>
+    <div class="hh-body">
+      <div class="hh-line"><b>{{ item.profile.display_name }}</b> watched <b class="font-semibold text-base-content">{{ item.count }}</b> episodes of <a href="{% url 'title_detail' item.title.pk %}" class="hh-title">{{ item.title.name }}</a></div>
+      <div class="hh-meta">
+        <span class="inline-flex items-center gap-1.5"><span class="type-dot {{ item.title.media_type|media_dot_class }}"></span>{{ item.title.media_type|media_label }}</span>
+        <span class="tabular-nums">{{ item.range_label|short_range }}</span>
+        {% comment %}
+          "{{ item.total_episodes }}-episode series", not "{{ item.count }}/
+          {{ item.total_episodes }} episodes" - that read as cumulative
+          progress, when it only ever meant "this session was N of the
+          show's M episodes total".
+        {% endcomment %}
+        {% if item.total_episodes %}<span>{{ item.total_episodes }}-episode series</span>{% endif %}
+        {% if item.total_runtime_display %}<span>{{ item.total_runtime_display }} in total</span>{% endif %}
+      </div>
+    </div>
+    <div class="hh-end">
+      {% if item.completed_series %}<span class="hh-chip is-done">Series finished</span>
+      {% elif item.completed_season %}<span class="hh-chip is-done">Season {{ item.season }} finished</span>
+      {% elif item.count >= 4 %}<span class="hh-chip is-binge">Binge session</span>{% endif %}
+    </div>
+
+  {% elif item.kind == "watched_movies_group" %}
+    <div class="hh-stack">
+      {% for m in item.movies|slice:":3" %}
+        <span class="hh-art {% if not m.title.poster_url %}{{ m.title.pk|gradient_class }}{% endif %}">{% if m.title.poster_url %}<img src="{{ m.title.poster_url|poster_size:"w185" }}" alt="" loading="lazy">{% endif %}</span>
+      {% endfor %}
+    </div>
+    <div class="hh-body">
+      <div class="hh-line"><b>{{ item.profile.display_name }}</b> watched <b class="font-semibold text-base-content">{{ item.count }}</b> movies</div>
+      <div class="hh-meta"><span class="truncate">{% for m in item.movies %}{{ m.title.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>{% if item.total_runtime_display %}<span>{{ item.total_runtime_display }} in total</span>{% endif %}</div>
+    </div>
+    <div class="hh-end"><span class="hh-chip is-binge">Movie marathon</span></div>
+
+  {% elif item.kind == "badge_tier" or item.kind == "level_up" %}
+    <span class="hh-art hh-art-icon" aria-hidden="true">{% icon "medal" "w-6 h-6" %}</span>
+    <div class="hh-body">
+      <div class="hh-line">
+        <b>{{ item.profile.display_name }}</b>
+        {% if item.kind == "badge_tier" %}earned <a href="{% url 'badges' %}?profile={{ item.profile.pk }}" class="hh-title">{{ item.badge_name }}, tier {{ item.tier }}</a>
+        {% else %}reached <span class="hh-title">level {{ item.level }}, {{ item.level_name }}</span>{% endif %}
+      </div>
+      <div class="hh-meta"><span>{% if item.kind == "badge_tier" %}Badge unlocked{% else %}Level up{% endif %}</span></div>
+    </div>
+    <div class="hh-end"></div>
+
+  {% elif item.kind == "added_to_list" or item.kind == "added_to_list_group" %}
+    {% if item.kind == "added_to_list_group" %}
+      <div class="hh-stack">
+        {% for i in item.items|slice:":3" %}
+          <a href="{% url 'title_detail' i.title.pk %}" aria-label="{{ i.title.name }}" tabindex="-1" class="hh-art {% if not i.title.poster_url %}{{ i.title.pk|gradient_class }}{% endif %}">{% if i.title.poster_url %}<img src="{{ i.title.poster_url|poster_size:"w185" }}" alt="" loading="lazy">{% endif %}</a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <a href="{% url 'title_detail' item.title.pk %}" aria-label="{{ item.title.name }}" tabindex="-1" class="hh-art {% if not item.title.poster_url %}{{ item.title.pk|gradient_class }}{% endif %}">{% if item.title.poster_url %}<img src="{{ item.title.poster_url|poster_size:"w185" }}" alt="" loading="lazy">{% endif %}</a>
+    {% endif %}
+    <div class="hh-body">
+      <div class="hh-line">
+        <b>{{ item.profile.display_name }}</b> added
+        {% if item.kind == "added_to_list_group" %}<b class="font-semibold text-base-content">{{ item.count }}</b> titles to{% else %}<a href="{% url 'title_detail' item.title.pk %}" class="hh-title">{{ item.title.name }}</a> to{% endif %}
+        <a href="{% url 'list_detail' item.watchlist.id %}" class="hh-title">{{ item.watchlist.name }}</a>
+      </div>
+      <div class="hh-meta">
+        {% if item.kind == "added_to_list_group" %}<span class="truncate">{% for i in item.items %}{{ i.title.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
+        {% else %}<span class="inline-flex items-center gap-1.5"><span class="type-dot {{ item.title.media_type|media_dot_class }}"></span>{{ item.title.media_type|media_label }}</span>{% if item.title.year %}<span>{{ item.title.year }}</span>{% endif %}{% endif %}
+        <span>Added to list</span>
+        {% if item.watchlist.is_shared %}<span>Public list</span>{% endif %}
+        {% if item.watchlist.profile_id != item.profile.id %}<span>{{ item.watchlist.profile.display_name }}&rsquo;s list</span>{% endif %}
+      </div>
+    </div>
+    <div class="hh-end"><a href="{% url 'list_detail' item.watchlist.id %}" class="pf-pill hh-pill">View list</a></div>
+  {% endif %}
+</div>

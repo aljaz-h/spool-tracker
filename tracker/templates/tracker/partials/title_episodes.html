@@ -6,7 +6,7 @@
     <div class="section-head">
       <h2 class="section-title">Seasons</h2>
       {% if season_watched_count or season_remaining_count %}
-        <span class="text-[13px] text-ink-dim truncate max-sm:hidden">Season {{ season }} · {{ season_watched_count }} watched · {{ season_remaining_count }} left{% if season_remaining_runtime %} · {{ season_remaining_runtime }} left{% endif %}</span>
+        <span class="text-[13px] text-ink-dim truncate max-sm:hidden">Season {{ season }}, {{ season_watched_count }} watched, {{ season_remaining_count }} left{% if season_remaining_runtime %}, {{ season_remaining_runtime }} left{% endif %}</span>
       {% endif %}
     </div>
 
@@ -84,7 +84,7 @@
               {% if ep.runtime %}<span>{{ ep.runtime }}m</span>{% endif %}
               {% if ep.vote_average %}<span>&#9733; {{ ep.vote_average|floatformat:1 }}</span>{% endif %}
             </div>
-            <div class="ep-name text-[15px] font-medium truncate mt-1">{{ ep.name }}</div>
+            <div class="ep-name text-[15px] font-medium truncate mt-1">{% if title %}<a href="{% url 'episode_detail' title.pk season ep.episode_number %}" class="hover:underline underline-offset-4">{{ ep.name }}</a>{% else %}{{ ep.name }}{% endif %}</div>
             {% if ep.release_in or ep.is_finale or ep.filler or ep.recap %}
               <div class="flex flex-wrap gap-1.5 mt-1.5">
                 <span class="ep-upnext chip chip-primary">Up next</span>
@@ -101,7 +101,23 @@
           </div>
         </div>
       {% empty %}
-        <p class="text-ink-faint text-sm py-4">No episode data for this season yet.</p>
+        {# Mockup 27 "Season not out yet" (no Notify me: the app has no such feature). #}
+        <div class="empty-page">
+          <span class="empty-page-icon" aria-hidden="true">{% icon "calendar-days" "w-11 h-11" %}</span>
+          {% for card in season_cards %}{% if card.number == season %}
+            {% if card.air_date %}
+              <p class="empty-page-title">Season {{ season }} has no episodes yet</p>
+              <p class="empty-page-text">TMDB lists it for {{ card.air_date|date:"F j, Y" }}. Episodes show up here once they are announced.</p>
+            {% else %}
+              <p class="empty-page-title">Season {{ season }} has no date</p>
+              <p class="empty-page-text">No episode data for this season yet. Episodes show up here once TMDB lists them.</p>
+            {% endif %}
+          {% endif %}{% endfor %}
+          {% if not season_cards %}
+            <p class="empty-page-title">Season {{ season }} has no episodes yet</p>
+            <p class="empty-page-text">Episodes show up here once TMDB lists them.</p>
+          {% endif %}
+        </div>
       {% endfor %}
       {% if episodes|length > 12 %}
         <button type="button" x-show="!all" @click="all = true" class="mt-3 self-start btn btn-sm btn-soft">Show all {{ episodes|length }} episodes</button>

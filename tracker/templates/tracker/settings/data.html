@@ -1,71 +1,72 @@
-{# Settings > Import and export. Included by settings.html. Wide page, file-based only: a dropzone per source, then Export. Accounts that keep syncing live under Connected apps (where a source supports both, its card links there). #}
+{# Settings > Import and backups (mockup 36). Included by settings.html. What is in progress, a tile per file source, automatic backups (old ?tab=backups links land on #backups), then Export. Accounts that keep syncing live under Connected apps. #}
 {% load tracker_extras icons settings_ui %}
-<div x-show="tab === 'data'" x-cloak>
-  <header class="s-page-head">
-    <h2 class="s-page-title">Import and export</h2>
-    <p class="s-page-desc">Move your data in or out as a file. For accounts that keep syncing on their own, use <a href="{% url 'settings' %}?tab=connected_apps" class="s-link">Connected apps</a>.</p>
-  </header>
+<div x-show="tab === 'data'" x-cloak data-set-section="data" data-set-part="data">
+  {% include "tracker/partials/settings_page_head.html" with title="Import and backups" description="Bring your data in, take it out, and keep a copy somewhere safe" %}
 
-  {% include "tracker/partials/transfer_activity.html" %}
+  <div class="set-stack">
+    {% include "tracker/partials/transfer_activity.html" %}
 
-  <section class="s-section">
-    <h3 class="s-section-title">Import from a file</h3>
-    <p class="s-section-desc">You review everything before it is imported.</p>
-    {% url 'import_csv' as import_csv_url %}
-    {% url 'import_letterboxd' as import_letterboxd_url %}
-    {% url 'import_imdb' as import_imdb_url %}
-    {% url 'import_tvtime' as import_tvtime_url %}
-    {% url 'import_animexml' as import_animexml_url %}
-    {% url 'settings' as settings_url %}
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-      {% include "tracker/partials/file_dropzone.html" with action=import_csv_url title="Trakt" hint="ZIP export" accept=".zip,.csv" max_mb=50 link_url="?tab=connected_apps" %}
-      {% include "tracker/partials/file_dropzone.html" with action=import_csv_url title="Simkl" hint="VIP export file" accept=".zip,.csv" max_mb=50 link_url="?tab=connected_apps" %}
-      {% include "tracker/partials/file_dropzone.html" with action=import_letterboxd_url title="Letterboxd" hint="ZIP export" accept=".zip" max_mb=50 %}
-      {% include "tracker/partials/file_dropzone.html" with action=import_imdb_url title="IMDb" hint="Ratings and watchlist CSV" accept=".csv" max_mb=50 %}
-      {% include "tracker/partials/file_dropzone.html" with action=import_tvtime_url title="TV Time" hint="Liberator CSV" accept=".csv" max_mb=50 %}
-      {% include "tracker/partials/file_dropzone.html" with action=import_animexml_url title="Anime list" hint="MyAnimeList XML or .xml.gz" accept=".xml,.gz" max_mb=50 link_url="?tab=connected_apps" %}
-      {% include "tracker/partials/file_dropzone.html" with action=import_csv_url title="Spool backup" hint="Full backup JSON, restores your data" accept=".json" max_mb=50 %}
-      {% include "tracker/partials/file_dropzone.html" with action=import_csv_url title="Other tracker" hint="Any CSV, JSON or ZIP export" accept=".csv,.json,.zip" max_mb=50 %}
-    </div>
-    <p class="s-help mt-3">Files can be up to 50 MB.</p>
-  </section>
+    <section class="s-card" aria-labelledby="set-import-title">
+      <h3 id="set-import-title" class="s-section-title">Import from a file</h3>
+      <p class="s-section-desc">Drop a file on a tile or click it. You review everything before it's added. Up to 50 MB.</p>
+      {% url 'import_csv' as import_csv_url %}
+      {% url 'import_letterboxd' as import_letterboxd_url %}
+      {% url 'import_imdb' as import_imdb_url %}
+      {% url 'import_tvtime' as import_tvtime_url %}
+      {% url 'import_animexml' as import_animexml_url %}
+      <div class="set-drops">
+        {% include "tracker/partials/file_dropzone.html" with action=import_csv_url title="Trakt" hint="ZIP export" accept=".zip,.csv" max_mb=50 %}
+        {% include "tracker/partials/file_dropzone.html" with action=import_csv_url title="Simkl" hint="VIP export file" accept=".zip,.csv" max_mb=50 %}
+        {% include "tracker/partials/file_dropzone.html" with action=import_letterboxd_url title="Letterboxd" hint="ZIP export" accept=".zip" max_mb=50 %}
+        {% include "tracker/partials/file_dropzone.html" with action=import_imdb_url title="IMDb" hint="Ratings and watchlist CSV" accept=".csv" max_mb=50 %}
+        {% include "tracker/partials/file_dropzone.html" with action=import_tvtime_url title="TV Time" hint="Liberator CSV" accept=".csv" max_mb=50 %}
+        {% include "tracker/partials/file_dropzone.html" with action=import_animexml_url title="Anime list" hint="MyAnimeList XML or .xml.gz" accept=".xml,.gz" max_mb=50 %}
+        {% include "tracker/partials/file_dropzone.html" with action=import_csv_url title="Spool backup" hint="Restores everything" accept=".json" max_mb=50 %}
+        {% include "tracker/partials/file_dropzone.html" with action=import_csv_url title="Another tracker" hint="CSV, JSON or ZIP" accept=".csv,.json,.zip" max_mb=50 %}
+      </div>
+      <p class="text-[0.875rem] text-ink-dim mt-4">Trakt, Simkl and MyAnimeList can also stay in sync by themselves. <a href="{% url 'settings' %}?tab=connected_apps" @click.prevent="setTab('connected_apps')" class="s-link">Connect an account</a></p>
+    </section>
 
-  <section class="s-section">
-    <h3 class="s-section-title">Export</h3>
-    <div class="s-card">
-      <div class="p-5">
-        <div class="text-[15px] font-semibold">Download everything</div>
-        <p class="text-[13px] text-ink-dim mt-1">The full backup has your history, ratings and every list, and can be imported back above. CSV and Trakt JSON carry watch history only.</p>
-        <div class="flex flex-wrap gap-2.5 mt-4">
-          <a href="{% url 'export_spool_backup' %}" class="s-btn">{% icon "download" "w-4 h-4" %}Full backup (JSON)</a>
+    <section id="backups" data-set-part="backups" class="s-card scroll-mt-28" aria-labelledby="set-backups-title">
+      <div class="set-tile-head !mb-1">
+        <div>
+          <h3 id="set-backups-title" class="s-section-title">Automatic backups</h3>
+          <p class="s-section-desc">Save a full backup (history, ratings and every list) on a schedule. Only your own data is included, and each backup can be imported back above.</p>
+        </div>
+        {% if any_backup_enabled %}{% include "tracker/partials/status_badge.html" with kind="on" %}{% else %}{% include "tracker/partials/status_badge.html" with kind="off" %}{% endif %}
+      </div>
+      {% include "tracker/partials/settings_backups.html" %}
+    </section>
+
+    <section class="s-card" aria-labelledby="set-export-title">
+      <h3 id="set-export-title" class="s-section-title">Export</h3>
+      <div class="set-item">
+        <div class="set-item-text">
+          <div class="set-item-title">Full backup</div>
+          <div class="set-item-sub">History, ratings and every list. You can import it back here.</div>
+        </div>
+        <div class="set-item-actions"><a href="{% url 'export_spool_backup' %}" class="s-btn s-btn-primary">{% icon "download" "w-4 h-4" %}Download</a></div>
+      </div>
+      <div class="set-item">
+        <div class="set-item-text">
+          <div class="set-item-title">Watch history only</div>
+        </div>
+        <div class="set-item-actions">
           <a href="{% url 'export_csv' %}" class="s-btn">CSV</a>
           <a href="{% url 'export_trakt_json' %}" class="s-btn">Trakt JSON</a>
         </div>
       </div>
-    </div>
-    <div class="s-card mt-3">
-      <div class="p-5">
-        <div class="text-[15px] font-semibold">Export for another service</div>
-        <p class="text-[13px] text-ink-dim mt-1">A file in the layout another app already reads. You see exactly what it holds, and what it leaves out, before it downloads.</p>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
-          <div>
-            <div class="text-[14px] font-semibold">Trakt</div>
-            <p class="text-[12.5px] text-ink-dim mt-1">Everything: history, rewatches, ratings, watchlist and lists.</p>
-            <a href="{% url 'export_format_preview' 'trakt' %}" class="s-btn mt-3">Export</a>
-          </div>
-          <div>
-            <div class="text-[14px] font-semibold">Letterboxd</div>
-            <p class="text-[12.5px] text-ink-dim mt-1">Movies only. TV and anime series are left out.</p>
-            <a href="{% url 'export_format_preview' 'letterboxd' %}" class="s-btn mt-3">Export</a>
-          </div>
-          <div>
-            <div class="text-[14px] font-semibold">IMDb</div>
-            <p class="text-[12.5px] text-ink-dim mt-1">Rated titles, your watchlist and lists. IMDb's format has no watch dates.</p>
-            <a href="{% url 'export_format_preview' 'imdb' %}" class="s-btn mt-3">Export</a>
-          </div>
+      <div class="set-item">
+        <div class="set-item-text">
+          <div class="set-item-title">For another service</div>
+          <div class="set-item-sub">You see what it holds, and what it leaves out, before it downloads. Letterboxd takes movies only; IMDb's format has no watch dates.</div>
+        </div>
+        <div class="set-item-actions">
+          <a href="{% url 'export_format_preview' 'trakt' %}" class="s-btn">Trakt</a>
+          <a href="{% url 'export_format_preview' 'letterboxd' %}" class="s-btn">Letterboxd</a>
+          <a href="{% url 'export_format_preview' 'imdb' %}" class="s-btn">IMDb</a>
         </div>
       </div>
-    </div>
-    <p class="text-[13px] text-ink-dim mt-3">Want this to happen on its own? Set up <a href="?tab=backups" class="s-link">automatic backups</a>.</p>
-  </section>
+    </section>
+  </div>
 </div>

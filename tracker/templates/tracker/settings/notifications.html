@@ -1,7 +1,7 @@
-{# Settings > Notifications. Included by settings.html. Wide page with the checkbox matrix (what you hear about, in the app and as push), then push setup. Saves as you change anything. #}
+{# Settings > Notifications (mockup 32). Included by settings.html. The checkbox matrix (what you hear about, in the bell and as push), then push on your devices and push to Discord, Slack and more. Saves as you change anything. #}
 {% load tracker_extras icons settings_ui %}
 {% comment %}
-  One form spans both cards below (persists all five fields together, see
+  One form spans every tile below (persists all fields together, see
   views.save_notifications) - hx-trigger="change" only, never "submit", which
   is what lets the "Send test" button inside it fall through to its own native
   (non-htmx) submission via formaction instead of being intercepted, landing on
@@ -12,100 +12,92 @@
   ever applies to htmx-intercepted requests, never a native form submission.
 {% endcomment %}
 <form
-  x-show="tab === 'notifications'" x-cloak
+  x-show="tab === 'notifications'" x-cloak data-set-section="notifications" data-set-part="notifications"
   method="post" action="{% url 'save_notifications' %}"
   hx-post="{% url 'save_notifications' %}" hx-trigger="change" hx-swap="none"
 >
   {% csrf_token %}
-  <header class="s-page-head flex items-start justify-between gap-4">
-    <div>
+  <header class="s-page-head set-head">
+    <div class="min-w-0">
       <h2 class="s-page-title">Notifications</h2>
-      <p class="s-page-desc">Choose what you hear about, and whether it shows in your bell, goes to push, or both. Changes save as you make them.</p>
+      <p class="s-page-desc">Choose what you hear about, and where</p>
     </div>
-    <span data-save-status class="s-saved mt-2" role="status"></span>
+    <p class="set-head-note">{% icon "check" "ico-sm w-4 h-4" %}<span>Changes save as you make them</span> <span data-save-status class="s-saved" role="status"></span></p>
   </header>
 
-  <section class="s-section">
-    <h3 class="s-section-title">What you're notified about</h3>
-    {% settings_card %}
-      <div class="s-row !block">
-        <div class="grid grid-cols-[1fr_auto_auto] items-center gap-x-5 gap-y-1">
-          <div class="text-[12.5px] text-ink-dim pb-1">Notify me about</div>
-          <div class="text-[12.5px] text-ink-dim pb-1 w-14 text-center">In app</div>
-          <div class="text-[12.5px] text-ink-dim pb-1 w-14 text-center">Push</div>
-          {% for group, rows in notification_table %}
-            <div class="col-span-3 text-[13px] font-semibold pt-4 pb-1 mt-3 border-t border-line">{{ group }}</div>
-            {% for setting, app_on, push_on in rows %}
-              <div class="min-w-0 py-1.5 pl-4">
-                <div class="text-[13.5px]">{{ setting.label }}</div>
-                <div class="text-[12.5px] text-ink-dim">{{ setting.hint }}</div>
+  <div class="set-stack">
+    <section class="s-card" aria-labelledby="set-notify-title">
+      <div class="set-matrix">
+        <h3 id="set-notify-title" class="s-section-title">Notify me about</h3>
+        <div class="set-matrix-col">In the bell</div>
+        <div class="set-matrix-col">Push</div>
+        {% for group, rows in notification_table %}
+          <div class="set-matrix-group">{{ group }}</div>
+          {% for setting, app_on, push_on in rows %}
+            <div class="set-matrix-row">
+              <div class="min-w-0">
+                <div class="s-row-title">{{ setting.label }}</div>
+                <div class="s-row-help">{{ setting.hint }}</div>
               </div>
-              <label class="w-14 min-h-11 flex items-center justify-center cursor-pointer" aria-label="{{ setting.label }} in the app">
+              <label class="set-matrix-cell" aria-label="{{ setting.label }} in the app">
                 <input type="checkbox" name="{{ setting.key }}__app" class="checkbox checkbox-primary checkbox-sm" {% if app_on %}checked{% endif %}>
               </label>
-              <label class="w-14 min-h-11 flex items-center justify-center cursor-pointer {% if not push_ready %}opacity-50{% endif %}" aria-label="{{ setting.label }} as a push notification">
+              <label class="set-matrix-cell {% if not push_ready %}opacity-50{% endif %}" aria-label="{{ setting.label }} as a push notification">
                 <input type="checkbox" name="{{ setting.key }}__push" class="checkbox checkbox-primary checkbox-sm" {% if push_on %}checked{% endif %}>
               </label>
-            {% endfor %}
+            </div>
           {% endfor %}
-        </div>
-        {% if not push_ready %}
-          <p class="text-[12.5px] text-ink-dim mt-3">Push choices are remembered, but only take effect once push notifications are set up below.</p>
-        {% endif %}
+        {% endfor %}
       </div>
-    {% endsettings_card %}
-  </section>
+      {% if not push_ready %}
+        <p class="s-help mt-4">Push choices are remembered, but only take effect once push is set up below.</p>
+      {% endif %}
+    </section>
 
-  <section class="s-section" id="webpush"
-    data-webpush data-key-url="{% url 'push_key' %}" data-subscribe-url="{% url 'push_subscribe' %}"
-    data-unsubscribe-url="{% url 'push_unsubscribe' %}" data-status-url="{% url 'push_status' %}"
-    data-test-url="{% url 'push_test' %}" data-devices-url="{% url 'push_devices' %}">
-    <h3 class="s-section-title">Notifications on this device</h3>
-    <p class="s-section-desc">
-      Get the alerts you ticked Push for as a notification from this browser or the installed Spool app, even when Spool isn't open.
-      Nothing to set up on the server. On an iPhone or iPad, add Spool to your Home Screen first and turn this on from there.
-    </p>
-    {% settings_card %}
-      <div class="s-row">
-        <div class="s-row-text">
-          <div class="s-row-title">This device</div>
-          <p class="s-row-help" data-wp-status role="status" aria-live="polite">Checking&hellip;</p>
+    <div class="set-cols is-stretch">
+      <section class="s-card" id="webpush" aria-labelledby="set-webpush-title"
+        data-webpush data-key-url="{% url 'push_key' %}" data-subscribe-url="{% url 'push_subscribe' %}"
+        data-unsubscribe-url="{% url 'push_unsubscribe' %}" data-status-url="{% url 'push_status' %}"
+        data-test-url="{% url 'push_test' %}" data-devices-url="{% url 'push_devices' %}">
+        <h3 id="set-webpush-title" class="s-section-title">Push on your devices</h3>
+        <p class="s-section-desc">Works even when Spool isn't open. Nothing to set up on the server.</p>
+        <div class="s-row mt-2">
+          <div class="s-row-text">
+            <div class="s-row-title">Notifications on this device</div>
+            <p class="s-row-help" data-wp-status role="status" aria-live="polite">Checking&hellip;</p>
+          </div>
+          <div class="s-row-control flex gap-2">
+            <button type="button" class="s-btn" data-wp-enable hidden>Turn on</button>
+            <button type="button" class="s-btn" data-wp-test hidden>Send test</button>
+            <button type="button" class="s-btn" data-wp-disable hidden>Turn off</button>
+          </div>
         </div>
-        <div class="s-row-control flex gap-2">
-          <button type="button" class="s-btn px-4" data-wp-enable hidden>Turn on</button>
-          <button type="button" class="s-btn px-4" data-wp-test hidden>Send test</button>
-          <button type="button" class="s-btn px-4" data-wp-disable hidden>Turn off</button>
+        <div class="s-row !block" data-wp-hint hidden>
+          <p class="s-help !m-0" data-wp-hint-text></p>
         </div>
-      </div>
-      <div class="s-row !block" data-wp-hint hidden>
-        <p class="s-help m-0" data-wp-hint-text></p>
-      </div>
-      <div id="push-devices">{% include "tracker/partials/push_devices.html" with devices=push_devices %}</div>
-    {% endsettings_card %}
-  </section>
+        <div id="push-devices">{% include "tracker/partials/push_devices.html" with devices=push_devices %}</div>
+        <p class="set-note mt-3"><span>On an iPhone or iPad, add Spool to your Home Screen first, then turn push on from there.</span></p>
+      </section>
 
-  <section class="s-section">
-    <h3 class="s-section-title">Push to Discord, Slack and more</h3>
-    <p class="s-section-desc">
-      Send the alerts you ticked Push for to Discord, Slack, Telegram, Pushover, Microsoft Teams or Webex Teams through
-      <a href="https://github.com/caronc/apprise" target="_blank" rel="noopener" class="s-link">Apprise</a>. Paste a URL, no server setup needed.
-      Only these hosted services work for now, not self-hosted targets or email.
-    </p>
-    {% settings_card %}
-      {% settings_row title="Enable push notifications" help="Turn sending on once you've added at least one URL below." %}
-        {% include "tracker/partials/s_toggle.html" with name="push_notifications_enabled" checked=profile.push_notifications_enabled label="Enable push notifications" %}
-      {% endsettings_row %}
-      <div class="s-row !block">
-        <label class="s-label" for="push-urls">Apprise URLs</label>
+      <section class="s-card flex flex-col" aria-labelledby="set-apprise-title">
+        <div class="set-tile-head">
+          <div>
+            <h3 id="set-apprise-title" class="s-section-title">Push to Discord, Slack and more</h3>
+            <p class="s-section-desc">Also Telegram, Pushover, Microsoft Teams and Webex Teams, through <a href="https://github.com/caronc/apprise" target="_blank" rel="noopener" class="s-link">Apprise</a></p>
+          </div>
+          {% include "tracker/partials/s_toggle.html" with name="push_notifications_enabled" checked=profile.push_notifications_enabled label="Enable push notifications" %}
+        </div>
+        <label class="s-label" for="push-urls">Apprise addresses, one per line</label>
         <textarea
           id="push-urls" name="push_notification_urls" rows="3" placeholder="discord://webhook_id/webhook_token&#10;tgram://bot_token/chat_id"
-          class="s-field font-mono !py-2.5" aria-describedby="push-urls-help"
+          class="s-field" aria-describedby="push-urls-help"
         >{{ profile.get_push_notification_urls }}</textarea>
-        <p id="push-urls-help" class="s-help">One per line. Only discord://, slack://, tgram://, pover://, o365:// and wxteams:// work.</p>
-      </div>
-      <div class="s-foot justify-end">
-        <button type="submit" formaction="{% url 'test_push_notification' %}" class="s-btn">Send test</button>
-      </div>
-    {% endsettings_card %}
-  </section>
+        <p id="push-urls-help" class="s-help">Only discord://, slack://, tgram://, pover://, o365:// and wxteams:// work, not self-hosted targets or email.</p>
+        <div class="flex flex-wrap items-center justify-between gap-3 mt-auto pt-4">
+          <p class="text-[0.875rem] text-ink-dim">{% if profile.get_push_notification_urls %}Sends the alerts you ticked Push for.{% else %}Add an address to turn this on{% endif %}</p>
+          <button type="submit" formaction="{% url 'test_push_notification' %}" class="s-btn">Send test</button>
+        </div>
+      </section>
+    </div>
+  </div>
 </form>

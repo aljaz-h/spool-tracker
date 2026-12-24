@@ -1,48 +1,49 @@
-{# Settings > Profiles (owners). Included by settings.html. Narrow page: everyone on this server, with promote / reset password / remove, and a form to add a profile. #}
+{# Settings > Profiles (owners, mockup 38). Included by settings.html inside {% if profile.is_owner %}. Everyone on this server, with make owner / reset password / delete, and the form to add a profile. #}
 {% load tracker_extras icons settings_ui %}
-<div x-show="tab === 'profiles'" x-cloak x-data="{ showAddProfile: false }">
-  <header class="s-page-head">
-    <h2 class="s-page-title">Profiles</h2>
-    <p class="s-page-desc">Everyone who uses this server. Owners can manage profiles, integrations and server settings.</p>
-  </header>
+<div x-show="tab === 'profiles'" x-cloak data-set-section="profiles" data-set-part="profiles">
+  {% include "tracker/partials/settings_page_head.html" with title="Profiles" description="Everyone who uses this server. Owners can manage profiles, integrations and server settings." %}
 
-  <div class="s-card" data-profiles-card>
-    <section aria-label="Owners">
-      <div class="px-5 pt-4 pb-1 text-[13px] font-semibold text-ink-dim">Owners <span class="ml-1 tabular-nums">{{ owner_profiles|length }}</span></div>
+  <div class="set-stack" data-profiles-card>
+    <section class="s-card" aria-label="Owners">
+      <h3 class="s-section-title mb-1">Owners <span class="dash-tile-count !ml-1.5">{{ owner_profiles|length }}</span></h3>
       {% for p in owner_profiles %}{% include "tracker/partials/settings_profile_row.html" %}{% endfor %}
     </section>
     {% if member_profiles %}
-      <section aria-label="Members" class="border-t border-line">
-        <div class="px-5 pt-4 pb-1 text-[13px] font-semibold text-ink-dim">Members <span class="ml-1 tabular-nums">{{ member_profiles|length }}</span></div>
+      <section class="s-card" aria-label="Members">
+        <h3 class="s-section-title mb-1">Members <span class="dash-tile-count !ml-1.5">{{ member_profiles|length }}</span></h3>
         {% for p in member_profiles %}{% include "tracker/partials/settings_profile_row.html" %}{% endfor %}
       </section>
     {% endif %}
-  </div>
 
-  <div class="mt-4">
-    <button type="button" @click="showAddProfile = !showAddProfile" :aria-expanded="showAddProfile.toString()" class="s-btn">Add profile</button>
-  </div>
-
-  <div x-show="showAddProfile" x-cloak class="s-card mt-4">
-    <form method="post" action="{% url 'create_profile' %}">
-      {% csrf_token %}
-      <div class="flex flex-col gap-5 p-5">
-        <div>
-          <label class="s-label" for="new-profile-name">Display name</label>
-          <input id="new-profile-name" type="text" name="display_name" required class="s-field">
+    <section class="s-card" aria-labelledby="set-addprofile-title">
+      <h3 id="set-addprofile-title" class="s-section-title">Add a profile</h3>
+      <p class="s-section-desc">They can change the name and password later</p>
+      <form method="post" action="{% url 'create_profile' %}" x-data="{ show: false }">
+        {% csrf_token %}
+        <div class="grid gap-4 md:grid-cols-3 mt-3">
+          <div>
+            <label class="s-label" for="new-profile-name">Display name</label>
+            <input id="new-profile-name" type="text" name="display_name" required placeholder="Name shown at home" class="s-field">
+          </div>
+          <div>
+            <label class="s-label" for="new-profile-username">Username</label>
+            <input id="new-profile-username" type="text" name="username" required autocomplete="off" placeholder="For signing in, no spaces" class="s-field">
+          </div>
+          <div>
+            <label class="s-label" for="new-profile-password">Password</label>
+            <div class="relative">
+              <input id="new-profile-password" :type="show ? 'text' : 'password'" name="password" required autocomplete="new-password" placeholder="At least 8 characters" class="s-field pr-12">
+              <button type="button" @click="show = !show" :aria-label="show ? 'Hide password' : 'Show password'" class="s-reveal">
+                <span x-show="!show">{% icon "eye" "w-5 h-5" %}</span>
+                <span x-show="show" x-cloak>{% icon "eye-off" "w-5 h-5" %}</span>
+              </button>
+            </div>
+          </div>
         </div>
-        <div>
-          <label class="s-label" for="new-profile-username">Username (for signing in)</label>
-          <input id="new-profile-username" type="text" name="username" required autocomplete="off" class="s-field">
+        <div class="flex justify-end mt-4">
+          <button type="submit" class="s-btn s-btn-primary">{% icon "plus" "ico-sm w-4 h-4" %}Create profile</button>
         </div>
-        <div>
-          <label class="s-label" for="new-profile-password">Password</label>
-          <input id="new-profile-password" type="password" name="password" required autocomplete="new-password" class="s-field">
-        </div>
-      </div>
-      <div class="s-strip justify-end">
-        <button type="submit" class="s-btn s-btn-primary">Create profile</button>
-      </div>
-    </form>
+      </form>
+    </section>
   </div>
 </div>

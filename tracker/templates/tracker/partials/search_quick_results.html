@@ -1,0 +1,75 @@
+{% load tracker_extras icons %}
+{% comment %}
+  The search overlay's rows (views.search_quick, mockup 15). Every row is a link with data-row; the
+  overlay's keys read its data attributes: data-watch (W: POST, marks it watched now), data-rate
+  (R: where rating happens), data-list-url (L: add-to-list URL with /0/ standing in for the list id;
+  data-list-title-id is sent along for library titles). context: query, selected, library [{title,
+  sub, aside, can_watch}], tmdb_rows (normalized TMDB results), lists, my_lists.
+{% endcomment %}
+<div id="sq-results">
+{% if query|length < 2 %}
+  <p class="sq-note">Type at least two letters. Your library, your lists and TMDB are searched as you type.</p>
+{% elif selected == "people" %}
+  <a href="{% url 'search' %}?q={{ query|urlencode }}#people" class="sq-row" data-row>
+    <span class="sq-thumb sq-thumb-icon">{% icon "users" "w-5 h-5" %}</span>
+    <span class="sq-text">
+      <span class="sq-name">Search people for &ldquo;{{ query }}&rdquo;</span>
+      <span class="sq-sub">Actors, directors and crew from TMDB, on the results page</span>
+    </span>
+  </a>
+{% else %}
+  {% if library %}
+    <p class="sq-group">In your library</p>
+    {% for row in library %}
+      {% with t=row.title %}
+        <a href="{% url 'title_detail' t.pk %}" class="sq-row" data-row
+          {% if row.can_watch %}data-watch="{% url 'search_quick_watch' t.pk %}"{% endif %}
+          data-rate="{% url 'title_detail' t.pk %}?rating=open"
+          data-list-url="{% url 'add_to_list' 0 %}" data-list-title-id="{{ t.pk }}" data-name="{{ t.name }}">
+          <span class="sq-thumb {% if not t.poster_url %}{{ t.pk|gradient_class }}{% endif %}">{% if t.poster_url %}<img src="{{ t.poster_url|poster_size:"w92" }}" alt="" loading="lazy">{% endif %}</span>
+          <span class="sq-text">
+            <span class="sq-name">{{ t.name|mark_query:query }}</span>
+            <span class="sq-sub">{{ row.sub }}</span>
+          </span>
+          {% if row.aside %}<span class="sq-aside">{{ row.aside }}</span>{% endif %}
+        </a>
+      {% endwith %}
+    {% endfor %}
+  {% endif %}
+  {% if tmdb_rows %}
+    <p class="sq-group">Not in your library</p>
+    {% for r in tmdb_rows %}
+      {% with kind=r|preview_media_type %}
+        <a href="{% url 'title_preview' kind r.tmdb_id %}" class="sq-row" data-row
+          {% if kind == "movie" %}data-watch="{% url 'title_preview_mark_watched' kind r.tmdb_id %}"{% endif %}
+          data-rate="{% url 'title_preview' kind r.tmdb_id %}"
+          data-list-url="{% url 'title_preview_add_to_list' kind r.tmdb_id 0 %}" data-name="{{ r.name }}">
+          <span class="sq-thumb">{% if r.poster_url %}<img src="{{ r.poster_url|poster_size:"w92" }}" alt="" loading="lazy">{% else %}{% icon "clapperboard" "w-5 h-5 text-ink-faint" %}{% endif %}</span>
+          <span class="sq-text">
+            <span class="sq-name">{{ r.name|mark_query:query }}</span>
+            <span class="sq-sub">{{ kind|media_label }}{% if r.year %}, {{ r.year }}{% endif %}</span>
+          </span>
+          <button type="button" class="sq-add" data-add aria-label="Add {{ r.name }} to a list" title="Save to a list (L)" tabindex="-1">{% icon "plus" "w-4 h-4" %}</button>
+        </a>
+      {% endwith %}
+    {% endfor %}
+  {% endif %}
+  {% if lists %}
+    <p class="sq-group">Lists</p>
+    {% for l in lists %}
+      <a href="{% url 'list_detail' l.pk %}" class="sq-row" data-row>
+        <span class="sq-thumb sq-thumb-icon">{% icon "list" "w-5 h-5" %}</span>
+        <span class="sq-text">
+          <span class="sq-name">{{ l.name|mark_query:query }}</span>
+          <span class="sq-sub">{{ l.item_count }} title{{ l.item_count|pluralize }}{% if l.is_shared %}, shared{% endif %}</span>
+        </span>
+      </a>
+    {% endfor %}
+  {% endif %}
+  {% if not library and not tmdb_rows and not lists %}
+    <p class="sq-note">Nothing matches &ldquo;{{ query }}&rdquo;. Press Enter to search everything.</p>
+  {% endif %}
+{% endif %}
+{# The L menu's choices (this profile's own lists). #}
+<template id="sq-lists">{% for l in my_lists %}<button type="button" class="sq-list-choice" data-list-id="{{ l.pk }}">{{ l.name }}</button>{% endfor %}</template>
+</div>

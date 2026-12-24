@@ -1,0 +1,15 @@
+{% load tracker_extras %}
+{# context: items (TMDB trending movies and shows, normalised like Discover's results), my_lists plus selectors.discover_action_context()'s keys. The Dashboard's Trending this week tile; nothing at all when TMDB has nothing, so the tile goes away. #}
+{% if items %}
+  <section class="dash-tile dash-wide" aria-labelledby="dash-trending">
+    <div class="dash-tile-head">
+      <h2 id="dash-trending" class="dash-tile-title">Trending this week</h2>
+      <a href="{% url 'movies' category='trending' %}" class="dash-tile-link">Discover</a>
+    </div>
+    <div class="media-row">
+      {% for item in items %}
+        {% include "tracker/partials/discover_tile.html" with item=item %}
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}

@@ -1,7 +1,7 @@
-{% load tracker_extras badges_ui %}
-{# One friend in the Friends menu. context: me (true for the signed-in profile's own row: "Active now"), p (a Profile from other_profiles, watching_title already joined), close (the Alpine statement that shuts the menu), stacked (true in the mobile sheet: the watching text goes under the name instead of in a right-hand column). The row opens the friend popup; the title on the right is its own link, a separate 44px target, so no link sits inside the button. Both read p.watching_now, which is empty when they aren't watching or have "Share my activity" off. #}
+{% load tracker_extras badges_ui icons ui %}
+{# One household member in the Household menu (topbar.html) and the phone sheet (bottom_sheet.html). context: p (a Profile, watching_title joined), close (the Alpine statement that shuts the menu), me (true for the signed-in profile's own row in the sheet), stacked (the sheet: a lighter hover). The row opens the member's popup; when they are watching something, the title gets its own 44px link on the right, so no link sits inside the button. A green dot on the avatar means watching right now (p.watching_now is empty when sharing is off). #}
 {% with watching=p.watching_now %}
-<div class="flex items-stretch gap-1 rounded-lg hover:bg-base-300 {% if stacked %}hover:!bg-base-200{% endif %}">
+<div class="household-row {% if stacked %}is-stacked{% endif %}">
   <button
     type="button"
     @click="{{ close }}"
@@ -9,29 +9,27 @@
     hx-get="{% url 'profile_popup' p.id %}"
     hx-target="#profile-popup-content"
     hx-swap="innerHTML"
+    class="household-row-main"
     {% if not stacked and not me %}title="{{ p.display_name }}"{% endif %}
-    class="flex-1 min-w-0 flex items-center gap-2.5 px-3 py-2 text-left cursor-pointer"
   >
-    <span class="relative flex-none"><div
-      class="w-8 h-8 rounded-full flex-none flex items-center justify-center font-mono text-xs font-semibold {% if p.avatar_image %}bg-cover bg-center{% endif %}"
-      style="{% if p.avatar_image %}background-image:url('{{ p.avatar_image.url }}'){% else %}background:{{ p.avatar_color }};color:{{ p.avatar_color|on_color }};{% endif %}"
-    >{% if not p.avatar_image %}{{ p.display_name|first|upper }}{% endif %}</div>{% level_dot p own=me %}</span>
-    <div class="min-w-0 flex-1">
-      <div class="text-sm font-medium truncate">{{ p.display_name }}</div>
-      {% if watching and stacked %}
-        <div class="text-[12px] text-ink-dim truncate"><span class="inline-block w-1.5 h-1.5 rounded-full bg-success align-middle mr-1" aria-hidden="true"></span>Watching {{ watching.name }} &middot; {{ p.watching_label }}</div>
-      {% elif me %}
-        <div class="text-[12px] text-ink-faint">{{ my_level.name }} &middot; Active now</div>
-      {% else %}
-        <div class="text-[12px] text-ink-faint">{% with level_name=p|badge_level_name %}{% if level_name %}{{ level_name }} &middot; {% endif %}{% endwith %}{% if p.last_seen_at %}Active {{ p.last_seen_at|timesince }} ago{% else %}No activity yet{% endif %}</div>
+    <span class="relative flex-none">
+      {% include "tracker/partials/avatar.html" with profile=p size="w-10 h-10" text="text-[15px]" %}
+      {% level_dot p own=me %}{% if watching %}<span class="live-dot" aria-hidden="true"></span>{% endif %}
+    </span>
+    <span class="min-w-0 flex-1">
+      <span class="block text-[15px] font-semibold truncate">{{ p.display_name }}{% if me %} <span class="text-ink-dim font-normal">(you)</span>{% endif %}</span>
+      {% if me %}
+        <span class="block text-sm text-ink-dim truncate">{% if my_level %}{{ my_level.name }}, {% endif %}Active now</span>
       {% endif %}
-    </div>
+      {% if watching %}
+        <span class="block text-sm text-ink-dim truncate"><span class="sr-only">Watching now: </span>Watching {{ watching.name }}{% if p.watching_label %}, {{ p.watching_label }}{% endif %}</span>
+      {% elif not me %}
+        <span class="block text-sm text-ink-dim truncate">{% with level_name=p|badge_level_name %}{% if level_name %}{{ level_name }}, {% endif %}{% endwith %}{% if p.last_seen_at %}Active {{ p.last_seen_at|timesince }} ago{% else %}No activity yet{% endif %}</span>
+      {% endif %}
+    </span>
   </button>
-  {% if watching and not stacked %}
-    <a href="{% url 'title_detail' watching.pk %}" aria-label="Open {{ watching.name }}" class="flex-none w-56 min-h-11 flex flex-col justify-center px-3 text-right hover:underline">
-      <span class="text-sm font-medium truncate">{{ watching.name }}</span>
-      <span class="text-[12px] text-ink-dim truncate"><span class="inline-block w-1.5 h-1.5 rounded-full bg-success align-middle mr-1" aria-hidden="true"></span>Watching &middot; {{ p.watching_label }}</span>
-    </a>
+  {% if watching %}
+    <a href="{% url 'title_detail' watching.pk %}" aria-label="Open {{ watching.name }}" title="Open {{ watching.name }}" class="household-row-link">{% icon "chevron-right" "ico-sm w-4 h-4" %}</a>
   {% endif %}
 </div>
 {% endwith %}

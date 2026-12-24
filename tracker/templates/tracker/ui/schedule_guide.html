@@ -1,0 +1,30 @@
+{% load tracker_extras %}{# The household's evening side by side. context: guide (planner.household_guide). A row's line is the real free window only. #}
+{% if guide %}
+<div class="sched-guide">
+  <div class="sched-hours" aria-hidden="true">{% for h in guide.hours %}<span style="left:{{ h.left }}%">{{ h.label }}</span>{% endfor %}</div>
+  {% for row in guide.rows %}
+    <div class="sched-row">
+      <div class="sched-who">
+        {% include "tracker/partials/avatar.html" with profile=row.profile size="w-10 h-10" text="text-[15px]" %}
+        <div class="min-w-0">
+          <div class="font-semibold truncate">{{ row.profile.display_name }}</div>
+          <div class="sched-who-line">{% if row.window %}Free {{ row.window.0|time:"H:i" }} to {{ row.window.1|time:"H:i" }}{% else %}No free time today{% endif %}</div>
+        </div>
+      </div>
+      <div class="sched-track" style="--sched-hour:{% if guide.hours|length %}{{ guide.hours.1.left|default:100 }}%{% endif %}">
+        {% if row.free %}<span class="sched-free" style="left:{{ row.free.left }}%;width:{{ row.free.width }}%"></span>{% endif %}
+        {% for s in row.slots %}
+          <a href="{% url 'title_detail' s.title.pk %}" class="sched-block{% if s.with %} is-shared{% endif %}" style="left:{{ s.left }}%;width:{{ s.width }}%">
+            {% if s.title.poster_url %}<span class="sched-block-art"><img src="{{ s.title.poster_url|poster_size:"w92" }}" alt="" loading="lazy"></span>{% endif %}
+            <span class="min-w-0"><span class="sched-block-name">{{ s.title.name }}</span><span class="sched-block-sub">{{ s.label }}{% if s.with %}, with {% for p in s.with %}{{ p.display_name }}{% if not forloop.last %} and {% endif %}{% endfor %}{% endif %}</span></span>
+          </a>
+        {% empty %}
+          <span class="sr-only">Nothing planned.</span>
+        {% endfor %}
+      </div>
+    </div>
+  {% endfor %}
+</div>
+{% else %}
+  {% load ui %}{% ui_empty_state "No schedules yet" "When people in the household turn on My schedule, their evenings show up here side by side." icon="calendar-days" %}
+{% endif %}

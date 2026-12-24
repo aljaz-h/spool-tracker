@@ -1,0 +1,173 @@
+{% extends "tracker/base.html" %}
+{% load ui %}
+{% load tracker_extras icons %}
+{% block title %}{{ ep.name|default:"Episode" }}, {{ title.name }} | Spool{% endblock %}
+{% block body_attrs %} data-hero{% endblock %}
+{% block hero_preload %}{% if hero_url %}{% hero_preload hero_url %}{% endif %}{% endblock %}
+{% block content %}
+{% comment %}
+  One episode (mockup 20, views.episode_detail): the still as the hero with the breadcrumb, name, facts,
+  description and actions, the previous and next episodes on the right; below, a column of cards
+  (household, where to watch, details) beside the season's episodes, how TMDB rates each one, and who
+  is in it. Parts with no data are left out.
+{% endcomment %}
+<section class="tl-hero ep-hero bleed relative" aria-label="{{ ep.name|default:"Episode" }}">
+  <div class="tl-hero-art {% if not hero_url %}{{ title.pk|gradient_class }} is-plain{% endif %}" aria-hidden="true">
+    {% if hero_url %}{% if watch_count %}{% hero_img hero_url %}{% else %}{% hero_img hero_url 'class="spoiler-still"' %}{% endif %}{% endif %}
+  </div>
+  <div class="page relative tl-hero-inner">
+    <div class="ep-hero-grid">
+      <div class="min-w-0">
+        <nav class="ep-crumbs" aria-label="Breadcrumb">
+          <a href="{% url 'title_detail' title.pk %}">{{ title.name }}</a>
+          {% icon "chevron-right" "w-4 h-4" %}
+          <a href="{% url 'title_detail' title.pk %}?season={{ season }}#episodes">Season {{ season }}</a>
+          {% icon "chevron-right" "w-4 h-4" %}
+          <span aria-current="page">Episode {{ ep.episode_number }}</span>
+        </nav>
+        <h1 class="ep-title">{{ ep.name|default:"Episode" }}</h1>
+        <div class="dash-hero-meta tl-meta">
+          <span>{% epcode season ep.episode_number plain=True %}</span>
+          {% if aired %}<span>{% if aired > today %}Airs{% else %}Aired{% endif %} {{ aired|date:"M j, Y" }}</span>{% endif %}
+          {% if ep.runtime %}<span>{{ ep.runtime }} min</span>{% endif %}
+          {% if details.certification %}<span class="tl-cert" title="Age rating">{{ details.certification }}</span>{% endif %}
+        </div>
+        {% if ep.overview %}<p class="tl-overview-text ep-overview{% if not watch_count %} spoiler-text{% endif %}">{{ ep.overview }}</p>{% endif %}
+        <div class="atile-row ep-actions" role="group" aria-label="Actions">
+          {% if watch_count %}
+            <span class="atile atile-green">{% icon "check" %}<span>Watched{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span></span>
+            <button type="button" class="atile"
+              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this"
+              hx-on::after-request="if (event.detail.successful) location.reload()">{% icon "rotate-ccw" %}<span>Watch again</span></button>
+          {% else %}
+            <button type="button" class="atile atile-next"
+              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this"
+              hx-on::after-request="if (event.detail.successful) location.reload()">{% icon "check" %}<span>Mark watched</span></button>
+          {% endif %}
+          <a class="atile" href="{% url 'title_detail' title.pk %}?season={{ season }}#episode-{{ season }}-{{ ep.episode_number }}">{% icon "list" %}<span>All episodes</span></a>
+        </div>
+      </div>
+      {% if prev_ep or next_ep or next_season %}
+        <div class="ep-nav">
+          {% if prev_ep %}
+            <a class="ep-nav-card" href="{% url 'episode_detail' title.pk season prev_ep.number %}">
+              <span class="ep-nav-art">{% if prev_ep.still_url %}<img src="{{ prev_ep.still_url|poster_size:"w300" }}" alt="" loading="lazy"{% if not prev_ep.watched %} class="spoiler-still"{% endif %}>{% endif %}</span>
+              <span class="min-w-0"><span class="ep-nav-label">{% icon "chevron-left" "w-4 h-4" %}Previous</span><span class="ep-nav-name">{{ prev_ep.number }}. {{ prev_ep.name }}</span></span>
+            </a>
+          {% endif %}
+          {% if next_ep %}
+            <a class="ep-nav-card" href="{% url 'episode_detail' title.pk season next_ep.number %}">
+              <span class="ep-nav-art">{% if next_ep.still_url %}<img src="{{ next_ep.still_url|poster_size:"w300" }}" alt="" loading="lazy"{% if not next_ep.watched %} class="spoiler-still"{% endif %}>{% endif %}</span>
+              <span class="min-w-0"><span class="ep-nav-label">Next{% if next_ep.aired and not next_ep.out %}, airs {{ next_ep.aired|date:"D j M" }}{% endif %}{% icon "chevron-right" "w-4 h-4" %}</span><span class="ep-nav-name">{{ next_ep.number }}. {{ next_ep.name }}</span></span>
+            </a>
+          {% elif next_season %}
+            <a class="ep-nav-card" href="{% url 'episode_detail' title.pk next_season 1 %}">
+              <span class="ep-nav-art"></span>
+              <span class="min-w-0"><span class="ep-nav-label">Next{% icon "chevron-right" "w-4 h-4" %}</span><span class="ep-nav-name">Season {{ next_season }}, episode 1</span></span>
+            </a>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<div class="tl-body">
+  <div class="tl-main min-w-0 tl-stack">
+    {% if grid %}
+      <section class="dash-tile" aria-labelledby="ep-season-h">
+        <div class="dash-tile-head">
+          <h2 id="ep-season-h" class="dash-tile-title">Season {{ season }}</h2>
+          <a class="dash-tile-link" href="{% url 'title_detail' title.pk %}?season={{ season }}#episodes">All episodes</a>
+        </div>
+        <div class="ep-grid">
+          {% for g in grid %}
+            <a class="ep-cell{% if g.this %} is-this{% endif %}{% if not g.out %} is-later{% endif %}" href="{% url 'episode_detail' title.pk season g.number %}"{% if g.this %} aria-current="page"{% endif %}>
+              <span class="ep-cell-art">
+                {% if g.still_url %}<img src="{{ g.still_url|poster_size:"w300" }}" alt="" loading="lazy"{% if not g.watched %} class="spoiler-still"{% endif %}>{% endif %}
+                {% if g.watched %}<span class="ep-cell-check" title="Watched">{% icon "check" "w-4 h-4" %}<span class="sr-only">Watched</span></span>{% endif %}
+              </span>
+              <span class="ep-cell-name">{{ g.number }}. {{ g.name }}</span>
+              <span class="ep-cell-sub{% if g.this %} is-this{% endif %}">{% if g.this %}This one{% elif g.watched %}Watched{% elif g.aired %}{{ g.aired|date:"M j" }}{% endif %}</span>
+            </a>
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
+
+    {% if chart %}
+      <section class="dash-tile" aria-labelledby="ep-chart-h">
+        <div class="dash-tile-head">
+          <h2 id="ep-chart-h" class="dash-tile-title">How the season is going</h2>
+          <span class="dash-tile-note">TMDB score per episode</span>
+        </div>
+        <ol class="ep-chart">
+          {% for g in chart %}
+            <li class="ep-bar{% if g.this %} is-this{% endif %}">
+              <span class="ep-bar-value">{% if g.vote %}{{ g.vote }}{% endif %}</span>
+              <span class="ep-bar-fill" style="--h: {{ g.h|stringformat:"s" }}"></span>
+              <span class="ep-bar-label"><span class="sr-only">Episode </span>{{ g.number }}{% if not g.vote %}<span class="sr-only">, no score yet</span>{% endif %}</span>
+            </li>
+          {% endfor %}
+        </ol>
+      </section>
+    {% endif %}
+
+    {% if people %}
+      <section class="dash-tile" aria-labelledby="ep-people-h">
+        <div class="dash-tile-head">
+          <h2 id="ep-people-h" class="dash-tile-title">In this episode</h2>
+          <a class="dash-tile-link" href="{% url 'title_detail' title.pk %}#cast">All {{ people|length }}</a>
+        </div>
+        <div class="tl-people scroll-row">
+          {% for person in people %}
+            {% include "tracker/partials/title_person.html" with person=person role=person.role card=True %}
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
+  </div>
+
+  <aside class="tl-rail min-w-0">
+    {% if household %}
+      <section class="dash-tile tl-card" aria-labelledby="ep-house-h">
+        <h2 id="ep-house-h" class="dash-tile-title">Household</h2>
+        <ul class="ep-house">
+          {% for row in household %}
+            <li class="ep-house-row">
+              {% include "tracker/partials/avatar.html" with profile=row.profile size="w-10 h-10" text="text-[15px]" %}
+              <span class="min-w-0"><span class="ep-house-name">{{ row.profile.display_name }}{% if row.is_you %} (you){% endif %}</span><span class="ep-house-note">{{ row.note }}</span></span>
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endif %}
+
+    {% if providers %}
+      <section class="dash-tile tl-card">
+        <h2 class="dash-tile-title">Where to watch</h2>
+        <div class="tl-providers">
+          {% for p in providers %}
+            <div class="tl-provider">
+              <div class="tl-provider-logo"{% if p.logo_url %} style="background-image:url('{{ p.logo_url|tmdb_size:'w92' }}')"{% endif %}></div>
+              <span>{{ p.name }}</span>
+            </div>
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
+
+    <section class="dash-tile tl-card" aria-labelledby="ep-details-h">
+      <h2 id="ep-details-h" class="dash-tile-title">Details</h2>
+      <div class="tl-facts">
+        {% if aired %}<span class="hero-fact"><span class="hero-label">{% if aired > today %}Airs{% else %}Aired{% endif %}</span> {{ aired|date:"l, M j, Y" }}</span>{% endif %}
+        {% if networks %}<span class="hero-fact"><span class="hero-label">Network</span> {{ networks|join:", " }}</span>{% endif %}
+        {% if ep.directors %}<span class="hero-fact"><span class="hero-label">Directed by</span> <span>{% for d in ep.directors %}{% if d.tmdb_person_id %}<a href="{% url 'person_detail' d.tmdb_person_id %}" class="tl-fact-link">{{ d.name }}</a>{% else %}{{ d.name }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</span></span>{% endif %}
+        {% if ep.writers %}<span class="hero-fact"><span class="hero-label">Written by</span> <span>{% for w in ep.writers %}{% if w.tmdb_person_id %}<a href="{% url 'person_detail' w.tmdb_person_id %}" class="tl-fact-link">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</span></span>{% endif %}
+        <span class="hero-fact"><span class="hero-label">Episode</span> {{ ep.episode_number }}{% if total %} of {{ total }}{% endif %}</span>
+        {% if ep.vote_average %}<span class="hero-fact"><span class="hero-label">Score</span> {{ ep.vote_average|floatformat:1 }} TMDB</span>{% endif %}
+      </div>
+    </section>
+  </aside>
+</div>
+{% endblock %}

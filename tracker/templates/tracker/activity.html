@@ -1,75 +1,130 @@
 {% extends "tracker/base.html" %}
-{% load icons %}
-{% block title %}Activity · Spool{% endblock %}
+{% load ui icons tracker_extras activity_ui %}
+{% block title %}Activity | Spool{% endblock %}
 {% block content %}
 
-  <div class="page-head !mb-6">
-    <div>
-      <h1 class="page-title">Household Activity</h1>
-      <p class="page-subtitle">What your household has been watching{% if recently_watching_count %} · <span class="text-base-content">{{ recently_watching_count }} watched recently</span>{% endif %}</p>
-    </div>
+  <div class="act-head">
+    {% include "tracker/partials/activity_subnav.html" with current="household" %}
+    <h1 class="sr-only">Household activity</h1>
+    {% if recently_watching_count %}<span class="text-sm text-ink-dim">{{ recently_watching_count }} watched recently</span>{% endif %}
   </div>
 
   {% comment %}
     Member filter pills - links, not htmx/Alpine, so the filtered view is
     a real bookmarkable/shareable URL (?member=<id>) same as every other
-    filter on this app's list-style pages (Discover, History). All Members
-    always resets page too (dropping ?page along with ?member would be
-    surprising otherwise), so it's a plain "?" rather than base_query-built.
+    filter on this app's list-style pages (Discover, History). All
+    members always resets page too, so it's a plain "?".
   {% endcomment %}
-  <nav class="tabs-line mb-6 max-w-[1180px]" aria-label="Members">
-    <a href="?" class="tab-line {% if not selected_member_id %}is-active{% endif %}">All members <span class="text-ink-faint">{{ members|length }}</span></a>
-    {% for member in members %}
-      <a href="?member={{ member.pk }}" class="tab-line flex items-center gap-1.5 {% if selected_member_id == member.pk %}is-active{% endif %}">
-        <span class="w-2 h-2 rounded-full flex-none" style="background:{{ member.avatar_color }}"></span>
-        {{ member.display_name }}
-      </a>
-    {% endfor %}
-  </nav>
+  {% with others=members|others_than:active_profile %}
+  {% if others %}
+    <nav class="seg hh-members" aria-label="Members">
+      <a href="?" class="seg-item" {% if not selected_member_id %}aria-current="page"{% endif %}>All members <span class="seg-count">{{ members|length }}</span></a>
+      {% for member in members %}
+        <a href="?member={{ member.pk }}" class="seg-item" {% if selected_member_id == member.pk %}aria-current="page"{% endif %}>
+          {% include "tracker/partials/avatar.html" with profile=member size="w-7 h-7" text="text-[12px]" %}
+          {{ member.display_name }}
+        </a>
+      {% endfor %}
+    </nav>
 
-  <div class="max-w-[1180px] grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_330px] gap-x-12 xl:gap-x-16 gap-y-12 items-start">
-    <div id="activity-feed" class="min-w-0">
+    {# What each member is watching right now (Nuvio sync), or else their latest play: real data only. #}
+    {% household_now members as now_cards %}
+    {% if now_cards %}
+      <div class="hh-now">
+        {% for c in now_cards %}
+          <a href="{% url 'title_detail' c.title.pk %}" class="hh-now-card {% if not c.backdrop and not c.title.poster_url %}{{ c.title.pk|gradient_class }}{% endif %}">
+            {% comment %}The first card is the page's largest paint: no lazy loading, high priority. Posters sit behind a scrim, so w342/w500 is plenty (w780 was 4x the bytes).{% endcomment %}
+            {% if c.backdrop %}<img src="{{ c.backdrop }}" alt="" {% if forloop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %} class="hh-now-art">
+            {% elif c.title.poster_url %}<img src="{{ c.title.poster_url|poster_size:"w342" }}" srcset="{{ c.title.poster_url|poster_size:"w342" }} 1x, {{ c.title.poster_url|poster_size:"w500" }} 2x" alt="" {% if forloop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %} class="hh-now-art is-poster">{% endif %}
+            <span class="hh-now-scrim" aria-hidden="true"></span>
+            <span class="hh-now-who">
+              {% include "tracker/partials/avatar.html" with profile=c.profile size="w-8 h-8" text="text-[12px]" %}
+              <span class="font-semibold">{{ c.profile.display_name }}</span>
+              {% if c.live %}<span class="hh-chip is-done ml-auto">Watching now</span>{% endif %}
+            </span>
+            <span class="hh-now-text">
+              <span class="hh-now-title">{{ c.title.name }}</span>
+              <span class="hh-now-label">{{ c.label }}{% if not c.live and c.at %}, {{ c.at|ago_short }}{% endif %}</span>
+            </span>
+            {% if c.percent is not None %}<span class="hh-now-bar" aria-hidden="true"><span style="width:{{ c.percent }}%"></span></span>{% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% else %}
+    {# Mockup 27: nobody else shares their activity yet. #}
+    <div class="mb-6">
+      {% if active_profile.is_owner %}
+        {% url 'settings' as settings_url %}
+        {% ui_empty_state "It's only you so far" "Add a profile and you'll see what the others are watching." icon="users" size="page" action_label="Add a profile" action_icon="plus" action_url=settings_url|add:"?tab=profiles" %}
+      {% else %}
+        {% ui_empty_state "It's only you so far" "When someone else at home shares their activity, you'll see what they're watching here." icon="users" size="page" %}
+      {% endif %}
+    </div>
+  {% endif %}
+  {% endwith %}
+
+  <div class="hh-layout">
+    <div id="activity-feed" class="min-w-0 hh-feed">
       {% if not feed_groups %}
-        <div class="empty"><div class="empty-title">Nothing yet</div>Quiet so far — watch something to get this started.</div>
+        <section class="dash-tile">{% ui_empty_state "Nothing yet" "Quiet so far. Watch something to get this started." icon="history" size="page" %}</section>
       {% else %}
         {% for group in feed_groups %}
-          <div class="day-head sticky top-14 lg:top-15 z-10 bg-base-100 flex items-baseline justify-between pt-3 pb-2 {% if not forloop.first %}mt-8{% endif %}">
-            <h2 class="text-[17px] font-semibold">{{ group.label|capfirst }}</h2>
-            <span class="text-[13px] text-ink-dim">{{ group.date|date:"l, M j" }}</span>
-          </div>
-          <div class="rows">
-            {% for item in group.items %}
-              {% include "tracker/partials/activity_item.html" with item=item %}
-            {% endfor %}
-          </div>
+          <section class="dash-tile hh-day" aria-labelledby="hh-day-{{ group.date|date:'Ymd' }}">
+            <div class="dash-tile-head">
+              <h2 id="hh-day-{{ group.date|date:'Ymd' }}" class="dash-tile-title">{% if group.label == "Today" or group.label == "Yesterday" %}{{ group.label }}{% else %}{{ group.date|date:"l" }}{% endif %}</h2>
+              <span class="text-sm text-ink-dim">{% if group.label == "Today" or group.label == "Yesterday" %}{{ group.date|date:"l, M j" }}{% else %}{{ group.date|date:"M j" }}{% endif %}</span>
+            </div>
+            <div class="hh-rows">
+              {% for item in group.items %}
+                {% include "tracker/partials/activity_feed_row.html" with item=item %}
+              {% endfor %}
+            </div>
+          </section>
         {% endfor %}
 
         {% if page_obj.paginator.num_pages > 1 %}
-          <div class="flex justify-between items-center flex-wrap gap-3 mt-12">
-            <span class="text-[13px] text-ink-dim">Showing {{ page_obj.start_index }}&ndash;{{ page_obj.end_index }} of {{ page_obj.paginator.count }} household events</span>
-            <div class="flex gap-1.5">
+          <nav class="pager hh-pager" aria-label="Pagination">
+            <span class="pager-note">Showing {{ page_obj.start_index }}&ndash;{{ page_obj.end_index }} of {{ page_obj.paginator.count }} household events</span>
+            <div class="flex items-center gap-1">
               {% if page_obj.has_previous %}
-                <a href="?{{ base_query }}&page={{ page_obj.previous_page_number }}" class="btn btn-sm btn-ghost text-ink-dim">&larr; Previous</a>
+                <a href="?{{ base_query }}&page={{ page_obj.previous_page_number }}" class="pager-num" aria-label="Previous page">{% icon "chevron-left" "ico-sm w-4 h-4" %}</a>
               {% endif %}
-              {% for num in page_obj.paginator.page_range %}
-                {% if num == page_obj.number %}
-                  <span class="btn btn-sm btn-square bg-primary/15 border-transparent text-primary" aria-current="page">{{ num }}</span>
-                {% elif num >= page_obj.number|add:"-2" and num <= page_obj.number|add:"2" %}
-                  <a href="?{{ base_query }}&page={{ num }}" class="btn btn-sm btn-square btn-ghost text-ink-dim">{{ num }}</a>
-                {% endif %}
+              {% for num in page_obj.number|page_window:page_obj.paginator.num_pages %}
+                {% if num is None %}<span class="pager-gap" aria-hidden="true">&hellip;</span>
+                {% elif num == page_obj.number %}<span class="pager-num" aria-current="page">{{ num }}</span>
+                {% else %}<a href="?{{ base_query }}&page={{ num }}" class="pager-num">{{ num }}</a>{% endif %}
               {% endfor %}
               {% if page_obj.has_next %}
-                <a href="?{{ base_query }}&page={{ page_obj.next_page_number }}" class="btn btn-sm btn-ghost text-ink-dim">Next &rarr;</a>
+                <a href="?{{ base_query }}&page={{ page_obj.next_page_number }}" class="pf-pill hh-pill">Earlier days {% icon "chevron-right" "ico-sm w-4 h-4" %}</a>
               {% endif %}
             </div>
-          </div>
+          </nav>
         {% endif %}
       {% endif %}
     </div>
 
-    <aside class="flex flex-col gap-11 min-w-0 lg:sticky lg:top-[5.5rem]" aria-label="Household rankings">
+    <aside class="hh-aside" aria-label="Household rankings">
       {% include "tracker/partials/household_leaderboard.html" %}
       {% include "tracker/partials/household_top_titles.html" %}
+      {% taste_matches active_profile as matches %}
+      {% if matches %}
+        <section class="dash-tile hh-side" aria-labelledby="hh-taste-title">
+          <h2 id="hh-taste-title" class="dash-tile-title mb-4">Taste match</h2>
+          <ul class="hh-taste">
+            {% for c in matches %}
+              <li>
+                {% include "tracker/partials/avatar.html" with profile=c.profile size="w-9 h-9" text="text-[13px]" %}
+                <span class="min-w-0 flex-1">
+                  <span class="block font-semibold truncate">{{ c.profile.display_name }}</span>
+                  {% if c.top_shared_genre %}<span class="block text-sm text-ink-dim truncate">You both love {{ c.top_shared_genre|lower }}</span>{% endif %}
+                </span>
+                <span class="hh-taste-pct tabular-nums">{{ c.overlap_pct }}%</span>
+              </li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endif %}
     </aside>
   </div>
 

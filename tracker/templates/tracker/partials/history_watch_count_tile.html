@@ -1,15 +1,12 @@
-{% load tracker_extras %}
-{# context: title (Title), watch_count (int - total WatchEvents for this title within the current filters, plain+episode combined), last_watched_at (datetime) - History's "Most/Least watched" sort: a poster grid ordered by raw play count. Read-only - there's no single WatchEvent this tile maps to, so no per-item delete here. #}
-<a href="{% url 'title_detail' title.pk %}" class="media-card block group">
-  <div class="poster {% if not title.poster_url %}{{ title.pk|gradient_class }}{% endif %}">
+{% load tracker_extras activity_ui %}
+{# context: title (Title), watch_count (int - total WatchEvents for this title within the current filters, plain+episode combined), last_watched_at (datetime) - History's "Most/Least watched" sort: a poster grid ordered by raw play count, in the same card as a History play (mockup 11). Read-only - there's no single WatchEvent this tile maps to, so no per-item delete here. #}
+<div class="hist-card">
+  <a href="{% url 'title_detail' title.pk %}" class="hist-poster poster {% if not title.poster_url %}{{ title.pk|gradient_class }}{% endif %}" tabindex="-1" aria-hidden="true">
     {% if title.poster_url %}
-      <img src="{{ title.poster_url|poster_size:"w342" }}" srcset="{{ title.poster_url|poster_srcset }}" alt="" loading="lazy" class="absolute inset-0 group-hover:brightness-110">
+      <img src="{{ title.poster_url|poster_size:"w342" }}" srcset="{{ title.poster_url|poster_srcset }}" alt="" loading="lazy" class="absolute inset-0">
     {% endif %}
-    <span class="absolute bottom-1.5 right-1.5 z-10 chip chip-scrim tabular-nums">&times;{{ watch_count }}</span>
-  </div>
-  <span class="media-title">{{ title.name }}</span>
-  <span class="meta">
-    <span>{{ watch_count }} watch{{ watch_count|pluralize:"es" }}</span>
-    <span>{{ last_watched_at|timesince }} ago</span>
-  </span>
-</a>
+    <span class="hist-poster-chips"><span class="hist-count tabular-nums">{{ watch_count }}&times;</span></span>
+  </a>
+  <a href="{% url 'title_detail' title.pk %}" class="hist-card-title">{{ title.name }}</a>
+  <div class="hist-card-meta">{{ watch_count }} play{{ watch_count|pluralize }}, last {{ last_watched_at|ago_short }}</div>
+</div>

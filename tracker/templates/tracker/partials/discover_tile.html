@@ -1,4 +1,4 @@
-{% load ui %}{% load tracker_extras %}
+{% load ui %}{% load tracker_extras icons %}
 {# context: item (dict: tmdb_id, media_type, name, year, poster_url, vote_average, genre_names (list of str, optional - see views.discover's own stamping; absent anywhere else this partial renders), optional display_mode), my_lists (list of WatchList, for the list-picker popover), discover_title_by_key/discover_watched/discover_watch_count/discover_in_progress/discover_list_membership from selectors.discover_action_context(), hide_type_badge (bool, optional - Movies/TV/Anime's own grid passes this, since every tile on that page is already the one type the page picked; every other renderer mixes types and still shows "Movie"/"TV"/"Anime" in the meta line) #}
 {% comment %}
 Poster-first media card (same family as poster_card.html): the artwork,
@@ -36,14 +36,14 @@ opacity until hovered/focused (discover-tile-dim, see app.css).
       {% if item.poster_url %}
         <img src="{{ item.poster_url|poster_size:"w342" }}" srcset="{{ item.poster_url|poster_srcset }}" alt="" {% if eager %}fetchpriority="high"{% else %}loading="lazy"{% endif %} class="discover-tile-zoom absolute inset-0">
       {% else %}
-        <div class="art-fill discover-tile-zoom absolute inset-0 {{ item.tmdb_id|gradient_class }}"></div>
+        <span class="poster-missing discover-tile-zoom">{% if item.media_type == "movie" %}{% icon "clapperboard" "w-8 h-8" %}{% else %}{% icon "tv" "w-8 h-8" %}{% endif %}<span class="poster-missing-name">{{ item.name }}</span></span>
       {% endif %}
       {% if matched_title %}
         {% with w=discover_watched|get_item:key ip=discover_in_progress|get_item:key wc=discover_watch_count|get_item:key %}
           {% if ip %}
-            <span class="card-state card-state-progress" title="Watching">&#9654;</span>
+            <span class="card-state card-state-progress" title="Watching">{% icon "play-fill" "w-3 h-3" %}<span class="sr-only">Watching</span></span>
           {% elif w %}
-            <span class="card-state card-state-watched" title="Watched{% if wc > 1 %} {{ wc }} times{% endif %}">&#10003;{% if wc > 1 %}<span>{{ wc }}</span>{% endif %}</span>
+            <span class="card-state card-state-watched" title="Watched{% if wc > 1 %} {{ wc }} times{% endif %}">{% icon "check" "ico-sm w-3.5 h-3.5" %}{% if wc > 1 %}<span>{{ wc }}</span>{% endif %}<span class="sr-only">Watched</span></span>
           {% endif %}
         {% endwith %}
       {% endif %}
@@ -58,7 +58,7 @@ opacity until hovered/focused (discover-tile-dim, see app.css).
       {% endif %}
     </div>
   </div>
-  <a href="{{ preview_url }}" class="block min-w-0" title="{{ item.name }}{% if item.genre_names %} — {{ item.genre_names|join:", " }}{% endif %}">
+  <a href="{{ preview_url }}" class="block min-w-0" title="{{ item.name }}{% if item.genre_names %}, {{ item.genre_names|join:", " }}{% endif %}">
     <span class="media-title">{{ item.name }}</span>
     {% if item.known_line %}<span class="block text-[13px] text-ink-dim truncate">{{ item.known_line }}</span>{% endif %}
     {% if hide_type_badge %}{% ui_meta "" item.year item.vote_average %}{% else %}{% ui_meta type_key|default:item.media_type item.year item.vote_average %}{% endif %}

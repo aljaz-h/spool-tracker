@@ -19,7 +19,7 @@ PUSH = "push"
 GROUP_RELEASES = "Releases"
 GROUP_SOCIAL = "Recommendations"
 GROUP_LIBRARY = "Your library"
-GROUP_SYSTEM = "System & data"
+GROUP_SYSTEM = "System and data"
 
 
 @dataclass(frozen=True)

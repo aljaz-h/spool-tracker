@@ -1,0 +1,12 @@
+{# context: configured (bool), clear_slug, clear_confirm, test_slug (optional), test_tip. The foot of a Settings > Integrations panel (mockup 39): Clear (only once something is saved) on the left, Test and Save on the right. Every button submits the page's one save form (Clear and Test through formaction). #}
+<div class="set-int-foot">
+  <div>
+    {% if configured and clear_slug %}
+      <button type="submit" formaction="{% url 'clear_instance_config_field' clear_slug %}" onclick="return confirm('{{ clear_confirm|escapejs }}');" class="s-btn s-btn-danger">Clear</button>
+    {% endif %}
+  </div>
+  <div class="flex items-center gap-2">
+    {% if test_slug %}<button type="submit" formaction="{% url 'test_provider_credentials' test_slug %}" data-tooltip="{{ test_tip }}" class="s-btn spool-tooltip">Test</button>{% endif %}
+    <button type="submit" class="s-btn">Save</button>
+  </div>
+</div>

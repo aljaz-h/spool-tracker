@@ -3,13 +3,13 @@
 # Push notifications
 
 The header bell is always there, but it only helps if you're actually
-looking at Spool. Settings → Notifications → **Push Notifications**
+looking at Spool. Settings → Notifications → **Push to Discord, Slack and more**
 mirrors a subset of it out to a hosted service of your choice, via
 [Apprise](https://github.com/caronc/apprise), so a new episode or a
 failed sync can reach you without the app open.
 
 No server-owner setup needed — unlike Trakt/Simkl/WeTrakr/MyAnimeList
-and the rest of Server Integrations, this is entirely self-service per
+and the rest of Settings → Integrations, this is entirely self-service per
 profile. Paste a URL, turn it on, done.
 
 ## Notifications on this device (browser and installed app)

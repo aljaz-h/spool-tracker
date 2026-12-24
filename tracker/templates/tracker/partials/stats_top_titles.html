@@ -1,0 +1,40 @@
+{% load tracker_extras icons %}
+{# Stats page, "Most watched": the top title large, the next three small. rows come from stats_page.stats_extras; unit is "movie" or "show". #}
+<div class="dash-tile">
+  <div class="dash-tile-head"><h3 class="dash-tile-title">{{ heading }}</h3></div>
+  {% if rows %}
+    {% with top=rows.0 %}
+      <div class="st-top-first">
+        <a href="{% url 'title_detail' top.title.pk %}" class="st-top-art is-large poster {% if not top.title.poster_url %}{{ top.title.pk|gradient_class }}{% endif %}" tabindex="-1" aria-hidden="true">{% if top.title.poster_url %}<img src="{{ top.title.poster_url|poster_size:"w342" }}" alt="" loading="lazy">{% endif %}</a>
+        <div class="min-w-0 flex-1">
+          <span class="st-top-rank is-large" aria-hidden="true">1</span>
+          <a href="{% url 'title_detail' top.title.pk %}" class="st-top-name">{{ top.title.name }}</a>
+          {% if top.title.year %}<div class="text-ink-dim">{{ top.title.year }}</div>{% endif %}
+          <dl class="st-top-stats">
+            <div><dt>play{{ top.plays|pluralize }}</dt><dd>{{ top.plays }}</dd></div>
+            {% if unit != "movie" %}<div><dt>episode{{ top.episodes|pluralize }}</dt><dd>{{ top.episodes }}</dd></div>{% endif %}
+            {% if top.watched %}<div><dt>watched</dt><dd>{{ top.watched }}</dd></div>{% endif %}
+            {% if top.rating %}<div><dt>your rating</dt><dd>{{ top.rating }}</dd></div>{% endif %}
+          </dl>
+        </div>
+      </div>
+    {% endwith %}
+    {% if rows|length > 1 %}
+      <ol class="st-top-rest" start="2">
+        {% for r in rows|slice:"1:" %}
+          <li>
+            <a href="{% url 'title_detail' r.title.pk %}" class="st-top-art poster {% if not r.title.poster_url %}{{ r.title.pk|gradient_class }}{% endif %}" tabindex="-1" aria-hidden="true">{% if r.title.poster_url %}<img src="{{ r.title.poster_url|poster_size:"w154" }}" alt="" loading="lazy">{% endif %}</a>
+            <span class="min-w-0">
+              <span class="st-top-rank" aria-hidden="true">{{ forloop.counter|add:1 }}</span>
+              <a href="{% url 'title_detail' r.title.pk %}" class="block font-semibold truncate hover:text-white">{{ r.title.name }}</a>
+              <span class="block text-sm text-ink-dim">{% if unit == "movie" %}{{ r.plays }} play{{ r.plays|pluralize }}{% else %}{{ r.episodes }} episode{{ r.episodes|pluralize }}{% endif %}</span>
+              {% if r.watched %}<span class="block text-sm text-ink-dim">{{ r.watched }}</span>{% endif %}
+            </span>
+          </li>
+        {% endfor %}
+      </ol>
+    {% endif %}
+  {% else %}
+    <p class="text-sm text-ink-dim">Nothing logged here yet.</p>
+  {% endif %}
+</div>

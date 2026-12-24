@@ -1,58 +1,50 @@
 {% load tracker_extras %}
 {% load icons %}
-{# context: leaderboard (selectors.household_leaderboard()), leaderboard_period ("week"|"year") - always rendered (with its toggle), so the household can find it even in a quiet week; views.activity opens on This Year when the week is empty but the year isn't. #}
+{# context: leaderboard (selectors.household_leaderboard()), leaderboard_period ("week"|"year") - always rendered (with its toggle), so the household can find it even in a quiet week; views.activity opens on This year when the week is empty but the year isn't. Mockup 14's Leaderboard tile. #}
   {% comment %}
-  The This Week/This Year toggle below is hx-get, not a plain ?period=
+  The This week/This year toggle below is hx-get, not a plain ?period=
   link like this page's other filters (member pills, pagination) - see
   views.activity_leaderboard's own docstring: a full-page reload just
   for this one toggle scrolled back to the top, disruptive on mobile
   where this card sits at the bottom of the stacked layout. hx-push-url
   keeps the URL bookmarkable/shareable without a real navigation.
   {% endcomment %}
-  <section id="household-leaderboard">
-    <div class="flex items-center justify-between flex-wrap gap-x-3 gap-y-2 mb-4">
-      <h2 class="section-title !text-base whitespace-nowrap">Household Leaderboard</h2>
-      <div class="seg flex-none !p-0.5">
-        <a
-          href="?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=week"
-          hx-get="{% url 'activity_leaderboard' %}?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=week"
-          hx-target="#household-leaderboard" hx-swap="outerHTML"
-          hx-push-url="?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=week"
-          class="seg-item !h-6 !px-2 !text-[12.5px] {% if leaderboard_period == "week" %}is-active{% endif %}"
-        >This Week</a>
-        <a
-          href="?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=year"
-          hx-get="{% url 'activity_leaderboard' %}?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=year"
-          hx-target="#household-leaderboard" hx-swap="outerHTML"
-          hx-push-url="?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=year"
-          class="seg-item !h-6 !px-2 !text-[12.5px] {% if leaderboard_period == "year" %}is-active{% endif %}"
-        >This Year</a>
-      </div>
+  <section id="household-leaderboard" class="dash-tile hh-side" aria-labelledby="hh-leaderboard-title">
+    <h2 id="hh-leaderboard-title" class="dash-tile-title">Leaderboard</h2>
+    <div class="seg hh-period" role="group" aria-label="Period">
+      <a
+        href="?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=week"
+        hx-get="{% url 'activity_leaderboard' %}?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=week"
+        hx-target="#household-leaderboard" hx-swap="outerHTML"
+        hx-push-url="?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=week"
+        class="seg-item {% if leaderboard_period == "week" %}is-active{% endif %}"
+        {% if leaderboard_period == "week" %}aria-current="true"{% endif %}
+      >This week</a>
+      <a
+        href="?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=year"
+        hx-get="{% url 'activity_leaderboard' %}?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=year"
+        hx-target="#household-leaderboard" hx-swap="outerHTML"
+        hx-push-url="?{% if selected_member_id %}member={{ selected_member_id }}&amp;{% endif %}period=year"
+        class="seg-item {% if leaderboard_period == "year" %}is-active{% endif %}"
+        {% if leaderboard_period == "year" %}aria-current="true"{% endif %}
+      >This year</a>
     </div>
-    <div class="flex flex-col gap-4">
+    <ol class="hh-board">
       {% for row in leaderboard %}
-        <div>
-          <div class="flex items-center justify-between mb-1">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="text-[12px] text-ink-faint flex-none w-3 tabular-nums">{{ forloop.counter }}</span>
-              {% if row.profile.avatar_image %}
-                <div class="w-5 h-5 rounded-full bg-cover bg-center flex-none" style="background-image:url('{{ row.profile.avatar_image.url }}')"></div>
-              {% else %}
-                <div class="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold flex-none" style="background:{{ row.profile.avatar_color }};color:{{ row.profile.avatar_color|on_color }};">{{ row.profile.display_name|first|upper }}</div>
-              {% endif %}
-              <span class="text-[13.5px] font-medium truncate">{{ row.profile.display_name }}</span>
-            </div>
-            <span class="text-[12px] text-ink-dim flex-none tabular-nums">{{ row.duration }}</span>
+        <li>
+          <div class="hh-board-head">
+            <span class="hh-board-rank tabular-nums">{{ forloop.counter }}</span>
+            {% include "tracker/partials/avatar.html" with profile=row.profile size="w-8 h-8" text="text-[12px]" %}
+            <span class="hh-board-name">{{ row.profile.display_name }}</span>
+            <span class="hh-board-time tabular-nums">{{ row.duration }}</span>
           </div>
-          <div class="progress-track">
-            <div class="h-full rounded-full" style="width:{{ row.pct }}%;background:{{ row.profile.avatar_color }}"></div>
+          <div class="hh-board-track"><div style="width:{{ row.pct }}%;background:{{ row.profile.avatar_color }}"></div></div>
+          <div class="hh-board-note">
+            {{ row.episode_count }} episode{{ row.episode_count|pluralize }}{% if row.movie_count %}, {{ row.movie_count }} movie{{ row.movie_count|pluralize }}{% endif %}
           </div>
-          <div class="text-[12px] text-ink-faint mt-1">
-            {{ row.episode_count }} episode{{ row.episode_count|pluralize }}{% if row.movie_count %} &middot; {{ row.movie_count }} movie{{ row.movie_count|pluralize }}{% endif %}
-          </div>
-        </div>
+        </li>
       {% empty %}
-        <p class="text-[13.5px] text-ink-dim">{% if leaderboard_period == "year" %}No plays logged by the household this year yet.{% else %}No plays logged by the household in the last 7 days - switch to This Year to see the yearly ranking.{% endif %}</p>
+        <li class="text-sm text-ink-dim">{% if leaderboard_period == "year" %}No plays logged by the household this year yet.{% else %}No plays logged by the household in the last 7 days - switch to This year to see the yearly ranking.{% endif %}</li>
       {% endfor %}
-    </div>
+    </ol>
   </section>

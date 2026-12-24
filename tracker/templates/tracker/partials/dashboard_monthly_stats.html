@@ -1,30 +1,48 @@
 {% load icons %}
-{# context: monthly_stats (selectors.monthly_stats()) - the Dashboard's "This Month" summary: two headline figures and the Movie/TV/Anime split, laid out on the page rather than boxed. #}
-<section aria-labelledby="monthly-stats-heading">
-  <div class="section-head">
-    <h2 id="monthly-stats-heading" class="section-title section-title-sm">This Month <span class="sr-only">— Monthly Stats</span></h2>
-    <a href="{% url 'stats' %}" class="section-link">Stats &rarr;</a>
+{% comment %}
+  context: monthly_stats (selectors.monthly_stats()), stats (selectors.quick_stats(): the streak), milestone. The
+  Dashboard's This month tile: hours, episodes and movies this month, the movies / TV / anime split (amber, grey,
+  dark grey, always labelled), hours per week, and the streak line that used to sit under the greeting.
+{% endcomment %}
+<section class="dash-tile dash-narrow" aria-labelledby="monthly-stats-heading">
+  <div class="dash-tile-head">
+    <h2 id="monthly-stats-heading" class="dash-tile-title">This month<span class="sr-only">, Monthly Stats</span></h2>
+    <a href="{% url 'stats' %}" class="dash-tile-link">Stats</a>
   </div>
-  <div class="grid grid-cols-2 gap-4">
-    <div>
-      <div class="figure">{{ monthly_stats.hours }}<span class="text-sm font-medium text-ink-dim ml-1">hrs</span></div>
-      <div class="figure-label">Hours watched{% if monthly_stats.pct_change_vs_last_month is not None %} · <span class="{% if monthly_stats.pct_change_vs_last_month >= 0 %}text-success{% else %}text-ink-dim{% endif %}">{% if monthly_stats.pct_change_vs_last_month >= 0 %}&#8593;{% else %}&#8595;{% endif %} {{ monthly_stats.pct_change_vs_last_month|cut:"-" }}% vs last mo</span>{% endif %}</div>
-    </div>
-    <div>
-      <div class="figure">{{ monthly_stats.episodes_logged }}<span class="text-sm font-medium text-ink-dim ml-1">eps</span></div>
-      <div class="figure-label">Episodes logged</div>
-    </div>
+  <div class="dash-figures">
+    <div><div class="dash-figure-value">{{ monthly_stats.hours }}</div><div class="dash-figure-label">hours</div></div>
+    <div><div class="dash-figure-value">{{ monthly_stats.episodes_logged }}</div><div class="dash-figure-label">episodes</div></div>
+    <div><div class="dash-figure-value">{{ monthly_stats.movies|default:0 }}</div><div class="dash-figure-label">movies</div></div>
   </div>
+  {% if monthly_stats.pct_change_vs_last_month is not None %}
+    <p class="mt-2 text-sm text-ink-dim">{% if monthly_stats.pct_change_vs_last_month >= 0 %}+{% endif %}{{ monthly_stats.pct_change_vs_last_month }}% hours vs last month</p>
+  {% endif %}
   {% if monthly_stats.split.movie_pct or monthly_stats.split.tv_pct or monthly_stats.split.anime_pct %}
-    <div class="flex h-1.5 rounded-full overflow-hidden bg-base-300 gap-px mt-5" role="img" aria-label="Movies {{ monthly_stats.split.movie_pct }}%, TV {{ monthly_stats.split.tv_pct }}%, Anime {{ monthly_stats.split.anime_pct }}%">
-      {% if monthly_stats.split.movie_pct %}<div class="bg-movie" style="width:{{ monthly_stats.split.movie_pct }}%"></div>{% endif %}
-      {% if monthly_stats.split.tv_pct %}<div class="bg-tv" style="width:{{ monthly_stats.split.tv_pct }}%"></div>{% endif %}
-      {% if monthly_stats.split.anime_pct %}<div class="bg-anime" style="width:{{ monthly_stats.split.anime_pct }}%"></div>{% endif %}
+    <div class="dash-split" role="img" aria-label="Movies {{ monthly_stats.split.movie_pct }}%, TV {{ monthly_stats.split.tv_pct }}%, Anime {{ monthly_stats.split.anime_pct }}%">
+      {% if monthly_stats.split.movie_pct %}<span class="bg-movie" style="flex: {{ monthly_stats.split.movie_pct }} 1 0"></span>{% endif %}
+      {% if monthly_stats.split.tv_pct %}<span class="bg-tv" style="flex: {{ monthly_stats.split.tv_pct }} 1 0"></span>{% endif %}
+      {% if monthly_stats.split.anime_pct %}<span class="bg-anime" style="flex: {{ monthly_stats.split.anime_pct }} 1 0"></span>{% endif %}
     </div>
-    <div class="flex items-center gap-4 mt-2 text-[12.5px] text-ink-dim">
-      <span class="flex items-center gap-1.5"><span class="type-dot bg-movie"></span>Movies {{ monthly_stats.split.movie_pct }}%</span>
-      <span class="flex items-center gap-1.5"><span class="type-dot bg-tv"></span>TV {{ monthly_stats.split.tv_pct }}%</span>
-      <span class="flex items-center gap-1.5"><span class="type-dot bg-anime"></span>Anime {{ monthly_stats.split.anime_pct }}%</span>
+    <div class="dash-split-legend">
+      <span><i class="bg-movie"></i>Movies {{ monthly_stats.split.movie_pct }}%</span>
+      <span><i class="bg-tv"></i>TV {{ monthly_stats.split.tv_pct }}%</span>
+      <span><i class="bg-anime"></i>Anime {{ monthly_stats.split.anime_pct }}%</span>
     </div>
+  {% endif %}
+  {% if monthly_stats.weeks and monthly_stats.hours %}
+    <div class="dash-weeks" role="img" aria-label="Hours per week: {% for w in monthly_stats.weeks %}{{ w.label }} {{ w.hours }}h{% if not forloop.last %}, {% endif %}{% endfor %}">
+      {% for w in monthly_stats.weeks %}
+        <div class="dash-week{% if w.is_peak %} is-peak{% endif %}">
+          <span class="dash-week-hours">{{ w.hours }}h</span>
+          <span class="dash-week-bar" style="height: {{ w.percent }}%"></span>
+          <span>{{ w.label }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if stats %}
+    <p class="mt-auto pt-5 text-sm text-ink-dim inline-flex items-center gap-1.5">{% icon "flame" "w-4 h-4" %}<span><b class="font-semibold text-base-content">{{ stats.streak }} day streak</b>{% if stats.longest_streak %}, longest {{ stats.longest_streak }}{% endif %}</span></p>
+    <p class="mt-1 text-sm text-ink-dim">{{ stats.movies_this_year }} movies this year, {{ stats.shows_completed }} shows, {{ stats.total_watch_time }} watched</p>
+    {% if milestone %}<p class="mt-1 text-sm">{{ milestone }}</p>{% endif %}
   {% endif %}
 </section>

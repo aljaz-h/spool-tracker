@@ -1,8 +1,8 @@
-{# context: on_this_day (selectors.on_this_day()). Titles watched on today's date in a previous year, capped to 5; nothing when there are none. #}
+{# context: on_this_day (selectors.on_this_day()). Titles watched on today's date in a previous year, capped to 5; nothing at all when there are none, so the tile goes away. #}
 {% if on_this_day %}
-  <section>
-    <div class="section-head">
-      <h2 class="section-title section-title-sm">On This Day</h2>
+  <section class="dash-tile dash-narrow" aria-labelledby="dash-on-this-day">
+    <div class="dash-tile-head">
+      <h2 id="dash-on-this-day" class="dash-tile-title">On this day</h2>
     </div>
     <div class="rows">
       {% for entry in on_this_day|slice:":5" %}
