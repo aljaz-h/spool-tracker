@@ -79,14 +79,14 @@
         <h2 id="bdg-almost-title" class="dash-tile-title">Almost there</h2>
         <span class="text-sm text-ink-dim">Closest to the next tier</span>
       </div>
-      <div class="bdg-almost-list">
+      <div class="bdg-almost-list" style="--cols: {{ data.almost|length }}">
         {% for c in data.almost %}
           <button type="button" class="bdg-almost-item" hx-get="{% url 'badge_detail' c.key %}{% if not is_self %}?profile={{ target.pk }}{% endif %}" hx-target="#badge-modal-content" hx-swap="innerHTML" onclick="badge_modal.showModal()">
             {% badge_icon c "sm" %}
             <span class="min-w-0 flex-1 text-left">
-              <span class="block font-semibold truncate">{{ c.name }}</span>
-              <span class="block text-sm text-ink-dim truncate">{{ c.category_name }}</span>
-              <span class="bdg-bar bdg-{{ c.category }}"><span style="width: {{ c.percent }}%"></span></span>
+              <span class="block font-semibold">{{ c.name }}</span>
+              <span class="block text-sm text-ink-dim">{{ c.category_name }}</span>
+              <span class="bdg-bar"><span style="width: {{ c.percent }}%; background: {{ c|badge_bar_color }}"></span></span>
               <span class="block text-sm text-ink-dim tabular-nums">{{ c.percent }}% to tier {{ c.next_tier }}</span>
             </span>
           </button>
@@ -108,25 +108,26 @@
 
   <div class="bdg-cats">
     {% for group in data.categories %}
-      <section class="dash-tile bdg-cat{% if group.visible|length <= 4 %} is-half{% endif %}" aria-labelledby="cat-{{ group.category.key }}">
+      <section class="dash-tile bdg-cat{% if group.half %} is-half{% endif %}" aria-labelledby="cat-{{ group.category.key }}">
         <div class="bdg-cat-head">
-          <div class="min-w-0">
-            <h2 id="cat-{{ group.category.key }}" class="bdg-cat-name"><span class="cat-dot" data-cat="{{ group.category.key }}" aria-hidden="true"></span>{{ group.category.name }}</h2>
+          {% category_medal group.category.key %}
+          <div class="min-w-0 flex-1">
+            <h2 id="cat-{{ group.category.key }}" class="bdg-cat-name">{{ group.category.name }}</h2>
             <p class="text-ink-dim">{{ group.category.blurb }}</p>
           </div>
           <div class="text-right flex-none">
             <div class="bdg-cat-pct tabular-nums">{{ group.pct }}%</div>
-            <div class="text-sm text-ink-dim tabular-nums">{{ group.badges_done }} of {{ group.badges_total }} earned, tiers {{ group.tiers_done }} of {{ group.tiers_total }}</div>
+            <div class="text-sm text-ink-dim tabular-nums" title="Tiers {{ group.tiers_done }} of {{ group.tiers_total }}">{{ group.badges_done }} of {{ group.badges_total }} earned</div>
           </div>
         </div>
-        <div class="bdg-grid">
+        <div class="bdg-grid" style="--cols: {{ group.visible|length }}">
           {% for c in group.visible %}
             <button type="button" class="badge-card bdg-card" hx-get="{% url 'badge_detail' c.key %}{% if not is_self %}?profile={{ target.pk }}{% endif %}" hx-target="#badge-modal-content" hx-swap="innerHTML" onclick="badge_modal.showModal()">
               {% badge_icon c "md" %}
               <span class="badge-card-name">{{ c.name }}</span>
               <span class="bdg-card-desc">{% if c.masked %}Keep watching{% else %}{{ c.description }}{% endif %}</span>
               <span class="bdg-card-foot">
-                <span class="bdg-bar bdg-{{ c.category }}"><span style="width: {% if c.complete %}100{% else %}{{ c.percent }}{% endif %}%"></span></span>
+                <span class="bdg-bar"><span style="width: {% if c.complete %}100{% else %}{{ c.percent }}{% endif %}%; background: {{ c|badge_bar_color }}"></span></span>
                 <span class="bdg-card-count tabular-nums">{% if c.masked %}Hidden{% else %}{{ c.caption }}{% endif %}</span>
                 <span class="bdg-card-note tabular-nums">{% if c.complete %}All {{ c.tier_total }} tiers{% elif c.masked %}Earn it to see it{% else %}{{ c.percent }}% to tier {{ c.next_tier }}{% endif %}</span>
               </span>
@@ -136,15 +137,22 @@
         </div>
       </section>
     {% if forloop.last %}
-      <section class="dash-tile bdg-cat is-half bdg-how" aria-labelledby="bdg-how-title">
+      <section class="dash-tile bdg-cat bdg-how" aria-labelledby="bdg-how-title">
         <div class="bdg-cat-head">
           <div class="min-w-0">
             <h2 id="bdg-how-title" class="bdg-cat-name">How tiers work</h2>
-            <p class="text-ink-dim">The bar shows how far a badge is from its next tier. A tier fewer than a quarter of the household holds pays half as much again.</p>
+            <p class="text-ink-dim">The rim shows how far a badge has come. A tier held by fewer than a quarter of the household pays half as much again.</p>
           </div>
         </div>
         <ol class="bdg-steps">
-          {% for t in data.tier_steps %}<li><span class="bdg-step-num tabular-nums">{{ t.tier }}</span><span class="font-semibold">Tier {{ t.tier }}</span><span class="text-sm text-ink-dim tabular-nums">{{ t.xp }} XP</span></li>{% endfor %}
+          {% for r in data.rims %}
+            <li>
+              {% tier_medal r.tier %}
+              <span class="font-semibold">{{ r.name }}</span>
+              <span class="text-sm text-ink-dim">{{ r.tiers }}</span>
+              <span class="text-sm font-semibold tabular-nums">{{ r.xp }}</span>
+            </li>
+          {% endfor %}
         </ol>
       </section>
     {% endif %}

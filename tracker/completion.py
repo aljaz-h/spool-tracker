@@ -9,6 +9,8 @@ showed 0/nothing regardless of how much was actually watched - those
 stats were never wrong, there was just never any data behind them.
 """
 
+from collections import defaultdict
+
 from django.db.models import Q
 from django.utils import timezone
 
@@ -60,97 +62,232 @@ def _backfill_episode_runtimes(title, tmdb_id):
                 ).update(runtime_minutes=ep["runtime"])
 
 
-def _next_episode_after(title, episode, details=None):
-    """Return/create the next episode after ``episode``.
+# --- the next episode to watch -------------------------------------------
+#
+# One answer for every page (show page, Dashboard, search, schedule, Up next):
+# the first aired, unwatched episode after the most recently watched one,
+# walked over TMDB's full season lists. The local Episode table is sparse (a
+# row exists only for what was watched, synced or scheduled), so walking it
+# jumps over every episode that has no row yet: watched up to S4E15 with only
+# an S7E1 row stored, it answered S7E1. Local rows are used only for a show
+# TMDB has no data for. Nothing here creates or changes a play.
 
-    The local Episode table is sparse: marking S1E1 creates S1E1, but not
-    necessarily S1E2.  The Watching row, however, should point at the next
-    episode to watch.  Prefer an existing local row, then materialize the
-    next TMDB episode when possible.
-    """
-    local_next = (
-        Episode.objects.filter(title=title)
-        .filter(Q(season__gt=episode.season) | Q(season=episode.season, episode__gt=episode.episode))
-        .order_by("season", "episode")
-        .first()
+UNKNOWN = object()  # cache-only mode and TMDB's data isn't cached yet
+
+
+def episode_plays(profile, title):
+    """[(season, episode, watched_at), ...] of a profile's episode plays."""
+    return list(
+        WatchEvent.objects.filter(profile=profile, title=title, episode__isnull=False).values_list(
+            "episode__season", "episode__episode", "watched_at"
+        )
     )
-    if local_next:
-        return local_next
 
-    tmdb_id = _tmdb_id(title)
-    if not tmdb_id:
+
+def _parse_date(raw):
+    import datetime
+
+    try:
+        return datetime.date.fromisoformat(raw[:10]) if raw else None
+    except (TypeError, ValueError):
         return None
-    details = details or tmdb.get_tv_details(tmdb_id)
-    for season_info in sorted((details or {}).get("seasons") or [], key=lambda s: s.get("season_number") or 0):
-        season_number = season_info.get("season_number")
-        if season_number is None or season_number < episode.season:
-            continue
-        season_data = tmdb.get_season_details(tmdb_id, season_number)
-        if not season_data:
-            continue
-        for ep_data in sorted(season_data.get("episodes") or [], key=lambda e: e.get("episode_number") or 0):
-            episode_number = ep_data.get("episode_number")
-            if episode_number is None or (season_number, episode_number) <= (episode.season, episode.episode):
+
+
+def watch_anchor(plays):
+    """(anchor, done) from a profile's plays of one show.
+
+    anchor is the (season, episode) watched most recently, specials
+    (season 0) left out; plays logged at the same moment (a season marked
+    at once) count their last episode. done is what counts as watched when
+    looking past it: every episode ever played, so one old episode seen
+    again leads back to where the first run stopped. On a real rewatch
+    (the two episodes played last were both seen before) only this run's
+    plays count, so the rewatch goes on with the episode after it."""
+    regular = [p for p in plays if p[0]]
+    if not regular:
+        return None, set()
+    latest = max(p[2] for p in regular)
+    anchor = max((p[0], p[1]) for p in regular if p[2] == latest)
+    times = defaultdict(list)
+    for s, e, at in regular:
+        times[(s, e)].append(at)
+    # The two episodes played last, newest first, and when each was.
+    recent = sorted(((max(t), key) for key, t in times.items()), reverse=True)[:2]
+    rewatch = len(recent) == 2 and all(len(times[key]) > 1 for _, key in recent)
+    if rewatch:
+        since = recent[1][0]
+        done = {(p[0], p[1]) for p in regular if p[2] >= since}
+    else:
+        done = {(p[0], p[1]) for p in regular}
+    return anchor, done
+
+
+def next_episode_key(title, plays, details=None, filler_keys=None, today=None):
+    """The next episode to watch: {"season", "episode", "name", "runtime"},
+    None when nothing aired is left (or nothing was watched yet), or UNKNOWN
+    inside tmdb.cache_only() when TMDB's lists aren't cached (the caller then
+    keeps what it had; the full request answers it).
+
+    An aired episode that was never watched always comes first: the first one
+    after the episode watched last. On a rewatch the next episode of the
+    rewatch is offered only when every aired episode after it was already
+    watched (Ted Lasso watched to S4E3, rewatching S2E2: S4E4, not S2E3)."""
+    anchor, done = watch_anchor(plays)
+    if anchor is None:
+        return None
+    today = today or timezone.localdate()
+    fillers = set(filler_keys or ())
+    ever = {(p[0], p[1]) for p in plays if p[0]}
+    key = _walk_after(title, anchor, ever | fillers, details, today)
+    if key is None and done != ever:
+        # A rewatch, and nothing aired is left unwatched after it.
+        key = _walk_after(title, anchor, done | fillers, details, today)
+    return key
+
+
+def _walk_after(title, anchor, skip, details, today):
+    """The first aired episode after anchor that isn't in skip (TMDB's season
+    lists; the local rows only for a show TMDB has nothing for), None, or
+    UNKNOWN."""
+    tmdb_id = _tmdb_id(title) if title.external_ids else None
+    if tmdb_id:
+        misses = tmdb._CACHE_ONLY.get()
+        before = len(misses) if misses is not None else 0
+        details = details or tmdb.get_tv_details(tmdb_id)
+        seasons = sorted({s["season_number"] for s in (details or {}).get("seasons") or [] if s.get("season_number")})
+        found_any = False
+        for number in seasons:
+            if number < anchor[0]:
                 continue
-            next_episode, _ = Episode.objects.get_or_create(
-                title=title,
-                season=season_number,
-                episode=episode_number,
-                defaults={
-                    "name": ep_data.get("name") or "",
-                    "runtime_minutes": ep_data.get("runtime"),
-                },
-            )
-            return next_episode
+            data = tmdb.get_season_details(tmdb_id, number)
+            if not data or not data.get("episodes"):
+                if misses is not None and len(misses) > before:
+                    return UNKNOWN
+                continue
+            found_any = True
+            # A season TMDB lists with no dates at all (an obscure show) is
+            # taken as aired; otherwise an episode with no date is still to
+            # be announced.
+            dated = any(ep.get("air_date") for ep in data["episodes"])
+            for ep in sorted(data["episodes"], key=lambda e: e.get("episode_number") or 0):
+                key = (number, ep.get("episode_number"))
+                if key[1] is None or key <= anchor or key in skip:
+                    continue
+                aired = _parse_date(ep.get("air_date"))
+                if (aired is None and dated) or (aired is not None and aired > today):
+                    return None
+                return {"season": key[0], "episode": key[1], "name": ep.get("name") or "", "runtime": ep.get("runtime")}
+        if found_any:
+            return None
+        if misses is not None and len(misses) > before:
+            return UNKNOWN
+    # No TMDB data for this show: the local rows are all there is.
+    for ep in Episode.objects.filter(title=title, season__gt=0).order_by("season", "episode"):
+        key = (ep.season, ep.episode)
+        if key <= anchor or key in skip:
+            continue
+        return {"season": ep.season, "episode": ep.episode, "name": ep.name, "runtime": ep.runtime_minutes}
     return None
+
+
+def episode_row(title, key):
+    """The local Episode row for a next_episode_key() answer (made when it
+    has none yet: an Episode row, never a play)."""
+    episode, _ = Episode.objects.get_or_create(
+        title=title, season=key["season"], episode=key["episode"],
+        defaults={"name": key.get("name") or "", "runtime_minutes": key.get("runtime")},
+    )
+    return episode
+
+
+def player_episode(progress, anchor, done):
+    """The stored episode when a player really is partway through it (a
+    position was reported, it isn't watched in this run and it comes after
+    the last one watched), else None: that one is kept over the computed
+    answer. A stored episode with no position is only Spool's own earlier
+    guess and never wins."""
+    ep = progress.current_episode if progress is not None and progress.current_episode_id else None
+    if ep is None or not progress.position_seconds:
+        return None
+    key = (ep.season, ep.episode)
+    if key in done or (anchor is not None and key <= anchor):
+        return None
+    return ep
+
+
+def resolve_current_episode(profile, title, progress=None, plays=None, details=None, filler_keys=None):
+    """(episode, changed) for a show's Watching row: the episode it should
+    point at, and whether that differs from the stored one. The stored one
+    stays when a player is partway through it, or when the answer is
+    UNKNOWN (cache-only, not cached yet). None when nothing aired is left
+    after the last episode watched."""
+    plays = episode_plays(profile, title) if plays is None else plays
+    anchor, done = watch_anchor(plays)
+    stored = progress.current_episode if progress is not None and progress.current_episode_id else None
+    if anchor is None:
+        # No episode watched yet (a player's progress alone): nothing to
+        # work out from, the stored one stands.
+        return stored, False
+    kept = player_episode(progress, anchor, done)
+    if kept is not None:
+        return kept, False
+    if filler_keys is None and title.media_type == MediaType.ANIME and details:
+        filler_keys = filler_episode_keys(title, details)
+    key = next_episode_key(title, plays, details, filler_keys)
+    if key is UNKNOWN:
+        return stored, False
+    if key is None:
+        return None, False
+    if stored is not None and (stored.season, stored.episode) == (key["season"], key["episode"]):
+        return stored, False
+    return episode_row(title, key), True
 
 
 def _ensure_watching(profile, title, details=None):
     """Puts a partially-watched show on the Dashboard's Watching row (a
-    WATCHING WatchProgress row pointing at the next episode to watch),
-    so an episode marked in Spool alone shows up there without needing a
-    player like Nuvio to have reported progress first. An existing row is
-    left alone unless the next episode after the latest watched episode is later than its
-    current_episode (Nuvio's own in-progress episode can be ahead of
-    what's been marked watched, and shouldn't be pulled backward); a
-    DROPPED row stays dropped."""
-    latest = (
-        WatchEvent.objects.filter(profile=profile, title=title, episode__isnull=False)
-        .select_related("episode")
-        .order_by("-episode__season", "-episode__episode")
-        .first()
-    )
-    if latest is None:
+    WATCHING WatchProgress row pointing at the next episode to watch,
+    resolve_current_episode), so an episode marked in Spool alone shows up
+    there without needing a player like Nuvio to have reported progress
+    first. A player's real in-progress episode is kept; a stored guess
+    that is wrong (ahead or behind) is corrected; a DROPPED row stays
+    dropped."""
+    plays = episode_plays(profile, title)
+    if not any(p[0] for p in plays):
         return
-    resume_episode = _next_episode_after(title, latest.episode, details) or latest.episode
-    # Optional filler/recap episodes of an anime are skipped over.
-    filler_keys = filler_episode_keys(title, details)
-    for _ in range(len(filler_keys)):
-        if (resume_episode.season, resume_episode.episode) not in filler_keys:
-            break
-        following = _next_episode_after(title, resume_episode, details)
-        if following is None or following.id == resume_episode.id:
-            break
-        resume_episode = following
-    progress = WatchProgress.objects.filter(profile=profile, title=title).first()
+    progress = WatchProgress.objects.filter(profile=profile, title=title).select_related("current_episode").first()
+    if progress is not None and progress.status != WatchProgress.Status.WATCHING:
+        return
+    episode, _changed = resolve_current_episode(profile, title, progress, plays, details)
+    if episode is None:
+        # Nothing aired left: point at the last episode watched, as before.
+        anchor, _done = watch_anchor(plays)
+        episode = Episode.objects.filter(title=title, season=anchor[0], episode=anchor[1]).first()
     if progress is None:
         WatchProgress.objects.create(
             profile=profile,
             title=title,
             status=WatchProgress.Status.WATCHING,
-            current_episode=resume_episode,
+            current_episode=episode,
         )
         return
-    if progress.status != WatchProgress.Status.WATCHING:
-        return
-    if resume_episode is not None and (
-        progress.current_episode_id is None
-        or (resume_episode.season, resume_episode.episode)
-        > (progress.current_episode.season, progress.current_episode.episode)
-    ):
-        progress.current_episode = resume_episode
+    if episode is not None and progress.current_episode_id != episode.id:
+        progress.current_episode = episode
         progress.last_activity_at = timezone.now()
-        progress.save(update_fields=["current_episode", "updated_at", "last_activity_at"])
+        # A player's position belonged to the episode the row pointed at.
+        progress.position_seconds, progress.duration_seconds = 0, None
+        progress.save(update_fields=["current_episode", "position_seconds", "duration_seconds", "updated_at", "last_activity_at"])
+
+
+def _next_episode_after(title, episode, details=None):
+    """The next episode in TMDB's list after ``episode`` regardless of what
+    was watched (the local rows only when TMDB has nothing). Kept for the
+    callers that step one episode on; the Watching row uses
+    resolve_current_episode."""
+    plays = [(episode.season, episode.episode, timezone.now())]
+    key = next_episode_key(title, plays, details)
+    if not key or key is UNKNOWN:
+        return None
+    return episode_row(title, key)
 
 
 def _filler_numbers(title):

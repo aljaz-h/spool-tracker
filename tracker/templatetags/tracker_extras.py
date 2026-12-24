@@ -190,25 +190,27 @@ def hero_sizes():
     return HERO_SIZES
 
 
-# The mockup's 8-gradient poster palette (p1..p8), used as a graceful
-# fallback for titles with no poster_url yet — spool-django-handoff.md §4:
-# "keep the CSS as a graceful fallback for titles missing artwork."
-_GRADIENTS = [
-    "from-[#3a2a1c] to-[#100d0b]",
-    "from-[#1c2b3a] to-[#0a0d12]",
-    "from-[#2a1c34] to-[#0d0a12]",
-    "from-[#1c3a2e] to-[#0a120d]",
-    "from-[#3a1c24] to-[#120a0c]",
-    "from-[#3a3319] to-[#12100a]",
-    "from-[#20263a] to-[#0a0c12]",
-    "from-[#33241c] to-[#100b0a]",
+# The fallback for titles and episodes with no artwork yet: one of eight
+# dark flat tones (the mockup's old poster palette, p1..p8), picked by pk so
+# neighbouring cards differ. Flat since 0.207.1 - no gradients on cards,
+# rows or tiles; only the fade over hero artwork stays. The filter keeps
+# its name so every template that calls it is unchanged.
+_PLACEHOLDER_TONES = [
+    "bg-[#3a2a1c]",
+    "bg-[#1c2b3a]",
+    "bg-[#2a1c34]",
+    "bg-[#1c3a2e]",
+    "bg-[#3a1c24]",
+    "bg-[#3a3319]",
+    "bg-[#20263a]",
+    "bg-[#33241c]",
 ]
 
 
 @register.filter
 def gradient_class(pk):
-    index = int(pk) % len(_GRADIENTS) if pk is not None else 0
-    return "bg-linear-to-br " + _GRADIENTS[index]
+    index = int(pk) % len(_PLACEHOLDER_TONES) if pk is not None else 0
+    return _PLACEHOLDER_TONES[index]
 
 
 # Cycled by position (forloop.counter0), not keyed by genre name — the
@@ -298,7 +300,7 @@ def notif_day_label(d):
 # a glance. Full "text-*" class strings (not bare color names) so the
 # ones already used elsewhere in the app - Tailwind's build only picks up
 # a utility class it finds spelled out somewhere in scanned source, the
-# same reason _GRADIENTS above stores complete class fragments rather
+# same reason _PLACEHOLDER_TONES above stores complete class fragments rather
 # than raw hex values for a template to reassemble.
 @register.simple_tag
 def direction_choices(provider):

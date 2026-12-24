@@ -2,7 +2,6 @@
 {% load ui %}
 {% load tracker_extras icons %}
 {% block title %}{{ ep.name|default:"Episode" }}, {{ title.name }} | Spool{% endblock %}
-{% block body_attrs %} data-hero{% endblock %}
 {% block hero_preload %}{% if hero_url %}{% hero_preload hero_url %}{% endif %}{% endblock %}
 {% block content %}
 {% comment %}
@@ -70,6 +69,7 @@
       {% endif %}
     </div>
   </div>
+  {% include "tracker/partials/hero_mark.html" %}
 </section>
 
 <div class="tl-body">

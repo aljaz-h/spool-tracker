@@ -216,10 +216,12 @@ def _parse_air_date(raw):
         return None
 
 
-def episode_feed(title, watched, today, limit=FEED_LIMIT):
+def episode_feed(title, watched, today, limit=FEED_LIMIT, after=None):
     """The next released, unwatched episodes of a show, in order:
     [{"season", "episode", "name", "runtime"}]. watched: set of
-    (season, episode). Empty for a title TMDB cannot resolve."""
+    (season, episode); after: the (season, episode) last watched, so the
+    feed starts where completion.next_episode_key does. Empty for a title
+    TMDB cannot resolve."""
     tmdb_id = title.external_ids.get("tmdb")
     kind = tmdb.media_type_for(title)
     if not tmdb_id or kind == "movie":
@@ -235,7 +237,7 @@ def episode_feed(title, watched, today, limit=FEED_LIMIT):
         watched_per_season[season] = watched_per_season.get(season, 0) + 1
     typical = details.get("episode_runtime") or _default_episode_minutes(title)
     feed = []
-    for season in range(1, int(last_season) + 1):
+    for season in range(max(1, after[0] if after else 1), int(last_season) + 1):
         total = counts.get(season)
         if total and watched_per_season.get(season, 0) >= total:
             continue
@@ -246,6 +248,8 @@ def episode_feed(title, watched, today, limit=FEED_LIMIT):
             number = ep.get("episode_number")
             aired = _parse_air_date(ep.get("air_date"))
             if number is None or (season, number) in watched or not aired or aired > today:
+                continue
+            if after and (season, number) <= after:
                 continue
             feed.append(
                 {"season": season, "episode": number, "name": ep.get("name") or "", "runtime": ep.get("runtime") or typical}
@@ -316,8 +320,23 @@ class _State:
 
     def remaining_episodes(self, title):
         if title.id not in self._feeds:
-            watched = _watched_pairs(self.profile, title) | self.planned_pairs.get(title.id, set())
-            self._feeds[title.id] = episode_feed(title, watched, self.today, self.feed_limit)
+            # The same starting point as the show page and the Dashboard:
+            # after the last episode watched, past an anime's filler and every
+            # episode ever watched; on a rewatch past only this run's plays,
+            # and only once nothing aired is left unwatched
+            # (completion.next_episode_key).
+            plays = completion.episode_plays(self.profile, title)
+            anchor, done = completion.watch_anchor(plays)
+            fillers = set()
+            if title.media_type == MediaType.ANIME and title.external_ids.get("tmdb"):
+                fillers = completion.filler_episode_keys(title, tmdb.get_tv_details(title.external_ids["tmdb"]))
+            ever = {(p[0], p[1]) for p in plays if p[0]}
+            if done != ever:
+                first = completion.next_episode_key(title, plays, filler_keys=fillers)
+                if isinstance(first, dict) and (first["season"], first["episode"]) not in ever:
+                    done = ever
+            watched = done | fillers | self.planned_pairs.get(title.id, set())
+            self._feeds[title.id] = episode_feed(title, watched, self.today, self.feed_limit, after=anchor)
         return self._feeds[title.id]
 
     def is_movie(self, title):

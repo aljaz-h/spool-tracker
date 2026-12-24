@@ -830,6 +830,14 @@ def ui_kit(request):
             ],
             "year_options": [{"value": str(today.year), "label": str(today.year)}, {"value": str(today.year - 1), "label": str(today.year - 1)}],
             "medal_levels": [{"level": i + 1, "name": n, "floor": f"{f:,}"} for i, (n, f) in enumerate(badges.LEVELS)],
+            "kit_badges": [
+                {"key": c.key, "name": c.name, "cards": [
+                    {"key": first.key, "category": c.key, "tiers_done": t, "masked": False} for t in range(badges.TIER_COUNT + 1)
+                ]}
+                for c in badges.CATEGORIES
+                for first in [next(b for b in badges.BADGES if b.category == c.key)]
+            ],
+            "kit_hidden": {"key": "hidden-1", "category": "unique", "tiers_done": 0, "masked": True},
             "tabs": [
                 {"label": "Trending", "url": "#", "active": True}, {"label": "Popular", "url": "#"},
                 {"label": "Top rated", "url": "#"},
@@ -2248,7 +2256,10 @@ def _apply_anime_filler_flags(title, episodes, season, tv_details):
             ep["filler"] = True
 
 
-def _episode_panel_context(request, profile, title, tmdb_id, details, force_season=None, anime_title=None):
+_UNSET = object()
+
+
+def _episode_panel_context(request, profile, title, tmdb_id, details, force_season=None, anime_title=None, next_ep=_UNSET):
     """Season/episode data for the title detail page's episode browser -
     shared by title_detail/title_episodes (a real, already-tracked Title)
     and title_preview/title_preview_episodes (no local Title row yet -
@@ -2313,6 +2324,7 @@ def _episode_panel_context(request, profile, title, tmdb_id, details, force_seas
     )
     tv_seasons_by_number = {s["season_number"]: s for s in tv_details["seasons"]} if tv_details else {}
     season_cards = []
+    airing_season = ((details or {}).get("next_episode_to_air") or {}).get("season_number")
     for n in context["seasons"]:
         tv_season = tv_seasons_by_number.get(n) or {}
         total_episodes = tv_season.get("episode_count") or 0
@@ -2340,6 +2352,8 @@ def _episode_panel_context(request, profile, title, tmdb_id, details, force_seas
                 "percent": percent,
                 "state": state,
                 "air_date": _parse_tmdb_date(tv_season.get("air_date")),
+                # TMDB's own next_episode_to_air: this season is still airing.
+                "airing": bool(total_episodes) and n == airing_season,
             }
         )
     context["season_cards"] = season_cards
@@ -2351,6 +2365,14 @@ def _episode_panel_context(request, profile, title, tmdb_id, details, force_seas
             season = int(request.GET.get("season"))
         except (TypeError, ValueError):
             season = None
+    # The episode the hero's "Mark SxEy watched" logs (completion.
+    # resolve_current_episode, via _title_next_episode): its row is the
+    # amber one, and its season is the one the list opens on.
+    if next_ep is _UNSET:
+        next_ep = _title_next_episode(profile, title) if profile and title else None
+    context["next_ep"] = next_ep
+    if season not in context["seasons"]:
+        season = next_ep["season"] if next_ep else None
     if season not in context["seasons"]:
         season = selectors.default_season_for_title(profile, title) if profile and title else None
         if season not in context["seasons"]:
@@ -2361,8 +2383,17 @@ def _episode_panel_context(request, profile, title, tmdb_id, details, force_seas
     episodes = season_data["episodes"] if season_data else []
     watched = selectors.watched_episode_numbers(profile, title, season) if profile and title else set()
     play_counts = selectors.watched_episode_play_counts(profile, title, season) if profile and title else {}
+    # The household avatars on each row: who has watched it, among the
+    # viewer and the profiles that share their activity (never anyone else).
+    watchers = (
+        selectors.episode_watchers(profile, title, season)
+        if profile and title and selectors.household_enabled(profile)
+        else {}
+    )
     for ep in episodes:
         ep["watched"] = ep["episode_number"] in watched
+        ep["is_next"] = bool(next_ep) and (next_ep["season"], next_ep["episode"]) == (season, ep["episode_number"])
+        ep["watchers"] = watchers.get(ep["episode_number"], [])
         ep["watch_count"] = play_counts.get(ep["episode_number"], 0)
         ep["release_in"] = _episode_release_label(ep.get("air_date"))
         ep["aired_on"] = _parse_tmdb_date(ep.get("air_date"))
@@ -2429,6 +2460,7 @@ def title_detail(request, pk):
     # with skeletons for them and views.title_extras fills them in right after
     # (one request, run the same way these used to be - see its docstring).
     lazy_blocks = bool(tmdb_id)
+    next_ep = _title_next_episode(profile, title)
     if tmdb_id:
         tmdb_media_type = tmdb.media_type_for(title)
         details = tmdb.get_full_details(tmdb_media_type, tmdb_id)
@@ -2459,7 +2491,7 @@ def title_detail(request, pk):
         # multiple threads/connections at once errors ("database table is
         # locked"), confirmed while first building this.
         api_key = instance_config.get_tmdb_api_key()
-        episode_context = _episode_panel_context(request, profile, title, tmdb_id, details)
+        episode_context = _episode_panel_context(request, profile, title, tmdb_id, details, next_ep=next_ep)
 
     local_context = selectors.title_local_context(profile, title)
     collection_context = {"collection_name": None, "collection_parts": []}
@@ -2493,7 +2525,7 @@ def title_detail(request, pk):
     context["star_fill"] = _star_fill(context["latest_rating"])
     context["show_progress"] = show_progress.build(profile, title, details) if profile else None
     context["hero_eyebrow"] = _title_hero_eyebrow(details)
-    context["next_ep"] = _title_next_episode(profile, title)
+    context["next_ep"] = next_ep
     # The rating popup under the poster stays open after one of its own
     # actions (the star, Clear, a season) - they redirect back with ?rating=open.
     context["rating_open"] = request.GET.get("rating") == "open"
@@ -3270,6 +3302,27 @@ def episode_mark_watched(request, pk, season, episode_number):
         response.write(_history_card_oob(request, profile, title))
         response.write(_hero_watched_button_oob(request, profile, title))
         response.write(_watching_card_oob(request, profile, title))
+    return _next_episode_trigger(request, response, profile, title)
+
+
+def _next_episode_trigger(request, response, profile, title):
+    """Tells the open episode list which row is next now (title_episodes.html
+    listens for spool:next-episode and moves its data-next marker), after a
+    single episode's button was marked or unmarked - that response only
+    swaps the one button, so the amber row would otherwise stay where it
+    was. key is "S-E", or "" when nothing is next. Only the title page has
+    that list, so only a request from there gets it."""
+    if not _from_title_page(request):
+        return response
+    nxt = _title_next_episode(profile, title)
+    events = {}
+    if response.get("HX-Trigger"):
+        try:
+            events = json.loads(response["HX-Trigger"])
+        except ValueError:
+            events = {response["HX-Trigger"]: None}
+    events["spool:next-episode"] = {"title": title.pk, "key": f"{nxt['season']}-{nxt['episode']}" if nxt else ""}
+    response["HX-Trigger"] = json.dumps(events)
     return response
 
 
@@ -3297,7 +3350,7 @@ def _episode_watched_button_response(request, profile, title, season, episode_nu
     response.write(_history_card_oob(request, profile, title))
     response.write(_hero_watched_button_oob(request, profile, title))
     response.write(_watching_card_oob(request, profile, title))
-    return response
+    return _next_episode_trigger(request, response, profile, title)
 
 
 @login_required
@@ -5665,8 +5718,6 @@ def stats(request, profile_id=None):
         context["daily_breakdown"] = selectors.daily_breakdown(profile)
         context["daily_average"] = selectors.daily_average(profile)
         context["peak_hours"] = selectors.peak_hours(profile)
-        top_peak_bucket = max(context["peak_hours"], key=lambda b: b["count"])
-        context["peak_hours_prime"] = top_peak_bucket if top_peak_bucket["count"] else None
 
         context["badge_summary"] = badges.popup_context(profile if is_own_stats else Profile.objects.filter(user=request.user).first(), profile)
         viewer = profile if is_own_stats else Profile.objects.filter(user=request.user).first()

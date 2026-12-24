@@ -8,6 +8,24 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.207.1] - 2026-12-24
+
+### Fixed
+- **Wrong next episode.** A show could offer an episode far ahead of where you are (watched to S4E15, but "Mark S7E1 watched"). The next episode now comes from TMDB's full season lists: the first aired episode you haven't watched after the one you watched last. An aired episode you have never watched always comes first: on a rewatch, the next rewatch episode is offered only once everything that has aired is watched. It handles a new season, specials, skipped filler, episodes marked in bulk or out of order, and shows TMDB doesn't know (those use the episodes Spool has). An episode a player is really part way through is kept. The show page, dashboard, search, schedule and Up next all give the same answer, and the dashboard never waits on TMDB for it.
+  - Wrong values already stored are corrected on their own the next time the show is shown. To correct them all at once: `python manage.py fix_next_episodes` lists what it would change and why, and `python manage.py fix_next_episodes --apply` writes it. It never creates or changes a play, never touches a dropped show or an episode a player is really part way through, and running it again changes nothing.
+- The header covered the top of plain pages (like History) after coming from a page with a large picture at the top. It now floats only over those pictures (including with back and forward, and when the picture loads late) and turns solid once you scroll past it.
+- Menus in the big picture at the top of a page ("Add to list", "Rate", "Watched" and the others) opened behind the tabs and season posters. They now open on top, stay on screen near the edges, end above the bottom bar on phones, and work with the keyboard.
+- Stats: the bar charts line up (values above, one baseline, labels below), bar heights match their values and the charts fill their tiles. Times in a chart use one format ("6h 48m"). "When you watch" has the same gap between tiles as the other sections, and the "Prime viewing window" line is gone ("Your busiest window" stays).
+- The tabs on a title page no longer let the season posters show through while they stick to the top.
+
+### Changed
+- **Badges** use the new medals everywhere: on the Badges page, in a badge's details, Almost there, Stats, the profile popup, Household, comparisons, unlock messages, the level-up window, avatars and /ui-kit/. Each badge has its own picture; tiers go grey, bronze, silver, gold. A hidden badge shows a lock and its name stays secret until you earn it. Your level has its own medal (with a ribbon when large), and categories have a medal instead of a coloured dot.
+- The Badges page is laid out like the design: full-width rows of equal columns (two per row on phones), Almost there across the whole width, full descriptions, progress bars in each category's colour, and "How tiers work" with each tier's XP.
+- **Episode lists** on show pages look like the design: "16. Name" with the description below (hidden while "Blur unwatched episodes" is on), then date, runtime, score and who in your household watched it, in columns. The round button is green once watched, amber on your next episode and shows a clock before an episode airs. The next episode has its own lighter row. Seasons are tiles with "N of M" and the year ("Now airing" while a season is still airing), and **Mark season watched** sits at the top right, with the other season actions in its menu.
+- **Continue watching** cards: on hover, keyboard focus or the first tap, the title moves up and one row shows the amber **Mark watched** button with the time left ("9 left, 24m", or "1h 14m left" for a movie). The thin progress line stays; there is no percentage, green or full-width bar any more, and **Drop** and **×** are two matching buttons.
+- Rows, tiles and cards no longer have coloured left edges or gradients; only the fade over large artwork stays. Artwork placeholders are a flat colour.
+- No database changes in this release.
+
 ## [0.207.0] - 2026-12-24
 
 ### Added

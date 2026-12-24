@@ -71,10 +71,9 @@
           {% endfor %}
         </div>
       {% endif %}
+      {% include "tracker/partials/hero_mark.html" %}
     </section>
 {% else %}
 {# No hero (TMDB down, or nothing with a backdrop): the toolbar below still carries the page title. #}
 <p class="page-subtitle mb-6">{{ page_blurb }}</p>
 {% endif %}
-{# The header floats over the hero only while there is one (the hero arrives after the page). #}
-<script>document.body.toggleAttribute('data-hero', {% if hero_items %}true{% else %}false{% endif %});</script>
