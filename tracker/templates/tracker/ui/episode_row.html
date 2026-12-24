@@ -1,24 +1,24 @@
 {% load icons tracker_extras %}{# One episode line. context: ep = {number, name, sub, overview, still_url, art_url (fallback artwork), date, runtime, rating, state (done|next|open = out but not watched|later = not out yet), people (profiles who watched), sample (True only on /ui-kit/ when the demo has no real still or description)}; url (optional). Only fields the app has are drawn. An unwatched episode's still blurs and its description hides while "Blur unwatched episodes" is on (Settings > Appearance; app.css .spoiler-still / .spoiler-text). #}
-<div class="ep-line{% if ep.state == "next" %} is-next{% endif %}">
-  <div class="ep-line-art">{% if ep.still_url %}<img src="{{ ep.still_url|poster_size:"w342" }}" alt="" loading="lazy"{% if ep.state != "done" %} class="spoiler-still"{% endif %}>{% elif ep.art_url %}<img src="{{ ep.art_url }}" alt="" loading="lazy"{% if ep.state != "done" %} class="spoiler-still"{% endif %}>{% endif %}</div>
-  <div class="min-w-0">
-    <div class="ep-line-name">{% if url %}<a href="{{ url }}" class="hover:underline">{% endif %}{{ ep.number }}. {{ ep.name|default:"Episode" }}{% if url %}</a>{% endif %}{% if ep.sample %} <span class="kit-sample">Sample</span>{% endif %}</div>
-    {% if ep.sub %}<div class="ep-line-sub">{{ ep.sub }}</div>{% endif %}
-    {% if ep.overview %}<p class="ep-line-desc{% if ep.state != "done" %} spoiler-text{% endif %}" title="{{ ep.overview }}">{{ ep.overview }}</p>{% endif %}
+<div class="ep-row"{% if ep.state == "next" %} data-next{% endif %}>
+  <div class="ep-row-art relative">{% if ep.still_url %}<img src="{{ ep.still_url|poster_size:"w342" }}" alt="" loading="lazy"{% if ep.state != "done" %} class="spoiler-still"{% endif %}>{% elif ep.art_url %}<img src="{{ ep.art_url }}" alt="" loading="lazy"{% if ep.state != "done" %} class="spoiler-still"{% endif %}>{% endif %}</div>
+  <div class="ep-row-main">
+    <div class="ep-row-name">{% if url %}<a href="{{ url }}">{% endif %}{{ ep.number }}. {{ ep.name|default:"Episode" }}{% if url %}</a>{% endif %}{% if ep.sample %} <span class="kit-sample">Sample</span>{% endif %}</div>
+    {% if ep.state == "later" and ep.date %}<p class="ep-row-desc">Airs {{ ep.date|date:"M j" }}</p>{% elif ep.overview %}<p class="ep-row-desc{% if ep.state != "done" %} spoiler-text{% endif %}">{{ ep.overview }}</p>{% elif ep.sub %}<p class="ep-row-desc">{{ ep.sub }}</p>{% endif %}
+    <div class="ep-row-meta-sm meta meta-sm">{% if ep.date %}<span>{{ ep.date|date:"M j, Y" }}</span>{% endif %}{% if ep.runtime %}<span>{{ ep.runtime }} min</span>{% endif %}{% if ep.rating %}<span>&#9733; {{ ep.rating }}</span>{% endif %}</div>
   </div>
-  <div class="ep-line-meta">
-    {% if ep.date %}<span>{{ ep.date|date:"M j" }}</span>{% endif %}
-    {% if ep.runtime %}<span>{{ ep.runtime }} min</span>{% endif %}
-    {% if ep.rating %}<span class="inline-flex items-center gap-1"><span class="text-amber">{% icon "star-fill" "w-4 h-4" %}</span>{{ ep.rating }}</span>{% endif %}
-    {% if ep.people %}<span class="flex -space-x-2">{% for p in ep.people %}{% include "tracker/partials/avatar.html" with profile=p size="w-8 h-8 ring-2 ring-base-200" text="text-[13px]" %}{% endfor %}</span>{% endif %}
-  </div>
+  <span class="ep-col ep-col-date">{% if ep.date %}{{ ep.date|date:"M j" }}{% endif %}</span>
+  <span class="ep-col ep-col-runtime">{% if ep.runtime %}{{ ep.runtime }} min{% endif %}</span>
+  <span class="ep-col ep-col-score">{% if ep.rating %}<span class="text-amber">{% icon "star-fill" "w-4 h-4" %}</span>{{ ep.rating }}{% endif %}</span>
+  <span class="ep-col ep-col-people">{% if ep.people %}<span class="flex -space-x-2">{% for p in ep.people %}{% include "tracker/partials/avatar.html" with profile=p size="w-8 h-8 ring-2 ring-base-200" text="text-[13px]" %}{% endfor %}</span>{% endif %}</span>
+  <div class="ep-col-act">
   {% if ep.state == "done" %}
-    <span class="ep-line-action is-done" title="Watched">{% icon "check" "w-5 h-5" %}<span class="sr-only">Watched</span></span>
+    <span class="ep-check is-done" title="Watched">{% icon "check" "w-5 h-5" %}<span class="sr-only">Watched</span></span>
   {% elif ep.state == "next" %}
-    <span class="ep-line-action is-next" title="Up next">{% icon "check" "w-5 h-5" %}<span class="sr-only">Up next</span></span>
+    <span class="ep-check" title="Up next">{% icon "check" "w-5 h-5" %}<span class="sr-only">Up next</span></span>
   {% elif ep.state == "open" %}
-    <span class="ep-line-action" title="Not watched yet">{% icon "check" "w-5 h-5" %}<span class="sr-only">Not watched yet</span></span>
+    <span class="ep-check" title="Not watched yet">{% icon "check" "w-5 h-5" %}<span class="sr-only">Not watched yet</span></span>
   {% else %}
-    <span class="ep-line-action" title="Not out yet">{% icon "clock" "w-5 h-5" %}<span class="sr-only">Not out yet</span></span>
+    <span class="ep-check is-later" title="Not out yet">{% icon "clock" "w-5 h-5" %}<span class="sr-only">Not out yet</span></span>
   {% endif %}
+  </div>
 </div>

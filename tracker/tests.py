@@ -17014,22 +17014,26 @@ class DashboardWatchingWatchlistTests(TestCase):
         names = [i["title"].name for i in selectors.continue_watching(self.profile)]
         self.assertEqual(names, ["Newer", "Older"])
 
-    def test_watching_card_footer_button_is_the_progress_fill(self):
-        # One full-width footer button: progress is its --fill background,
-        # label left ("In progress" for a movie), "N% · time left" right.
+    def test_watching_card_footer_is_a_mark_watched_pill_and_the_time_left(self):
+        # 0.207.1 (request C4): one row on hover - the amber "Mark watched"
+        # pill left, the time left right ("1h 10m left" for a movie), no
+        # percent and no progress-fill bar; the thin amber line keeps the
+        # progress (--cw-fill on the card).
         movie = Title.objects.create(media_type=MediaType.MOVIE, name="A Movie", year=2020, runtime_minutes=100)
         WatchProgress.objects.create(
             profile=self.profile, title=movie, position_seconds=30 * 60, status=WatchProgress.Status.WATCHING
         )
         resp = self.client.get(reverse("dashboard"))
         content = resp.content.decode()
-        window = content[content.index(f'id="watch-progress-card-{movie.pk}"'):][:6000]
-        self.assertIn("smark cw-foot", window)
-        self.assertIn("--fill: 30%", window)
-        self.assertIn("In progress", window)
-        self.assertIn("30%", window)
-        self.assertIn("1h 10m", window)
-        self.assertIn('aria-label="Mark next episode watched: ', window)
+        window = content[content.index(f'id="watch-progress-card-{movie.pk}"'):][:16000]
+        self.assertIn('class="cw-mark"', window)
+        self.assertIn("Mark watched", window)
+        self.assertIn('<span class="cw-meta">1h 10m left</span>', window)
+        self.assertIn("--cw-fill: 30%", window)
+        self.assertNotIn("--fill: 30%", window)
+        self.assertNotIn(">30%", window)
+        self.assertNotIn("smark", window)
+        self.assertIn('aria-label="Mark next episode watched: 1h 10m left"', window)
 
     def test_the_movie_cards_watched_button_matches_the_show_cards_solid_pill(self):
         # Reported live: the movie card's button (portrait action-bar
@@ -17044,9 +17048,10 @@ class DashboardWatchingWatchlistTests(TestCase):
         content = resp.content.decode()
         card_start = content.index(f'id="watch-progress-card-{movie.pk}"')
         window = content[card_start : card_start + 4000]
-        # Once watched the footer button is the solid green state, not the
-        # partial progress fill.
-        self.assertIn("smark cw-foot is-complete", window)
+        # 0.207.1 (request C4): watched or not, it is the same amber pill -
+        # no green state any more.
+        self.assertIn('class="cw-mark"', window)
+        self.assertNotIn("is-complete", window)
         self.assertNotIn("h-9", window)
 
     def test_start_watching_shows_a_watchlist_title_with_a_recent_release(self):
@@ -17470,6 +17475,8 @@ class ContinueWatchingEpisodeDisplayTests(TestCase):
         # reported yet: 0% of a 25 minute episode), not the whole show's.
         self.assertEqual(item["percent"], 0)
         self.assertEqual(item["time_left"], "25m")
+        # The card's hover row (0.207.1, request C4): episodes left and this episode's time.
+        self.assertEqual(item["cw_meta"], "16 left, 25m")
 
     @patch("tracker.integrations.tmdb.get_season_details")
     def test_still_url_and_episode_name_come_from_tmdb(self, mock_season):
@@ -19123,7 +19130,7 @@ class TitleEpisodeBrowserTests(TestCase):
         self.assertEqual(resp.context["episodes"][0]["runtime"], 45)
         self.assertEqual(resp.context["season_total_runtime"], "1h 35m")
         self.assertContains(resp, "1h 35m total")
-        self.assertContains(resp, "45m")
+        self.assertContains(resp, "45 min")
 
     @patch("tracker.integrations.tmdb.get_season_details")
     @patch("tracker.integrations.tmdb.get_similar", return_value=[])
@@ -22165,13 +22172,13 @@ class TitleMarkSeasonWatchedTests(TestCase):
         mock_season.return_value = self._season(["Ep1", "Ep2"])
         resp = self.client.get(reverse("title_episodes", args=[self.title.pk]), {"season": 1})
         self.assertContains(resp, "Mark season watched")
-        self.assertNotContains(resp, "smark is-complete")
+        self.assertNotContains(resp, "season-pill is-complete")
 
         self.client.post(reverse("title_mark_season_watched", args=[self.title.pk, 1]))
         resp = self.client.get(reverse("title_episodes", args=[self.title.pk]), {"season": 1})
-        # the card's own button now unmarks (and is solid green), instead of marking
+        # the season's own pill now unmarks (and is green), instead of marking
         self.assertContains(resp, "Season 1 is complete. Remove every watched mark for it?")
-        self.assertContains(resp, "smark is-complete")
+        self.assertContains(resp, "season-pill is-complete")
 
 
     @patch("tracker.integrations.tmdb.get_tv_details")
@@ -22197,14 +22204,16 @@ class TitleMarkSeasonWatchedTests(TestCase):
         resp = self.client.get(reverse("title_episodes", args=[self.title.pk]), {"season": 1})
         cards = {c["number"]: c for c in resp.context["season_cards"]}
         self.assertEqual([cards[n]["state"] for n in (1, 2, 3)], ["in_progress", "not_started", "announced"])
-        self.assertContains(resp, "S01")
+        self.assertContains(resp, 'aria-label="Season 1"')
         self.assertContains(resp, "Apr 4, 2026")
         self.assertContains(resp, "Jan 10, 2027")
         self.assertContains(resp, "Announced")
-        self.assertContains(resp, "0/?")
-        self.assertContains(resp, "--fill: 50%")
-        self.assertContains(resp, "Season 2, Silo")  # the menu's own subtitle
+        self.assertContains(resp, "1 of 2")  # Season 1, one of two watched
+        self.assertContains(resp, "Season 1, Silo")  # the menu's own subtitle (the selected season's)
         self.assertContains(resp, reverse("title_unmark_season_watched", args=[self.title.pk, 1]))  # Reset season progress
+        # The menu belongs to the selected season (mockup 07): choosing Season 2 offers its own mark.
+        resp = self.client.get(reverse("title_episodes", args=[self.title.pk]), {"season": 2})
+        self.assertContains(resp, "Season 2, Silo")
         self.assertContains(resp, reverse("title_mark_season_watched", args=[self.title.pk, 2]))
         self.assertNotContains(resp, "Mark season watched</button")  # the dropdown beside "Season N Episodes" is gone
         self.assertNotContains(resp, 'class="btn btn-sm btn-soft gap-1.5"')
@@ -22223,7 +22232,7 @@ class TitleMarkSeasonWatchedTests(TestCase):
         mock_season.return_value = self._season(["Ep1", "Ep2"])
         resp = self.client.get(reverse("title_episodes", args=[self.title.pk]), {"season": 1})
         self.assertEqual(resp.context["season_cards"][0]["state"], "not_started")
-        self.assertContains(resp, "0/2")
+        self.assertContains(resp, "0 of 2")
 
 
 class TitleUnmarkSeasonWatchedTests(TestCase):
@@ -23446,7 +23455,7 @@ class EpisodeMarkWatchedTests(TestCase):
         event = WatchEvent.objects.get(profile=self.profile, title=self.title, episode=episode)
         self.assertFalse(event.is_rewatch)
         self.assertContains(resp, f"ep-watched-btn-{self.title.pk}-1-1")
-        self.assertContains(resp, "bg-success")
+        self.assertContains(resp, "ep-check is-done")
         self.assertContains(resp, "hx-confirm")
 
     @patch("tracker.integrations.tmdb.get_season_details")
@@ -23624,7 +23633,7 @@ class EpisodeUnmarkLastWatchedTests(TestCase):
     def test_removing_the_only_play_leaves_the_episode_unwatched(self):
         WatchEvent.objects.create(profile=self.profile, title=self.title, episode=self.episode, watched_at=self.timezone.now())
         resp = self.client.post(reverse("episode_unmark_last_watched", args=[self.title.pk, 1, 1]))
-        self.assertNotContains(resp, "bg-success")
+        self.assertNotContains(resp, "ep-check is-done")
         self.assertContains(resp, "Mark as watched")
 
     def test_no_op_when_nothing_to_remove(self):
@@ -24190,7 +24199,7 @@ class TitlePreviewViewTests(TestCase):
         self.assertEqual(episode.name, "Pilot")
         self.assertTrue(WatchEvent.objects.filter(profile=self.profile, title=title, episode=episode).exists())
         self.assertContains(resp, f"ep-watched-btn-{title.pk}-1-1")
-        self.assertContains(resp, "bg-success")
+        self.assertContains(resp, "ep-check is-done")
 
     @patch("tracker.integrations.tmdb.get_season_details", return_value=None)
     @patch("tracker.integrations.tmdb.get_full_details")
@@ -38252,8 +38261,11 @@ class BadgeEngineTests(TestCase):
         from tracker import badges
 
         data = badges.profile_cards(self.profile)
-        hidden = [c for c in data["cards"] if c["key"] in {"critic", "time_capsule", "globetrotter", "genre_explorer"}]
+        secret = {"critic", "time_capsule", "globetrotter", "genre_explorer"}
+        # 0.207.1: a masked card carries an opaque token, never the real key.
+        hidden = [c for c in data["cards"] if c["key"] in {badges.hidden_token(k) for k in secret}]
         self.assertEqual(len(hidden), 4)
+        self.assertFalse(secret & {c["key"] for c in data["cards"]})
         for card in hidden:
             self.assertEqual((card["state"], card["name"], card["icon"], card["description"]), ("hidden", "Hidden badge", "lock", ""))
             self.assertEqual(card["caption"], "Keep watching")
@@ -38732,32 +38744,38 @@ class LevelMedalTests(TestCase):
         profile.refresh_from_db()
         self.assertEqual(profile.badge_xp, 3553)
 
-    def test_medal_stages_and_steps(self):
-        from tracker import badges
+    def test_level_medal_rims_follow_the_level(self):
+        # Replaces test_medal_stages_and_steps (0.207.1): the grey/blue/white/
+        # amber stages are gone with the old medal; the new one has a bronze,
+        # silver or gold rim.
+        from tracker import badge_medals
 
-        got = [badges.medal_stage(n) for n in range(1, 11)]
-        self.assertEqual(got, [(0, 1), (0, 2), (0, 3), (1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (3, 0)])
+        outer = badge_medals.SHAPES["level"]
+        cy = sum(y for _, y in outer) / len(outer)
+        mid = [(50 + (x - 50) * 0.8, cy + (y - cy) * 0.8) for x, y in outer]
+        rims = {badge_medals.BRONZE, badge_medals.SILVER, badge_medals.GOLD}
+        for level in range(1, 11):
+            svg = str(badge_medals.level_medal(level, f"Level {level}"))
+            rim = badge_medals.BRONZE if level <= 3 else badge_medals.SILVER if level <= 6 else badge_medals.GOLD
+            self.assertIn(badge_medals._band(outer, mid, rim, 0.42), svg, level)
+            for other in rims - {rim}:
+                self.assertNotIn(badge_medals._band(outer, mid, other, 0.42), svg, level)
+            self.assertIn(f">{level}</text>", svg)
 
-    def test_medal_svg_is_flat_and_built_from_the_level(self):
-        import re
-
-        from tracker.templatetags.badges_ui import medal_svg
+    def test_level_medal_is_flat_and_has_a_ribbon_only_when_large(self):
+        # Replaces test_medal_svg_is_flat_and_built_from_the_level (0.207.1).
+        from tracker.templatetags.badges_ui import level_medal
 
         for n in range(1, 11):
-            svg = str(medal_svg(n, "lg"))
-            self.assertNotIn("Gradient", svg)
-            self.assertNotIn("filter", svg)
-            self.assertIn(f'aria-label="Level {n},', svg)
-        self.assertEqual(len(re.findall("<rect ", str(medal_svg(2, "lg")))), 2)  # two film frames
-        self.assertEqual(len(re.findall("<rect ", str(medal_svg(9, "lg")))), 3)
-        legend = str(medal_svg(10, "lg"))
-        self.assertIn("medal-stage-3", legend)
-        self.assertNotIn("<text", legend)
-        small = str(medal_svg(5, "sm"))
-        self.assertIn(">5</text>", small)
-        self.assertEqual(small.count('opacity=".3"'), 1)  # step 2 of 3: one dim pip
-        self.assertEqual(len(re.findall("<line ", str(medal_svg(8, "sm")))), 5)  # white stage: rays
-        self.assertEqual(len(re.findall("<line ", str(medal_svg(5, "sm")))), 0)
+            large = str(level_medal(n, "lg"))
+            small = str(level_medal(n, "sm"))
+            for svg in (large, small):
+                self.assertNotIn("Gradient", svg)
+                self.assertNotIn("filter", svg)
+                self.assertNotIn(" id=", svg)
+                self.assertIn(f'aria-label="Level {n},', svg)
+            self.assertIn('viewBox="0 0 100 120"', large)  # room for the ribbon
+            self.assertIn('viewBox="0 0 100 102"', small)
 
     def test_the_badges_page_shows_the_large_medal_and_ten_small_ones(self):
         profile = Profile.objects.create(
@@ -42781,3 +42799,434 @@ class ListCardMosaicTests(TestCase):
         # High priority comes first in the page, then the eager card, then the lazy ones.
         kinds = ["high" if "fetchpriority" in m else "lazy" if "lazy" in m else "eager" for m in mosaic]
         self.assertEqual(kinds, ["high"] * 4 + ["eager"] * 4 + ["lazy"] * 8)
+
+
+class NextEpisodeFromTmdbTests(TestCase):
+    """0.207.1: the next episode comes from TMDB's full season lists, not the
+    sparse local Episode rows (watched to S4E15 with only an S7E1 row stored
+    answered S7E1). The show page, Dashboard, Calendar queue and schedule
+    give the same answer, and no play is ever created or changed."""
+
+    SEASONS = 7
+    PER_SEASON = 24
+
+    def setUp(self):
+        user = User.objects.create_user("nextep", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="NextEp")
+        self.title = Title.objects.create(media_type="tv", name="The Mentalist", year=2008, external_ids={"tmdb": "5920"})
+        self.unaired = set()
+        seasons = [{"season_number": 0, "episode_count": 2}] + [
+            {"season_number": n, "episode_count": self.PER_SEASON} for n in range(1, self.SEASONS + 1)
+        ]
+        self.details = {"number_of_episodes": self.SEASONS * self.PER_SEASON, "episode_run_time": 43, "seasons": seasons}
+
+        def season(tmdb_id, number, *args, **kwargs):
+            count = 2 if number == 0 else self.PER_SEASON
+            return {"episodes": [
+                {"episode_number": n, "name": f"Episode {number}x{n}", "runtime": 43, "still_url": None,
+                 "air_date": "2099-01-01" if (number, n) in self.unaired else "2010-01-01"}
+                for n in range(1, count + 1)
+            ]}
+
+        full = {"last_episode_to_air": {"season_number": self.SEASONS}, "episode_runtime": 43,
+                "number_of_seasons": self.SEASONS, "media_type": "tv", "name": "The Mentalist",
+                "seasons": [(n, self.PER_SEASON) for n in range(1, self.SEASONS + 1)]}
+        for target, kwargs in (
+            ("tracker.integrations.tmdb.get_tv_details", {"return_value": self.details}),
+            ("tracker.integrations.tmdb.get_season_details", {"side_effect": season}),
+            ("tracker.integrations.tmdb.get_full_details", {"return_value": full}),
+            ("tracker.completion._backfill_episode_runtimes", {"return_value": None}),
+        ):
+            patcher = patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _watch(self, season, episodes, at=None, step=True):
+        at = at or timezone.now() - timedelta(days=30)
+        for i, n in enumerate(episodes):
+            ep, _ = Episode.objects.get_or_create(title=self.title, season=season, episode=n)
+            WatchEvent.objects.create(profile=self.profile, title=self.title, episode=ep,
+                                      watched_at=at + timedelta(minutes=i if step else 0))
+        return at
+
+    def _watched_to(self, season, episode):
+        at = timezone.now() - timedelta(days=60)
+        for s in range(1, season + 1):
+            last = episode if s == season else self.PER_SEASON
+            at = self._watch(s, range(1, last + 1), at=at) + timedelta(hours=1)
+
+    def _progress(self, season, episode, position=0):
+        ep, _ = Episode.objects.get_or_create(title=self.title, season=season, episode=episode)
+        return WatchProgress.objects.create(profile=self.profile, title=self.title, current_episode=ep,
+                                            status=WatchProgress.Status.WATCHING, position_seconds=position)
+
+    def _card(self):
+        item = selectors.continue_watching(self.profile)[0]
+        return item["season"], item["episode_number"]
+
+    def _rows(self, resp):
+        import re
+        return re.findall(r'<div data-episode="(\d+-\d+)" data-state="(\w+)"( data-next)?', resp.content.decode())
+
+    def test_episode_list_opens_on_the_next_episode_and_marks_only_that_row(self):
+        self._watched_to(4, 15)
+        Episode.objects.filter(title=self.title, season=4, episode__gt=15).delete()
+        self._progress(7, 1)
+        self.client.force_login(self.profile.user)
+        resp = self.client.get(reverse("title_episodes", args=[self.title.pk]))
+        self.assertEqual(resp.context["season"], 4)
+        rows = self._rows(resp)
+        self.assertEqual(len(rows), self.PER_SEASON)
+        self.assertEqual([key for key, _, nxt in rows if nxt], ["4-16"])
+        self.assertEqual(dict((k, st) for k, st, _ in rows)["4-15"], "watched")
+        # No old "Up next" chip or sibling-rule marker is left in the row.
+        self.assertNotContains(resp, "ep-upnext")
+        resp = self.client.get(reverse("title_episodes", args=[self.title.pk]), {"season": 7})
+        self.assertEqual([key for key, _, nxt in self._rows(resp) if nxt], [])
+
+    def test_marking_on_the_title_page_tells_the_list_the_new_next_episode(self):
+        import json as _json
+        self._watched_to(4, 15)
+        self.client.force_login(self.profile.user)
+        page = f"http://testserver/titles/{self.title.pk}/"
+        resp = self.client.post(reverse("episode_mark_watched", args=[self.title.pk, 4, 16]),
+                                HTTP_HX_REQUEST="true", HTTP_HX_CURRENT_URL=page)
+        self.assertEqual(_json.loads(resp["HX-Trigger"])["spool:next-episode"], {"title": self.title.pk, "key": "4-17"})
+        resp = self.client.post(reverse("episode_unmark_all_watched", args=[self.title.pk, 4, 16]),
+                                HTTP_HX_REQUEST="true", HTTP_HX_CURRENT_URL=page)
+        self.assertEqual(_json.loads(resp["HX-Trigger"])["spool:next-episode"]["key"], "4-16")
+        # From anywhere else (no episode list there) the header is not sent.
+        resp = self.client.post(reverse("episode_mark_watched", args=[self.title.pk, 4, 16]), HTTP_HX_REQUEST="true")
+        self.assertNotIn("HX-Trigger", resp)
+
+    def test_row_avatars_show_only_profiles_that_share_their_activity(self):
+        self._watched_to(1, 2)
+        sharer = Profile.objects.create(user=User.objects.create_user("sharer", password="pass12345"),
+                                        display_name="Sharer", share_activity=True)
+        private = Profile.objects.create(user=User.objects.create_user("private", password="pass12345"),
+                                         display_name="Private", share_activity=False)
+        ep = Episode.objects.get(title=self.title, season=1, episode=1)
+        for other in (sharer, private):
+            WatchEvent.objects.create(profile=other, title=self.title, episode=ep, watched_at=timezone.now())
+        self.client.force_login(self.profile.user)
+        resp = self.client.get(reverse("title_episodes", args=[self.title.pk]), {"season": 1})
+        first = resp.context["episodes"][0]
+        self.assertEqual({p.display_name for p in first["watchers"]}, {"NextEp", "Sharer"})
+        self.assertContains(resp, "Watched by NextEp, Sharer")
+        self.assertNotContains(resp, "Private")
+
+    def test_watched_to_s4e15_with_only_an_s7e1_row_gives_s4e16_everywhere(self):
+        self._watched_to(4, 15)
+        Episode.objects.filter(title=self.title, season=4, episode__gt=15).delete()
+        self._progress(7, 1)
+        plays = WatchEvent.objects.count()
+        self.assertEqual(self._card(), (4, 16))
+        self.assertEqual(views._title_next_episode(self.profile, self.title), {"season": 4, "episode": 16})
+        featured, queue = selectors.ready_to_watch_queue(self.profile)
+        self.assertEqual((featured["episode"].season, featured["episode"].episode), (4, 16))
+        self.assertEqual([(q["episode"].season, q["episode"].episode) for q in queue], [(4, 17), (4, 18)])
+        from tracker import planner
+        anchor, done = completion.watch_anchor(completion.episode_plays(self.profile, self.title))
+        feed = planner.episode_feed(self.title, done, timezone.localdate(), 2, after=anchor)
+        self.assertEqual([(f["season"], f["episode"]) for f in feed], [(4, 16), (4, 17)])
+        # The stored row is corrected; no play was created or changed.
+        stored = WatchProgress.objects.get(profile=self.profile, title=self.title).current_episode
+        self.assertEqual((stored.season, stored.episode), (4, 16))
+        self.assertEqual(WatchEvent.objects.count(), plays)
+
+    def test_marking_an_episode_points_the_row_at_the_next_tmdb_episode(self):
+        self._watched_to(4, 15)
+        Episode.objects.get_or_create(title=self.title, season=7, episode=1)
+        completion._ensure_watching(self.profile, self.title, self.details)
+        stored = WatchProgress.objects.get(profile=self.profile, title=self.title).current_episode
+        self.assertEqual((stored.season, stored.episode), (4, 16))
+
+    def test_a_stored_guess_too_far_ahead_is_corrected_on_the_next_mark(self):
+        self._watched_to(4, 15)
+        self._progress(7, 1)
+        completion._ensure_watching(self.profile, self.title, self.details)
+        stored = WatchProgress.objects.get(profile=self.profile, title=self.title).current_episode
+        self.assertEqual((stored.season, stored.episode), (4, 16))
+
+    def test_a_players_real_in_progress_episode_is_kept(self):
+        self._watched_to(4, 15)
+        self._progress(4, 17, position=600)
+        self.assertEqual(self._card(), (4, 17))
+        completion._ensure_watching(self.profile, self.title, self.details)
+        stored = WatchProgress.objects.get(profile=self.profile, title=self.title).current_episode
+        self.assertEqual((stored.season, stored.episode), (4, 17))
+
+    def test_a_player_position_on_an_episode_already_watched_does_not_win(self):
+        self._watched_to(4, 15)
+        self._progress(4, 10, position=600)
+        self.assertEqual(self._card(), (4, 16))
+
+    def test_the_last_episode_of_a_season_moves_to_the_next_season(self):
+        self._watched_to(4, self.PER_SEASON)
+        self._progress(4, self.PER_SEASON)
+        self.assertEqual(self._card(), (5, 1))
+
+    def test_a_special_watched_last_does_not_move_the_show(self):
+        self._watched_to(4, 15)
+        self._watch(0, [1], at=timezone.now())
+        self._progress(4, 15)
+        self.assertEqual(self._card(), (4, 16))
+
+    def _nothing_aired_after(self, season):
+        for s in range(season + 1, self.SEASONS + 1):
+            self.unaired.update((s, n) for n in range(1, self.PER_SEASON + 1))
+
+    def test_a_rewatch_continues_once_everything_aired_is_watched(self):
+        self._watched_to(2, self.PER_SEASON)
+        self._nothing_aired_after(2)
+        self._watch(1, [1, 2, 3], at=timezone.now() - timedelta(days=1))
+        self._progress(1, 3)
+        self.assertEqual(self._card(), (1, 4))
+
+    def test_an_unwatched_aired_episode_comes_before_the_next_rewatch_episode(self):
+        # Ted Lasso: watched to S4E3, then rewatched S2E1 and S2E2 -> S4E4, not S2E3.
+        self._watched_to(4, 3)
+        self._watch(2, [1, 2], at=timezone.now() - timedelta(days=1))
+        self._progress(2, 2)
+        self.assertEqual(self._card(), (4, 4))
+        self.assertEqual(views._title_next_episode(self.profile, self.title), {"season": 4, "episode": 4})
+        plays = completion.episode_plays(self.profile, self.title)
+        key = completion.next_episode_key(self.title, plays)
+        self.assertEqual((key["season"], key["episode"]), (4, 4))
+        featured, queue = selectors.ready_to_watch_queue(self.profile, queue_size=3)
+        self.assertEqual((featured["episode"].season, featured["episode"].episode), (4, 4))
+        self.assertEqual([(q["episode"].season, q["episode"].episode) for q in queue], [(4, 5), (4, 6)])
+        # Once S4 has aired out and is watched, the rewatch goes on.
+        self._watch(4, range(4, self.PER_SEASON + 1), at=timezone.now() - timedelta(hours=12))
+        self._nothing_aired_after(4)
+        self._watch(2, [1, 2], at=timezone.now() - timedelta(hours=1))
+        self.assertEqual(self._card(), (2, 3))
+
+    def test_one_old_episode_seen_again_goes_back_to_where_the_first_run_stopped(self):
+        self._watched_to(2, self.PER_SEASON)
+        self._watch(1, [5], at=timezone.now() - timedelta(days=1))
+        self._progress(1, 5)
+        self.assertEqual(self._card(), (3, 1))
+
+    def test_episodes_marked_in_bulk_continue_after_the_last_one(self):
+        self._watch(1, range(1, 11), at=timezone.now() - timedelta(days=1), step=False)
+        self._progress(1, 1)
+        self.assertEqual(self._card(), (1, 11))
+
+    def test_out_of_order_plays_skip_what_is_already_watched(self):
+        self._watch(1, [5, 6], at=timezone.now() - timedelta(days=5))
+        self._watch(1, [1, 2, 3, 4], at=timezone.now() - timedelta(days=1))
+        self._progress(1, 4)
+        self.assertEqual(self._card(), (1, 7))
+
+    def test_an_episode_that_has_not_aired_is_not_next(self):
+        self._watched_to(4, 15)
+        self.unaired.add((4, 16))
+        self._progress(4, 15)
+        # Nothing aired is left: the card stays on the last episode watched.
+        self.assertEqual(self._card(), (4, 15))
+        self.assertIsNone(completion.next_episode_key(self.title, completion.episode_plays(self.profile, self.title)))
+
+    def test_a_show_without_tmdb_data_uses_the_local_rows(self):
+        self.title.external_ids = {}
+        self.title.save(update_fields=["external_ids"])
+        self._watch(1, [1, 2, 3])
+        Episode.objects.get_or_create(title=self.title, season=1, episode=5)
+        self._progress(1, 3)
+        self.assertEqual(self._card(), (1, 5))
+
+    def test_the_dashboard_does_not_wait_on_tmdb_and_keeps_the_stored_episode(self):
+        self._watched_to(4, 15)
+        self._progress(7, 1)
+
+        def miss(*args, **kwargs):
+            misses = tmdb._CACHE_ONLY.get()
+            self.assertIsNotNone(misses, "TMDB was called outside cache-only mode")
+            misses.append("/tv/5920")
+            return None
+
+        with patch("tracker.integrations.tmdb.get_tv_details", side_effect=miss), \
+                patch("tracker.integrations.tmdb.get_season_details", side_effect=miss), \
+                patch("tracker.integrations.tmdb.get_full_details", side_effect=miss):
+            with tmdb.cache_only() as misses:
+                completion_key = completion.next_episode_key(self.title, completion.episode_plays(self.profile, self.title))
+                self._card()
+        self.assertIs(completion_key, completion.UNKNOWN)
+        self.assertTrue(misses)
+        stored = WatchProgress.objects.get(profile=self.profile, title=self.title).current_episode
+        self.assertEqual((stored.season, stored.episode), (7, 1))
+
+    def test_fix_next_episodes_lists_by_default_and_writes_only_with_apply(self):
+        from django.core.management import call_command
+
+        self._watched_to(4, 15)
+        self._progress(7, 1)
+        # Another profile: a dropped show and a player really partway through
+        # an episode, both pointing "wrong" on purpose; neither may change.
+        other_user = User.objects.create_user("nextep2", password="pass12345")
+        other = Profile.objects.create(user=other_user, display_name="Other")
+        dropped_show = Title.objects.create(media_type="tv", name="Dropped", year=2010, external_ids={"tmdb": "5921"})
+        player_show = Title.objects.create(media_type="tv", name="Player", year=2010, external_ids={"tmdb": "5922"})
+        at = timezone.now() - timedelta(days=3)
+        for show in (dropped_show, player_show):
+            ep, _ = Episode.objects.get_or_create(title=show, season=1, episode=1)
+            WatchEvent.objects.create(profile=other, title=show, episode=ep, watched_at=at)
+        far = Episode.objects.create(title=dropped_show, season=6, episode=1)
+        WatchProgress.objects.create(profile=other, title=dropped_show, current_episode=far,
+                                     status=WatchProgress.Status.DROPPED)
+        partway = Episode.objects.create(title=player_show, season=1, episode=3)
+        WatchProgress.objects.create(profile=other, title=player_show, current_episode=partway,
+                                     status=WatchProgress.Status.WATCHING, position_seconds=900)
+        plays = list(WatchEvent.objects.order_by("id").values_list("id", "profile_id", "episode_id", "watched_at"))
+        progress = lambda: list(WatchProgress.objects.order_by("id").values_list(  # noqa: E731
+            "id", "status", "current_episode_id", "position_seconds"))
+        before = progress()
+
+        out = io.StringIO()
+        call_command("fix_next_episodes", stdout=out)
+        self.assertIn("NextEp | The Mentalist | last watched S4E15", out.getvalue())
+        self.assertIn("S7E1 -> S4E16 | stored episode skipped unwatched aired episodes", out.getvalue())
+        self.assertIn("1 row would be corrected. Nothing was changed", out.getvalue())
+        self.assertEqual(progress(), before)
+
+        out = io.StringIO()
+        call_command("fix_next_episodes", "--apply", stdout=out)
+        self.assertIn("1 row corrected.", out.getvalue())
+        stored = WatchProgress.objects.get(profile=self.profile).current_episode
+        self.assertEqual((stored.season, stored.episode), (4, 16))
+        self.assertEqual([r for r in progress() if r[0] != before[0][0]], before[1:])
+
+        # A second run changes nothing, and no play was ever touched.
+        after = progress()
+        out = io.StringIO()
+        call_command("fix_next_episodes", "--apply", stdout=out)
+        self.assertIn("0 rows corrected.", out.getvalue())
+        self.assertEqual(progress(), after)
+        self.assertEqual(list(WatchEvent.objects.order_by("id").values_list("id", "profile_id", "episode_id", "watched_at")), plays)
+
+
+class BadgeMedalTests(TestCase):
+    """0.207.1: the medals of mockup 13b (tracker/badge_medals.py)."""
+
+    def setUp(self):
+        self.profile = Profile.objects.create(
+            user=User.objects.create_user("medals", password="pass12345"), display_name="Medals",
+            badges_stale=False, badges_checked_at=timezone.now(), badge_level_seen=1,
+        )
+        self.client.login(username="medals", password="pass12345")
+
+    def test_every_badge_has_its_own_glyph(self):
+        from tracker import badge_medals, badges
+
+        self.assertEqual(set(badge_medals.GLYPHS), set(badges.BADGE_BY_KEY))
+        self.assertEqual(len(set(badge_medals.GLYPHS.values())), len(badges.BADGES))
+        self.assertEqual(set(badge_medals.CATEGORY_GLYPHS), {c.key for c in badges.CATEGORIES})
+        html = self.client.get(reverse("badges")).content.decode()
+        for b in badges.BADGES:
+            if not b.hidden:
+                self.assertIn(badge_medals.GLYPHS[b.key], html, b.key)
+
+    def test_each_tier_gets_its_rim(self):
+        from tracker import badge_medals
+        from tracker.templatetags.badges_ui import badge_icon
+
+        def card(tier):
+            return {"key": "projectionist", "category": "movies", "tiers_done": tier, "masked": False}
+
+        self.assertIn(badge_medals.OFF_FACE, str(badge_icon(card(0))))
+        self.assertNotIn('font-size="11.5"', str(badge_icon(card(0))))  # no tier tag while grey
+        for tier, rim in ((1, badge_medals.BRONZE), (2, badge_medals.BRONZE), (3, badge_medals.SILVER),
+                          (4, badge_medals.SILVER), (5, badge_medals.GOLD)):
+            svg = str(badge_icon(card(tier)))
+            self.assertIn(badge_medals._mix(rim, 0.22), svg, tier)  # the tier tag's plate
+            self.assertIn(f">{tier}</text>", svg)
+
+    def test_hidden_badges_stay_secret_everywhere(self):
+        from tracker import badge_medals, badges
+
+        hidden = [b for b in badges.BADGES if b.hidden]
+        self.assertTrue(hidden)
+        pages = {
+            "badges": self.client.get(reverse("badges")).content.decode(),
+            "stats": self.client.get(reverse("stats")).content.decode(),
+            "popup": self.client.get(reverse("profile_popup", args=[self.profile.id])).content.decode(),
+        }
+        for b in hidden:
+            pages[f"detail {b.key}"] = self.client.get(reverse("badge_detail", args=[b.key])).content.decode()
+            token = badges.hidden_token(b.key)
+            pages[f"detail {token}"] = self.client.get(reverse("badge_detail", args=[token])).content.decode()
+        secrets = {}
+        for b in hidden:
+            secrets[b.key] = [b.name, b.description, b.key, badge_medals.GLYPHS[b.key]] + [
+                badges.goal_text(b, t) for t in range(1, badges.TIER_COUNT + 1)
+            ]
+        for page, html in pages.items():
+            for key, words in secrets.items():
+                for word in words:
+                    self.assertNotIn(word, html, f"{key}: {word[:30]!r} on {page}")
+        # The badges page still lists them, as locks.
+        self.assertIn(badge_medals.LOCK_GLYPH, pages["badges"])
+        self.assertIn("Hidden badge", pages["badges"])
+
+    def test_an_earned_hidden_badge_shows_itself(self):
+        from tracker import badge_medals, badges
+        from tracker.models import ProfileBadgeTier
+
+        b = next(b for b in badges.BADGES if b.hidden)
+        ProfileBadgeTier.objects.create(profile=self.profile, badge_key=b.key, tier=1, xp=5, earned_at=timezone.now())
+        html = self.client.get(reverse("badges")).content.decode()
+        self.assertIn(b.name, html)
+        self.assertIn(badge_medals.GLYPHS[b.key], html)
+
+    def test_an_unlock_toast_shows_the_tier_just_reached(self):
+        from types import SimpleNamespace
+
+        from tracker import badge_medals
+        from tracker.templatetags import badges_ui
+
+        row = SimpleNamespace(badge_key="projectionist", tier=4, xp=40, earned_at=timezone.now())
+        request = RequestFactory().get("/")
+        with patch("tracker.badges.pending_unlocks", return_value=([row], [])):
+            ctx = badges_ui.badge_unlocks({"request": request, "active_profile": self.profile})
+        self.assertEqual(ctx["tiers"][0]["card"]["tiers_done"], 4)
+        svg = str(badges_ui.badge_icon(ctx["tiers"][0]["card"], "sm"))
+        self.assertIn(badge_medals._mix(badge_medals.SILVER, 0.22), svg)
+
+    def test_a_profile_with_no_badges_gets_grey_medals_and_level_1(self):
+        from tracker import badge_medals
+
+        resp = self.client.get(reverse("badges"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode()
+        cards = html.split('class="bdg-cats"')[1].split('class="dash-tile bdg-cat bdg-how"')[0]
+        self.assertIn('class="badge-medal"', cards)
+        self.assertNotIn('font-size="11.5"', cards)  # no medal carries a tier tag
+        self.assertIn('aria-label="Level 1, Newcomer"', html)
+
+    def test_level_10_medal(self):
+        Profile.objects.filter(pk=self.profile.pk).update(badge_xp=4000)
+        html = self.client.get(reverse("badges")).content.decode()
+        self.assertIn('aria-label="Level 10, Legend"', html)
+        self.assertIn(">10</text>", html)
+
+    def test_page_order_tile_widths_and_full_width_columns(self):
+        resp = self.client.get(reverse("badges"))
+        html = resp.content.decode()
+        order = [html.index(f'id="cat-{k}"') for k in ("movies", "tv", "anime", "household", "habits", "unique")]
+        self.assertEqual(order, sorted(order))
+        groups = {g["category"].key: g for g in resp.context["data"]["categories"]}
+        self.assertEqual({k for k, g in groups.items() if g["half"]}, {"anime", "household"})
+        self.assertIn('style="--cols: 5"', html)  # Movies
+        self.assertIn('style="--cols: 6"', html)  # TV
+        # How tiers work: full width, grey, bronze, silver and gold, with the real XP.
+        how = html.split('class="dash-tile bdg-cat bdg-how"')[1]
+        for text in ("Not earned", "0 XP", "Bronze", "Tiers 1 and 2", "5 and 10 XP", "Silver", "Tiers 3 and 4",
+                     "20 and 40 XP", "Gold", "Tier 5", "80 XP"):
+            self.assertIn(text, how)
+
+    def test_progress_bars_use_the_category_colour_lightened(self):
+        from tracker import badge_medals
+        from tracker.templatetags.badges_ui import badge_bar_color
+
+        self.assertEqual(badge_bar_color({"category": "tv", "tiers_done": 2}), badge_medals._mix(badge_medals.COLORS["tv"], 0.18))
+        self.assertEqual(badge_bar_color({"category": "tv", "tiers_done": 0}), badge_medals.OFF_GLYPH)

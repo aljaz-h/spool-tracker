@@ -1,7 +1,6 @@
 {% extends "tracker/base.html" %}
 {% load tracker_extras icons %}
 {% block title %}Home | Spool{% endblock %}
-{% block body_attrs %}{% if page_has_hero %} data-hero{% endif %}{% endblock %}
 {% block hero_preload %}{% if hero.art %}{% hero_preload hero.art %}{% endif %}{% endblock %}
 {% block content %}
 

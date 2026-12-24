@@ -115,11 +115,11 @@ def invalidate_profile_stats_cache(profile_id):
         f"stats:overview:{profile_id}",
         f"stats:watch_time:{profile_id}",
         f"stats:release_years:{profile_id}",
-        f"stats:daily_breakdown:{profile_id}:7",
+        f"stats:daily_breakdown:v2:{profile_id}:7",
         f"stats:daily_average:{profile_id}:7",
         f"stats:peak_hours:{profile_id}",
         f"stats:up_next:v2:{profile_id}:4",
-        f"stats:extras:{profile_id}:{today}",
+        f"stats:extras:v2:{profile_id}:{today}",
     ] + [
         f"stats:genre:{profile_id}:{mt}:{metric}"
         for mt in (MediaType.MOVIE, MediaType.TV, MediaType.ANIME)
@@ -376,6 +376,15 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
     # _episode_still_and_name's own docstring for why.
     season_cache = {}
 
+    # Every in-progress show's episode plays, in one query: the next episode
+    # is worked out from them (completion.resolve_current_episode).
+    plays_by_title = defaultdict(list)
+    if non_movie_title_ids:
+        for title_id, s, e, at in WatchEvent.objects.filter(
+            profile=profile, title_id__in=non_movie_title_ids, episode__isnull=False
+        ).values_list("title_id", "episode__season", "episode__episode", "watched_at"):
+            plays_by_title[title_id].append((s, e, at))
+
     # Walking past watched episodes (below) needs every in-progress show's
     # per-episode play counts and its local episodes. Both are loaded once
     # for all shows, the first time any row needs them, instead of two
@@ -408,6 +417,7 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
         # (a movie, or a show with no episode totals); "time" is the
         # remaining runtime in short form, "" when unknown.
         status_label, time_left = "In progress", ""
+        eps_left = None  # a show's episodes left, for the card's "9 left, 24m"
         if title.media_type == MediaType.MOVIE:
             # Landscape still for the Watching row's own card (same
             # treatment a show's episode still gets) - a movie has no
@@ -437,7 +447,8 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
         else:
             ep = progress.current_episode
             percent, caption = 0, "In progress"
-            if ep:
+            title_plays = plays_by_title.get(title.id, [])
+            if ep or any(p[0] for p in title_plays):
                 # An anime's filler and recap episodes are optional: the card
                 # points at the next canon episode, and an anime whose canon
                 # episodes are all watched is completed and leaves the row.
@@ -454,32 +465,35 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
                         profile, title, show_details_cache.get(title.id), watched_keys=watched_keys, known_watching=True
                     ):
                         continue
-                # Walking past watched (or filler) episodes: the show's watched
-                # counts and local episodes are each read once, on the first
-                # step that needs them, not once per episode stepped over. A
-                # current episode missing from watch_counts_by_episode simply
-                # has no watches (that query only returns watched ones).
-                title_watch_counts = local_episodes = None
-                current_episode_id = ep.id
-                while True:
-                    if ep.id == current_episode_id:
-                        watch_count = watch_counts_by_episode.get(ep.id, 0)
-                    else:
-                        if title_watch_counts is None:
-                            title_watch_counts = _walk_data()["counts"].get(title.id, {})
-                        watch_count = title_watch_counts.get(ep.id, 0)
-                    if not watch_count and (ep.season, ep.episode) not in filler_keys:
-                        break
-                    if local_episodes is None:
-                        local_episodes = _walk_data()["episodes"].get(title.id, [])
-                    here = (ep.season, ep.episode)
-                    next_ep = next((e for e in local_episodes if (e.season, e.episode) > here), None)
-                    if next_ep is None:
-                        # Nothing later is stored locally: TMDB's next one, if any.
-                        next_ep = completion._next_episode_after(title, ep)
-                    if next_ep is None or next_ep.id == ep.id:
-                        break
-                    ep = next_ep
+                # The next episode: the first aired, unwatched one after the
+                # last one watched, from TMDB's season lists (the same answer
+                # the show page, search, schedule and Up next give). A stored
+                # guess that is wrong is corrected here (the Watching row
+                # only; no play is touched). Inside tmdb.cache_only() with
+                # nothing cached, the stored episode stays until the full
+                # request answers.
+                stored_id = progress.current_episode_id
+                resolved, changed = completion.resolve_current_episode(
+                    profile, title, progress, title_plays, show_details_cache.get(title.id), filler_keys
+                )
+                if resolved is None:
+                    # Nothing aired is left (or no answer yet): the last
+                    # episode watched, as before, else the stored one.
+                    anchor, _done = completion.watch_anchor(title_plays)
+                    resolved = next(
+                        (e for e in _walk_data()["episodes"].get(title.id, []) if (e.season, e.episode) == anchor),
+                        None,
+                    ) or ep
+                elif changed:
+                    # A player's position belonged to the old episode.
+                    WatchProgress.objects.filter(pk=progress.pk).update(
+                        current_episode=resolved, position_seconds=0, duration_seconds=None
+                    )
+                ep = resolved
+                if ep.id == stored_id:
+                    watch_count = watch_counts_by_episode.get(ep.id, 0)
+                else:
+                    watch_count = _walk_data()["counts"].get(title.id, {}).get(ep.id, 0)
                 season, episode_number = ep.season, ep.episode
                 still_url, episode_name = _episode_still_and_name(title, ep, season_cache)
 
@@ -526,6 +540,7 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
                         percent = min(100, round(watched_total / total_show_eps * 100)) if total_show_eps else 0
                         caption = f"{remaining_show_eps}E left"
                         status_label = caption
+                        eps_left = remaining_show_eps
                         typical_runtime = show_details.get("episode_run_time")
                         if typical_runtime and remaining_show_eps:
                             remaining_minutes = remaining_show_eps * typical_runtime
@@ -537,6 +552,7 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
                         remaining_minutes = sum(rt for n, rt in tmdb_episodes if n > ep.episode)
                         caption = f"{remaining_eps}E left"
                         status_label = caption
+                        eps_left = remaining_eps
                         if remaining_minutes:
                             time_left = format_duration(remaining_minutes)
                             caption += f", {format_duration(remaining_minutes)} remaining"
@@ -585,6 +601,14 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
                 "caption": caption,
                 "status_label": status_label,
                 "time_left": time_left,
+                # The card's right-hand text on hover (poster_card.html): a
+                # show's episodes left and this episode's time left ("9 left,
+                # 24m"), a movie's time left ("1h 14m left"); no percent.
+                "cw_meta": (
+                    ", ".join(x for x in (f"{eps_left} left", time_left) if x)
+                    if eps_left is not None
+                    else (f"{time_left} left" if time_left else "")
+                ),
                 "season": season,
                 "episode_number": episode_number,
                 "episode_name": episode_name,
@@ -1849,18 +1873,22 @@ def ready_to_watch_queue(profile, queue_size=3):
     if not progress:
         return None, []
 
-    ep = progress.current_episode
-    upcoming = list(
-        Episode.objects.filter(title=progress.title, season=ep.season, episode__gt=ep.episode).order_by("episode")[
-            :queue_size
-        ]
-    )
-    if not upcoming:
-        upcoming = list(
-            Episode.objects.filter(title=progress.title, season__gt=ep.season).order_by("season", "episode")[
-                :queue_size
-            ]
-        )
+    # The next episode and the ones after it, from TMDB's season lists
+    # (completion.next_episode_key): the local Episode rows are sparse, so
+    # walking them skipped every episode that has no row yet.
+    title = progress.title
+    plays = completion.episode_plays(profile, title)
+    upcoming = []
+    first, _changed = completion.resolve_current_episode(profile, title, progress, plays)
+    if first is not None:
+        upcoming.append(first)
+        now = timezone.now()
+        while len(upcoming) < queue_size:
+            ahead = plays + [(e.season, e.episode, now) for e in upcoming]
+            key = completion.next_episode_key(title, ahead)
+            if not key or key is completion.UNKNOWN:
+                break
+            upcoming.append(completion.episode_row(title, key))
     if not upcoming:
         return None, []
 
@@ -2067,6 +2095,14 @@ def format_duration(total_minutes):
         parts.append(f"{hours}h")
     parts.append(f"{minutes}m")
     return " ".join(parts)
+
+
+def format_hm(total_minutes):
+    """Minutes as "6h 48m" or "45m", never days: the one format every value
+    inside a Stats chart or ranked list uses, so "6.8h" or "2d 1h 26m"
+    never sits next to "1h 38m"."""
+    h, m = divmod(round(total_minutes), 60)
+    return f"{h:,}h {m}m" if h else f"{m}m"
 
 
 def watch_time_breakdown(profile):
@@ -2541,6 +2577,7 @@ def daily_breakdown(profile, days=7):
                     "date": d,
                     "minutes": minutes,
                     "duration": format_duration(minutes),
+                    "hm": format_hm(minutes),
                 }
             )
 
@@ -2550,7 +2587,7 @@ def daily_breakdown(profile, days=7):
 
         return {"days": day_rows, "peak_minutes": peak_minutes, "peak_duration": format_duration(peak_minutes)}
 
-    return _cache_get_or_set(f"stats:daily_breakdown:{profile.id}:{days}", STATS_PAGE_TTL, _compute)
+    return _cache_get_or_set(f"stats:daily_breakdown:v2:{profile.id}:{days}", STATS_PAGE_TTL, _compute)
 
 
 def daily_average(profile, days=7):
@@ -3235,6 +3272,25 @@ def watched_episode_numbers(profile, title, season):
             "episode__episode", flat=True
         )
     )
+
+
+def episode_watchers(viewer, title, season):
+    """{episode_number: [Profile, ...]} for one season - the avatars on the
+    title page's episode rows. Only the viewer and profiles that share
+    their activity are ever looked at (same rule as title_household), so a
+    profile with sharing off never shows up. Two queries, sorted by name."""
+    profiles = {
+        p.pk: p for p in Profile.objects.filter(Q(pk=viewer.pk) | Q(share_activity=True)).order_by("display_name")
+    }
+    seen = {}
+    for pid, number in (
+        WatchEvent.objects.filter(title=title, episode__season=season, profile_id__in=list(profiles))
+        .values_list("profile_id", "episode__episode")
+        .distinct()
+    ):
+        seen.setdefault(number, set()).add(pid)
+    order = list(profiles)
+    return {n: [profiles[pid] for pid in order if pid in ids] for n, ids in seen.items()}
 
 
 def watched_episode_play_counts(profile, title, season):

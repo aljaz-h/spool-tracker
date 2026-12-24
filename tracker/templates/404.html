@@ -9,7 +9,6 @@
   page is the plain colour.
 {% endcomment %}
 {% block title %}Page not found | Spool{% endblock %}
-{% block body_attrs %}{% if err_art_url %} data-hero{% endif %}{% endblock %}
 {% block content %}
 <section class="err-hero{% if err_art_url %} has-art{% endif %}" aria-labelledby="err-title">
   {% if err_art_url %}<div class="err-art" aria-hidden="true"><img src="{{ err_art_url }}" alt=""></div>{% endif %}
@@ -22,5 +21,6 @@
       {% if active_profile %}<a href="{% url 'search' %}" class="btn btn-soft err-btn" onclick="if (document.getElementById('sq-root')) { event.preventDefault(); window.dispatchEvent(new CustomEvent('spool:search')); }">{% icon "search" "w-5 h-5" %}Search</a>{% endif %}
     </div>
   </div>
+  {% if err_art_url %}{% include "tracker/partials/hero_mark.html" %}{% endif %}
 </section>
 {% endblock %}

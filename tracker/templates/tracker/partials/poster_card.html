@@ -26,15 +26,16 @@ to avoid triggering navigation.
 {% endcomment %}
 {% if progress %}
   {% comment %}
-  Continue Watching card: 120px-tall artwork (the episode still for a show
-  with a resolved current episode, otherwise its poster/backdrop), title
-  and episode on a bottom scrim. Movies and shows share the same layout. The footer inside the
-  card is one full-width button whose background is the progress bar
-  (label + "63% · 2d 13h" via cw_footer_label.html) - for a resolved
-  show it's the per-episode button (current_episode is itself the last
-  watched episode), otherwise the whole-title button. Drop /
-  remove reveal in the top-right corner on hover/focus (first tap on
-  touch, see base.html's watch-progress-card handlers).
+  Continue Watching card: the artwork (the episode still for a show with a
+  resolved current episode, otherwise its poster/backdrop), title and
+  episode on a bottom scrim, a thin amber progress line along the bottom.
+  Movies and shows share the same layout. On hover, keyboard focus or the
+  first tap on touch (base.html's watch-progress-card handlers) the title
+  and episode move up and one row shows under them: the amber "Mark
+  watched" pill on the left (for a resolved show the per-episode button,
+  otherwise the whole-title one; both keep their menus) and the time left
+  on the right ("9 left, 24m", a movie "1h 14m left" - progress.cw_meta).
+  Drop and remove show in the top-right corner. The card never changes size.
   {% endcomment %}
   <div class="{{ width_class|default:"w-[280px] flex-none" }} discover-tile watch-progress-card media-card cw-card" id="watch-progress-card-{{ title.pk }}" style="--cw-fill: {{ progress.percent|default:0 }}%" {% if oob %}hx-swap-oob="true"{% endif %}>
     <div class="media-card-art">
@@ -47,7 +48,7 @@ to avoid triggering navigation.
         {% if progress.is_season_finale %}
           <span class="absolute top-2 left-2 z-10 chip chip-primary !bg-primary !text-primary-content pointer-events-none">Season Finale</span>
         {% endif %}
-        <div class="absolute inset-x-0 bottom-0 z-10 px-3 pb-3 pointer-events-none">
+        <div class="cw-text absolute inset-x-0 bottom-0 z-10 px-3 pb-3 pointer-events-none">
           <div class="text-[16px] font-bold text-white truncate leading-tight">{{ title.name }}</div>
           {% if progress.season %}
             <div class="text-[12px] text-white/70 truncate mt-0.5">{% epcode progress.season progress.episode_number %}{% if progress.episode_name %}, {{ progress.episode_name }}{% endif %}</div>
@@ -65,7 +66,7 @@ to avoid triggering navigation.
           hx-swap="outerHTML swap:150ms"
           title="Drop - keeps your watch history, just leaves Watching"
           aria-label="Drop"
-          class="h-7 px-2 rounded-md bg-black/75 text-white/85 text-[12px] font-semibold flex items-center hover:bg-black/90 hover:text-white"
+          class="cw-act px-2.5"
         >Drop</button>
         <button
           type="button"
@@ -75,16 +76,17 @@ to avoid triggering navigation.
           hx-swap="outerHTML swap:150ms"
           title="Remove from Watching"
           aria-label="Remove from Watching"
-          class="w-7 h-7 rounded-md bg-black/75 text-white/85 text-sm leading-none flex items-center justify-center hover:bg-black/90 hover:text-white"
-        >&times;</button>
+          class="cw-act w-8"
+        >{% icon "x" "w-4 h-4" %}</button>
       </div>
     </div>
-    <div class="p-2.5">
+    <div class="cw-foot">
       {% if progress.season %}
-        {% include "tracker/partials/episode_watched_button.html" with title=title season=progress.season episode_number=progress.episode_number watched=progress.watch_count|default:0 watch_count=progress.watch_count|default:0 preview_tmdb_id="" preview_media_type="" preview_name="" footer=True percent=progress.percent status_label=progress.status_label time_left=progress.time_left %}
+        {% include "tracker/partials/episode_watched_button.html" with title=title season=progress.season episode_number=progress.episode_number watched=progress.watch_count|default:0 watch_count=progress.watch_count|default:0 preview_tmdb_id="" preview_media_type="" preview_name="" footer=True status_label=progress.status_label meta=progress.cw_meta %}
       {% else %}
-        {% include "tracker/partials/poster_card_watched_button.html" with title=title compact=True footer=True percent=progress.percent status_label=progress.status_label time_left=progress.time_left watched=watched_by_title|get_item:title.pk watch_count=watch_count_by_title|get_item:title.pk in_progress=in_progress_by_title|get_item:title.pk %}
+        {% include "tracker/partials/poster_card_watched_button.html" with title=title compact=True footer=True status_label=progress.status_label meta=progress.cw_meta watched=watched_by_title|get_item:title.pk watch_count=watch_count_by_title|get_item:title.pk in_progress=in_progress_by_title|get_item:title.pk %}
       {% endif %}
+      {% if progress.cw_meta %}<span class="cw-meta">{{ progress.cw_meta }}</span>{% endif %}
     </div>
   </div>
 {% else %}

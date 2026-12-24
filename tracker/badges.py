@@ -63,36 +63,20 @@ LEVELS = (
     ("Legend", 4000),
 )
 
-# The medal drawn for a level: three stages of three steps (grey, blue, white),
-# then Legend alone in amber. The colours themselves are the --color-medal-*
-# tokens in app.css; the stage picks the outline, the step the frames/pips.
-MEDAL_STAGES = ("grey", "blue", "white", "amber")
-
-
-def medal_stage(level):
-    """(stage index 0-3, step 1-3 within the stage) for a level; Legend is
-    stage 3 with no steps (step 0)."""
-    level = max(1, min(level, len(LEVELS)))
-    if level == len(LEVELS):
-        return 3, 0
-    return (level - 1) // 3, (level - 1) % 3 + 1
-
-
 @dataclass(frozen=True)
 class Category:
     key: str
     name: str
-    shape: str
     blurb: str
 
 
 CATEGORIES = (
-    Category("movies", "Movies", "Ticket", "Features, from the first to the four-thousandth."),
-    Category("tv", "TV shows", "Screen", "Episodes, seasons and the shows you see through to the end."),
-    Category("anime", "Anime", "Reel", "Openings, seasons and simulcasts."),
-    Category("habits", "Habits", "Arch", "When and how you watch: streaks, late nights, weekends."),
-    Category("household", "Household", "House", "Watching together and sharing with the people you live with."),
-    Category("unique", "Unique", "Diamond", "One-off badges. Some stay hidden until the day you earn them."),
+    Category("movies", "Movies", "Features, from the first to the four-thousandth."),
+    Category("tv", "TV shows", "Episodes, seasons and the shows you see through to the end."),
+    Category("anime", "Anime", "Openings, seasons and simulcasts."),
+    Category("habits", "Habits", "When and how you watch: streaks, late nights, weekends."),
+    Category("household", "Household", "Watching together and sharing with the people you live with."),
+    Category("unique", "Unique", "One-off badges. Some stay hidden until the day you earn them."),
 )
 CATEGORY_BY_KEY = {c.key: c for c in CATEGORIES}
 
@@ -188,6 +172,21 @@ BADGES = (
        (3, 6, 10, 15, 19), "{n} different genres", "genres", hidden=True),
 )
 BADGE_BY_KEY = {b.key: b for b in BADGES}
+# A hidden badge nobody has earned is addressed by its place among the
+# hidden ones ("hidden-2"), never by its key, so no page, link or popup
+# gives its name away before it is earned.
+HIDDEN_KEYS = [b.key for b in BADGES if b.hidden]
+
+
+def hidden_token(key):
+    return f"hidden-{HIDDEN_KEYS.index(key) + 1}"
+
+
+def resolve_key(key):
+    """A badge key from a URL: a real key, or a hidden badge's token."""
+    if key.startswith("hidden-") and key[7:].isdigit() and 1 <= int(key[7:]) <= len(HIDDEN_KEYS):
+        return HIDDEN_KEYS[int(key[7:]) - 1]
+    return key
 TOTAL_BADGES = len(BADGES)
 TOTAL_TIERS = TOTAL_BADGES * TIER_COUNT
 
@@ -652,7 +651,7 @@ def badge_card(badge, counts, earned_tiers, holders, size, now=None):
     else:
         caption = f"{count:,} / {target:,}"
     return {
-        "key": badge.key,
+        "key": hidden_token(badge.key) if masked else badge.key,
         "name": "Hidden badge" if masked else badge.name,
         "category": badge.category,
         "icon": "lock" if masked else badge.icon,
@@ -726,7 +725,10 @@ def profile_cards(profile):
 
 def badge_detail(profile, key):
     """The detail popup's data for one badge: its tier ladder, the profile's
-    progress and who else in the household has reached which tier."""
+    progress and who else in the household has reached which tier. A hidden
+    badge not earned yet answers masked however it is asked for (its token or
+    its real key)."""
+    key = resolve_key(key)
     badge = BADGE_BY_KEY.get(key)
     if badge is None:
         return None

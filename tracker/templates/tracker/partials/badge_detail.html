@@ -10,7 +10,7 @@
     {% if d.card.masked %}
       <p class="mt-2 text-sm text-ink-dim">Keep watching. This badge&rsquo;s name and goal stay secret until you earn it.</p>
     {% else %}
-      <p class="mt-2 text-sm text-ink-dim inline-flex items-center gap-2"><span class="cat-dot" data-cat="{{ d.category.key }}" aria-hidden="true"></span>{{ d.category.name }}, tier {{ d.card.tiers_done }} of {{ d.card.tier_total }}, {{ d.card.xp_earned }} XP earned</p>
+      <p class="mt-2 text-sm text-ink-dim inline-flex items-center gap-2">{% category_medal d.category.key %}{{ d.category.name }}, tier {{ d.card.tiers_done }} of {{ d.card.tier_total }}, {{ d.card.xp_earned }} XP earned</p>
       <p class="mt-2 text-[15px] text-ink-dim max-w-sm">{{ d.card.description }}</p>
     {% endif %}
   </div>

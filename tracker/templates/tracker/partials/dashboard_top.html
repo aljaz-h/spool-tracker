@@ -53,6 +53,7 @@
             </div>
           </div>
         </div>
+        {% include "tracker/partials/hero_mark.html" %}
       </section>
     {% endwith %}
   {% else %}
@@ -72,6 +73,4 @@
       </div>
     </section>
   {% endif %}
-  {# When this block reloads (after a cold TMDB cache, or Mark watched) the hero can appear or go: keep the header's hero mode in step. #}
-  <script>document.body.toggleAttribute('data-hero', {% if hero %}true{% else %}false{% endif %});</script>
 </div>

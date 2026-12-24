@@ -1,7 +1,6 @@
 {% extends "tracker/base.html" %}
 {% load ui %}{% load tracker_extras icons %}
 {% block title %}{{ page_title }} | Spool{% endblock %}
-{% block body_attrs %}{% if hero_lazy or hero_items %} data-hero{% endif %}{% endblock %}
 {% block hero_preload %}{% if hero_items %}{% hero_preload hero_items.0.backdrop_url %}{% endif %}{% endblock %}
 {% block content %}
 
@@ -20,6 +19,7 @@
       <section x-show="!failed" class="discover-hero bleed mb-8" role="status" aria-busy="true">
         <span class="sr-only">Loading trending titles</span>
         <div class="skel absolute inset-0 !rounded-none" aria-hidden="true"></div>
+        {% include "tracker/partials/hero_mark.html" %}
       </section>
       <div x-show="failed" x-cloak role="alert" class="mb-6">
         <p class="text-sm text-ink-dim">Couldn't load what's trending.</p>

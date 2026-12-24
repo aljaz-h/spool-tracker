@@ -74,6 +74,31 @@
   <link rel="stylesheet" href="{% static 'dist/app.css' %}">
   {# htmx keeps page snapshots for the back button in localStorage by default; a snapshot of a page with Alpine state in it restores badly, and this one holds household data. A boosted back/forward navigation refetches the page instead (HtmxFullPageMiddleware serves it whole). #}
   <meta name="htmx-config" content='{"historyCacheSize": 0}'>
+  <script>
+    // Hero pages (partials/hero_mark.html): the header floats over the artwork, then takes the
+    // page colour once the hero has scrolled up under it. Looked up afresh every time, because
+    // a boosted navigation, back/forward or a hero that loads later replaces both the header
+    // and the hero. On plain pages there is no mark and the header is solid anyway.
+    (function () {
+      let queued = false;
+      function update() {
+        queued = false;
+        const header = document.querySelector('.app-header');
+        if (!header) return;
+        const mark = document.querySelector('[data-hero-mark]');
+        const hero = mark && mark.parentElement;
+        header.classList.toggle('is-solid', !!hero && hero.getBoundingClientRect().bottom <= header.offsetHeight);
+      }
+      function schedule() { if (!queued) { queued = true; requestAnimationFrame(update); } }
+      window.addEventListener('scroll', schedule, { passive: true });
+      window.addEventListener('resize', schedule);
+      window.addEventListener('pageshow', schedule);
+      window.addEventListener('popstate', schedule);
+      document.addEventListener('DOMContentLoaded', update);
+      document.addEventListener('htmx:afterSettle', schedule);
+      document.addEventListener('htmx:historyRestore', schedule);
+    })();
+  </script>
   <script defer src="{% static 'vendor/htmx.js' %}"></script>
   {% comment %}
     Alpine plugins register via a document-level "alpine:init" listener
@@ -331,15 +356,32 @@
     // lines the panel's left edge up with the button's own, like every
     // grid/detail popover; 'right' lines up the panel's *right* edge
     // instead (Filters buttons sitting at a toolbar's right edge).
+    // The width used for clamping is the panel's own measured one when it is
+    // wider than the caller's figure, and the bottom edge is the phone dock
+    // bar's top while that bar shows (it sits over the bottom of the screen).
+    // When neither side has room the panel takes the roomier side and scrolls.
     window.positionPopover = (button, panel, width, preferAbove = false, align = 'left') => {
       const margin = 8;
       const rect = button.getBoundingClientRect();
-      const desiredLeft = align === 'right' ? rect.right - width : rect.left;
-      panel.style.left = Math.max(margin, Math.min(desiredLeft, window.innerWidth - width - margin)) + 'px';
-      const height = panel.getBoundingClientRect().height;
-      const fitsAbove = rect.top - margin >= height;
-      const fitsBelow = window.innerHeight - rect.bottom - margin >= height;
-      const openAbove = preferAbove ? (fitsAbove || !fitsBelow) : (!fitsBelow && fitsAbove);
+      panel.style.maxHeight = '';
+      // offsetWidth/offsetHeight: the layout size, not the size mid x-transition (scaled).
+      const w = Math.max(width, panel.offsetWidth || 0);
+      const desiredLeft = align === 'right' ? rect.right - w : rect.left;
+      panel.style.left = Math.max(margin, Math.min(desiredLeft, window.innerWidth - w - margin)) + 'px';
+      const dock = document.querySelector('.dock-bar');
+      const dockRect = dock && getComputedStyle(dock).display !== 'none' ? dock.getBoundingClientRect() : null;
+      const floor = dockRect && dockRect.height ? Math.min(window.innerHeight, dockRect.top) : window.innerHeight;
+      const height = panel.offsetHeight || panel.getBoundingClientRect().height;
+      const spaceAbove = rect.top - margin - 6;
+      const spaceBelow = floor - rect.bottom - margin - 6;
+      const fitsAbove = spaceAbove >= height;
+      const fitsBelow = spaceBelow >= height;
+      let openAbove = preferAbove ? (fitsAbove || !fitsBelow) : (!fitsBelow && fitsAbove);
+      if (!fitsAbove && !fitsBelow) {
+        openAbove = spaceAbove > spaceBelow;
+        panel.style.maxHeight = Math.max(spaceAbove, spaceBelow) + 'px';
+        panel.style.overflowY = 'auto';
+      }
       if (openAbove) {
         panel.style.bottom = (window.innerHeight - rect.top + 6) + 'px';
         panel.style.top = 'auto';

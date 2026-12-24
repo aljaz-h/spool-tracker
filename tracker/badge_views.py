@@ -59,6 +59,52 @@ def _sort_key(sort):
     return lambda c: (-c["tiers_done"], -c["percent"], c["name"].lower())
 
 
+def _join(items):
+    items = [str(i) for i in items]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _rims():
+    """How tiers work: the grey rim, then one row per metal with the tiers it
+    covers and their real XP (badges.TIER_XP, badge_medals.TIER_RIMS)."""
+    from . import badge_medals
+
+    rows = [{"tier": 0, "name": "Not earned", "tiers": "Grey until tier 1", "xp": "0 XP"}]
+    for name, colour in (("Bronze", badge_medals.BRONZE), ("Silver", badge_medals.SILVER), ("Gold", badge_medals.GOLD)):
+        tiers = [t for t in range(1, badges.TIER_COUNT + 1) if badge_medals.TIER_RIMS[min(t, 5)] == colour]
+        if not tiers:
+            continue
+        rows.append({
+            "tier": tiers[-1],
+            "name": name,
+            "tiers": f"Tier{'s' if len(tiers) > 1 else ''} {_join(tiers)}",
+            "xp": f"{_join(badges.TIER_XP[t - 1] for t in tiers)} XP",
+        })
+    return rows
+
+
+# The page's order (mockup 13b): Anime and Household share a row.
+PAGE_ORDER = ("movies", "tv", "anime", "household", "habits", "unique")
+
+
+def _lay_out(groups):
+    """Mockup 13b's order, and which tiles go half width: two neighbours of
+    four badges or fewer share a row (whatever the filter left), any other
+    tile spans the page, so the grid never leaves a hole."""
+    groups = sorted(groups, key=lambda g: PAGE_ORDER.index(g["category"].key) if g["category"].key in PAGE_ORDER else 99)
+    i = 0
+    while i < len(groups):
+        g = groups[i]
+        g["half"] = False
+        nxt = groups[i + 1] if i + 1 < len(groups) else None
+        if nxt is not None and len(g["visible"]) <= 4 and len(nxt["visible"]) <= 4:
+            g["half"] = nxt["half"] = True
+            i += 2
+            continue
+        i += 1
+    return groups
+
+
 def _add_page_extras(data):
     """What the redesigned page (mockup 13) draws besides the cards, all from
     profile_cards: "Almost there" (the four badges closest to their next tier),
@@ -80,6 +126,7 @@ def _add_page_extras(data):
         lv["current"] = lv["level"] == current
     data["level_count"] = len(data["levels"])
     data["tier_steps"] = [{"tier": i + 1, "xp": xp} for i, xp in enumerate(badges.TIER_XP)]
+    data["rims"] = _rims()
     for g in data["categories"]:
         g["pct"] = round(g["tiers_done"] * 100 / g["tiers_total"]) if g["tiers_total"] else 0
     # Mockup 27 "Your first badge is close": nothing earned yet, but a real
@@ -107,7 +154,7 @@ def badges_page(request):
         key = _sort_key(sort)
         for group in data["categories"]:
             group["visible"] = sorted((c for c in group["cards"] if _matches(c, flt)), key=key)
-        data["categories"] = [g for g in data["categories"] if g["visible"]]
+        data["categories"] = _lay_out([g for g in data["categories"] if g["visible"]])
     query_base = f"profile={target.pk}&" if target.pk != me.pk else ""
 
     def link(**changes):

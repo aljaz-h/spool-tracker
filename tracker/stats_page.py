@@ -15,21 +15,13 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from .models import MediaType, Title, WatchEvent
+from .selectors import format_hm as _hm
 
 logger = logging.getLogger(__name__)
 STATS_PAGE_TTL = 900  # the same window as selectors.STATS_PAGE_TTL
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-
-
-def _hours(minutes):
-    """Minutes as "211h", "12.8h" under ten, "1h 49m" under two hours."""
-    if minutes < 120:
-        h, m = divmod(round(minutes), 60)
-        return f"{h}h {m:02d}m" if h else f"{m}m"
-    hours = minutes / 60
-    return f"{hours:.1f}h" if hours < 10 else f"{round(hours):,}h"
 
 
 def _names(value):
@@ -73,7 +65,8 @@ def stats_extras(profile):
 
 
 def stats_extras_cache_key(profile_id, today):
-    return f"stats:extras:{profile_id}:{today.isoformat()}"
+    # v2: 0.207.1 changed the chart values to "6h 48m"; an older entry must not be read.
+    return f"stats:extras:v2:{profile_id}:{today.isoformat()}"
 
 
 def _compute(events, today):
@@ -132,13 +125,13 @@ def _compute(events, today):
         "year": year,
         "days": int(total_min // (24 * 60)),
         "hours": int(total_min % (24 * 60) // 60),
-        "movie_hours": _hours(movie_min),
-        "episode_hours": _hours(ep_min),
+        "movie_hours": _hm(movie_min),
+        "episode_hours": _hm(ep_min),
         "movie_pct": round(movie_min * 100 / total_min) if total_min else 0,
         "episode_pct": 100 - round(movie_min * 100 / total_min) if total_min else 0,
-        "per_month": _hours(total_min / today.month),
-        "per_week": _hours(total_min * 7 / days_so_far),
-        "per_day": _hours(total_min / days_so_far),
+        "per_month": _hm(total_min / today.month),
+        "per_week": _hm(total_min * 7 / days_so_far),
+        "per_day": _hm(total_min / days_so_far),
         "months": months,
         "has_plays": bool(year_plays),
     }
@@ -182,7 +175,7 @@ def _compute(events, today):
     avg = [weekday_min[i] / weekday_counts[i] if weekday_counts[i] else 0 for i in range(7)]
     top_avg = max(avg) or 1
     by_weekday = [
-        {"label": WEEKDAYS[i], "minutes": avg[i], "display": _hours(avg[i]) if avg[i] else "", "pct": round(avg[i] * 100 / top_avg), "peak": avg[i] == max(avg) and avg[i] > 0}
+        {"label": WEEKDAYS[i], "minutes": avg[i], "display": _hm(avg[i]) if avg[i] else "", "pct": round(avg[i] * 100 / top_avg), "peak": avg[i] == max(avg) and avg[i] > 0}
         for i in range(7)
     ]
 
@@ -207,7 +200,7 @@ def _compute(events, today):
                 "title": titles[tid],
                 "plays": v["plays"],
                 "episodes": len(v["episodes"]),
-                "watched": _hours(v["minutes"]) if v["minutes"] else "",
+                "watched": _hm(v["minutes"]) if v["minutes"] else "",
                 "rating": latest_rating.get(tid),
             }
             for tid, v in per_title.items()
@@ -218,7 +211,7 @@ def _compute(events, today):
 
     all_min = sum(v["minutes"] for v in per_title.values()) or 1
     time_went = sorted(
-        ({"title": titles[tid], "minutes": v["minutes"], "display": _hours(v["minutes"])} for tid, v in per_title.items() if tid in titles and v["minutes"]),
+        ({"title": titles[tid], "minutes": v["minutes"], "display": _hm(v["minutes"])} for tid, v in per_title.items() if tid in titles and v["minutes"]),
         key=lambda r: -r["minutes"],
     )[:5]
     top_min = time_went[0]["minutes"] if time_went else 1
@@ -274,7 +267,7 @@ def _compute(events, today):
         "most_movies": ranked(True, 4),
         "most_shows": ranked(False, 4),
         "time_went": time_went,
-        "time_went_total": _hours(all_min),
+        "time_went_total": _hm(all_min),
         "ratings": rating_bars if rated else [],
         "rated": rated,
         "rating_avg": round(sum(s * n for s, n in ratings.items()) / rated, 1) if rated else None,

@@ -1,7 +1,6 @@
 {% extends "tracker/base.html" %}
 {% load tracker_extras icons %}
 {% block title %}{{ display_name }} | Spool{% endblock %}
-{% block body_attrs %} data-hero{% endblock %}
 {% block hero_preload %}{% if display_backdrop_url %}{% hero_preload display_backdrop_url %}{% endif %}{% endblock %}
 {% block content %}
 
@@ -341,6 +340,7 @@
         </div>
       </div>
     </div>
+    {% include "tracker/partials/hero_mark.html" %}
   </section>
 
   {# The trailer player; arrives with the lazy blocks (views.title_extras) on a tracked title. #}

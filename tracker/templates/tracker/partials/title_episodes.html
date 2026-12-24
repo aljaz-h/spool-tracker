@@ -3,48 +3,36 @@
 <div id="episodes-panel">
   {% if seasons %}
     <section>
-    <div class="section-head">
-      <h2 class="section-title">Seasons</h2>
-      {% if season_watched_count or season_remaining_count %}
-        <span class="text-[13px] text-ink-dim truncate max-sm:hidden">Season {{ season }}, {{ season_watched_count }} watched, {{ season_remaining_count }} left{% if season_remaining_runtime %}, {{ season_remaining_runtime }} left{% endif %}</span>
-      {% endif %}
-    </div>
-
     {% include "tracker/partials/season_cards.html" %}
 
-    <div class="flex justify-between items-end flex-wrap gap-3 mb-4">
-      <div>
-        <h2 class="section-title">Season {{ season }} Episodes</h2>
-        <div class="meta meta-sm mt-1">
-          <span>{{ episodes|length }} episode{{ episodes|length|pluralize }}</span>
-          {% if season_avg_rating %}<span>&#9733; {{ season_avg_rating }} season avg</span>{% endif %}
-          {% if season_total_runtime %}<span>{{ season_total_runtime }} total</span>{% endif %}
-        </div>
-      </div>
-    </div>
-
     {% comment %}
-      One compact row per episode at every width: thumbnail, code/date/
-      runtime/rating meta line, title, state chips, watched control.
-      Rows are separated by hairlines, not boxed. A watched episode dims
-      slightly; the first unwatched episode right after a watched one is
-      "up next" and gets a subtle amber edge (pure CSS sibling selector
-      in app.css, .ep-row[data-state] - no server-side bookkeeping).
+      One row per episode (mockup 07): thumbnail, "N. Name" with the
+      description below it (an unaired one says when it airs instead), then
+      date, runtime, score and who in the household watched it, in columns
+      that line up from row to row, and the round watched button
+      (episode_watched_button.html: green watched, dark not yet, a clock
+      when it hasn't aired). On a phone the columns fold into one line
+      under the name.
+
+      The next episode (data-next, the same one the hero's "Mark SxEy
+      watched" logs - views._title_next_episode) gets the lighter row and an
+      amber button. A single episode's mark/unmark only swaps its own
+      button, so its response sends spool:next-episode with the new key
+      (views._next_episode_trigger) and the listener below moves data-next.
 
       data-episode="{season}-{episode_number}" is what base.html's
       scrollToEpisodeAnchor() looks for to jump to and briefly highlight
       the episode a Continue Watching / Social Activity card linked to.
-    {% endcomment %}
-    {% comment %}
+
       Long seasons show their first 12 rows plus a "Show all" control, so
-      a 24-episode season doesn't turn the page into a wall. When "up
-      next" (or an #episode-S-E deep link) is further down than that,
+      a 24-episode season doesn't turn the page into a wall. When the next
+      episode (or an #episode-S-E deep link) is further down than that,
       only a window around it (3 before, 8 after) is shown, with "Show
       earlier episodes" above it, rather than expanding the whole season -
       a 366-episode anime season would otherwise render every row.
     {% endcomment %}
     <div
-      class="ep-list flex flex-col gap-1"
+      class="ep-list"
       x-data="{
         all: {% if episodes|length > 12 %}false{% else %}true{% endif %},
         from: -1,
@@ -52,7 +40,7 @@
         init() {
           if (this.all) return;
           const rows = [...this.$el.querySelectorAll('.ep-row')];
-          const upNext = this.$el.querySelector('.ep-row[data-state=watched] + .ep-row[data-state=unwatched]');
+          const upNext = this.$el.querySelector('.ep-row[data-next]');
           const m = location.hash.match(/^#episode-(\d+)-(\d+)$/);
           let focus = upNext ? rows.indexOf(upNext) : -1;
           if (m && +m[1] === {{ season }}) {
@@ -62,42 +50,44 @@
           if (focus >= 12) { this.from = focus - 3; this.to = focus + 8; }
         },
         shown(i) { return this.all || (this.from < 0 ? i < 12 : i >= this.from && i <= this.to); },
+        moveNext(detail) {
+          if (!detail || detail.title !== {{ title.pk|default:0 }}) return;
+          this.$el.querySelectorAll('.ep-row[data-next]').forEach((r) => r.removeAttribute('data-next'));
+          const row = detail.key && this.$el.querySelector('.ep-row[data-episode=&quot;' + detail.key + '&quot;]');
+          if (row) row.setAttribute('data-next', '');
+        },
       }"
+      @spool:next-episode.window="moveNext($event.detail)"
     >
       {% if episodes|length > 12 %}
         <button type="button" x-show="!all && from > 0" x-cloak @click="all = true" class="mb-2 self-start btn btn-sm btn-ghost text-ink-dim">Show earlier episodes</button>
       {% endif %}
       {% for ep in episodes %}
-        <div data-episode="{{ season }}-{{ ep.episode_number }}" data-state="{% if ep.watched %}watched{% elif ep.release_in %}upcoming{% else %}unwatched{% endif %}" {% if episodes|length > 12 %}x-show="shown({{ forloop.counter0 }})"{% endif %} class="episode-card ep-row flex items-center gap-3.5 sm:gap-5 py-1.5 px-2 -mx-2 rounded-lg hover:bg-white/[0.03]">
-          <div class="w-[104px] sm:w-32 aspect-video flex-none rounded-md relative overflow-hidden bg-base-300 {% if not ep.still_url %}{{ title.pk|default:preview_tmdb_id|add:ep.episode_number|gradient_class }}{% endif %}">
+        <div data-episode="{{ season }}-{{ ep.episode_number }}" data-state="{% if ep.watched %}watched{% elif ep.release_in %}upcoming{% else %}unwatched{% endif %}"{% if ep.is_next %} data-next{% endif %} {% if episodes|length > 12 %}x-show="shown({{ forloop.counter0 }})"{% endif %} class="episode-card ep-row">
+          <div class="ep-row-art relative {% if not ep.still_url %}{{ title.pk|default:preview_tmdb_id|add:ep.episode_number|gradient_class }}{% endif %}">
             {% if ep.still_url %}
-              <img src="{{ ep.still_url|poster_size:"w342" }}" alt="" loading="lazy" class="ep-thumb absolute inset-0 w-full h-full object-cover{% if not ep.watched %} spoiler-still{% endif %}">
-            {% endif %}
-            {% if ep.watched %}
-              <span class="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-success text-success-content flex items-center justify-center text-[12px] font-bold shadow" title="Watched">&#10003;</span>
+              <img src="{{ ep.still_url|poster_size:"w342" }}" alt="" loading="lazy" class="ep-thumb{% if not ep.watched %} spoiler-still{% endif %}">
             {% endif %}
           </div>
-          <div class="min-w-0 flex-1">
-            <div class="meta meta-sm">
-              <span class="ep-code font-mono text-base-content">{% epcode season ep.episode_number plain=True %}</span>
+          <div class="ep-row-main">
+            <div class="ep-row-name">{% if title %}<a href="{% url 'episode_detail' title.pk season ep.episode_number %}" class="ep-name">{{ ep.episode_number }}. {{ ep.name }}</a>{% else %}<span class="ep-name">{{ ep.episode_number }}. {{ ep.name }}</span>{% endif %}{% if ep.release_in %} <span class="chip chip-primary">{{ ep.release_in }}</span>{% endif %}{% if ep.is_finale %} <span class="chip">Season Finale</span>{% endif %}{% if ep.filler %} <span class="chip chip-primary !bg-warning/20 !text-warning">Filler</span>{% elif ep.recap %} <span class="chip chip-info">Recap</span>{% endif %}</div>
+            {% if ep.release_in %}
+              {% if ep.aired_on %}<p class="ep-row-desc">Airs {{ ep.aired_on|date:"M j" }}</p>{% endif %}
+            {% elif ep.overview %}
+              <p class="ep-row-desc{% if not ep.watched %} spoiler-text{% endif %}">{{ ep.overview }}</p>
+            {% endif %}
+            <div class="ep-row-meta-sm meta meta-sm">
               {% if ep.aired_on %}<span>{{ ep.aired_on|date:"M j, Y" }}</span>{% endif %}
-              {% if ep.runtime %}<span>{{ ep.runtime }}m</span>{% endif %}
+              {% if ep.runtime %}<span>{{ ep.runtime }} min</span>{% endif %}
               {% if ep.vote_average %}<span>&#9733; {{ ep.vote_average|floatformat:1 }}</span>{% endif %}
             </div>
-            <div class="ep-name text-[15px] font-medium truncate mt-1">{% if title %}<a href="{% url 'episode_detail' title.pk season ep.episode_number %}" class="hover:underline underline-offset-4">{{ ep.name }}</a>{% else %}{{ ep.name }}{% endif %}</div>
-            {% if ep.release_in or ep.is_finale or ep.filler or ep.recap %}
-              <div class="flex flex-wrap gap-1.5 mt-1.5">
-                <span class="ep-upnext chip chip-primary">Up next</span>
-                {% if ep.release_in %}<span class="chip chip-primary">{{ ep.release_in }}</span>{% endif %}
-                {% if ep.is_finale %}<span class="chip">Season Finale</span>{% endif %}
-                {% if ep.filler %}<span class="chip chip-primary !bg-warning/20 !text-warning">Filler</span>{% elif ep.recap %}<span class="chip chip-info">Recap</span>{% endif %}
-              </div>
-            {% else %}
-              <div class="ep-upnext-line mt-1.5"><span class="ep-upnext chip chip-primary">Up next</span></div>
-            {% endif %}
           </div>
-          <div class="flex items-stretch h-8 flex-none">
-            {% include "tracker/partials/episode_watched_button.html" with title=title season=season episode_number=ep.episode_number watched=ep.watched watch_count=ep.watch_count preview_media_type=preview_media_type preview_tmdb_id=preview_tmdb_id preview_name=preview_name %}
+          <span class="ep-col ep-col-date">{% if ep.aired_on %}{{ ep.aired_on|date:"M j" }}{% endif %}</span>
+          <span class="ep-col ep-col-runtime">{% if ep.runtime %}{{ ep.runtime }} min{% endif %}</span>
+          <span class="ep-col ep-col-score">{% if ep.vote_average %}<span class="text-amber">{% icon "star-fill" "w-4 h-4" %}</span>{{ ep.vote_average|floatformat:1 }}{% endif %}</span>
+          <span class="ep-col ep-col-people">{% if ep.watchers %}<span class="flex -space-x-2" title="Watched by {% for p in ep.watchers %}{{ p.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}">{% for p in ep.watchers|slice:":4" %}{% include "tracker/partials/avatar.html" with profile=p size="w-8 h-8 ring-2 ring-base-200" text="text-[13px]" %}{% endfor %}</span>{% endif %}</span>
+          <div class="ep-col-act">
+            {% include "tracker/partials/episode_watched_button.html" with title=title season=season episode_number=ep.episode_number watched=ep.watched watch_count=ep.watch_count upcoming=ep.release_in preview_media_type=preview_media_type preview_tmdb_id=preview_tmdb_id preview_name=preview_name %}
           </div>
         </div>
       {% empty %}

@@ -1020,10 +1020,17 @@
     color: var(--color-ink-dim);
   }
   .dash-tile.bdg-almost { margin-bottom: 1.5rem; }
+  /* One equal column per badge across the full width; two on phones. */
   .bdg-almost-list {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-    gap: 0.5rem 1.5rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem 1.5rem;
+  }
+  @media (min-width: 640px) {
+    .bdg-almost-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1024px) {
+    .bdg-almost-list { grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); }
   }
   .bdg-almost-item {
     display: flex;
@@ -1051,14 +1058,13 @@
     gap: 1.25rem;
   }
   @media (min-width: 1024px) {
-    .bdg-cats { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; }
+    .bdg-cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .bdg-cat:not(.is-half) { grid-column: 1 / -1; }
-    .bdg-cat.is-half .bdg-grid { grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
   }
   .dash-tile.bdg-cat { padding: 1.5rem 1.375rem 1.375rem; }
   .bdg-cat-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 1rem;
     margin-bottom: 1.25rem;
@@ -1074,10 +1080,18 @@
     font-size: 1.375rem;
     font-weight: 700;
   }
+  /* One equal column per badge in the tile (5 for Movies, 6 for TV), so
+     the cards fill the tile's width; two per row on phones. */
   .bdg-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.75rem;
+  }
+  @media (min-width: 640px) {
+    .bdg-grid { grid-template-columns: repeat(min(var(--cols, 4), 3), minmax(0, 1fr)); }
+  }
+  @media (min-width: 1024px) {
+    .bdg-grid { grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); }
   }
   .badge-card.bdg-card {
     justify-content: flex-start;
@@ -1089,17 +1103,17 @@
   .badge-card.bdg-card:hover { background: var(--color-base-300); }
   .bdg-card .badge-card-name {
     margin-top: 0.5rem;
+    font-size: 1rem;
     font-weight: 700;
   }
+  .bdg-card .bdg-md { width: 5.25rem; }
+  .bdg-almost-item .bdg-sm { width: 4rem; }
+  /* Never cut off: the description wraps as far as it needs. */
   .bdg-card-desc {
-    display: -webkit-box;
-    min-height: 2.5rem;
     font-size: 0.875rem;
     line-height: 1.25rem;
     color: var(--color-ink-dim);
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    overflow-wrap: break-word;
   }
   .bdg-card-foot {
     display: flex;
@@ -1108,17 +1122,21 @@
     width: 100%;
     margin-top: auto;
   }
-  .bdg-card-foot .bdg-bar { width: 100%; }
+  .bdg-card-foot .bdg-bar { width: min(100%, 7.5rem); margin-top: 1rem; }
   .bdg-card-count { font-weight: 700; }
   .bdg-card-note {
     font-size: 0.8125rem;
     color: var(--color-ink-dim);
   }
+  /* How tiers work: the grey rim and the three metals, side by side. */
   .bdg-steps {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 0.75rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem 0.75rem;
     text-align: center;
+  }
+  @media (min-width: 640px) {
+    .bdg-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
   .bdg-steps li {
     display: flex;
@@ -1126,31 +1144,15 @@
     align-items: center;
     gap: 0.25rem;
   }
-  .bdg-step-num {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.75rem;
-    height: 2.75rem;
-    margin-bottom: 0.25rem;
-    border-radius: 9999px;
-    background: color-mix(in srgb, var(--color-primary) calc(var(--s, 20) * 1%), var(--color-base-300));
-    font-weight: 700;
-  }
-  .bdg-steps li:nth-child(1) .bdg-step-num { --s: 15; }
-  .bdg-steps li:nth-child(2) .bdg-step-num { --s: 30; }
-  .bdg-steps li:nth-child(3) .bdg-step-num { --s: 50; }
-  .bdg-steps li:nth-child(4) .bdg-step-num { --s: 75; }
-  .bdg-steps li:nth-child(5) .bdg-step-num { --s: 100; color: var(--color-primary-content); }
+  .bdg-steps .bdg { margin-bottom: 0.5rem; }
   @media (max-width: 639px) {
     .dash-tile.bdg-level { flex-direction: column; align-items: flex-start; gap: 1rem; padding: 1.25rem; }
     .bdg-level-name { font-size: 1.75rem; }
     .bdg-levels-list { gap: 0.25rem; }
     .bdg-levels-name { display: none; }
-    .bdg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .bdg-stat-value { font-size: 1.5rem; }
-    .bdg-cat-head { flex-direction: column; }
-    .bdg-cat-head .text-right { text-align: left; }
+    .bdg-cat-head { flex-wrap: wrap; }
+    .bdg-cat-head .text-right { width: 100%; text-align: left; }
   }
 }
 
@@ -1214,7 +1216,8 @@
   .st-kpi-label { font-weight: 600; font-size: 0.9375rem; }
   .st-kpi-note { color: var(--color-ink-dim); font-size: 0.8125rem; }
   .st-kpi-track { margin: 0.375rem 0 0.25rem; }
-  .dash-tile.st-heat { margin-bottom: 1.25rem; }
+  /* A tile straight in a section keeps the row gap to whatever follows. */
+  .st-section > .dash-tile:not(:last-child) { margin-bottom: 1.25rem; }
 
   /* Shared bits: dots, thin tracks, notes. */
   .st-dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 9999px; flex: none; }
@@ -1250,16 +1253,28 @@
   .st-legend button:hover, .st-legend button.is-active { background: var(--color-base-300); color: var(--color-base-content); }
 
   /* Bar charts (hour, weekday, last 7 days, ratings, decades). */
-  .st-bars { display: flex; align-items: flex-end; gap: 0.375rem; height: 9.5rem; }
-  .st-bars li { flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
-  .st-bar { display: block; width: 100%; max-width: 2.25rem; min-height: 3px; border-radius: 5px; background: var(--color-tv); }
+  /* Bar charts: one column per bar on a shared grid. Each column is a
+     subgrid of three rows (value, bar area, label), so every value sits on
+     one line, every bar starts from one bottom line and every label lines
+     up, however a value wraps. The bar area takes the rest of the tile, and
+     a bar is absolutely placed in it, so its height is exactly its share. */
+  .st-bars { flex: 1 1 auto; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-rows: auto minmax(4rem, 1fr) auto; column-gap: 0.375rem; min-height: 9.5rem; }
+  .st-bars li { grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; min-width: 0; text-align: center; }
+  .st-bar-value { grid-row: 1; }
+  .st-bar-track { grid-row: 2; position: relative; display: block; }
+  .st-bar-label { grid-row: 3; }
+  .st-bar { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); display: block; width: 100%; max-width: 2.25rem; min-height: 3px; border-radius: 5px; background: var(--color-tv); }
   .st-bar.is-peak { background: var(--color-primary); }
-  .st-bar-value { font-size: 0.75rem; color: var(--color-ink-dim); margin-bottom: 0.25rem; white-space: nowrap; }
+  .st-bar-value { align-self: end; font-size: 0.75rem; line-height: 1.15; white-space: nowrap; color: var(--color-ink-dim); padding-bottom: 0.25rem; }
   .st-bar-value.is-peak { color: var(--color-base-content); font-weight: 600; }
-  .st-bar-label { font-size: 0.75rem; color: var(--color-ink-dim); margin-top: 0.5rem; min-height: 1rem; white-space: nowrap; }
-  .st-bars-hour { gap: 0.25rem; }
+  .st-bar-label { font-size: 0.75rem; line-height: 1rem; color: var(--color-ink-dim); padding-top: 0.5rem; min-height: 1.5rem; white-space: nowrap; }
+  .st-bars-hour { column-gap: 0.25rem; }
   .st-bars-hour .st-bar { border-radius: 4px; }
-  .st-bars-rating { height: 11rem; }
+  .st-bars-hour .st-bar-label { overflow: visible; }
+  .st-bars-rating { min-height: 11rem; }
+  /* Seven narrow columns of "49h 26m": a step smaller so a value never breaks. */
+  .st-bars-week { column-gap: 0.25rem; }
+  .st-bars-week .st-bar-value { font-size: 0.6875rem; letter-spacing: -0.01em; }
   .st-rating-avg { display: flex; align-items: baseline; gap: 0.5rem; margin: -0.25rem 0 1rem; }
   .st-rating-avg svg { align-self: center; }
   .st-rating-avg b { font-size: 2rem; font-weight: 800; line-height: 1; }
@@ -3060,7 +3075,7 @@
     padding: 3rem 0;
     text-align: center;
   }
-  body[data-hero] .err-hero {
+  body:has([data-hero-mark]) .err-hero {
     min-height: 100vh;
     min-height: 100dvh;
     padding-top: 6rem;
@@ -3472,10 +3487,6 @@
   --color-household: #e0629f;
   --color-level: #4f86d8;
   /* Level medal stages: grey, blue, white, then amber for Legend. */
-  --color-medal-grey: #8a8fa0;
-  --color-medal-blue: #5b8fd9;
-  --color-medal-white: #f2f3f5;
-  --color-medal-amber: #e8a63c;
   /* Compare: the first profile is white, the one it is compared with grey. */
   --color-compare-a: #f2f3f5;
   --color-compare-b: #8a8fa0;
@@ -4077,19 +4088,26 @@
    -------------------------------------------------------------------------- */
 /* Plain pages (calendar, lists, history, stats, settings...): the header
    is the page colour, so content scrolling under it never shows through.
-   Hero pages put data-hero on <body> (block body_attrs in base.html):
-   there the header floats transparent over the artwork with only a slight
-   dark fade at the top. */
+   Hero pages carry a hidden [data-hero-mark] as the last child of their
+   hero section (partials/hero_mark.html). It sits inside the content htmx
+   swaps, so a boosted navigation or back/forward always brings the right
+   one; body attributes would stay behind. There the header floats
+   transparent over the artwork with only a slight dark fade at the top,
+   and turns the page colour (.is-solid, set by base.html) once the page
+   is scrolled past the hero, so content never shows through it. */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 30;
   background: var(--color-base-100);
 }
-body[data-hero] .app-header {
+body:has([data-hero-mark]) .app-header {
   position: fixed;
   inset-inline: 0;
   background: linear-gradient(to bottom, rgb(var(--scrim-rgb) / 0.7) 0%, rgb(var(--scrim-rgb) / 0.35) 60%, rgb(var(--scrim-rgb) / 0) 100%);
+}
+body:has([data-hero-mark]) .app-header.is-solid {
+  background: var(--color-base-100);
 }
 .app-header-row {
   display: grid;
@@ -4717,18 +4735,358 @@ svg.ph {
   }
 }
 
-/* Episode rows (title_episodes.html). Watched rows recede a little; the
-   first unwatched episode straight after a watched one is "up next". */
-.ep-row .ep-upnext,
-.ep-row .ep-upnext-line {
+/* Episode rows (title_episodes.html, ui/episode_row.html; mockup 07):
+   still, "N. Name" over its description, then date, runtime, score and the
+   household's avatars in fixed columns so they line up row to row, and
+   the round watched button. Hairlines between rows; the next episode
+   (data-next, views._title_next_episode) sits on the raised colour with an
+   amber button - no edge, no gradient, no label. */
+.ep-list {
+  display: flex;
+  flex-direction: column;
+}
+.ep-row {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr) 4.25rem 4.25rem 3.75rem 5.25rem 2.5rem;
+  align-items: center;
+  column-gap: 1rem;
+  padding: 0.75rem;
+  margin-inline: -0.75rem;
+  border-radius: 1rem;
+  position: relative;
+}
+.ep-row + .ep-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0.75rem;
+  right: 0.75rem;
+  border-top: 1px solid var(--color-line);
+}
+.ep-row[data-next] {
+  background: var(--color-raised);
+}
+.ep-row[data-next]::before,
+.ep-row[data-next] + .ep-row::before {
+  border-top-color: transparent;
+}
+.ep-row-art {
+  aspect-ratio: 16 / 9;
+  border-radius: 0.625rem;
+  overflow: hidden;
+  background: var(--color-raised);
+}
+.ep-row-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ep-row-main {
+  min-width: 0;
+}
+.ep-row-name {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.ep-row-name a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.ep-row-name .chip {
+  vertical-align: 1px;
+  margin-left: 0.25rem;
+}
+.ep-row-desc {
+  margin-top: 0.1875rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--color-ink-dim);
+}
+.ep-row-meta-sm {
   display: none;
 }
-.ep-row[data-state="watched"] .ep-name,
-.ep-row[data-state="watched"] .meta {
-  opacity: 0.6;
+.ep-col {
+  font-size: 0.875rem;
+  color: var(--color-ink-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.ep-row[data-state="watched"] .ep-thumb {
-  filter: saturate(0.7) brightness(0.8);
+.ep-col-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--color-ink);
+}
+.ep-col-people {
+  display: flex;
+}
+.ep-col-act {
+  display: flex;
+  justify-content: flex-end;
+}
+/* The round watched button (episode_watched_button.html, outside the
+   Continue watching footer): green once watched, dark before, a bare clock
+   while it hasn't aired, amber on the next episode - also when that is a
+   rewatch of one already watched. */
+.ep-check {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 9999px;
+  background: var(--color-track);
+  color: var(--color-ink);
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+.ep-check:hover {
+  background: var(--color-line-strong);
+  color: var(--color-ink);
+}
+.ep-check:active {
+  transform: scale(0.94);
+}
+.ep-check:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.ep-check.is-done {
+  background: var(--color-watched);
+  color: var(--color-page);
+}
+.ep-check.is-done:hover {
+  background: color-mix(in oklab, var(--color-watched) 88%, white);
+}
+.ep-check.is-later {
+  background: transparent;
+  color: var(--color-ink-faint);
+}
+.ep-check.is-later:hover {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+.ep-row[data-next] .ep-check {
+  background: var(--color-amber);
+  color: var(--color-on-amber);
+}
+.ep-row[data-next] .ep-check:hover {
+  background: var(--color-amber-hover);
+}
+.ep-check-count {
+  position: absolute;
+  right: -0.375rem;
+  bottom: -0.25rem;
+  padding: 0 0.3125rem;
+  border-radius: 9999px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 63.99rem) {
+  .ep-row {
+    grid-template-columns: 6.5rem minmax(0, 1fr) 2.5rem;
+    column-gap: 0.875rem;
+  }
+  .ep-col {
+    display: none;
+  }
+  .ep-row-meta-sm {
+    display: flex;
+    margin-top: 0.25rem;
+  }
+}
+@media (max-width: 39.99rem) {
+  .ep-row {
+    grid-template-columns: 5.5rem minmax(0, 1fr) 2.5rem;
+    column-gap: 0.75rem;
+    padding: 0.625rem;
+    margin-inline: -0.625rem;
+  }
+  .ep-row-desc {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-check { transition: none; }
+  .ep-check:active { transform: none; }
+}
+
+/* Season picker (season_cards.html): head row with the season summary and
+   the "Mark season watched" pill, then one tile per season. */
+.season-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.season-mark {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: 0.125rem;
+}
+.season-pill,
+.season-pill-chev {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.5rem;
+  background: var(--color-raised);
+  color: var(--color-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.15s ease;
+}
+.season-pill {
+  padding: 0 1rem 0 1.125rem;
+  border-radius: 9999px 0.375rem 0.375rem 9999px;
+}
+.season-pill-chev {
+  justify-content: center;
+  width: 2.5rem;
+  border-radius: 0.375rem 9999px 9999px 0.375rem;
+  color: var(--color-ink-dim);
+}
+.season-pill:hover,
+.season-pill-chev:hover,
+.season-pill-chev.is-open {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+.season-pill.is-complete {
+  background: color-mix(in oklab, var(--color-watched) 18%, var(--color-raised));
+  color: var(--color-watched);
+}
+.season-pill:disabled,
+.season-pill-chev:disabled {
+  opacity: 0.45;
+  cursor: default;
+  background: var(--color-raised);
+}
+.season-pill:focus-visible,
+.season-pill-chev:focus-visible,
+.season-tile:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.season-tiles {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(15rem, calc((100% - 2rem) / 3));
+  gap: 1rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 0.25rem;
+  margin-bottom: 1.25rem;
+}
+.season-tile {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-width: 0;
+  padding: 0.5rem 1rem 0.5rem 0.5rem;
+  border-radius: 1rem;
+  background: color-mix(in oklab, var(--color-page) 60%, var(--color-surface));
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+.season-tile:hover {
+  background: color-mix(in oklab, var(--color-raised) 60%, var(--color-surface));
+}
+.season-tile[aria-current="true"] {
+  background: var(--color-raised);
+}
+.season-tile.is-announced .season-tile-art img {
+  opacity: 0.5;
+}
+.season-tile-art {
+  position: relative;
+  flex: none;
+  width: 3.75rem;
+  aspect-ratio: 2 / 3;
+  border-radius: 0.5rem;
+  overflow: hidden;
+  background: var(--color-raised);
+}
+.season-tile-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.season-tile-num {
+  position: absolute;
+  left: 0.375rem;
+  bottom: 0.125rem;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--color-ink);
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.7);
+}
+.season-tile-badge {
+  position: absolute;
+  top: 0.3125rem;
+  right: 0.3125rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 9999px;
+}
+.season-tile-badge.is-done {
+  background: var(--color-watched);
+  color: var(--color-page);
+}
+.season-tile-badge.is-watching {
+  background: var(--color-watching);
+  color: var(--color-page);
+}
+.season-tile-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  color: var(--color-ink-dim);
+}
+.season-tile-text > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.season-tile-name {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+@media (max-width: 39.99rem) {
+  .season-head {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .season-tiles {
+    grid-auto-columns: 13rem;
+    gap: 0.75rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .season-pill, .season-pill-chev, .season-tile { transition: none; }
 }
 /* "Blur unwatched episodes" (Settings > Appearance): the still of an episode
    the profile hasn't watched yet. Scaled up a little so the blur doesn't
@@ -4746,23 +5104,10 @@ body[data-blur-unwatched="on"] .spoiler-text,
   display: none;
 }
 @media (hover: hover) {
-  body[data-blur-unwatched="on"] .ep-row .relative:hover > .spoiler-still {
+  body[data-blur-unwatched="on"] .ep-row .ep-row-art:hover > .spoiler-still {
     filter: none;
     transform: none;
   }
-}
-.ep-row[data-state="watched"] + .ep-row[data-state="unwatched"] {
-  box-shadow: inset 2px 0 0 var(--color-primary);
-  background: linear-gradient(90deg, color-mix(in oklab, var(--color-primary) 7%, transparent), transparent 60%);
-}
-.ep-row[data-state="watched"] + .ep-row[data-state="unwatched"] .ep-code {
-  color: var(--color-primary);
-}
-.ep-row[data-state="watched"] + .ep-row[data-state="unwatched"] .ep-upnext {
-  display: inline-flex;
-}
-.ep-row[data-state="watched"] + .ep-row[data-state="unwatched"] .ep-upnext-line {
-  display: block;
 }
 
 /* daisyUI buttons: full pills. Primary is amber, secondary (btn-soft) the
@@ -6262,63 +6607,11 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
     color: var(--color-primary-content);
   }
 
-  /* Season cards (partials/season_cards.html): the left button doubles as
-     the progress bar (--fill from the left), the right is a square chevron
-     that opens that season's "Mark episodes" menu. */
-  .smark,
-  .smark-chev {
-    height: 2.25rem;
-    border-radius: 10px;
-    background: var(--color-base-300);
-    color: var(--color-ink-dim);
-    font-size: 0.8125rem;
-    font-weight: 700;
-    cursor: pointer;
-    transition: filter 0.15s, color 0.15s;
-  }
-  .smark {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.4rem;
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--color-success) 45%, var(--color-base-300)) var(--fill, 0%),
-      var(--color-base-300) var(--fill, 0%)
-    );
-    color: var(--color-base-content);
-  }
-  .smark.is-complete {
-    background: var(--color-success);
-    color: var(--color-success-content);
-  }
-  .smark-chev {
-    flex: none;
-    width: 2.25rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .smark:hover,
-  .smark-chev:hover {
-    filter: brightness(1.15);
-  }
-  .smark-chev.is-open {
-    box-shadow: inset 0 0 0 1px var(--color-line);
-  }
-  /* Continue Watching card (partials/poster_card.html): one panel holding
-     the artwork and a full-width footer button - the same progress-fill
-     .smark, 40px, label left / "63% · 2d 13h" right. */
+  /* Continue Watching card (partials/poster_card.html): the artwork panel;
+     .dash-continue below lays out its hover row. */
   .cw-card {
     background: var(--color-base-200);
-    border: 1px solid var(--color-line);
     border-radius: 14px;
-    transition: border-color 0.15s;
-  }
-  .cw-card:hover,
-  .cw-card:focus-within {
-    border-color: var(--color-line-strong);
-    border-color: color-mix(in srgb, var(--color-ink) 28%, var(--color-line));
   }
   .cw-card .media-card-art {
     border-radius: 13px 13px 0 0;
@@ -6327,19 +6620,6 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
     aspect-ratio: auto;
     height: 120px;
     border-radius: 13px 13px 0 0;
-  }
-  .smark.cw-foot {
-    width: 100%;
-    height: 2.5rem;
-    justify-content: space-between;
-    padding: 0 0.75rem;
-    font-size: 0.8125rem;
-  }
-  .smark.cw-foot:focus-visible,
-  .landscape-row .smark.cw-foot:focus-visible {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 2px;
-    border-radius: 10px;
   }
   /* Wrapped's own page shell (templates/tracker/wrapped_base.html): a slim
      bar and one centered column - not the app's dashboard layout. */
@@ -8205,28 +8485,6 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
       min-height: 2.25rem;
     }
   }
-  .smark:disabled,
-  .smark-chev:disabled {
-    opacity: 0.45;
-    cursor: default;
-    filter: none;
-  }
-  /* The notch pointing at the chevron (--notch-x is set when the menu opens). */
-  .season-menu::before {
-    content: "";
-    position: absolute;
-    top: -6px;
-    left: calc(var(--notch-x, 24px) - 6px);
-    width: 11px;
-    height: 11px;
-    background: var(--color-base-200);
-    border-left: 1px solid var(--color-line);
-    border-top: 1px solid var(--color-line);
-    transform: rotate(45deg);
-  }
-  .season-menu.menu-above::before {
-    display: none;
-  }
   .atile-accent,
   .atile-accent:hover {
     color: var(--color-primary);
@@ -9635,91 +9893,49 @@ html[data-theme] {
 }
 
 /* --------------------------------------------------------------------------
-   Badges and levels (tracker/badges.py). One shape per category, coloured by
-   state: colour only once something is earned or under way, green when
-   finished, white for 24 hours after an unlock.
+   Badges and levels (tracker/badges.py): the medals are flat inline SVG
+   (tracker/badge_medals.py, mockup 13b); these rules only size them.
    -------------------------------------------------------------------------- */
 @layer components {
-  .cat-dot {
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    border-radius: 9999px;
-    flex: none;
-    background: var(--color-ink-dim);
-  }
-  .cat-dot[data-cat="movies"] { background: var(--color-movie); }
-  .cat-dot[data-cat="tv"] { background: var(--color-tv); }
-  .cat-dot[data-cat="anime"] { background: var(--color-anime); }
-  .cat-dot[data-cat="habits"] { background: var(--color-habits); }
-  .cat-dot[data-cat="household"] { background: var(--color-household); }
-
-  .bdg {
-    --bdg-c: var(--color-ink-dim);
-    --bdg-ring: var(--bdg-c);
-    --bdg-h: 4rem;
-    position: relative;
+  .bdg,
+  .medal,
+  .bdg-cat-medal {
     display: inline-block;
     flex: none;
-    height: var(--bdg-h);
-    width: calc(var(--bdg-h) * 56 / 64);
-    color: var(--bdg-c);
+    line-height: 0;
   }
-  .bdg-sm { --bdg-h: 2.75rem; }
-  .bdg-md { --bdg-h: 4.25rem; }
-  .bdg-lg { --bdg-h: 7.5rem; }
-  .bdg-movies { --bdg-c: var(--color-movie); }
-  .bdg-tv { --bdg-c: var(--color-tv); }
-  .bdg-anime { --bdg-c: var(--color-anime); }
-  .bdg-habits { --bdg-c: var(--color-habits); }
-  .bdg-household { --bdg-c: var(--color-household); }
-  .bdg-unique { --bdg-c: var(--color-ink-dim); }
-  .bdg-complete { --bdg-ring: var(--color-success); }
-  .bdg-new { --bdg-ring: var(--color-white); }
-  .bdg-progress { --bdg-ring: var(--color-track); }
-  .bdg-locked,
-  .bdg-hidden {
-    --bdg-c: #5a5d65;
-    --bdg-ring: var(--color-track);
-  }
-  .bdg-frame {
-    position: absolute;
-    inset: 0;
+  .bdg .badge-medal,
+  .medal .badge-medal,
+  .bdg-cat-medal .badge-medal,
+  .level-dot .badge-medal {
+    display: block;
     width: 100%;
-    height: 100%;
-    overflow: visible;
-    fill: var(--color-base-200);
-    stroke: var(--bdg-ring);
-    stroke-width: 3;
-    stroke-linejoin: round;
-    stroke-linecap: round;
+    height: auto;
   }
-  .bdg-hole {
-    fill: none;
-  }
-  .bdg-glyph {
+  .bdg-sm { width: 2.75rem; }
+  .bdg-md { width: 4.5rem; }
+  .bdg-lg { width: 7.5rem; }
+  .bdg-cat-medal { width: 3.25rem; }
+  p .bdg-cat-medal { width: 1.25rem; }
+  .medal-lg { width: 7.5rem; }
+  .medal-sm { width: 2.25rem; }
+  .medal-xs { width: 1.75rem; }
+  /* The level medal on an avatar: small, on the bottom-right corner, its
+     centre on the avatar's edge, so it neither hangs below nor hides the
+     face. The avatar wrapper is position: relative. */
+  .level-dot {
     position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 40%;
-    aspect-ratio: 1;
-    transform: translate(-50%, -50%);
+    right: -0.3125rem;
+    bottom: -0.3125rem;
+    display: block;
+    width: 1.125rem;
+    line-height: 0;
   }
-  .bdg-screen .bdg-glyph { top: 42%; }
-  .bdg-house .bdg-glyph { top: 57%; }
-
-  .pips {
-    display: inline-flex;
-    gap: 4px;
+  .level-dot-lg {
+    right: -0.25rem;
+    bottom: -0.25rem;
+    width: 1.75rem;
   }
-  .pip {
-    width: 14px;
-    height: 8px;
-    border-radius: 3px;
-    background: var(--color-track);
-  }
-  .pip-earned { background: var(--color-white); }
-  .pip-complete { background: var(--color-success); }
   .badge-card {
     display: flex;
     flex-direction: column;
@@ -9740,32 +9956,6 @@ html[data-theme] {
     line-height: 1.25;
   }
 
-  /* Level medals: one flat SVG per level (see badges_ui.medal_svg). The stage
-     sets the colour, the size class the width. */
-  .medal { display: block; height: auto; flex: none; }
-  .medal-lg { width: 7.5rem; }
-  .medal-sm { width: 2.5rem; }
-  .medal-xs { width: 1.875rem; }
-  .medal-stage-0 { color: var(--color-medal-grey); }
-  .medal-stage-1 { color: var(--color-medal-blue); }
-  .medal-stage-2 { color: var(--color-medal-white); }
-  .medal-stage-3 { color: var(--color-medal-amber); }
-  /* The small medal on an avatar's bottom-right corner, about 10px out. */
-  .level-dot {
-    position: absolute;
-    right: -0.625rem;
-    bottom: -0.625rem;
-    display: block;
-    line-height: 0;
-    filter: none;
-  }
-  .level-dot .medal { width: 1.875rem; }
-  .level-dot-lg .medal { width: 2.5rem; }
-  .level-dot-lg { right: -0.75rem; bottom: -0.75rem; }
-  /* The Badges page strip: levels not reached yet are dimmed. */
-  .level-strip-item:not(.is-reached) .medal { opacity: 0.4; }
-  .level-strip-item .medal { width: 3rem; }
-  .level-strip-item.is-reached .medal { opacity: 1; }
   .tier-mark {
     display: inline-flex;
     align-items: center;
@@ -10023,55 +10213,6 @@ html[data-theme] {
     color: var(--color-ink-faint);
   }
 
-  /* Episode row: still, number and name, date and runtime, one action. */
-  .ep-line {
-    display: grid;
-    grid-template-columns: 8.25rem minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: 1.25rem;
-    padding: 0.75rem;
-    border-radius: 1rem;
-  }
-  .ep-line.is-next {
-    background: var(--color-raised);
-  }
-  .ep-line-art {
-    position: relative;
-    aspect-ratio: 16 / 9;
-    border-radius: 0.75rem;
-    overflow: hidden;
-    background: var(--color-raised);
-  }
-  .ep-line-art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  .ep-line-name {
-    font-size: 1.0625rem;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .ep-line-sub {
-    margin-top: 0.125rem;
-    color: var(--color-ink-dim);
-  }
-  .ep-line-desc {
-    margin-top: 0.375rem;
-    max-width: 44rem;
-    font-size: 0.875rem;
-    line-height: 1.45;
-    color: var(--color-ink-dim);
-    display: -webkit-box;
-    -webkit-line-clamp: 1;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  @media (max-width: 47.99rem) {
-    .ep-line-desc {
-      -webkit-line-clamp: 2;
-    }
-  }
   /* /ui-kit/ only: marks an example filled with sample content. */
   .kit-sample {
     display: inline-block;
@@ -10084,40 +10225,6 @@ html[data-theme] {
     font-weight: 600;
     vertical-align: middle;
   }
-  .ep-line-meta {
-    display: flex;
-    gap: 2rem;
-    color: var(--color-ink-dim);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .ep-line-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.75rem;
-    height: 2.75rem;
-    border-radius: 9999px;
-    color: var(--color-ink-dim);
-  }
-  .ep-line-action.is-done {
-    background: var(--color-watched);
-    color: var(--color-page);
-  }
-  .ep-line-action.is-next {
-    background: var(--color-amber);
-    color: var(--color-on-amber);
-  }
-  @media (max-width: 47.99rem) {
-    .ep-line {
-      grid-template-columns: 5.5rem minmax(0, 1fr) auto;
-      gap: 0.875rem;
-    }
-    .ep-line-meta {
-      display: none;
-    }
-  }
-
   /* Schedule guide: one row per household member, blocks on a timeline.
      Narrow screens list the blocks instead of drawing the timeline. */
   .sched-guide {
@@ -10441,7 +10548,7 @@ html[data-theme] {
    -------------------------------------------------------------------------- */
 /* Outside the layer on purpose: #main carries pt-* utilities, which beat
    anything in @layer components. */
-body[data-hero] #main {
+body:has([data-hero-mark]) #main {
   padding-top: 0;
 }
 /* Same reason: the slot buttons' wrapper carries flex-col. */
@@ -10567,14 +10674,15 @@ body[data-hero] #main {
   }
   /* Mockup 01's Continue watching card: the still alone, 16:9, title and
      episode on the scrim and a thin amber progress line along the bottom.
-     The card's own footer button (mark the next episode watched, open the
-     plays menu) is kept: it sits over the bottom of the still and shows on
-     hover, keyboard focus or the first tap on touch (base.html's
-     .tile-hover / .tile-focus / .mobile-options-open). */
+     On hover, keyboard focus or the first tap on touch (base.html's
+     .tile-hover / .tile-focus / .mobile-options-open) the title and episode
+     move up and one row shows beneath them: the amber "Mark watched" pill
+     (its menus unchanged) and the time left on the right. Drop and remove
+     sit top right as two matching buttons. Nothing changes the card's size;
+     the progress line stays. */
   .dash-continue .cw-card {
     position: relative;
     background: var(--color-base-200);
-    border: 0;
     border-radius: 1rem;
     overflow: hidden;
   }
@@ -10586,30 +10694,85 @@ body[data-hero] #main {
     height: auto;
     aspect-ratio: 16 / 9;
   }
-  .dash-continue .cw-art > .absolute.bottom-0 {
+  .dash-continue .cw-text {
     padding-bottom: 1.125rem;
+    transition: transform 0.2s ease;
   }
-  .dash-continue .cw-card > div:last-child {
-    padding: 0;
+  .dash-continue .cw-foot {
     position: absolute;
     inset-inline: 0;
     bottom: 0;
     z-index: 15;
-  }
-  .dash-continue .smark.cw-foot {
-    height: 2.5rem;
-    border-radius: 0;
-    background: rgb(var(--scrim-rgb) / 0.88);
-    color: var(--color-base-content);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0 0.75rem 0.875rem;
     opacity: 0;
-    transition: opacity 0.15s;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
   }
-  .dash-continue .smark.cw-foot.is-complete {
-    background: var(--color-success);
-    color: var(--color-success-content);
-  }
-  .dash-continue .cw-card:is(.tile-hover, .tile-focus, .mobile-options-open, :focus-within) .smark.cw-foot {
+  .dash-continue .cw-card:is(.tile-hover, .tile-focus, .mobile-options-open, :focus-within) .cw-foot {
     opacity: 1;
+    pointer-events: auto;
+  }
+  .dash-continue .cw-card:is(.tile-hover, .tile-focus, .mobile-options-open, :focus-within) .cw-text {
+    transform: translateY(-2.625rem);
+  }
+  .dash-continue .cw-card:is(.tile-hover, .tile-focus, .mobile-options-open, :focus-within) .art-scrim {
+    /* the same art fade, reaching higher so the raised title stays readable */
+    background: linear-gradient(to top, rgb(var(--scrim-rgb) / 0.94) 0%, rgb(var(--scrim-rgb) / 0.72) 52%, rgb(var(--scrim-rgb) / 0) 88%);
+  }
+  .cw-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 2rem;
+    padding: 0 0.875rem 0 0.75rem;
+    border-radius: 9999px;
+    background: var(--color-amber);
+    color: var(--color-on-amber);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, transform 0.1s ease;
+  }
+  .cw-mark:hover {
+    background: var(--color-amber-hover);
+  }
+  .cw-mark:active {
+    transform: scale(0.96);
+  }
+  .cw-mark:focus-visible,
+  .cw-act:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+  .cw-meta {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-on-media);
+    text-shadow: 0 1px 4px rgb(var(--scrim-rgb) / 0.8);
+  }
+  .cw-act {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 2rem;
+    border-radius: 0.625rem;
+    background: rgb(var(--scrim-rgb) / 0.72);
+    color: var(--color-on-media);
+    font-size: 0.75rem;
+    font-weight: 600;
+    transition: background-color 0.15s ease;
+  }
+  .cw-act:hover {
+    background: rgb(var(--scrim-rgb) / 0.9);
   }
   .dash-continue .cw-card::after {
     content: "";
@@ -10623,11 +10786,11 @@ body[data-hero] #main {
     border-radius: 0 2px 2px 0;
     pointer-events: none;
   }
-  .dash-continue .cw-card:is(.tile-hover, .tile-focus, .mobile-options-open, :focus-within)::after {
-    opacity: 0;
-  }
   @media (prefers-reduced-motion: reduce) {
-    .dash-continue .smark.cw-foot {
+    .dash-continue .cw-foot,
+    .dash-continue .cw-text,
+    .cw-mark,
+    .cw-act {
       transition: none;
     }
   }
@@ -11445,19 +11608,22 @@ html.sq-lock {
   margin-top: 0.75rem;
   font-weight: 400;
 }
-/* Episode rows on the title page: the name first, then the code and facts (mockup 07). */
-.tl-panel .ep-row > .min-w-0 {
-  display: flex;
-  flex-direction: column;
-}
-.tl-panel .ep-row .ep-name {
-  order: -1;
-  margin-top: 0;
-  font-size: 1rem;
-  font-weight: 600;
-}
-.tl-panel .ep-row .meta {
-  margin-top: 0.25rem;
+/* Menus in a hero. Each hero is its own stacking context (isolation, for
+   its art layers), so a menu inside it, z-index 50 or not, could only stack
+   inside the hero: "Add to list" and "Rate" opened behind the title tabs
+   and the season cards that follow it. While one of its menus is open
+   (its button says aria-expanded="true"), the whole hero rises above the
+   page that follows, still under the header (z 30). Panels stay where
+   they are in the page, so their htmx events, inherited hx-* attributes
+   and the tab order keep working. */
+@layer components {
+  :is(.tl-hero, .dash-hero, .pf-hero, .discover-hero, .err-hero):has([aria-expanded="true"]) {
+    position: relative;
+    z-index: 25;
+  }
+  .discover-hero-slide:has([aria-expanded="true"]) {
+    z-index: 25;
+  }
 }
 @layer components {
   .tl-hero {
@@ -11698,8 +11864,12 @@ html.sq-lock {
     flex-direction: column;
     gap: 1.25rem;
   }
+  /* It sticks under the header: a strip of page colour behind it, so the
+     season cards and episodes scrolling under it never show through. */
   .tl-tabs {
-    margin-bottom: 1.25rem;
+    margin: -0.5rem 0 0.75rem;
+    padding: 0.5rem 0;
+    background: var(--color-base-100);
     overflow-x: auto;
     scrollbar-width: none;
   }

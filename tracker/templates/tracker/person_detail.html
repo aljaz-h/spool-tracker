@@ -2,7 +2,6 @@
 {% load static tracker_extras icons %}
 {% block title %}{{ person.name }} | Spool{% endblock %}
 {% block meta_description %}{{ person.name }}: filmography, what you have watched and what is left.{% endblock %}
-{% block body_attrs %} data-hero{% endblock %}
 {# The portrait: the hero's own image, fetched before the stylesheet and fonts. #}
 {% block hero_preload %}{% if person.profile_url %}<link rel="preload" as="image" href="{{ person.profile_url|tmdb_size:"w342" }}" fetchpriority="high">{% endif %}{% endblock %}
 {% block content %}
@@ -56,9 +55,10 @@
               <span class="pf-pill is-primary is-disabled" aria-disabled="true">{% icon "refresh-cw" "w-4 h-4" %}Pick something unwatched</span>
             {% endif %}
             {% if unwatched_count and my_lists %}
-              <div class="relative" x-data="{ open: false }">
-                <button type="button" class="pf-pill" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true">{% icon "plus" "w-4 h-4" %}Add unwatched to a list</button>
-                <div x-show="open" x-cloak x-transition @click.outside="open = false" @keydown.escape.window="open = false" class="menu-surface absolute left-0 z-30 mt-2 w-64 p-1.5">
+              {# Opens upward when the space below (above the phone dock bar) is too short for it. #}
+              <div class="relative" x-data="{ open: false, up: false }">
+                <button type="button" class="pf-pill" @click="open = !open; if (open) { const r = $el.getBoundingClientRect(), d = document.querySelector('.dock-bar'), f = d && d.getBoundingClientRect().height ? Math.min(innerHeight, d.getBoundingClientRect().top) : innerHeight; up = f - r.bottom < 300 && r.top > f - r.bottom }" :aria-expanded="open.toString()" aria-haspopup="true">{% icon "plus" "w-4 h-4" %}Add unwatched to a list</button>
+                <div x-show="open" x-cloak x-transition @click.outside="open = false" @keydown.escape.window="open = false" class="menu-surface absolute left-0 z-30 w-64 p-1.5" :class="up ? 'bottom-full mb-2' : 'top-full mt-2'">
                   <div class="px-2 pt-1 pb-1.5 text-[12.5px] text-ink-dim">Add their {{ unwatched_count }} unwatched credit{{ unwatched_count|pluralize }} to</div>
                   <div class="max-h-56 overflow-y-auto">
                     {% for list in my_lists %}
@@ -76,6 +76,7 @@
         {% endif %}
       </div>
     </div>
+    {% include "tracker/partials/hero_mark.html" %}
   </section>
 
   <div class="dash-rows pf-rows">

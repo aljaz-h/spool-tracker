@@ -1,0 +1,2 @@
+{# Marks the hero this sits in (the last child of a full-bleed hero section). It lives inside the page content that htmx swaps, not on <body>, whose attributes a boosted navigation keeps: app.css styles the header with body:has([data-hero-mark]), and base.html turns the header solid once the page is scrolled past mark.parentElement. #}
+<span data-hero-mark hidden></span>
