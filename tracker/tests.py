@@ -30543,6 +30543,45 @@ class SpoolBackupTests(TestCase):
         self.assertTrue(WatchList.objects.filter(profile=other, name="Comfort").exists())
         self.assertEqual(WatchEvent.objects.filter(profile=other).count(), 2)
 
+    def _import_as_other(self, data, username):
+        other = Profile.objects.create(
+            user=User.objects.create_user(username, password="pass12345"), display_name=username
+        )
+        path = os.path.join(tempfile.mkdtemp(), "backup.json")
+        with open(path, "w") as f:
+            json.dump(data, f)  # writes Infinity/NaN as JSON does in the wild
+        session = ImportSession.objects.create(
+            profile=other, source="json", status=ImportSession.Status.SCANNING, source_metadata={"path": path}
+        )
+        tasks.scan_import_session(session.id)
+        return other, session
+
+    def test_a_bad_topic_list_never_stops_a_backup_restore(self):
+        for n, topics in enumerate(([float("inf"), float("nan"), "x", True, -4, 1.5], "1,2", {"a": 1}, None)):
+            data = self.backup.build_backup(self.profile)
+            data["content_warning_topics"] = topics
+            other, session = self._import_as_other(data, f"badtopics{n}")
+            tasks.commit_import_session(session.id)
+            session.refresh_from_db()
+            other.refresh_from_db()
+            self.assertEqual(session.status, ImportSession.Status.COMPLETED, topics)
+            self.assertEqual(WatchEvent.objects.filter(profile=other).count(), 2, topics)
+            self.assertTrue(WatchList.objects.filter(profile=other, name="Comfort").exists(), topics)
+            self.assertEqual(other.content_warning_topics, [], topics)
+
+    def test_a_failing_topic_restore_never_stops_a_backup_restore(self):
+        data = self.backup.build_backup(self.profile)
+        data["content_warning_topics"] = [3, 4]
+        other, session = self._import_as_other(data, "failtopics")
+        with patch.object(self.backup, "clean_topic_ids", side_effect=RuntimeError("boom")), \
+                self.assertLogs("tracker.backup", level="ERROR"):
+            tasks.commit_import_session(session.id)
+        session.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(session.status, ImportSession.Status.COMPLETED)
+        self.assertEqual(WatchEvent.objects.filter(profile=other).count(), 2)
+        self.assertEqual(other.content_warning_topics, [])
+
 
 _PUBLIC_ADDRINFO = [(2, 1, 6, "", ("93.184.216.34", 443))]
 
@@ -47829,10 +47868,50 @@ class ContentWarningTopicsTests(ContentWarningsTestBase):
     def test_restore_sets_topics_only_when_none_chosen(self):
         self.assertTrue(_backup.restore_content_warning_topics(self.profile, {"content_warning_topics": [3, "4", -1, True]}))
         self.profile.refresh_from_db()
-        self.assertEqual(self.profile.content_warning_topics, [3, 4])
+        self.assertEqual(self.profile.content_warning_topics, [3])
         self.assertFalse(_backup.restore_content_warning_topics(self.profile, {"content_warning_topics": [9]}))
         self.profile.refresh_from_db()
-        self.assertEqual(self.profile.content_warning_topics, [3, 4])
+        self.assertEqual(self.profile.content_warning_topics, [3])
+
+    def test_clean_topic_ids_keeps_only_plain_whole_numbers(self):
+        junk = [5, "6", "x", True, False, -2, 0, 1.5, 7.0, float("inf"), float("-inf"), float("nan"),
+                None, [1], {"id": 1}, 2**40, 1e300, 5, 7]
+        self.assertEqual(_backup.clean_topic_ids(junk), [5, 7])
+
+    def test_clean_topic_ids_reads_json_infinity_and_nan_without_failing(self):
+        data = json.loads('{"content_warning_topics": [Infinity, -Infinity, NaN, 4, 4.0, 1e999]}')
+        self.assertEqual(_backup.clean_topic_ids(data["content_warning_topics"]), [4])
+
+    def test_clean_topic_ids_needs_a_list(self):
+        for value in (None, "12", 12, 12.0, True, {"a": 1}, (1, 2), b"12"):
+            self.assertEqual(_backup.clean_topic_ids(value), [], value)
+
+    def test_clean_topic_ids_stops_at_100_topics(self):
+        self.assertEqual(_backup.clean_topic_ids(list(range(1, 5001))), list(range(1, 101)))
+
+    def test_clean_topic_ids_only_looks_at_the_first_1000_entries(self):
+        self.assertEqual(_backup.clean_topic_ids(["x"] * 1000 + [3]), [])
+        self.assertEqual(_backup.clean_topic_ids([2] * 999 + [3]), [2, 3])
+
+    def test_clean_topic_ids_is_quick_on_a_huge_list(self):
+        import time as _time
+
+        huge = ["x"] * 2_000_000 + list(range(1, 2_000_000))
+        started = _time.perf_counter()
+        self.assertEqual(_backup.clean_topic_ids(huge), [])
+        self.assertLess(_time.perf_counter() - started, 0.5)
+
+    def test_restore_with_a_bad_topic_list_changes_nothing_and_does_not_fail(self):
+        for data in ({"content_warning_topics": "1,2"}, {"content_warning_topics": {"1": 2}},
+                     {"content_warning_topics": [float("nan"), "x", -1]}, {}, None, "junk"):
+            self.assertFalse(_backup.restore_content_warning_topics(self.profile, data), data)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.content_warning_topics, [])
+
+    def test_restore_logs_and_goes_on_when_saving_the_topics_fails(self):
+        with patch.object(Profile, "save", side_effect=RuntimeError("boom")), \
+                self.assertLogs("tracker.backup", level="ERROR"):
+            self.assertFalse(_backup.restore_content_warning_topics(self.profile, {"content_warning_topics": [3]}))
 
 
 class ContentWarningsCleanupAndKeyTests(ContentWarningsTestBase):
