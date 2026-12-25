@@ -30,7 +30,11 @@ scanned), matching
 each item to a local title by its ids the same way history rows are.
 """
 
+import logging
+
 from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 FORMAT = "spool-backup"
 VERSION = 1
@@ -135,31 +139,54 @@ def build_backup(profile):
     }
 
 
+MAX_TOPICS = 100
+# A backup file comes from outside: only this many entries are looked at,
+# so a huge or junk-filled list can't make a restore slow.
+_MAX_TOPIC_ENTRIES = 1000
+_MAX_TOPIC_ID = 2**31 - 1
+
+
 def clean_topic_ids(value):
-    """Whole positive topic ids, no repeats, at most 100."""
+    """Whole positive topic ids, no repeats, at most 100. Anything that isn't
+    a plain whole number (text, true/false, Infinity, NaN, 1.5, negative,
+    zero, absurdly large) is skipped; anything that isn't a list gives []."""
+    if not isinstance(value, list):
+        return []
     out = []
-    for item in value or []:
+    seen = set()
+    for item in value[:_MAX_TOPIC_ENTRIES]:
         if isinstance(item, bool):
             continue
-        try:
-            topic_id = int(item)
-        except (TypeError, ValueError):
+        if isinstance(item, float):
+            # JSON 3.0 is fine; Infinity, NaN and 1.5 are not.
+            if not item.is_integer():
+                continue
+            item = int(item)
+        elif not isinstance(item, int):
             continue
-        if topic_id > 0 and topic_id not in out:
-            out.append(topic_id)
-    return out[:100]
+        if 0 < item <= _MAX_TOPIC_ID and item not in seen:
+            seen.add(item)
+            out.append(item)
+            if len(out) >= MAX_TOPICS:
+                break
+    return out
 
 
 def restore_content_warning_topics(profile, data):
     """Puts a backup's chosen content warning topics back, only when the
     profile hasn't chosen any yet (a restore never replaces a newer
-    choice). Returns True when it set them."""
-    topics = clean_topic_ids(data.get("content_warning_topics"))
-    if not topics or profile.content_warning_topics:
+    choice). Returns True when it set them. A bad topic list never stops a
+    restore: anything unexpected is logged and the topics are left alone."""
+    try:
+        topics = clean_topic_ids(data.get("content_warning_topics") if isinstance(data, dict) else None)
+        if not topics or profile.content_warning_topics:
+            return False
+        profile.content_warning_topics = topics
+        profile.save(update_fields=["content_warning_topics"])
+        return True
+    except Exception:
+        logger.exception("Restoring content warning topics failed; the rest of the restore goes on")
         return False
-    profile.content_warning_topics = topics
-    profile.save(update_fields=["content_warning_topics"])
-    return True
 
 
 def list_summary(data):
