@@ -396,35 +396,41 @@
           {% include "tracker/partials/title_x_gallery.html" with pending=lazy_blocks %}
         </div>
 
-        {% if cw %}
-          {# Content warnings (mockups 50/51): closed until the person asks; above the age ratings. #}
-          <div x-show="tab === 'ages'" x-cloak class="tl-stack">{% include "tracker/partials/content_warnings_tile.html" %}</div>
-        {% endif %}
-        {% if details.age_ratings %}
-          {# Age ratings (movies): every country's rating from TMDB's release dates. #}
-          <div x-show="tab === 'ages'" x-cloak role="tabpanel" class="dash-tile tl-panel">
-            <div class="dash-tile-head"><h2 class="dash-tile-title">Age ratings</h2><span class="dash-tile-note">From TMDB</span></div>
-            {% if age_summary %}
-              <div class="tl-age-sum">
-                {% if age_summary.here %}<div class="tl-age-fact"><span class="tl-age-k">Where you are</span><span class="tl-cert">{{ age_summary.here.rating }}</span><span class="tl-age-sub">{{ age_summary.here.name }}</span></div>{% endif %}
-                {% if age_summary.origin %}<div class="tl-age-fact"><span class="tl-age-k">Original</span><span class="tl-cert">{{ age_summary.origin.rating }}</span><span class="tl-age-sub">{{ age_summary.origin.name }}</span></div>{% endif %}
-                <div class="tl-age-fact is-wide">
-                  <span class="tl-age-k">Most countries say {{ age_summary.top }}</span>
-                  <span class="tl-age-bar" role="img" aria-label="{% for b in age_summary.bars %}{{ b.rating }}: {{ b.count }}{% if not forloop.last %}, {% endif %}{% endfor %}">{% for b in age_summary.bars %}<span style="flex-grow: {{ b.count }}" title="{{ b.rating }}: {{ b.count }}"></span>{% endfor %}</span>
-                  <span class="tl-age-sub">{{ age_summary.top_pct }}% of them</span>
+        {% if cw or details.age_ratings %}
+          {# Content warnings above the age ratings, in one stack so they get the normal gap between tiles (mockup 50). #}
+          <div x-show="tab === 'ages'" x-cloak role="tabpanel" class="tl-stack">
+            {% if cw %}{% include "tracker/partials/content_warnings_tile.html" %}{% endif %}
+            {% if details.age_ratings %}
+              {# Age ratings: every country's rating from TMDB's release dates, summed up; the full list folded. #}
+              <div class="dash-tile tl-panel">
+                <div class="dash-tile-head"><h2 class="dash-tile-title">Age ratings</h2><span class="dash-tile-note">From TMDB</span></div>
+                {% if age_summary %}
+                  <div class="tl-age-sum">
+                    {% if age_summary.here %}<div class="tl-age-fact"><span class="tl-age-k">Where you are</span><span class="tl-age-big">{{ age_summary.here.rating }}</span><span class="tl-age-sub">{{ age_summary.here.name }}</span></div>{% endif %}
+                    {% if age_summary.origin %}<div class="tl-age-fact"><span class="tl-age-k">Original</span><span class="tl-age-big">{{ age_summary.origin.rating }}</span><span class="tl-age-sub">{{ age_summary.origin.name }}</span></div>{% endif %}
+                    <div class="tl-age-fact is-wide">
+                      <span class="tl-age-k">Most countries say</span>
+                      <span class="tl-age-big">{{ age_summary.top }}</span>
+                      <div class="tl-age-bars" role="img" aria-label="{% for b in age_summary.bars %}{{ b.label }}: {{ b.count }} countr{{ b.count|pluralize:"y,ies" }}{% if not forloop.last %}, {% endif %}{% endfor %}">
+                        {% for b in age_summary.bars %}<span class="tl-age-col{% if b.top %} is-top{% endif %}" style="flex-grow: {{ b.count }}"><span class="tl-age-line"></span><span class="tl-age-lab">{{ b.label }} <span class="tl-age-n">{{ b.count }}</span></span></span>{% endfor %}
+                      </div>
+                    </div>
+                  </div>
+                {% endif %}
+                <div class="tl-age-all" x-data="{ open: false }">
+                  <button type="button" class="cw-fold" :class="{ 'is-open': open }" :aria-expanded="open.toString()" aria-controls="tl-age-list" @click="open = !open"><span class="cw-fold-name">Every country</span><span class="cw-fold-count">{{ details.age_ratings|length }}</span>{% icon "chevron-down" "w-4 h-4 cw-fold-chev" %}</button>
+                  <ul id="tl-age-list" class="tl-ages" x-show="open" x-cloak>
+                    {% for r in details.age_ratings %}
+                      <li class="tl-age">
+                        <span class="tl-age-country">{{ r.name }}</span>
+                        <span class="tl-cert">{{ r.rating }}</span>
+                        <span class="tl-age-sub">{% if r.release %}{{ r.release }}{% endif %}{% if r.date %}{% if r.release %}, {% endif %}{{ r.date|date:"M j, Y" }}{% endif %}{% if r.note %}. {{ r.note }}{% endif %}{% if r.descriptors %}. {{ r.descriptors|join:", " }}{% endif %}</span>
+                      </li>
+                    {% endfor %}
+                  </ul>
                 </div>
               </div>
-              <p class="tl-age-from">From {{ age_summary.countries }} countr{{ age_summary.countries|pluralize:"y,ies" }}</p>
             {% endif %}
-            <ul class="tl-ages">
-              {% for r in details.age_ratings %}
-                <li class="tl-age">
-                  <span class="tl-age-country">{{ r.name }}</span>
-                  <span class="tl-cert">{{ r.rating }}</span>
-                  <span class="tl-age-sub">{% if r.release %}{{ r.release }}{% endif %}{% if r.date %}{% if r.release %}, {% endif %}{{ r.date|date:"M j, Y" }}{% endif %}{% if r.note %}. {{ r.note }}{% endif %}{% if r.descriptors %}. {{ r.descriptors|join:", " }}{% endif %}</span>
-                </li>
-              {% endfor %}
-            </ul>
           </div>
         {% endif %}
 

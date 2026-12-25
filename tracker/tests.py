@@ -45945,15 +45945,18 @@ class MoviePageMockup17Tests(TitleDetailViewTests):
 
         ratings = [row("US", "United States", "PG-13"), row("DE", "Germany", "12"), row("GB", "United Kingdom", "12A"), row("NL", "Netherlands", "12")]
         mock_details.return_value = self._details(age_ratings=ratings, countries_display=[{"code": "GB", "name": "United Kingdom", "flag": ""}])
-        summary = views._age_summary(mock_details.return_value)
+        summary = views._age_summary(mock_details.return_value, region="US")
+        # 0.209.1: 12, 12A and 12 are one age (3 of 4 countries); the region
+        # comes from Preferences (the test profile's is the default, US).
         self.assertEqual(
             (summary["here"]["rating"], summary["origin"]["rating"], summary["top"], summary["top_pct"], summary["countries"]),
-            ("PG-13", "12A", "12", 50, 4),
+            ("PG-13", "12A", "12 and up", 75, 4),
         )
         html = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
         self.assertIn("Where you are", html)
-        self.assertIn("Most countries say 12", html)
-        self.assertIn("From 4 countries", html)
+        self.assertIn("Most countries say", html)
+        self.assertIn("12 and up", html)
+        self.assertIn("Every country", html)
         self.assertIsNone(views._age_summary(self._details()))
 
 
@@ -47356,7 +47359,23 @@ class ContentWarningsTestBase(TestCase):
         self._start(patch("tracker.views._dispatch_sync_task_safely"))
 
 
+def _cw_saved_topic_list(days_old=0):
+    """The server already has its topic list (the groups for the pills)."""
+    return ContentWarningTopicList.objects.create(
+        pk=1, status="ok", fetched_at=_tz.now() - timedelta(days=days_old),
+        topics=[{"id": 1, "name": "A dog dies", "group": "Animals"}, {"id": 2, "name": "Jump scares", "group": "Scary"}],
+        groups=["Animals", "Scary"],
+    )
+
+
 class ContentWarningsRequestCountTests(ContentWarningsTestBase):
+    def setUp(self):
+        super().setUp()
+        # These count the lookup alone: with the topic list already saved, a
+        # lookup adds nothing to it (ContentWarningTopicsAfterLookupTests
+        # covers the 3 extra requests when there is none).
+        _cw_saved_topic_list()
+
     def test_first_click_sends_two_requests(self):
         row, state = self.click()
         self.assertEqual(state, "waiting")
@@ -47521,6 +47540,10 @@ class ContentWarningsRequestCountTests(ContentWarningsTestBase):
 
 
 class ContentWarningsBudgetTests(ContentWarningsTestBase):
+    def setUp(self):
+        super().setUp()
+        _cw_saved_topic_list()  # see ContentWarningsRequestCountTests.setUp
+
     def _set_month(self, **fields):
         _cw_config(dtdd_month=_cw._month_start(_tz.now()), **fields)
 
@@ -47734,14 +47757,17 @@ class ContentWarningsZeroRequestTests(ContentWarningsTestBase):
         self.profile.content_warning_topics = [1]
         self.profile.save()
         resp = self.show()
-        groups = resp.context["groups"]
-        self.assertEqual([t["id"] for t in groups["yours"]], [1])
-        self.assertEqual([t["id"] for t in groups["also"]], [2, 3])
-        self.assertEqual(groups["also"][0]["verdict"], "yes")
-        self.assertEqual(groups["also"][1]["verdict"], "mixed")
-        self.assertEqual([t["id"] for t in groups["too_few"]], [4])
+        tiles = resp.context["tiles"]
+        self.assertEqual([t["id"] for t in tiles["yours"]], [1])
+        self.assertEqual(tiles["yours"][0]["word"], "No")
+        self.assertEqual([t["id"] for t in tiles["yes"]], [2])
+        self.assertEqual(tiles["yes"][0]["verdict"], "yes")
+        self.assertEqual([t["id"] for t in tiles["mixed"]], [3])
+        self.assertEqual(tiles["mixed"][0]["verdict"], "mixed")
+        self.assertEqual([t["id"] for t in tiles["too_few"]], [4])
         self.assertContains(resp, _dtdd.ATTRIBUTION)
-        self.assertContains(resp, "Too few answers to say")
+        self.assertContains(resp, "Too few answers")
+        self.assertContains(resp, "Viewers disagree")
         self.assertContains(resp, 'target="_blank"')
         self.assertEqual(self.fake.calls, [])
 
@@ -47850,8 +47876,8 @@ class ContentWarningTopicsTests(ContentWarningsTestBase):
         Profile.objects.create(user=other_user, display_name="CwOther")
         self.client.login(username="cwother", password="pass12345")
         resp = self.show()
-        self.assertEqual(resp.context["groups"]["yours"], [])
-        self.assertFalse(resp.context["groups"]["has_topics"])
+        self.assertEqual(resp.context["tiles"]["yours"], [])
+        self.assertFalse(resp.context["tiles"]["has_topics"])
         self.assertEqual(resp.context["cw"]["flagged"], 0)
 
     def test_backup_has_the_topic_ids_but_nothing_from_them(self):
@@ -47912,6 +47938,200 @@ class ContentWarningTopicsTests(ContentWarningsTestBase):
         with patch.object(Profile, "save", side_effect=RuntimeError("boom")), \
                 self.assertLogs("tracker.backup", level="ERROR"):
             self.assertFalse(_backup.restore_content_warning_topics(self.profile, {"content_warning_topics": [3]}))
+
+
+def _cw_big_topics():
+    """One title the way the real site answered for a busy movie: 69 Yes,
+    24 Mixed, 142 No and 79 with too few answers, with long names."""
+    topics, topic_list, n = [], [], 0
+    groups = ["Violence", "People", "Fear", "Health", "Accidents", "Animals"]
+    for verdict, count in (("yes", 69), ("mixed", 24), ("no", 142), ("too_few", 79)):
+        for i in range(count):
+            n += 1
+            yes, no = {"yes": (90 - i % 40, 2), "mixed": (20, 20), "no": (1, 40), "too_few": (1, 1)}[verdict]
+            name = f"Someone leaves without saying goodbye to anyone at all, topic {n}" if n % 7 == 0 else f"Topic {n}"
+            topics.append({"id": n, "name": name, "yes": yes, "no": no})
+            # Groups only cover the Yes topics' ids 1..69, unevenly (Animals smallest).
+            topic_list.append({"id": n, "name": name, "group": groups[min(i % 9, 5)] if verdict == "yes" else "Other"})
+    return topics, topic_list
+
+
+class ContentWarningTilesTests(ContentWarningsTestBase):
+    """0.209.1: the opened view as tiles (mockups 50 and 51)."""
+
+    def big(self, with_list=True):
+        topics, topic_list = _cw_big_topics()
+        self.saved(topics=topics)
+        if with_list:
+            ContentWarningTopicList.objects.create(pk=1, status="ok", topics=topic_list, groups=[], fetched_at=_tz.now())
+        return topics
+
+    def test_big_title_groups_and_order(self):
+        self.big()
+        tiles = _cw.tiles(ContentWarnings.objects.get(), self.profile)
+        self.assertEqual(
+            [len(tiles[k]) for k in ("yours", "yes", "mixed", "said_no", "too_few")], [0, 69, 24, 142, 79]
+        )
+        yes_counts = [t["yes"] for t in tiles["yes"]]
+        self.assertEqual(yes_counts, sorted(yes_counts, reverse=True), "most yes answers first")
+        counts = [c for _, c in tiles["groups"]]
+        self.assertEqual(counts, sorted(counts, reverse=True), "biggest group first")
+        self.assertEqual(sum(counts), 69)
+        self.assertNotIn("Other", [g for g, _ in tiles["groups"]], "groups only count the Yes topics")
+        self.assertEqual((tiles["limit"], tiles["phone_limit"]), (12, 6))
+
+    def test_your_topics_get_their_word_and_leave_the_other_lists(self):
+        self.big()
+        self.profile.content_warning_topics = [1, 70, 94, 236]  # yes, mixed, no, too few
+        self.profile.save()
+        tiles = _cw.tiles(ContentWarnings.objects.get(), self.profile)
+        self.assertEqual(sorted(t["word"] for t in tiles["yours"]), ["Mixed", "No", "Too few answers", "Yes"])
+        self.assertEqual(tiles["yours_flagged"], 1)
+        self.assertEqual([len(tiles[k]) for k in ("yes", "mixed", "said_no", "too_few")], [68, 23, 141, 78])
+
+    def test_opened_page_has_every_tile_pills_folds_and_search_list_without_requests(self):
+        self.big()
+        resp = self.show()
+        self.assertEqual(resp.context["state"], "ok")
+        html = resp.content.decode()
+        self.assertEqual(self.fake.calls, [], "pills, Show all, folds and search all use the page")
+        self.assertEqual(html.count('class="cw-tile '), 2 * 314, "each topic once in its list and once for search")
+        self.assertIn('data-list="all"', html)
+        self.assertIn('aria-pressed=', html.replace(":aria-pressed", "aria-pressed"))
+        self.assertIn('aria-controls="cw-fold-mixed"', html)
+        self.assertIn('aria-controls="cw-fold-no"', html)
+        self.assertIn('aria-controls="cw-fold-too_few"', html)
+        self.assertContains(resp, "98 of 98 said yes".replace("98 of 98", f"{90} of {92}"))
+        self.assertContains(resp, "Someone leaves without saying goodbye to anyone at all, topic 7")
+        self.assertContains(resp, "Show all")
+        for label in ("Viewers said yes", "Viewers disagree", "Viewers said no", "Too few answers"):
+            self.assertContains(resp, label)
+        for group in ("Violence", "People", "Fear", "Health", "Accidents", "Animals"):
+            self.assertContains(resp, f'data-group="{group}"')
+
+    def test_no_pills_without_a_saved_topic_list_and_no_wait_for_it(self):
+        self.big(with_list=False)
+        resp = self.show()
+        self.assertEqual(resp.context["state"], "ok")
+        self.assertEqual(resp.context["tiles"]["groups"], [])
+        self.assertNotContains(resp, 'class="cw-pills"')
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.queued, [], "opening a saved copy never fetches the topic list")
+
+    def test_two_topics_and_no_chosen_topics(self):
+        self.saved(topics=[{"id": 2, "name": "jump scares", "yes": 9, "no": 1},
+                           {"id": 3, "name": "a horse dies", "yes": 0, "no": 9}])
+        resp = self.show()
+        tiles = resp.context["tiles"]
+        self.assertEqual(([t["id"] for t in tiles["yes"]], [t["id"] for t in tiles["said_no"]]), ([2], [3]))
+        self.assertContains(resp, "Choose topics")
+        self.assertEqual([f["key"] for f in resp.context["folds"]], ["no"])
+        self.assertEqual(self.fake.calls, [])
+
+    def test_waiting_state_shows_empty_tiles(self):
+        self.click()
+        resp = self.client.get(reverse("content_warnings_view", args=["movie", 603]))
+        self.assertEqual(resp.context["state"], "waiting")
+        self.assertContains(resp, 'class="cw-open cw-skel"')
+        self.assertContains(resp, 'class="cw-tile"', count=6)
+
+
+class ContentWarningTopicsAfterLookupTests(ContentWarningsTestBase):
+    """Without a usable topic list, the lookup job gets it right after the
+    warnings (3 requests); nobody waits for it, and limits still hold."""
+
+    def test_first_lookup_without_a_topic_list_gets_it_after_the_warnings(self):
+        row, _ = self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 5)
+        self.assertTrue(self.fake.calls[1]["url"].endswith("/items/1001"), "the warnings come first")
+        self.assertTrue(self.fake.calls[2]["url"].endswith("/topics"))
+        row.refresh_from_db()
+        self.assertEqual(row.status, ContentWarnings.Status.OK)
+        self.assertIsNotNone(_cw.topic_list())
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 5)
+
+    def test_a_saved_topic_list_adds_nothing(self):
+        _cw_saved_topic_list()
+        self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 2)
+
+    def test_skipped_when_the_three_requests_would_pass_the_month_stop(self):
+        stop = django_settings.DOESTHEDOGDIE_MONTHLY_STOP
+        _cw_config(dtdd_month=_cw._month_start(_tz.now()), dtdd_month_count=stop - 4)
+        row, _ = self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 2)
+        row.refresh_from_db()
+        self.assertEqual(row.status, ContentWarnings.Status.OK, "the warnings still show")
+        self.assertIsNone(_cw.topic_list())
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, stop - 2)
+
+    def test_skipped_while_another_job_is_getting_it(self):
+        ContentWarningTopicList.objects.create(pk=1, status="pending", pending_since=_tz.now(), last_attempt_at=_tz.now())
+        self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 2)
+
+    def test_skipped_right_after_an_error(self):
+        ContentWarningTopicList.objects.create(pk=1, status="error", last_attempt_at=_tz.now(), error_code="x")
+        self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 2)
+
+    def test_a_failing_topic_fetch_keeps_the_warnings(self):
+        self.fake.override["/topics"] = (500, {"error": "boom"}, {})
+        row, _ = self.click()
+        self.run_queued()
+        row.refresh_from_db()
+        self.assertEqual(row.status, ContentWarnings.Status.OK)
+        self.assertEqual(ContentWarningTopicList.objects.get().status, "error")
+
+    def test_minute_limit_during_the_topic_fetch_does_not_requeue_the_lookup(self):
+        with patch.object(_cw, "run_topics", side_effect=_cw.Wait(30)):
+            row, _ = self.click()
+            self.run_queued()
+        row.refresh_from_db()
+        self.assertEqual(row.status, ContentWarnings.Status.OK)
+        self.assertEqual(self.requeued, [])
+        self.assertEqual(ContentWarningTopicList.objects.get().status, "error")
+
+
+class AgeRatingSummaryTests(TestCase):
+    """0.209.1: "Most countries say" grouped by age, and "Where you are" from
+    the person's region."""
+
+    def details(self, ratings):
+        return {"age_ratings": [{"code": c, "name": c, "rating": r} for c, r in ratings], "countries_display": []}
+
+    def test_ages_come_from_the_number_in_the_rating(self):
+        from tracker.views import _age_group
+
+        for rating, age in (("12", 12), ("12+", 12), ("12A", 12), ("K-12", 12), ("R18+", 18), ("MA 15+", 15),
+                            ("0", "all"), ("G", "all"), ("U", "all"), ("TP", "all"), ("ATP", "all"),
+                            ("PG", "other"), ("M", "other"), ("", "other"), ("Btl", "all")):
+            self.assertEqual(_age_group(rating), age, rating)
+
+    def test_one_bar_per_age_low_to_high_and_the_biggest_marked(self):
+        from tracker.views import _age_summary
+
+        ratings = [("A", "PG"), ("B", "G"), ("C", "U"), ("D", "12"), ("E", "12A"), ("F", "K-12"), ("G", "16"), ("H", "7")]
+        summary = _age_summary(self.details(ratings), region="US")
+        self.assertEqual([b["label"] for b in summary["bars"]], ["All", "7+", "12+", "16+", "Other"])
+        self.assertEqual([b["count"] for b in summary["bars"]], [2, 1, 3, 1, 1])
+        self.assertEqual([b["top"] for b in summary["bars"]], [False, False, True, False, False])
+        self.assertEqual(summary["top"], "12 and up")
+        self.assertEqual(summary["countries"], 8)
+
+    def test_where_you_are_uses_the_region_and_is_left_out_without_a_rating(self):
+        from tracker.views import _age_summary
+
+        details = self.details([("US", "PG-13"), ("GB", "12A"), ("SI", "12")])
+        self.assertEqual(_age_summary(details, region="GB")["here"]["rating"], "12A")
+        self.assertEqual(_age_summary(details, region="si")["here"]["rating"], "12")
+        self.assertIsNone(_age_summary(details, region="DE")["here"])
+        self.assertIsNone(_age_summary(details)["here"])
 
 
 class ContentWarningsCleanupAndKeyTests(ContentWarningsTestBase):

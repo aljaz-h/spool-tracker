@@ -1,6 +1,9 @@
-<li class="cw-row is-{{ t.verdict }}" data-name="{{ t.name|lower }}" x-show="!q || $el.dataset.name.includes(q.trim().toLowerCase())">
-  <span class="cw-name">{{ t.name }}</span>
+{# One content-warning tile (mockup 50): the topic (long names wrap), the word when asked for (Your topics, search), "98 of 98" read as "98 of 98 said yes", and a thin bar. #}
+<li class="cw-tile is-{{ t.verdict }}" data-name="{{ t.name|lower }}" data-group="{{ t.group }}">
+  <span class="cw-tile-name">{{ t.name }}</span>
+  <span class="cw-tile-foot">
+    {% if word %}<span class="cw-tile-word">{{ t.word }}</span>{% endif %}
+    <span class="cw-tile-count"><span aria-hidden="true">{{ t.yes }} of {{ t.answers }}</span><span class="sr-only">{{ t.yes }} of {{ t.answers }} said yes</span></span>
+  </span>
   <span class="cw-bar" aria-hidden="true"><span style="width: {{ t.percent }}%"></span></span>
-  <span class="cw-word">{% if t.verdict == "yes" %}Yes{% elif t.verdict == "no" %}No{% elif t.verdict == "mixed" %}Mixed{% else %}Too few answers to say{% endif %}</span>
-  <span class="cw-count">{{ t.yes }} of {{ t.answers }} said yes</span>
 </li>
