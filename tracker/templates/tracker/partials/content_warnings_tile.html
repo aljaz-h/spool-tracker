@@ -1,0 +1,63 @@
+{% load icons %}{# Content warnings from DoesTheDogDie (mockups 50/51). Closed until the person asks: only "Show warnings", "Try again" and opening the topic picker may lead to a request (tracker/content_warnings.py). Polling (load delay) only reads the saved row. "Powered by DoesTheDogDie.com" shows on every state with their data. #}
+<div id="cw-tile" class="dash-tile tl-panel cw{% if state == 'ok' %} is-open{% endif %}" hx-target="this" hx-swap="outerHTML">
+{% if state == "ok" %}
+  {% include "tracker/partials/content_warnings_open.html" %}
+{% elif state == "waiting" %}
+  <div class="cw-head">
+    <h2 class="cw-title">Content warnings</h2>
+    <span class="cw-asking">Asking DoesTheDogDie</span>
+  </div>
+  {% if slow %}
+    <div class="cw-state">
+      <div class="cw-state-text">
+        <p class="cw-state-title">Still waiting for DoesTheDogDie</p>
+        <p class="cw-state-desc">It's taking longer than usual. Try again in a moment.</p>
+      </div>
+      <button type="button" class="cw-btn" hx-post="{% url 'content_warnings_retry' cw.kind cw.tmdb_id %}">Try again</button>
+    </div>
+  {% else %}
+    <div class="cw-skel" aria-hidden="true">
+      {% for i in "123" %}<div class="cw-skel-row"><span></span><span></span><span></span><span></span></div>{% endfor %}
+    </div>
+    <span class="sr-only" role="status">Getting the warnings</span>
+    {% if polling %}<div hx-get="{% url 'content_warnings_view' cw.kind cw.tmdb_id %}?poll={{ poll_next }}" hx-trigger="load delay:{{ poll_every }}s" hx-target="#cw-tile" hx-swap="outerHTML"></div>{% endif %}
+  {% endif %}
+{% elif state == "not_found" %}
+  <div class="cw-state">
+    <span class="cw-state-icon">{% icon "users" "w-6 h-6" %}</span>
+    <div class="cw-state-text">
+      <p class="cw-state-title">No warnings for this one yet</p>
+      <p class="cw-state-desc">DoesTheDogDie doesn't have this title, or nobody has answered.{% if look_again_on %} Spool will look again if you open this after {{ look_again_on|date:"F j" }}.{% endif %}</p>
+    </div>
+  </div>
+{% elif state == "month" %}
+  <div class="cw-state">
+    <span class="cw-state-icon">{% icon "calendar-days" "w-6 h-6" %}</span>
+    <div class="cw-state-text">
+      <p class="cw-state-title">New warnings are back next month</p>
+      <p class="cw-state-desc">This server has used its free lookups. Titles you've already opened still work.</p>
+    </div>
+  </div>
+{% elif state == "error" %}
+  <div class="cw-state">
+    <span class="cw-state-icon">{% icon "triangle-alert" "w-6 h-6" %}</span>
+    <div class="cw-state-text">
+      <p class="cw-state-title">Couldn't get the warnings</p>
+      <p class="cw-state-desc">DoesTheDogDie didn't answer.</p>
+    </div>
+    <button type="button" class="cw-btn" hx-post="{% url 'content_warnings_retry' cw.kind cw.tmdb_id %}">Try again</button>
+  </div>
+{% else %}
+  <div class="cw-closed">
+    <div class="cw-closed-text">
+      <h2 class="cw-title">Content warnings</h2>
+      {% if cw.flagged %}
+        <p class="cw-desc">{{ cw.flagged }} of your topics {{ cw.flagged|pluralize:"is,are" }} flagged. <a class="cw-attr" href="https://www.doesthedogdie.com" target="_blank" rel="noopener">Powered by DoesTheDogDie.com</a></p>
+      {% else %}
+        <p class="cw-desc">See what viewers flagged, like animals dying or flashing lights. Can give away parts of the story.</p>
+      {% endif %}
+    </div>
+    <button type="button" class="cw-btn cw-show" hx-post="{% url 'content_warnings_show' cw.kind cw.tmdb_id %}">{% icon "eye" "w-4 h-4" %}<span>Show warnings</span></button>
+  </div>
+{% endif %}
+</div>

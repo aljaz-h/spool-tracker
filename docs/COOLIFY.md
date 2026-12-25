@@ -22,7 +22,7 @@ published. Config comes from Coolify's environment variables, not a `.env`.
    | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | first-run admin (only used if no profile exists) |
    | `TIME_ZONE` | e.g. `Europe/Ljubljana` |
 
-   Optional: `TMDB_API_KEY`, `MDBLIST_API_KEY`, `TRAKT_CLIENT_ID/SECRET`,
+   Optional: `TMDB_API_KEY`, `MDBLIST_API_KEY`, `DOESTHEDOGDIE_API_KEY`, `TRAKT_CLIENT_ID/SECRET`,
    `SIMKL_CLIENT_ID/SECRET`, `GUNICORN_WORKERS`, `GUNICORN_THREADS`,
    `CELERY_WORKER_CONCURRENCY`. Secure cookies default to on because
    NPM serves over HTTPS.

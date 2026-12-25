@@ -48,18 +48,14 @@
         <span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
       {% endif %}
     </label>
-    <label class="lst-sort">
-      <span class="text-ink-dim">Sort</span>
-      <select data-dd name="sort" aria-label="Sort">
-        <option value="manual" {% if sort == "manual" %}selected{% endif %}>Manual order</option>
-        <option value="added_new" {% if sort == "added_new" %}selected{% endif %}>Date added</option>
-        <option value="added_old" {% if sort == "added_old" %}selected{% endif %}>Oldest added</option>
-        <option value="name" {% if sort == "name" %}selected{% endif %}>Name, A to Z</option>
-        <option value="year" {% if sort == "year" %}selected{% endif %}>Release year</option>
-        <option value="time_left" {% if sort == "time_left" %}selected{% endif %}>Shortest to watch</option>
-      </select>
-      {% icon "chevron-down" "w-4 h-4" %}
-    </label>
+    <select data-dd="pill" data-dd-label="Sort" name="sort" aria-label="Sort">
+      <option value="manual" {% if sort == "manual" %}selected{% endif %}>Manual order</option>
+      <option value="added_new" {% if sort == "added_new" %}selected{% endif %}>Date added</option>
+      <option value="added_old" {% if sort == "added_old" %}selected{% endif %}>Oldest added</option>
+      <option value="name" {% if sort == "name" %}selected{% endif %}>Name, A to Z</option>
+      <option value="year" {% if sort == "year" %}selected{% endif %}>Release year</option>
+      <option value="time_left" {% if sort == "time_left" %}selected{% endif %}>Shortest to watch</option>
+    </select>
   </div>
 </form>
 

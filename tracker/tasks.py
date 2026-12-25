@@ -1964,3 +1964,48 @@ def warm_auth_artwork():
             tmdb.discover(media_type, "trending", page=1, page_size=1)
         except Exception:
             logger.warning("Sign-in artwork warm-up failed for %s", media_type, exc_info=True)
+
+
+# --- Content warnings (DoesTheDogDie) -------------------------------------
+# Only ever queued because a person clicked (see tracker/content_warnings.py);
+# never from beat, imports or syncs. The cleanup sends nothing.
+
+
+@shared_task
+def fetch_content_warnings(kind, tmdb_id, renew=False, waited_after_429=False):
+    from . import content_warnings
+
+    try:
+        content_warnings.run_lookup(kind, tmdb_id, renew=renew)
+    except content_warnings.Wait as wait:
+        if wait.from_429 and waited_after_429:
+            content_warnings.give_up_after_429(kind, tmdb_id, renew)
+            return
+        # Over the per-minute limit: wait in the queue, don't fail.
+        fetch_content_warnings.apply_async(
+            args=[kind, tmdb_id, renew, waited_after_429 or wait.from_429], countdown=wait.seconds
+        )
+
+
+@shared_task
+def fetch_content_warning_topics(renew=False, waited_after_429=False):
+    from . import content_warnings
+
+    try:
+        content_warnings.run_topics(renew=renew)
+    except content_warnings.Wait as wait:
+        if wait.from_429 and waited_after_429:
+            row = content_warnings.ContentWarningTopicList.objects.filter(pk=content_warnings.TOPIC_LIST_PK)
+            if renew:
+                row.update(renewing_since=None)
+            else:
+                row.filter(status="pending").update(status="error", error_code="rate_limit_exceeded", pending_since=None)
+            return
+        fetch_content_warning_topics.apply_async(args=[renew, waited_after_429 or wait.from_429], countdown=wait.seconds)
+
+
+@shared_task
+def cleanup_content_warnings():
+    from . import content_warnings
+
+    return content_warnings.cleanup()

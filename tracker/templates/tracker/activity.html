@@ -30,17 +30,13 @@
     {# Mockup 14: Show, which kinds of row the feed holds. A plain GET form, like the member links. #}
     <form method="get" class="hh-show">
       {% if selected_member_id %}<input type="hidden" name="member" value="{{ selected_member_id }}">{% endif %}
-      <label class="lst-sort">
-        <span class="text-ink-dim">Show</span>
-        <select data-dd name="show" aria-label="Show" onchange="this.form.requestSubmit()">
-          <option value="everything"{% if show == "everything" %} selected{% endif %}>Everything</option>
-          <option value="watched"{% if show == "watched" %} selected{% endif %}>Watched</option>
-          <option value="rated"{% if show == "rated" %} selected{% endif %}>Ratings</option>
-          <option value="lists"{% if show == "lists" %} selected{% endif %}>Lists</option>
-          <option value="badges"{% if show == "badges" %} selected{% endif %}>Badges</option>
-        </select>
-        {% icon "chevron-down" "w-4 h-4" %}
-      </label>
+      <select data-dd="pill" data-dd-label="Show" name="show" aria-label="Show" onchange="this.form.requestSubmit()">
+        <option value="everything"{% if show == "everything" %} selected{% endif %}>Everything</option>
+        <option value="watched"{% if show == "watched" %} selected{% endif %}>Watched</option>
+        <option value="rated"{% if show == "rated" %} selected{% endif %}>Ratings</option>
+        <option value="lists"{% if show == "lists" %} selected{% endif %}>Lists</option>
+        <option value="badges"{% if show == "badges" %} selected{% endif %}>Badges</option>
+      </select>
       <noscript><button type="submit" class="pf-pill">Show</button></noscript>
     </form>
     </div>

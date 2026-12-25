@@ -1,0 +1,44 @@
+{% load icons %}{# The topic picker (mockup 51). Opening it may fetch the server's one topic list (?open=1); polling only reads it. The chosen topics are this person's own and private. #}
+<div id="cw-tile" class="dash-tile tl-panel cw cw-picker" hx-target="this" hx-swap="outerHTML">
+  <div class="cw-head">
+    <h2 class="cw-title">Your topics</h2>
+    <button type="button" class="cw-icon-btn" aria-label="Close" hx-get="{% url 'content_warnings_view' cw.kind cw.tmdb_id %}">{% icon "x" "w-5 h-5" %}</button>
+  </div>
+  {% if state == "ok" %}
+    <form class="cw-pick" x-data="{ q: '', n: {{ chosen_count }} }" hx-post="{% url 'content_warnings_topics_save' cw.kind cw.tmdb_id %}">
+      <p class="cw-desc">These show first in every movie and show. Only you can see them.</p>
+      <label class="cw-find is-wide">{% icon "search" "w-4 h-4" %}<input type="search" x-model="q" placeholder="Search topics" aria-label="Search topics" autocomplete="off"></label>
+      {% for g in groups %}
+        <fieldset class="cw-group" data-names="{% for t in g.topics %}{{ t.name|lower }}|{% endfor %}" x-show="!q || $el.dataset.names.includes(q.trim().toLowerCase())">
+          <legend class="cw-group-name">{{ g.name }}</legend>
+          <div class="cw-chips">
+            {% for t in g.topics %}
+              <label class="cw-chip" data-name="{{ t.name|lower }}" x-show="!q || $el.dataset.name.includes(q.trim().toLowerCase())">
+                <input type="checkbox" name="topic" value="{{ t.id }}" class="sr-only"{% if t.chosen %} checked{% endif %} @change="n += $event.target.checked ? 1 : -1">
+                <span class="cw-chip-check">{% icon "check" "w-4 h-4" %}</span><span>{{ t.name }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+      {% endfor %}
+      <a class="cw-attr" href="https://www.doesthedogdie.com" target="_blank" rel="noopener">Powered by DoesTheDogDie.com</a>
+      <div class="cw-pick-foot">
+        <span class="cw-sec-note"><span x-text="n">{{ chosen_count }}</span> <span x-text="n === 1 ? 'topic' : 'topics'">topic{{ chosen_count|pluralize }}</span> chosen</span>
+        <button type="button" class="cw-btn" hx-get="{% url 'content_warnings_view' cw.kind cw.tmdb_id %}">Cancel</button>
+        <button type="submit" class="cw-btn is-primary">Save topics</button>
+      </div>
+    </form>
+  {% elif state == "waiting" %}
+    {% if slow %}
+      <p class="cw-desc">DoesTheDogDie is slow to answer. Close this and open the topics again in a moment.</p>
+    {% else %}
+      <div class="cw-skel is-chips" aria-hidden="true">{% for i in "123456789" %}<span></span>{% endfor %}</div>
+      <span class="sr-only" role="status">Getting the topic list</span>
+      {% if polling %}<div hx-get="{% url 'content_warnings_topics' cw.kind cw.tmdb_id %}?poll={{ poll_next }}" hx-trigger="load delay:{{ poll_every }}s" hx-target="#cw-tile" hx-swap="outerHTML"></div>{% endif %}
+    {% endif %}
+  {% elif state == "month" %}
+    <p class="cw-desc">This server has used its free lookups for the month, so the topic list can't be fetched until next month.</p>
+  {% else %}
+    <p class="cw-desc">Couldn't get the topic list: DoesTheDogDie didn't answer. Close this and try again in a minute.</p>
+  {% endif %}
+</div>

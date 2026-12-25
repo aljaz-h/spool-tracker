@@ -47152,3 +47152,827 @@ class SecretsHiddenEverywhereTests(TestCase):
         self.assertEqual(out["extra"]["nested"], [{"client_secret": HIDDEN}])
         self.assertEqual(out["level"], "error")
         self.assertEqual(out["exception"]["values"][0]["type"], "HTTPError")
+
+
+# --- Content warnings (DoesTheDogDie) ------------------------------------------
+# Every test answers from FakeDoesTheDogDie below - never the real site - and
+# counts each request that would have gone out.
+
+from tracker import backup as _backup  # noqa: E402
+from tracker import content_warnings as _cw  # noqa: E402
+from tracker.integrations import doesthedogdie as _dtdd  # noqa: E402
+from tracker.models import ContentWarningRequest, ContentWarnings, ContentWarningTopicList  # noqa: E402
+
+_CW_KEY = "fake-dtdd-key-for-tests"
+_CW_DETAILS = {
+    "tmdb_id": 603, "media_type": "movie", "name": "The Matrix", "year": "1999", "overview": "",
+    "tagline": "", "genres": [], "runtime": 136, "number_of_seasons": None, "number_of_episodes": None,
+    "backdrop_url": None, "poster_url": None, "vote_average": 8.2, "vote_count": 10,
+    "original_language": "en", "status": None,
+}
+_CW_TMDB_QUIET = {
+    "get_director": None, "get_directors": [], "get_watch_providers": [], "get_season_details": None,
+    "get_trailer": None, "get_backdrops": [], "get_similar": [], "get_credits": [],
+}
+
+
+def _cw_config(**fields):
+    """The settings row exists before it is updated (load() makes it)."""
+    InstanceConfig.load()
+    InstanceConfig.objects.update(**fields)
+
+
+class _FakeDtddResponse:
+    def __init__(self, status_code, body, headers):
+        self.status_code = status_code
+        self._body = body
+        self.headers = headers
+
+    def json(self):
+        return self._body
+
+
+class FakeDoesTheDogDie:
+    """Stands in for requests.get inside integrations.doesthedogdie. Knows
+    one movie (TMDB 603, IMDb tt0133093, their item 1001) and one show with
+    the same TMDB number (their item 2002) - TMDB reuses numbers across
+    movies and shows, which is why the type has to match."""
+
+    def __init__(self):
+        self.calls = []
+        self.items = {
+            1001: {"id": 1001, "name": "The Matrix", "itemTypeName": "Movie", "tmdbId": 603, "imdbId": "tt0133093",
+                   "topicItemStats": [
+                       {"topicId": 1, "topicName": "a dog dies", "yesSum": 2, "noSum": 40},
+                       {"topicId": 2, "topicName": "there are jump scares", "yesSum": 30, "noSum": 3},
+                       {"topicId": 3, "topicName": "someone is sick", "yesSum": 5, "noSum": 5},
+                       {"topicId": 4, "topicName": "a horse dies", "yesSum": 1, "noSum": 1},
+                   ]},
+            2002: {"id": 2002, "name": "A Show", "itemTypeName": "TV", "tmdbId": 603, "imdbId": "tt9999999",
+                   "topicItemStats": [{"topicId": 2, "topicName": "there are jump scares", "yesSum": 9, "noSum": 1}]},
+        }
+        self.imdb_index = True  # False: the IMDb search finds nothing
+        self.override = {}  # path -> (status_code, body, headers) for every call to it
+        self.remaining = None
+
+    def __call__(self, url, params=None, headers=None, timeout=None):
+        self.calls.append({"url": url, "params": dict(params or {}), "headers": dict(headers or {})})
+        path = url[len(_dtdd.API_BASE):]
+        hdrs = {}
+        if self.remaining is not None:
+            self.remaining -= 1
+            hdrs = {"X-RateLimit-Remaining-Month": str(self.remaining), "X-RateLimit-Limit-Month": "1000"}
+        if path in self.override:
+            code, body, extra = self.override[path]
+            return _FakeDtddResponse(code, body, {**hdrs, **extra})
+        params = params or {}
+        if path == "/items":
+            if "imdb" in params:
+                found = [i for i in self.items.values() if self.imdb_index and i["imdbId"] == params["imdb"]]
+            else:
+                found = [i for i in self.items.values() if str(i["tmdbId"]) == str(params.get("tmdb"))]
+            slim = [{k: v for k, v in i.items() if k != "topicItemStats"} for i in found]
+            return _FakeDtddResponse(200, {"items": slim}, hdrs)
+        if path.startswith("/items/"):
+            item = self.items.get(int(path.rsplit("/", 1)[1]))
+            return _FakeDtddResponse(200, item, hdrs) if item else _FakeDtddResponse(404, {"error": "not_found"}, hdrs)
+        if path == "/topics":
+            return _FakeDtddResponse(200, [
+                {"id": 1, "name": "a dog dies", "topicCategoryId": 10},
+                {"id": 2, "name": "there are jump scares", "topicCategoryId": 20},
+                {"id": 3, "name": "someone is sick", "topicCategoryId": 30},
+            ], hdrs)
+        if path == "/topiccategories":
+            return _FakeDtddResponse(200, [
+                {"id": 10, "name": "Animal", "topicSuperCategoryId": 100},
+                {"id": 20, "name": "Scary", "topicSuperCategoryId": 200},
+                {"id": 30, "name": "Medical", "topicSuperCategoryId": 300},
+            ], hdrs)
+        if path == "/topicsupercategories":
+            return _FakeDtddResponse(200, [
+                {"id": 100, "name": "Animals", "shortName": "animals"},
+                {"id": 200, "name": "Scary things", "shortName": "jump scares"},
+                {"id": 300, "name": "Health", "shortName": "health"},
+            ], hdrs)
+        if path == "/itemtypes":
+            return _FakeDtddResponse(200, [{"id": 15, "name": "Movie"}], hdrs)
+        return _FakeDtddResponse(404, {"error": "not_found"}, hdrs)
+
+
+@override_settings(DOESTHEDOGDIE_API_KEY=_CW_KEY)
+class ContentWarningsTestBase(TestCase):
+    """Queued lookups are captured, not run: run_queued() runs them the way
+    the Celery worker would, so a test sees exactly when one was queued."""
+
+    def setUp(self):
+        self.fake = FakeDoesTheDogDie()
+        self._start(patch("tracker.integrations.doesthedogdie.requests.get", side_effect=self.fake))
+        self.queued = []
+        self.requeued = []
+        for name in ("fetch_content_warnings", "fetch_content_warning_topics"):
+            self._start(patch(f"tracker.tasks.{name}.delay",
+                              side_effect=lambda *a, _n=name: self.queued.append((_n, a))))
+            self._start(patch(f"tracker.tasks.{name}.apply_async",
+                              side_effect=lambda *a, _n=name, **kw: self.requeued.append((_n, kw))))
+        # IMDb ids come from TMDB when Spool doesn't have them; that is TMDB's
+        # quota, not this one, but it is still faked here.
+        self.tmdb_ids = self._start(patch(
+            "tracker.integrations.tmdb.get_external_ids",
+            side_effect=lambda kind, tmdb_id: {"imdb_id": "tt0133093" if kind == "movie" else "tt9999999"},
+        ))
+        user = User.objects.create_user("cwviewer", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="CwViewer")
+        self.client.login(username="cwviewer", password="pass12345")
+
+    def _start(self, patcher):
+        started = patcher.start()
+        self.addCleanup(patcher.stop)
+        return started
+
+    def run_queued(self):
+        while self.queued:
+            name, args = self.queued.pop(0)
+            getattr(tasks, name)(*args)
+
+    def click(self, kind="movie", tmdb_id=603, now=None):
+        with self.captureOnCommitCallbacks(execute=True):
+            return _cw.click(kind, tmdb_id, now=now)
+
+    def show(self, kind="movie", tmdb_id=603):
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(reverse("content_warnings_show", args=[kind, tmdb_id]))
+
+    def saved(self, kind="movie", tmdb_id=603, days_old=0, **fields):
+        values = {"status": ContentWarnings.Status.OK, "dtdd_item_id": 1001,
+                  "topics": _dtdd.slim_topics(self.fake.items[1001])}
+        values.update(fields)
+        return ContentWarnings.objects.create(
+            tmdb_kind=kind, tmdb_id=tmdb_id, fetched_at=_tz.now() - timedelta(days=days_old), **values
+        )
+
+    def quiet_title_page(self):
+        for name, value in _CW_TMDB_QUIET.items():
+            self._start(patch(f"tracker.integrations.tmdb.{name}", return_value=value))
+        self._start(patch("tracker.integrations.tmdb.get_full_details", return_value=dict(_CW_DETAILS)))
+        self._start(patch("tracker.views._dispatch_sync_task_safely"))
+
+
+class ContentWarningsRequestCountTests(ContentWarningsTestBase):
+    def test_first_click_sends_two_requests(self):
+        row, state = self.click()
+        self.assertEqual(state, "waiting")
+        self.assertEqual(len(self.fake.calls), 0, "the click itself sends nothing")
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 2)
+        self.assertEqual(self.fake.calls[0]["params"], {"imdb": "tt0133093"})
+        self.assertTrue(self.fake.calls[1]["url"].endswith("/items/1001"))
+        row.refresh_from_db()
+        self.assertEqual(row.status, ContentWarnings.Status.OK)
+        self.assertEqual(row.dtdd_item_id, 1001)
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 2)
+
+    def test_key_only_in_header_never_in_url(self):
+        self.click()
+        self.run_queued()
+        for call in self.fake.calls:
+            self.assertEqual(call["headers"].get("X-API-KEY"), _CW_KEY)
+            self.assertNotIn(_CW_KEY, call["url"])
+            self.assertNotIn(_CW_KEY, json.dumps(call["params"]))
+
+    def test_imdb_miss_falls_back_to_tmdb_id_three_requests(self):
+        self.fake.imdb_index = False
+        self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 3)
+        self.assertEqual(self.fake.calls[1]["params"], {"tmdb": 603})
+        self.assertEqual(ContentWarnings.objects.get().dtdd_item_id, 1001)
+
+    def test_no_imdb_id_anywhere_searches_by_tmdb_id_two_requests(self):
+        self.tmdb_ids.side_effect = lambda kind, tmdb_id: {}
+        self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 2)
+        self.assertEqual(self.fake.calls[0]["params"], {"tmdb": 603})
+        self.assertEqual(ContentWarnings.objects.get().status, ContentWarnings.Status.OK)
+
+    def test_spool_imdb_id_is_used_without_asking_tmdb(self):
+        Title.objects.create(media_type=MediaType.MOVIE, name="The Matrix", year=1999,
+                             external_ids={"tmdb": "603", "tmdb_kind": "movie", "imdb": "tt0133093"})
+        self.click()
+        self.run_queued()
+        self.tmdb_ids.assert_not_called()
+        self.assertEqual(len(self.fake.calls), 2)
+
+    def test_second_person_click_sends_nothing(self):
+        self.click()
+        self.run_queued()
+        sent = len(self.fake.calls)
+        row, state = self.click()
+        self.assertEqual(state, "ok")
+        self.assertEqual(self.queued, [])
+        self.assertEqual(len(self.fake.calls), sent)
+
+    def test_day_25_shows_the_copy_and_renews_with_one_request(self):
+        self.saved(days_old=25)
+        row, state = self.click()
+        self.assertEqual(state, "ok", "the saved copy shows at once")
+        self.assertEqual(len(self.queued), 1)
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 1)
+        self.assertTrue(self.fake.calls[0]["url"].endswith("/items/1001"))
+        row.refresh_from_db()
+        self.assertLess(_tz.now() - row.fetched_at, timedelta(minutes=1))
+        self.assertIsNone(row.renewing_since)
+
+    def test_day_25_renewal_is_queued_once_for_two_clicks(self):
+        self.saved(days_old=25)
+        self.click()
+        self.click()
+        self.assertEqual(len(self.queued), 1)
+
+    def test_day_10_sends_nothing(self):
+        self.saved(days_old=10)
+        self.assertEqual(self.click()[1], "ok")
+        self.assertEqual(self.queued, [])
+
+    def test_day_31_deletes_and_looks_up_again_with_two_requests(self):
+        old = self.saved(days_old=31)
+        row, state = self.click()
+        self.assertEqual(state, "waiting")
+        self.assertFalse(ContentWarnings.objects.filter(pk=old.pk).exists())
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 2)
+
+    def test_over_30_days_is_never_shown_even_before_cleanup(self):
+        self.saved(days_old=31)
+        self.assertIsNone(_cw.saved_copy("movie", 603))
+        resp = self.client.get(reverse("content_warnings_view", args=["movie", 603]) + "?poll=1")
+        self.assertNotContains(resp, "Jump scares")
+        self.assertEqual(self.fake.calls, [])
+
+    def test_failed_renewal_keeps_the_old_copy(self):
+        row = self.saved(days_old=25)
+        self.fake.override["/items/1001"] = (500, {"error": "boom"}, {})
+        self.click()
+        self.run_queued()
+        row.refresh_from_db()
+        self.assertEqual(row.status, ContentWarnings.Status.OK)
+        self.assertGreater(_tz.now() - row.fetched_at, timedelta(days=24))
+        self.assertIsNone(row.renewing_since)
+        self.assertEqual(_cw.saved_copy("movie", 603), row)
+
+    def test_not_found_is_remembered(self):
+        self.fake.items.clear()
+        self.click(tmdb_id=999)
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 2, "IMDb search, then TMDB-id search")
+        row, state = self.click(tmdb_id=999)
+        self.assertEqual(state, "not_found")
+        self.assertEqual(self.queued, [])
+        self.assertEqual(len(self.fake.calls), 2)
+
+    def test_wrong_type_with_same_tmdb_id_is_refused(self):
+        # A movie 603 search that only finds their TV item 603: not a match.
+        del self.fake.items[1001]
+        self.click()
+        self.run_queued()
+        row = ContentWarnings.objects.get(tmdb_kind="movie", tmdb_id=603)
+        self.assertEqual(row.status, ContentWarnings.Status.NOT_FOUND)
+        self.assertIsNone(row.dtdd_item_id)
+        self.assertEqual(row.topics, [])
+
+    def test_movie_and_show_with_the_same_number_are_separate(self):
+        self.click("movie")
+        self.click("tv")
+        self.run_queued()
+        self.assertEqual(ContentWarnings.objects.get(tmdb_kind="movie").dtdd_item_id, 1001)
+        self.assertEqual(ContentWarnings.objects.get(tmdb_kind="tv").dtdd_item_id, 2002)
+
+    def test_two_clicks_at_once_give_one_lookup(self):
+        self.click()
+        row, state = self.click()
+        self.assertEqual(state, "waiting")
+        self.assertEqual(len(self.queued), 1)
+        self.assertEqual(ContentWarnings.objects.count(), 1)
+
+    def test_click_losing_the_race_on_the_unique_row_does_not_queue(self):
+        # The second click read "no row" just before the first one created it.
+        ContentWarnings.objects.create(tmdb_kind="movie", tmdb_id=603, status=ContentWarnings.Status.PENDING,
+                                       pending_since=_tz.now(), last_attempt_at=_tz.now())
+        real_filter = ContentWarnings.objects.filter
+        calls = {"n": 0}
+
+        def first_read_misses(*args, **kwargs):
+            calls["n"] += 1
+            return ContentWarnings.objects.none() if calls["n"] == 1 else real_filter(*args, **kwargs)
+
+        with patch.object(ContentWarnings.objects, "filter", side_effect=first_read_misses):
+            row, state = self.click()
+        self.assertEqual(state, "waiting")
+        self.assertEqual(self.queued, [])
+        self.assertEqual(ContentWarnings.objects.count(), 1)
+
+    def test_stale_pending_claim_may_be_taken_over(self):
+        ContentWarnings.objects.create(tmdb_kind="movie", tmdb_id=603, status=ContentWarnings.Status.PENDING,
+                                       pending_since=_tz.now() - timedelta(minutes=3))
+        self.click()
+        self.assertEqual(len(self.queued), 1)
+        self.run_queued()
+        self.assertEqual(ContentWarnings.objects.get().status, ContentWarnings.Status.OK)
+
+
+class ContentWarningsBudgetTests(ContentWarningsTestBase):
+    def _set_month(self, **fields):
+        _cw_config(dtdd_month=_cw._month_start(_tz.now()), **fields)
+
+    def test_stops_at_950(self):
+        self._set_month(dtdd_month_count=950)
+        row, state = self.click()
+        self.assertEqual((row, state), (None, "month"))
+        self.assertEqual(self.queued, [])
+        self.assertEqual(self.fake.calls, [])
+
+    def test_949_allows_one_more_request_only(self):
+        self._set_month(dtdd_month_count=949)
+        self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 1, "the IMDb search, then the stop")
+        row = ContentWarnings.objects.get()
+        self.assertEqual((row.status, row.error_code), (ContentWarnings.Status.ERROR, "monthly"))
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 950)
+
+    def test_failed_requests_count_too(self):
+        self.fake.override["/items"] = (500, {"error": "boom"}, {})
+        self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 1)
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 1)
+        self.assertEqual(ContentWarnings.objects.get().status, ContentWarnings.Status.ERROR)
+
+    def test_their_remaining_header_wins_when_lower(self):
+        self.fake.remaining = 61  # first answer says 60 left: 940 used
+        self.click()
+        self.run_queued()
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 941)
+
+    def test_their_header_never_lowers_our_count_within_the_month(self):
+        self._set_month(dtdd_month_count=500, dtdd_remaining_month=990)
+        self.fake.remaining = 997  # a little higher than before: not a new month
+        self.click()
+        self.run_queued()
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 502)
+
+    def test_a_new_month_in_their_header_resets_the_count(self):
+        self._set_month(dtdd_month_count=950, dtdd_remaining_month=50)
+        _cw.record_headers(_dtdd.Result("ok", remaining_month=999, limit_month=1000))
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 1)
+        self.assertTrue(_cw.can_lookup())
+
+    def test_our_own_month_rolls_over(self):
+        _cw_config(dtdd_month=_date(2000, 1, 1), dtdd_month_count=950)
+        self.assertTrue(_cw.can_lookup())
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 0)
+
+    def test_monthly_limit_429_pauses_until_retry_after(self):
+        self.fake.override["/items"] = (429, {"error": "monthly_limit_exceeded"}, {"Retry-After": "86400"})
+        self.click()
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 1)
+        self.assertGreater(InstanceConfig.load().dtdd_paused_until, _tz.now() + timedelta(hours=23))
+        self.assertEqual(ContentWarnings.objects.get().error_code, "monthly")
+        self.assertFalse(_cw.can_lookup())
+        # Another title now sends nothing.
+        self.assertEqual(self.click(tmdb_id=604)[1], "month")
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 1)
+
+    def test_minute_limit_429_waits_in_the_queue_then_gives_up_once(self):
+        self.fake.override["/items"] = (429, {"error": "rate_limit_exceeded"}, {"Retry-After": "30"})
+        self.click()
+        self.run_queued()
+        self.assertEqual(len(self.requeued), 1)
+        self.assertGreaterEqual(self.requeued[0][1]["countdown"], 30)
+        self.assertEqual(ContentWarnings.objects.get().status, ContentWarnings.Status.PENDING)
+        # The queued retry gets a second 429: it stops, no loop.
+        tasks.fetch_content_warnings("movie", 603, False, True)
+        self.assertEqual(len(self.requeued), 1)
+        row = ContentWarnings.objects.get()
+        self.assertEqual((row.status, row.error_code), (ContentWarnings.Status.ERROR, "rate_limit_exceeded"))
+        self.assertEqual(len(self.fake.calls), 2)
+
+    def test_ninth_request_in_a_minute_waits_without_sending(self):
+        now = _tz.now()
+        for _ in range(8):
+            _cw.reserve_request(now)
+        with self.assertRaises(_cw.Wait) as caught:
+            _cw.reserve_request(now)
+        self.assertFalse(caught.exception.from_429)
+        self.assertEqual(ContentWarningRequest.objects.count(), 8)
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 8)
+        # A minute later there is room again.
+        _cw.reserve_request(now + timedelta(seconds=61))
+
+    def test_lookup_over_the_minute_limit_is_requeued_not_failed(self):
+        now = _tz.now()
+        for _ in range(8):
+            _cw.reserve_request(now)
+        self.click()
+        self.run_queued()
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(len(self.requeued), 1)
+        self.assertEqual(ContentWarnings.objects.get().status, ContentWarnings.Status.PENDING)
+
+    def test_try_again_at_most_once_a_minute(self):
+        ContentWarnings.objects.create(tmdb_kind="movie", tmdb_id=603, status=ContentWarnings.Status.ERROR,
+                                       error_code="HTTP 500", last_attempt_at=_tz.now() - timedelta(seconds=20))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(_cw.try_again("movie", 603)[1], "error")
+        self.assertEqual(self.queued, [])
+        ContentWarnings.objects.update(last_attempt_at=_tz.now() - timedelta(seconds=61))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(_cw.try_again("movie", 603)[1], "waiting")
+        self.assertEqual(len(self.queued), 1)
+
+    def test_try_again_on_a_running_lookup_does_not_queue_twice(self):
+        self.click()
+        self.queued.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(_cw.try_again("movie", 603)[1], "waiting")
+        self.assertEqual(self.queued, [])
+
+    def test_lookup_after_key_removed_sends_nothing(self):
+        self.click()
+        with override_settings(DOESTHEDOGDIE_API_KEY=""):
+            self.run_queued()
+        self.assertEqual(self.fake.calls, [])
+
+
+class ContentWarningsZeroRequestTests(ContentWarningsTestBase):
+    """Page loads, tab opens and polling never send or queue anything."""
+
+    def setUp(self):
+        super().setUp()
+        self.title = Title.objects.create(media_type=MediaType.MOVIE, name="The Matrix", year=1999,
+                                          external_ids={"tmdb": "603", "tmdb_kind": "movie"})
+        self.quiet_title_page()
+
+    def test_title_page_load_sends_nothing_and_shows_the_closed_tile(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Show warnings")
+        self.assertContains(resp, "Content warnings")
+        self.assertEqual((self.fake.calls, self.queued), ([], []))
+        self.assertEqual(ContentWarnings.objects.count(), 0)
+
+    def test_preview_page_has_the_closed_tile_and_sends_nothing(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.get(reverse("title_preview", args=["movie", 604]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["cw"]["tmdb_id"], 604)
+        self.assertContains(resp, "Show warnings")
+        self.assertEqual((self.fake.calls, self.queued), ([], []))
+
+    def test_copy_old_enough_to_renew_is_not_renewed_by_a_page_load(self):
+        self.saved(days_old=25)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(reverse("title_detail", args=[self.title.pk]))
+        self.assertEqual((self.fake.calls, self.queued), ([], []))
+
+    def test_closed_tile_counts_your_flagged_topics_without_naming_them(self):
+        self.saved()
+        self.profile.content_warning_topics = [1, 2]
+        self.profile.save()
+        resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
+        self.assertEqual(resp.context["cw"]["flagged"], 1)
+        self.assertContains(resp, "1 of your topics is flagged")
+        self.assertNotContains(resp, "jump scares")
+        self.assertNotContains(resp, "Jump scares")
+        self.assertContains(resp, _dtdd.ATTRIBUTION)
+        self.assertContains(resp, 'href="https://www.doesthedogdie.com"')
+        self.assertEqual(self.fake.calls, [])
+
+    def test_polling_only_reads(self):
+        for poll in range(1, 20):
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.get(reverse("content_warnings_view", args=["movie", 603]) + f"?poll={poll}")
+            self.assertEqual(resp.status_code, 200)
+        self.assertEqual((self.fake.calls, self.queued), ([], []))
+        self.assertEqual(ContentWarnings.objects.count(), 0)
+
+    def test_polling_a_stale_pending_row_does_not_take_it_over(self):
+        ContentWarnings.objects.create(tmdb_kind="movie", tmdb_id=603, status=ContentWarnings.Status.PENDING,
+                                       pending_since=_tz.now() - timedelta(minutes=5))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(reverse("content_warnings_view", args=["movie", 603]) + "?poll=3")
+        self.assertEqual(self.queued, [])
+
+    def test_polling_stops_after_30_seconds_with_try_again(self):
+        ContentWarnings.objects.create(tmdb_kind="movie", tmdb_id=603, status=ContentWarnings.Status.PENDING,
+                                       pending_since=_tz.now())
+        resp = self.client.get(reverse("content_warnings_view", args=["movie", 603]) + "?poll=14")
+        self.assertTrue(resp.context["polling"])
+        resp = self.client.get(reverse("content_warnings_view", args=["movie", 603]) + "?poll=15")
+        self.assertFalse(resp.context["polling"])
+        self.assertTrue(resp.context["slow"])
+        self.assertContains(resp, "Try again")
+        self.assertNotContains(resp, "load delay")
+
+    def test_show_is_post_only(self):
+        resp = self.client.get(reverse("content_warnings_show", args=["movie", 603]))
+        self.assertEqual(resp.status_code, 405)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_show_button_queues_one_lookup_and_polls(self):
+        resp = self.show()
+        self.assertEqual(resp.context["state"], "waiting")
+        self.assertTrue(resp.context["polling"])
+        self.assertEqual(len(self.queued), 1)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_opened_tile_shows_groups_attribution_and_words(self):
+        self.saved()
+        self.profile.content_warning_topics = [1]
+        self.profile.save()
+        resp = self.show()
+        groups = resp.context["groups"]
+        self.assertEqual([t["id"] for t in groups["yours"]], [1])
+        self.assertEqual([t["id"] for t in groups["also"]], [2, 3])
+        self.assertEqual(groups["also"][0]["verdict"], "yes")
+        self.assertEqual(groups["also"][1]["verdict"], "mixed")
+        self.assertEqual([t["id"] for t in groups["too_few"]], [4])
+        self.assertContains(resp, _dtdd.ATTRIBUTION)
+        self.assertContains(resp, "Too few answers to say")
+        self.assertContains(resp, 'target="_blank"')
+        self.assertEqual(self.fake.calls, [])
+
+    def test_show_wording_says_in_this_show(self):
+        self.saved(kind="tv", dtdd_item_id=2002, topics=_dtdd.slim_topics(self.fake.items[2002]))
+        self.profile.content_warning_topics = [2]
+        self.profile.save()
+        resp = self.show(kind="tv")
+        self.assertContains(resp, "1 flagged in this show")
+        self.assertContains(resp, "about the whole show")
+
+    def test_verdict_words(self):
+        self.assertEqual(_cw.verdict(7, 3), "yes")
+        self.assertEqual(_cw.verdict(3, 7), "no")
+        self.assertEqual(_cw.verdict(4, 6), "mixed")
+        self.assertEqual(_cw.verdict(6, 4), "mixed")
+        self.assertEqual(_cw.verdict(4, 0), "too_few")
+
+
+class ContentWarningsNoKeyTests(TestCase):
+    """No key set: nothing new anywhere."""
+
+    def setUp(self):
+        user = User.objects.create_user("cwnokey", password="pass12345")
+        Profile.objects.create(user=user, display_name="CwNoKey")
+        self.client.login(username="cwnokey", password="pass12345")
+
+    def test_endpoints_404_and_context_is_empty(self):
+        self.assertFalse(_cw.enabled())
+        for name in ("content_warnings_show", "content_warnings_retry", "content_warnings_topics_save"):
+            self.assertEqual(self.client.post(reverse(name, args=["movie", 603])).status_code, 404)
+        for name in ("content_warnings_view", "content_warnings_topics"):
+            self.assertEqual(self.client.get(reverse(name, args=["movie", 603])).status_code, 404)
+        self.assertEqual(views._content_warnings_context(None, "movie", 603), {"cw": None})
+
+    @patch("tracker.views._dispatch_sync_task_safely")
+    def test_title_page_shows_nothing_new(self, _dispatch):
+        title = Title.objects.create(media_type=MediaType.MOVIE, name="The Matrix", year=1999,
+                                     external_ids={"tmdb": "603", "tmdb_kind": "movie"})
+        quiet = {name: Mock(return_value=value) for name, value in _CW_TMDB_QUIET.items()}
+        with patch.multiple("tracker.integrations.tmdb", get_full_details=Mock(return_value=dict(_CW_DETAILS)), **quiet):
+            resp = self.client.get(reverse("title_detail", args=[title.pk]))
+        self.assertIsNone(resp.context["cw"])
+        self.assertNotContains(resp, "Show warnings")
+        self.assertNotContains(resp, "Content warnings")
+        self.assertNotContains(resp, "DoesTheDogDie")
+
+
+class ContentWarningTopicsTests(ContentWarningsTestBase):
+    def open_picker(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.get(reverse("content_warnings_topics", args=["movie", 603]) + "?open=1")
+
+    def _topic_list(self, days_old=0, topics=None):
+        topics = topics or [{"id": 1, "name": "A dog dies", "group": "Animals"}, {"id": 2, "name": "Jump", "group": "Scary"}]
+        groups = list(dict.fromkeys(t["group"] for t in topics))
+        return ContentWarningTopicList.objects.create(pk=1, status="ok", topics=topics, groups=groups,
+                                                      fetched_at=_tz.now() - timedelta(days=days_old))
+
+    def test_first_picker_open_sends_three_requests_then_none(self):
+        resp = self.open_picker()
+        self.assertEqual(resp.context["state"], "waiting")
+        self.assertEqual(self.fake.calls, [])
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 3)
+        row = ContentWarningTopicList.objects.get()
+        self.assertEqual(row.groups, ["Animals", "Jump scares", "Health"])
+        self.assertEqual(row.topics[0], {"id": 1, "name": "A dog dies", "group": "Animals"})
+        resp = self.open_picker()
+        self.assertEqual(resp.context["state"], "ok")
+        self.assertContains(resp, "A dog dies")
+        self.assertContains(resp, _dtdd.ATTRIBUTION)
+        self.assertEqual(len(self.fake.calls), 3)
+        self.assertEqual(self.queued, [])
+
+    def test_picker_polling_never_fetches(self):
+        for poll in range(1, 5):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.get(reverse("content_warnings_topics", args=["movie", 603]) + f"?poll={poll}")
+        self.assertEqual((self.fake.calls, self.queued), ([], []))
+
+    def test_topic_list_renewed_after_21_days_and_dropped_after_30(self):
+        self._topic_list(days_old=22)
+        self.assertEqual(self.open_picker().context["state"], "ok")
+        self.assertEqual(len(self.queued), 1)
+        self.run_queued()
+        self.assertEqual(len(self.fake.calls), 3)
+        ContentWarningTopicList.objects.update(fetched_at=_tz.now() - timedelta(days=31))
+        self.assertIsNone(_cw.topic_list())
+
+    def test_saving_topics_keeps_only_known_ids_and_reads_the_saved_copy(self):
+        self._topic_list()
+        self.saved()
+        resp = self.client.post(reverse("content_warnings_topics_save", args=["movie", 603]),
+                                {"topic": ["2", "2", "77", "x"]})
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.content_warning_topics, [2])
+        self.assertEqual(resp.context["state"], "ok")
+        self.assertEqual(self.fake.calls, [])
+
+    def test_topics_are_private_to_each_person(self):
+        self.saved()
+        self.profile.content_warning_topics = [2]
+        self.profile.save()
+        other_user = User.objects.create_user("cwother", password="pass12345")
+        Profile.objects.create(user=other_user, display_name="CwOther")
+        self.client.login(username="cwother", password="pass12345")
+        resp = self.show()
+        self.assertEqual(resp.context["groups"]["yours"], [])
+        self.assertFalse(resp.context["groups"]["has_topics"])
+        self.assertEqual(resp.context["cw"]["flagged"], 0)
+
+    def test_backup_has_the_topic_ids_but_nothing_from_them(self):
+        self.saved()
+        self._topic_list()
+        self.profile.content_warning_topics = [2, 1]
+        self.profile.save()
+        data = _backup.build_backup(self.profile)
+        self.assertEqual(data["content_warning_topics"], [2, 1])
+        text = json.dumps(data).lower()
+        for word in ("jump", "a dog dies", "doesthedogdie", "1001"):
+            self.assertNotIn(word, text)
+
+    def test_restore_sets_topics_only_when_none_chosen(self):
+        self.assertTrue(_backup.restore_content_warning_topics(self.profile, {"content_warning_topics": [3, "4", -1, True]}))
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.content_warning_topics, [3, 4])
+        self.assertFalse(_backup.restore_content_warning_topics(self.profile, {"content_warning_topics": [9]}))
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.content_warning_topics, [3, 4])
+
+
+class ContentWarningsCleanupAndKeyTests(ContentWarningsTestBase):
+    def _owner(self):
+        user = User.objects.create_user("cwowner", password="pass12345", is_superuser=True)
+        owner = Profile.objects.create(user=user, display_name="CwOwner")
+        self.client.login(username="cwowner", password="pass12345")
+        return owner
+
+    def _messages(self, resp):
+        return " ".join(str(m) for m in get_messages(resp.wsgi_request))
+
+    def test_cleanup_deletes_old_copies_and_sends_nothing(self):
+        self.saved(days_old=31)
+        keep = self.saved(tmdb_id=604, days_old=29)
+        ContentWarningTopicList.objects.create(pk=1, status="ok", fetched_at=_tz.now() - timedelta(days=31))
+        tasks.cleanup_content_warnings()
+        self.assertEqual(list(ContentWarnings.objects.all()), [keep])
+        self.assertEqual(ContentWarningTopicList.objects.count(), 0)
+        self.assertEqual((self.fake.calls, self.queued), ([], []))
+
+    def test_cleanup_is_scheduled_daily(self):
+        scheduling.ensure_content_warnings_cleanup_task()
+        task = PeriodicTask.objects.get(name=scheduling.CONTENT_WARNINGS_CLEANUP_TASK_NAME)
+        self.assertEqual(task.task, "tracker.tasks.cleanup_content_warnings")
+
+    @override_settings(DOESTHEDOGDIE_API_KEY="")
+    def test_clearing_the_key_deletes_everything_from_them(self):
+        owner = self._owner()
+        cfg = InstanceConfig.load()
+        cfg.set_doesthedogdie_api_key("saved-fake-key")
+        cfg.save()
+        self.saved()
+        ContentWarningTopicList.objects.create(pk=1, status="ok", fetched_at=_tz.now())
+        ContentWarningRequest.objects.create(sent_at=_tz.now())
+        owner.content_warning_topics = [1]
+        owner.save()
+        self.client.post(reverse("clear_instance_config_field", args=["doesthedogdie"]))
+        self.assertEqual(InstanceConfig.load().get_doesthedogdie_api_key(), "")
+        self.assertEqual(ContentWarnings.objects.count(), 0)
+        self.assertEqual(ContentWarningTopicList.objects.count(), 0)
+        self.assertEqual(ContentWarningRequest.objects.count(), 0)
+        owner.refresh_from_db()
+        self.assertEqual(owner.content_warning_topics, [1], "a person's own choice stays")
+
+    def test_key_saved_encrypted(self):
+        self._owner()
+        self.client.post(reverse("save_instance_config"), {"doesthedogdie_api_key": "typed-fake-key"})
+        cfg = InstanceConfig.load()
+        self.assertEqual(cfg.get_doesthedogdie_api_key(), "typed-fake-key")
+        self.assertNotIn("typed-fake-key", cfg.encrypted_doesthedogdie_api_key)
+
+    def test_settings_test_button_uses_one_counted_request_and_says_so(self):
+        self._owner()
+        resp = self.client.post(reverse("test_provider_credentials", args=["doesthedogdie"]))
+        self.assertEqual(len(self.fake.calls), 1)
+        self.assertEqual(InstanceConfig.load().dtdd_month_count, 1)
+        text = self._messages(resp)
+        self.assertIn("succeeded", text)
+        self.assertIn("1 of this month's requests", text)
+
+    def test_settings_test_refused_key(self):
+        self._owner()
+        self.fake.override["/itemtypes"] = (401, {"error": "invalid_api_key"}, {})
+        text = self._messages(self.client.post(reverse("test_provider_credentials", args=["doesthedogdie"])))
+        self.assertIn("connection failed (the key was refused)", text)
+        self.assertIn("1 request", text)
+
+    def test_a_refused_key_on_a_lookup_shows_key_not_working(self):
+        self.fake.override["/items"] = (401, {"error": "invalid_api_key"}, {})
+        self.click()
+        self.run_queued()
+        self.assertEqual(ContentWarnings.objects.get().error_code, "unauthorized")
+        self.assertEqual(views._integration_status("doesthedogdie"), "key_not_working")
+
+    @override_settings(DOESTHEDOGDIE_API_KEY="")
+    def test_cleanup_keeps_copies_when_the_key_is_saved_only_in_settings(self):
+        cfg = InstanceConfig.load()
+        cfg.set_doesthedogdie_api_key("saved-in-settings-fake-key")
+        cfg.save()
+        fresh = self.saved(days_old=5)
+        ContentWarningTopicList.objects.create(pk=1, status="ok", fetched_at=_tz.now())
+        tasks.cleanup_content_warnings()
+        self.assertEqual(list(ContentWarnings.objects.all()), [fresh])
+        self.assertEqual(ContentWarningTopicList.objects.count(), 1)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_cleanup_without_a_key_deletes_everything_from_them(self):
+        self.saved()
+        ContentWarningTopicList.objects.create(pk=1, status="ok", fetched_at=_tz.now())
+        with override_settings(DOESTHEDOGDIE_API_KEY=""):
+            tasks.cleanup_content_warnings()
+        self.assertEqual((ContentWarnings.objects.count(), ContentWarningTopicList.objects.count()), (0, 0))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_settings_test_does_nothing_when_month_used_up(self):
+        self._owner()
+        _cw_config(dtdd_month=_cw._month_start(_tz.now()), dtdd_month_count=950)
+        self.client.post(reverse("test_provider_credentials", args=["doesthedogdie"]))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_settings_card_shows_usage_and_saved_titles_without_requests(self):
+        self._owner()
+        self.saved()
+        _cw_config(dtdd_month=_cw._month_start(_tz.now()), dtdd_month_count=123)
+        resp = self.client.get(reverse("settings"))
+        self.assertContains(resp, "123 of 1,000 free requests used this month")
+        self.assertContains(resp, "1 title saved")
+        self.assertContains(resp, "At 950, new lookups wait until next month")
+        self.assertEqual(self.fake.calls, [])
+
+    def test_redact_knows_the_key_setting(self):
+        from tracker import redact
+
+        self.assertIn("DOESTHEDOGDIE_API_KEY", redact._SETTING_NAMES)
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "cw-budget"}})
+class ContentWarningsBudgetCacheTests(ContentWarningsTestBase):
+    """InstanceConfig.load() is cached for minutes; the budget must not be."""
+
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    def test_a_pause_is_seen_while_an_older_copy_is_cached(self):
+        InstanceConfig.load()  # cached, not paused
+        _cw_config(dtdd_paused_until=_tz.now() + timedelta(days=3))
+        self.assertFalse(_cw.can_lookup())
+        with self.assertRaises(_cw.MonthUsedUp):
+            _cw.reserve_request()
+
+    def test_saving_a_cached_copy_keeps_the_count(self):
+        cfg = InstanceConfig.load()
+        for _ in range(3):
+            _cw.reserve_request()
+        cfg.set_fanart_api_key("another-fake-key")
+        cfg.save()
+        self.assertEqual(InstanceConfig.objects.get(pk=cfg.pk).dtdd_month_count, 3)
+        self.assertEqual(_cw.usage()["used"], 3)

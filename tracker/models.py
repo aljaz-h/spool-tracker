@@ -216,6 +216,10 @@ class Profile(models.Model):
     badges_to_feed = models.BooleanField(default=False)
     # Up to badges.pin_limit(level) badge keys, in the order shown.
     pinned_badges = models.JSONField(default=list, blank=True)
+    # DoesTheDogDie topic ids this person wants first in content warnings.
+    # Private: only this person sees them (never household pages, the API,
+    # logs or share pages); kept in their own backup.
+    content_warning_topics = models.JSONField(default=list, blank=True)
     # Settings → Notifications - per notification type, whether it reaches
     # the in-app bell and/or push: {"digital_release": {"app": true}, ...}.
     # Only choices that differ from the defaults are stored; the types,
@@ -706,6 +710,63 @@ class PreviewRatingsCache(models.Model):
 
     def __str__(self):
         return f"{self.tmdb_kind}/{self.tmdb_id} ratings cache"
+
+
+class ContentWarnings(models.Model):
+    """One shared copy of DoesTheDogDie's answers for a TMDB title, used by
+    tracked titles, preview pages and every profile alike (anime that share
+    a TMDB id share it too). Only ever filled because a person asked: see
+    tracker/content_warnings.py. Deleted after 30 days (their terms), and
+    never shown once older than that even if the daily cleanup hasn't run."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        OK = "ok", "OK"
+        NOT_FOUND = "not_found", "Not found"
+        ERROR = "error", "Error"
+
+    tmdb_kind = models.CharField(max_length=8)  # "movie" or "tv"
+    tmdb_id = models.PositiveIntegerField()
+    dtdd_item_id = models.PositiveIntegerField(null=True, blank=True)
+    # Slimmed topicItemStats: [{"id", "name", "yes", "no"}]
+    topics = models.JSONField(default=list, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    fetched_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Claims: whoever set these queued the one lookup / renewal; a claim
+    # older than 2 minutes may be taken over.
+    pending_since = models.DateTimeField(null=True, blank=True)
+    renewing_since = models.DateTimeField(null=True, blank=True)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    error_code = models.CharField(max_length=40, blank=True, default="")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["tmdb_kind", "tmdb_id"], name="unique_content_warnings")]
+
+    def __str__(self):
+        return f"{self.tmdb_kind}/{self.tmdb_id} content warnings ({self.status})"
+
+
+class ContentWarningTopicList(models.Model):
+    """The server's one copy of DoesTheDogDie's topic list (pk=1), fetched the
+    first time someone opens the topic picker. Same 21/30-day rule as
+    ContentWarnings."""
+
+    topics = models.JSONField(default=list, blank=True)  # [{"id", "name", "group"}]
+    groups = models.JSONField(default=list, blank=True)  # [group names, in order]
+    status = models.CharField(max_length=12, choices=ContentWarnings.Status.choices, default="pending")
+    fetched_at = models.DateTimeField(null=True, blank=True)
+    pending_since = models.DateTimeField(null=True, blank=True)
+    renewing_since = models.DateTimeField(null=True, blank=True)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    error_code = models.CharField(max_length=40, blank=True, default="")
+
+
+class ContentWarningRequest(models.Model):
+    """When each DoesTheDogDie request was sent, for the sliding one-minute
+    limit across every worker (tracker/content_warnings.reserve_request).
+    Rows older than an hour are deleted as new ones are added."""
+
+    sent_at = models.DateTimeField(db_index=True)
 
 
 class TitleFanartCache(models.Model):
@@ -1495,6 +1556,19 @@ class InstanceConfig(models.Model):
     # Guards the quota-paused DataLog entry to once per day instead of once
     # per skipped title - see tasks.fetch_mdblist_ratings.
     mdblist_quota_pause_logged_date = models.DateField(null=True, blank=True)
+    # DoesTheDogDie (content warnings): the free plan is 1,000 requests a
+    # month and 10 a minute for the whole server. Every request sent is
+    # counted here with an atomic update (tracker/content_warnings.py);
+    # new lookups stop at DOESTHEDOGDIE_MONTHLY_STOP. dtdd_month is the first
+    # day of the month the count belongs to; dtdd_remaining_month is the
+    # last X-RateLimit-Remaining-Month seen (a rise means their month
+    # restarted); dtdd_paused_until is set from Retry-After on
+    # monthly_limit_exceeded.
+    encrypted_doesthedogdie_api_key = models.TextField(blank=True, default="")
+    dtdd_month = models.DateField(null=True, blank=True)
+    dtdd_month_count = models.PositiveIntegerField(default=0)
+    dtdd_remaining_month = models.PositiveIntegerField(null=True, blank=True)
+    dtdd_paused_until = models.DateTimeField(null=True, blank=True)
     # Set by tasks.check_for_new_version (see tracker/update_check.py) -
     # the newest VERSION seen on the repo as of the last nightly check.
     # Read back through update_check.available_version(), which only
@@ -1567,9 +1641,18 @@ class InstanceConfig(models.Model):
             logger.warning("InstanceConfig cache write failed, continuing without cache", exc_info=True)
         return obj
 
+    # DoesTheDogDie's request budget changes only through atomic UPDATEs
+    # (tracker/content_warnings.py). A full save() of a copy from load() -
+    # cached for minutes - must never write an older count back over them.
+    _BUDGET_FIELDS = ("dtdd_month", "dtdd_month_count", "dtdd_remaining_month", "dtdd_paused_until")
+
     def save(self, *args, **kwargs):
         from django.core.cache import cache
 
+        if not self._state.adding and kwargs.get("update_fields") is None and not kwargs.get("force_insert"):
+            kwargs["update_fields"] = [
+                f.name for f in self._meta.concrete_fields if not f.primary_key and f.name not in self._BUDGET_FIELDS
+            ]
         super().save(*args, **kwargs)
         try:
             cache.delete(self._CACHE_KEY)
@@ -1647,6 +1730,18 @@ class InstanceConfig(models.Model):
         from . import crypto
 
         self.encrypted_mdblist_api_key = crypto.encrypt(plaintext) if plaintext else ""
+
+    def get_doesthedogdie_api_key(self):
+        if not self.encrypted_doesthedogdie_api_key:
+            return ""
+        from . import crypto
+
+        return crypto.decrypt(self.encrypted_doesthedogdie_api_key)
+
+    def set_doesthedogdie_api_key(self, plaintext):
+        from . import crypto
+
+        self.encrypted_doesthedogdie_api_key = crypto.encrypt(plaintext) if plaintext else ""
 
     def get_fanart_api_key(self):
         if not self.encrypted_fanart_api_key:

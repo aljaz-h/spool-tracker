@@ -43,6 +43,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # Every key in .env reaches the app from here, including the optional
+    # DOESTHEDOGDIE_API_KEY (content warnings) - see .env.example.
     env_file: .env
     ports:
       - "${WEB_PORT:-8000}:8000"

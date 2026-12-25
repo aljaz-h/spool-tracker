@@ -74,6 +74,11 @@ def get_fanart_api_key():
     return cfg.get_fanart_api_key() or settings.FANART_API_KEY
 
 
+def get_doesthedogdie_api_key():
+    cfg = InstanceConfig.load()
+    return cfg.get_doesthedogdie_api_key() or settings.DOESTHEDOGDIE_API_KEY
+
+
 def key_is_set(service):
     """True when the server has the key a scheduled job for this service
     needs. Jobs for a service without one skip quietly - no failed log, no
@@ -98,6 +103,8 @@ def key_is_set(service):
         return bool((get_mdblist_api_key() or "").strip())
     if service == "fanart":
         return bool((get_fanart_api_key() or "").strip())
+    if service == "doesthedogdie":
+        return bool((get_doesthedogdie_api_key() or "").strip())
     if service in ("gdrive", "dropbox"):
         return bool((get_backup_credentials(service)[0] or "").strip())
     return True
@@ -179,7 +186,8 @@ def _remembering(getter, pick=None):
 
 for _name in (
     "get_trakt_credentials", "get_simkl_credentials", "get_wetrakr_credentials", "get_mal_credentials",
-    "get_tmdb_api_key", "get_mdblist_api_key", "get_fanart_api_key", "get_backup_credentials",
+    "get_tmdb_api_key", "get_mdblist_api_key", "get_fanart_api_key", "get_doesthedogdie_api_key",
+    "get_backup_credentials",
 ):
     globals()[_name] = _remembering(globals()[_name])
 # (url, shared secret): the url isn't a secret.

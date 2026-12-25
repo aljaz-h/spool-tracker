@@ -51,16 +51,12 @@
           {% endfor %}
         </div>
         {% if watchlists|length > 1 %}
-          <label class="lst-sort">
-            <span class="text-ink-dim">Sort</span>
-            <select data-dd x-model="sort" aria-label="Sort lists">
-              <option value="mine">My order</option>
-              <option value="updated">Recently updated</option>
-              <option value="name">Name</option>
-              <option value="size">Most titles</option>
-            </select>
-            {% icon "chevron-down" "w-4 h-4" %}
-          </label>
+          <select data-dd="pill" data-dd-label="Sort" x-model="sort" aria-label="Sort lists">
+            <option value="mine">My order</option>
+            <option value="updated">Recently updated</option>
+            <option value="name">Name</option>
+            <option value="size">Most titles</option>
+          </select>
         {% endif %}
       </div>
     {% endif %}

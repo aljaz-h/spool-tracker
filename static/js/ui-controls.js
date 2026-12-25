@@ -109,6 +109,9 @@
     select.dataset.uiReady = '1';
     const pill = select.dataset.dd === 'pill';
     const label = labelText(select);
+    // data-dd-label="" on a pill: no visible key ("2026" alone), the label
+    // (from aria-label) stays for screen readers.
+    const showKey = pill && label && select.dataset.ddLabel !== '';
     const root = document.createElement('span');
     root.className = 'dd' + (pill ? ' dd-pill' : ' dd-field');
     select.parentNode.insertBefore(root, select);
@@ -124,14 +127,14 @@
     button.setAttribute('aria-haspopup', 'listbox');
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-controls', listId);
-    button.innerHTML = `${pill && label ? `<span class="dd-btn-label pill-select-key" id="${nameId}"></span>` : `<span class="sr-only" id="${nameId}"></span>`}<span class="dd-btn-value" id="${valueId}"></span><svg class="dd-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    button.innerHTML = `${showKey ? `<span class="dd-btn-label pill-select-key" id="${nameId}"></span>` : `<span class="sr-only" id="${nameId}"></span>`}<span class="dd-btn-value" id="${valueId}"></span><svg class="dd-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     button.querySelector(`#${nameId}`).textContent = label;
     button.setAttribute('aria-labelledby', `${nameId} ${valueId}`);
     if (select.disabled) button.disabled = true;
     // /ui-kit/ shows the focused state without a keyboard (mockup 49).
     if (select.dataset.ddDemo === 'focus') button.classList.add('is-focus-demo');
     root.appendChild(button);
-    // A wrapping <label> (the "Sort" pills) opens the menu like the select did.
+    // A wrapping <label> opens the menu like the select did.
     const wrapLabel = root.parentElement && root.parentElement.closest('label');
     if (wrapLabel) wrapLabel.addEventListener('click', (e) => { if (!root.contains(e.target)) { e.preventDefault(); button.click(); } });
 

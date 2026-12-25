@@ -33,7 +33,7 @@ PAGES = {
     "stats": ("/stats/", ("stats", "badge", "heatmap")),
     "history": ("/history/", ("history",)),
     "activity": ("/activity/", ("activity", "leaderboard", "social")),
-    "calendar": ("/calendar/", ("calendar", "schedule", "release")),
+    "calendar": ("/calendar/?tab=releases", ("calendar", "schedule", "release")),  # the README caption is Releases
     "lists": ("/lists/", ("list", "watchlist", "roulette")),
     "backups": ("/settings/?tab=data#backups", ("settings", "backup")),
 }
@@ -102,6 +102,12 @@ async def shoot(browser, state, base_url, name, path, size, out, limit):
         page = await context.new_page()
         await page.goto(base_url + path, wait_until="networkidle")
         await page.wait_for_timeout(600)  # lazy parts and fonts settle
+        # No scrollbar strip in the pictures, and start at the top (Releases
+        # scrolls itself to today) unless the path asks for an anchor.
+        await page.add_style_tag(content="html, body { scrollbar-width: none !important; }")
+        if "#" not in path:
+            await page.evaluate("window.scrollTo(0, 0)")
+        await page.wait_for_timeout(150)
         suffix = "" if size == "desktop" else f"-{size}"
         target = out / f"{name}{suffix}.png"
         await page.screenshot(path=str(target))

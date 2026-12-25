@@ -364,6 +364,14 @@ MAL_CLIENT_SECRET = env("MAL_CLIENT_SECRET", default="")
 TMDB_API_KEY = env("TMDB_API_KEY", default="")
 MDBLIST_API_KEY = env("MDBLIST_API_KEY", default="")
 FANART_API_KEY = env("FANART_API_KEY", default="")
+# Content warnings (tracker/content_warnings.py). Optional; also settable in
+# Settings > Integrations. The free plan is 1,000 requests a month and 10 a
+# minute for the whole server: new lookups stop at 950 and at most 8 go out
+# in any 60 seconds.
+DOESTHEDOGDIE_API_KEY = env("DOESTHEDOGDIE_API_KEY", default="")
+DOESTHEDOGDIE_MONTHLY_LIMIT = env.int("DOESTHEDOGDIE_MONTHLY_LIMIT", default=1000)
+DOESTHEDOGDIE_MONTHLY_STOP = env.int("DOESTHEDOGDIE_MONTHLY_STOP", default=950)
+DOESTHEDOGDIE_PER_MINUTE = env.int("DOESTHEDOGDIE_PER_MINUTE", default=8)
 # Browser/app push (tracker/web_push.py). Both optional: the VAPID key pair is
 # made and stored on first use, and the subject defaults to this site's own
 # https address. Set the private key only to pin it across a fresh database.
