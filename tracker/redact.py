@@ -24,6 +24,7 @@ before_send, the pre_save cleanup of stored error fields (apps.py) and the
 
 import logging
 import re
+from urllib.parse import urlsplit
 
 HIDDEN = "[hidden]"
 
@@ -45,6 +46,9 @@ _PATTERNS = [
     # webhook URLs: keep the host, hide the rest
     (re.compile(r"(?i)(https?://[^/\s\"'<>]+/(?:api/)?webhooks?/)[^\s\"'<>]+"), rf"\1{HIDDEN}"),
     (re.compile(r"(?i)(https?://hooks\.slack\.com/)[^\s\"'<>]+"), rf"\1{HIDDEN}"),
+    # database and broker addresses: everything before the host (the last @),
+    # so a password with @ or / in it is hidden whole
+    (re.compile(r"(?i)\b((?:rediss?|postgres(?:ql)?|amqps?|mysql)://)[^\s\"'<>]*@"), rf"\1{HIDDEN}@"),
     # user:password@ in any URL
     # (the user may be empty: redis://:password@host)
     (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@\"'<>]*):[^/\s@\"'<>]+@"), rf"\1:{HIDDEN}@"),
@@ -68,6 +72,8 @@ _SETTING_NAMES = (
     "GOOGLE_CLIENT_SECRET", "DROPBOX_APP_SECRET", "SPOOL_WRAPPED_SHARED_SECRET",
     "WEB_PUSH_VAPID_PRIVATE_KEY", "SECRET_KEY", "SENTRY_DSN",
 )
+# Settings holding a URL whose password is a secret.
+_URL_SETTING_NAMES = ("REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND", "CACHE_URL", "DATABASE_URL")
 # Secrets handed out by tracker/instance_config.py (the instance settings
 # page's keys and secrets), remembered as they are used: no query is ever
 # made while something is being logged.
@@ -99,6 +105,16 @@ def _known_secrets():
             value = getattr(settings, name, "")
             if isinstance(value, str) and len(value) >= 8:
                 values.add(value)
+        # The database's and the broker's own passwords, wherever they show.
+        passwords = [(getattr(settings, "DATABASES", {}).get("default") or {}).get("PASSWORD")]
+        for name in _URL_SETTING_NAMES:
+            url = getattr(settings, name, "")
+            if isinstance(url, str) and "@" in url:
+                try:
+                    passwords.append(urlsplit(url).password)
+                except ValueError:
+                    pass
+        values.update(p for p in passwords if isinstance(p, str) and len(p) >= 8)
     except Exception:
         pass
     return sorted(values, key=len, reverse=True)

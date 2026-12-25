@@ -46509,9 +46509,18 @@ class SecretsHiddenEverywhereTests(TestCase):
         from tracker.redact import redact
 
         self.assertEqual(redact("Connected to redis://redis:6379/0"), "Connected to redis://redis:6379/0")
-        self.assertEqual(redact("redis://:s3cret-pw@redis:6379/0"), "redis://:[hidden]@redis:6379/0")
-        self.assertEqual(redact("postgres://spool:s3cret-pw@db:5432/spool"), "postgres://spool:[hidden]@db:5432/spool")
+        self.assertEqual(redact("redis://:s3cret-pw@redis:6379/0"), "redis://[hidden]@redis:6379/0")
+        self.assertEqual(redact("postgres://spool:s3cret-pw@db:5432/spool"), "postgres://[hidden]@db:5432/spool")
+        # A password with @ or / in it is hidden whole.
+        self.assertEqual(redact("postgres://spool:p@ss/w@rd@db:5432/spool"), "postgres://[hidden]@db:5432/spool")
+        self.assertEqual(redact("redis://:p@ss@redis:6379/0 then"), "redis://[hidden]@redis:6379/0 then")
         self.assertEqual(redact("discord://1234/tok-5678"), "discord://[hidden]")
+
+    @override_settings(REDIS_URL="redis://:Br0ker-Passw0rd@redis:6379/0")
+    def test_the_configured_broker_password_is_hidden_anywhere(self):
+        from tracker.redact import redact
+
+        self.assertEqual(redact("auth failed with Br0ker-Passw0rd"), "auth failed with [hidden]")
 
     def test_the_worker_and_scheduler_keep_the_settings_logging(self):
         from spool.celery import app
