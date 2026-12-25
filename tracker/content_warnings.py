@@ -388,6 +388,7 @@ def run_lookup(kind, tmdb_id, renew=False, now=None):
             return
         _finish(row, status=Status.OK, topics=dtdd.slim_topics(details.data), fetched_at=timezone.now(),
                 pending_since=None, renewing_since=None, error_code="")
+        topics_after_lookup(now)
     except MonthUsedUp:
         if renew:
             _finish(row, renewing_since=None)
@@ -515,6 +516,46 @@ def run_topics(renew=False, now=None):
             renewing_since=None, error_code="")
 
 
+TOPIC_LIST_REQUESTS = 3
+
+
+def topics_after_lookup(now=None):
+    """After a lookup that found warnings: when the server has no usable
+    topic list (the groups for the pills), get it in this same job - 3
+    requests, about once a month for the whole server. Nobody waits for it:
+    the warnings already show, without pills until it's there. Skipped when
+    another job is already getting it, right after an error, or when the 3
+    requests would go past this month's stop."""
+    now = now or timezone.now()
+    if topic_list(now) is not None:
+        return False
+    budget = usage(now)
+    if not budget["can_lookup"] or budget["used"] + TOPIC_LIST_REQUESTS > budget["stop_at"]:
+        return False
+    row = ContentWarningTopicList.objects.filter(pk=TOPIC_LIST_PK).first()
+    if row is None:
+        try:
+            with transaction.atomic():
+                row = ContentWarningTopicList.objects.create(
+                    pk=TOPIC_LIST_PK, status=Status.PENDING, pending_since=now, last_attempt_at=now
+                )
+        except IntegrityError:
+            return False
+    else:
+        if row.status == Status.ERROR and row.last_attempt_at and now - row.last_attempt_at < RETRY_GAP:
+            return False
+        claimed = ContentWarningTopicList.objects.filter(pk=row.pk).filter(
+            Q(pending_since__isnull=True) | Q(pending_since__lt=now - CLAIM)
+        ).update(status=Status.PENDING, pending_since=now, last_attempt_at=now, error_code="")
+        if not claimed:
+            return False
+    try:
+        run_topics(now=now)
+    except Wait:
+        _finish(row, status=Status.ERROR, error_code="rate_limit_exceeded", pending_since=None)
+    return True
+
+
 # --- cleanup and the key --------------------------------------------------------
 
 def cleanup(now=None):
@@ -585,6 +626,65 @@ def saved_label(row, now=None):
 
 def look_again_on(row):
     return timezone.localdate(row.fetched_at + KEEP) if row and row.fetched_at else None
+
+
+VERDICT_WORDS = {"yes": "Yes", "mixed": "Mixed", "no": "No", "too_few": "Too few answers"}
+
+
+def tiles(row, profile, now=None):
+    """The opened view as tiles (mockup 50). Everything the page needs for
+    the pills, Show all, the folded groups and Find a topic is in here, so
+    none of them asks anyone anything (0 requests).
+
+    yours: the person's topics with a word (Yes, Mixed, No, Too few answers).
+    yes: everyone else's Yes topics, most yes answers first.
+    groups: (name, count) of the Yes topics per topic-picker group, biggest
+    first, empty ones left out; [] while the saved topic list isn't there.
+    mixed / said_no / too_few: the three folded buttons."""
+    mine = profile_topics(profile)
+    listing = topic_list(now)
+    group_of = {t.get("id"): t.get("group") or "" for t in (listing.topics if listing else [])}
+    rows = []
+    for t in row.topics if row else []:
+        yes, no = t.get("yes") or 0, t.get("no") or 0
+        answers = yes + no
+        verdict_ = verdict(yes, no)
+        rows.append({
+            "id": t.get("id"),
+            "name": _sentence_case(t.get("name")),
+            "verdict": verdict_,
+            "word": VERDICT_WORDS[verdict_],
+            "yes": yes,
+            "answers": answers,
+            "percent": round(100 * yes / answers) if answers else 0,
+            "group": group_of.get(t.get("id"), ""),
+        })
+    by_yes = lambda r: (-r["yes"], -r["answers"], r["name"].lower())
+    yours = sorted((r for r in rows if r["id"] in mine), key=by_yes)
+    others = [r for r in rows if r["id"] not in mine]
+    yes = sorted((r for r in others if r["verdict"] == "yes"), key=by_yes)
+    counts = {}
+    for r in yes:
+        if r["group"]:
+            counts[r["group"]] = counts.get(r["group"], 0) + 1
+    return {
+        "yours": yours,
+        "yours_flagged": sum(1 for r in yours if r["verdict"] == "yes"),
+        "has_topics": bool(mine),
+        "yes": yes,
+        "groups": sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].lower())) if listing else [],
+        "mixed": sorted((r for r in others if r["verdict"] == "mixed"), key=by_yes),
+        "said_no": sorted((r for r in others if r["verdict"] == "no"), key=by_yes),
+        "too_few": sorted((r for r in others if r["verdict"] == "too_few"), key=by_yes),
+        "limit": TILE_LIMIT,
+        "phone_limit": TILE_LIMIT_PHONE,
+    }
+
+
+# How many tiles a group shows before "Show all N": 12 on desktop, 6 on a
+# phone (the phone cut is CSS, see .cw-tile.is-past-phone in app.css).
+TILE_LIMIT = 12
+TILE_LIMIT_PHONE = 6
 
 
 def grouped(row, profile):

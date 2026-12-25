@@ -8,6 +8,28 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.209.1] - 2026-12-26
+
+### Changed
+- Opened content warnings are tiles now, so a movie with dozens of flagged
+  topics stays easy to read: your topics first with Yes, Mixed, No or Too few
+  answers on each tile, then what viewers said yes to (12 at a time, 6 on a
+  phone, with Show all). Group pills (Violence, Animals, ...) narrow that
+  list, and Viewers disagree, Viewers said no and Too few answers are folded
+  below. Find a topic searches all of them. None of this sends a request.
+- The groups for the pills come from the saved topic list. When the server
+  doesn't have one yet, it's fetched right after the warnings in the same
+  background job (3 requests, about once a month), within the usual limits.
+- Age ratings: "Most countries say" groups ratings by age (12, 12+, 12A and
+  K-12 are all 12) with one bar per age, and the full country list is folded
+  under "Every country". "Where you are" uses your region from Preferences
+  instead of always the US, and is left out when your country has no rating.
+
+### Fixed
+- Content warnings and age ratings now have the normal gap between them.
+- Restoring a backup with a broken or huge content warning topic list no
+  longer slows down or stops the restore; only plain whole topic ids are kept.
+
 ## [0.209.0] - 2026-12-26
 
 ### Added

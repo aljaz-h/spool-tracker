@@ -713,6 +713,62 @@
     });
   }, true);
 
+  // ---------------------------------------------------------------- content warnings
+  // The opened content warnings (content_warnings_open.html): group pills,
+  // Show all, the three folded groups and Find a topic, all on the tiles
+  // already in the page (0 requests). Each list shows `limit` tiles (12),
+  // and CSS hides ranks from `phoneLimit` (6) on a phone (.is-past-phone).
+  window.cwOpen = (limit, phoneLimit) => ({
+    limit,
+    phoneLimit,
+    q: '',
+    group: '',
+    fold: '',
+    more: {},
+    counts: {},
+    hits: 0,
+    get searching() { return this.q.trim().length > 0; },
+    init() {
+      ['q', 'group', 'fold', 'more'].forEach((key) => this.$watch(key, () => this.apply()));
+      this.apply();
+    },
+    pick(group) { this.group = group; this.more = { ...this.more, yes: false }; },
+    toggle(key) {
+      this.fold = this.fold === key ? '' : key;
+      this.more = { ...this.more, [key]: false };
+    },
+    // Shows the first `limit` tiles of a list that match its filter (all of
+    // them once Show all was used) and returns how many match.
+    limitList(list, key) {
+      const group = key === 'yes' ? this.group : '';
+      let rank = 0;
+      list.querySelectorAll('.cw-tile').forEach((tile) => {
+        const match = !group || tile.dataset.group === group;
+        tile.hidden = !match || (!this.more[key] && rank >= this.limit);
+        tile.classList.toggle('is-past-phone', match && !this.more[key] && rank >= this.phoneLimit);
+        if (match) rank += 1;
+      });
+      return rank;
+    },
+    apply() {
+      const counts = {};
+      this.$root.querySelectorAll('[data-list]').forEach((list) => {
+        const key = list.dataset.list;
+        if (key === 'all') return;
+        counts[key] = this.limitList(list, key);
+      });
+      this.counts = counts;
+      const query = this.q.trim().toLowerCase();
+      let hits = 0;
+      this.$root.querySelectorAll('[data-list="all"] .cw-tile').forEach((tile) => {
+        const hit = query !== '' && tile.dataset.name.includes(query);
+        tile.hidden = !hit;
+        if (hit) hits += 1;
+      });
+      this.hits = hits;
+    },
+  });
+
   // ---------------------------------------------------------------- start
   const scan = (root) => {
     if (!root || !root.querySelectorAll) return;
