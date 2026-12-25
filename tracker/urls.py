@@ -106,6 +106,16 @@ urlpatterns = [
     path("person/<int:person_id>/pick/", views.person_pick_unwatched, name="person_pick_unwatched"),
     path("person/<int:person_id>/add-unwatched/", views.person_add_unwatched, name="person_add_unwatched"),
     path("titles/preview/<str:media_type>/<int:tmdb_id>/", views.title_preview, name="title_preview"),
+    # Content warnings (DoesTheDogDie): kind is the TMDB kind, "movie" or "tv".
+    path("content-warnings/<str:kind>/<int:tmdb_id>/", views.content_warnings_view, name="content_warnings_view"),
+    path("content-warnings/<str:kind>/<int:tmdb_id>/show/", views.content_warnings_show, name="content_warnings_show"),
+    path("content-warnings/<str:kind>/<int:tmdb_id>/retry/", views.content_warnings_retry, name="content_warnings_retry"),
+    path("content-warnings/<str:kind>/<int:tmdb_id>/topics/", views.content_warnings_topics, name="content_warnings_topics"),
+    path(
+        "content-warnings/<str:kind>/<int:tmdb_id>/topics/save/",
+        views.content_warnings_topics_save,
+        name="content_warnings_topics_save",
+    ),
     path(
         "titles/preview/<str:media_type>/<int:tmdb_id>/rating-pills/",
         views.title_preview_rating_pills_partial,

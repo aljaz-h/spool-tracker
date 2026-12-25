@@ -14,8 +14,12 @@ CSV and Trakt-JSON exports leave out.
       ],
       "season_ratings": [
         {"media_type", "title", "year", "ids": {...}, "season", "rating"}
-      ]
+      ],
+      "content_warning_topics": [DoesTheDogDie topic ids the person chose]
     }
+
+Only the person's own topic choice goes in; nothing fetched from
+DoesTheDogDie (their warnings, topic names) is ever part of a backup.
 
 history reuses the Trakt shape on purpose: csv_import already parses it
 (see parse_json_rows), so a backup's watches go through the normal Import
@@ -127,7 +131,35 @@ def build_backup(profile):
         "history": history,
         "lists": lists,
         "season_ratings": season_ratings,
+        "content_warning_topics": clean_topic_ids(profile.content_warning_topics),
     }
+
+
+def clean_topic_ids(value):
+    """Whole positive topic ids, no repeats, at most 100."""
+    out = []
+    for item in value or []:
+        if isinstance(item, bool):
+            continue
+        try:
+            topic_id = int(item)
+        except (TypeError, ValueError):
+            continue
+        if topic_id > 0 and topic_id not in out:
+            out.append(topic_id)
+    return out[:100]
+
+
+def restore_content_warning_topics(profile, data):
+    """Puts a backup's chosen content warning topics back, only when the
+    profile hasn't chosen any yet (a restore never replaces a newer
+    choice). Returns True when it set them."""
+    topics = clean_topic_ids(data.get("content_warning_topics"))
+    if not topics or profile.content_warning_topics:
+        return False
+    profile.content_warning_topics = topics
+    profile.save(update_fields=["content_warning_topics"])
+    return True
 
 
 def list_summary(data):

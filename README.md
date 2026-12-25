@@ -55,6 +55,7 @@ account.
 - Stats: watch streaks, genre breakdown, year breakdown, activity heatmap, achievement badges, taste compatibility with other profiles
 - Recommend a title to a housemate - including an anonymous "mystery" recommendation
 - Anime enrichment via MyAnimeList (score, studio, source, filler/recap episode badges) and automatic season-numbering reconciliation against TMDB - no separate account or API key needed
+- Content warnings from [DoesTheDogDie.com](https://www.doesthedogdie.com) on a title's page, only when you ask for them, with your own topics first. Optional: set `DOESTHEDOGDIE_API_KEY` or add the key in Settings > Integrations. Their free plan is for non-commercial use only and allows 1,000 requests a month, so each Spool server needs its own key; Spool keeps a shared copy per title and stops new lookups at 950
 - Activity feed across profiles (only shown once a second profile exists)
 - Per-title activity timeline: your plays grouped into sittings (a one-night binge by time of day, a slow watch on a proportional axis, a movie's rewatches over the years), plus a Household view of who else has watched it and how far they are - only profiles that share their activity appear
 - Import Review: CSV/JSON/ZIP file import (with column-mapping) and a first Trakt/Simkl/WeTrakr/Nuvio connection both scan and stage what they'd bring in - filterable, selectable, nothing written until you confirm

@@ -1,0 +1,58 @@
+{% load icons %}{# The opened warnings (mockup 50). Your topics first, then Yes and Mixed by number of yes answers, then the two closed groups. "Find a topic" only filters what is already on the page. #}
+<div class="cw-open" x-data="{ q: '' }">
+  <div class="cw-head">
+    <h2 class="cw-title">Content warnings</h2>
+    <label class="cw-find">{% icon "search" "w-4 h-4" %}<input type="search" x-model="q" placeholder="Find a topic" aria-label="Find a topic" autocomplete="off"></label>
+    <button type="button" class="cw-btn" hx-get="{% url 'content_warnings_view' cw.kind cw.tmdb_id %}?view=closed"><span class="max-sm:hidden">Hide warnings</span><span class="sm:hidden">Hide</span></button>
+  </div>
+
+  <section class="cw-sec">
+    <div class="cw-sec-head">
+      <h3 class="cw-sec-title">Your topics</h3>
+      {% if groups.has_topics %}<span class="cw-sec-note">{{ groups.yours_flagged }} flagged in this {% if cw.is_show %}show{% else %}movie{% endif %}</span>{% endif %}
+      <button type="button" class="cw-link" hx-get="{% url 'content_warnings_topics' cw.kind cw.tmdb_id %}?open=1">{% if groups.has_topics %}Change{% else %}Choose{% endif %}</button>
+    </div>
+    {% if groups.yours %}
+      <ul class="cw-list">{% for t in groups.yours %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
+    {% elif groups.has_topics %}
+      <p class="cw-empty">Nobody has answered about your topics {% if cw.is_show %}in this show{% else %}in this movie{% endif %} yet.</p>
+    {% else %}
+      <p class="cw-empty">Choose the topics you care about and they show first, in every movie and show. Only you can see them.</p>
+    {% endif %}
+  </section>
+
+  {% if groups.also %}
+    <section class="cw-sec">
+      <div class="cw-sec-head">
+        <h3 class="cw-sec-title">{% if groups.has_topics %}Also flagged{% else %}Flagged{% endif %}</h3>
+        <span class="cw-sec-note">{{ groups.also|length }} topic{{ groups.also|length|pluralize }}</span>
+      </div>
+      <ul class="cw-list">{% for t in groups.also %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
+    </section>
+  {% endif %}
+
+  {% if groups.said_no or groups.too_few %}
+    <div class="cw-folds">
+      {% if groups.said_no %}
+        <details class="cw-fold">
+          <summary>{% icon "check" "w-4 h-4" %}<span class="cw-fold-name">Viewers said no</span><span class="cw-fold-count">{{ groups.said_no|length }} topic{{ groups.said_no|length|pluralize }}</span>{% icon "chevron-down" "w-4 h-4 cw-fold-chev" %}</summary>
+          <ul class="cw-list">{% for t in groups.said_no %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
+        </details>
+      {% endif %}
+      {% if groups.too_few %}
+        <details class="cw-fold">
+          <summary>{% icon "users" "w-4 h-4" %}<span class="cw-fold-name">Too few answers to say</span><span class="cw-fold-count">{{ groups.too_few|length }} topic{{ groups.too_few|length|pluralize }}</span>{% icon "chevron-down" "w-4 h-4 cw-fold-chev" %}</summary>
+          <ul class="cw-list">{% for t in groups.too_few %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
+        </details>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <div class="cw-foot">
+    <div class="cw-foot-text">
+      <a class="cw-attr" href="https://www.doesthedogdie.com" target="_blank" rel="noopener">Powered by DoesTheDogDie.com</a>
+      <p class="cw-foot-note">{{ saved_label }} These are answers from viewers{% if cw.is_show %} about the whole show{% endif %}, not an official rating.</p>
+    </div>
+    <a class="cw-btn" href="https://www.doesthedogdie.com" target="_blank" rel="noopener">Add your answer</a>
+  </div>
+</div>

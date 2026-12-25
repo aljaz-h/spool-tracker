@@ -85,6 +85,8 @@ from .integrations import anifiller, animelist, fanart, mdblist, myanimelist, nu
 from .watchlists import WATCHLIST_NAME, ensure_watchlist
 from .models import (
     AVATAR_COLOR_CHOICES,
+    ContentWarnings,
+    ContentWarningTopicList,
     Genre,
     PROFILE_AVATAR_COLORS,
     avatar_tone,
@@ -2839,6 +2841,7 @@ def title_detail(request, pk):
         **episode_context,
         **_anime_mal_context(title),
         **_mdblist_ratings_context(title),
+        **_content_warnings_context(profile, tmdb.media_type_for(title) if tmdb_id else None, tmdb_id),
         **collection_context,
         **media_gallery_context,
     }
@@ -4291,6 +4294,7 @@ def title_preview(request, media_type, tmdb_id):
         # IMDb/RT/Metacritic/Trakt come from PreviewRatingsCache (TMDB kind
         # + id) - see _preview_mdblist_context.
         **preview_mdblist,
+        **_content_warnings_context(profile, tmdb_kind, tmdb_id),
         **{k: v for k, v in anime_context.items() if k != "preview_anime_title"},
         "is_preview": True,
         "preview_media_type": media_type,
@@ -7104,6 +7108,7 @@ def _settings_page_context(request, profile):
                 "mal_configured": bool(instance_config.get_mal_credentials()[0]),
                 "mdblist_configured": bool(instance_config.get_mdblist_api_key()),
                 "fanart_configured": bool(instance_config.get_fanart_api_key()),
+                **_doesthedogdie_card_context(),
                 "sso_shared_secret_configured": bool(instance_config.get_spool_wrapped_config()[1]),
                 "service_api_keys": ServiceAPIKey.objects.all(),
                 "django_version": ".".join(map(str, django.VERSION[:3])),
@@ -7128,6 +7133,7 @@ INTEGRATION_HELP_LINKS = {
     "tmdb": _SPOOL_DOCS + "CONFIGURATION.md#environment-variables-env",
     "mdblist": "https://mdblist.com/api",
     "fanart": "https://fanart.tv/get-an-api-key/",
+    "doesthedogdie": "https://api.doesthedogdie.com/api/3.0",
     "trakt": _SPOOL_DOCS + "IMPORTING.md#trakt--simkl--wetrakr",
     "simkl": _SPOOL_DOCS + "IMPORTING.md#trakt--simkl--wetrakr",
     "wetrakr": "https://wetrakr.com/profile/settings/api",
@@ -7165,6 +7171,12 @@ def _integration_status(service):
             .order_by("-started_at", "-id").values_list("status", flat=True).first()
         )
         return "working" if last == SyncLog.Status.SUCCESS else "on"
+    if service == "doesthedogdie":
+        # Only the saved copies - never a request on page load.
+        last = ContentWarnings.objects.exclude(status=ContentWarnings.Status.PENDING).order_by("-last_attempt_at").first()
+        if last and last.error_code == "unauthorized":
+            return "key_not_working"
+        return "working" if ContentWarnings.objects.filter(status=ContentWarnings.Status.OK).exists() else "on"
     if service in ("gdrive", "dropbox"):
         from .models import BackupDestination
 
@@ -7174,6 +7186,25 @@ def _integration_status(service):
             return "working"
         return "on"
     return "on"
+
+
+def _doesthedogdie_card_context():
+    """The DoesTheDogDie card: whether a key is set, this month's requests
+    and how many titles are saved. Reads only; never a request."""
+    from . import content_warnings
+
+    configured = bool(instance_config.get_doesthedogdie_api_key())
+    if not configured:
+        return {"doesthedogdie_configured": False}
+    use = content_warnings.usage()
+    return {
+        "doesthedogdie_configured": True,
+        "dtdd_usage": use,
+        "dtdd_used_percent": min(100, round(100 * use["used"] / use["limit"])) if use["limit"] else 0,
+        "dtdd_saved_titles": ContentWarnings.objects.filter(
+            status__in=[ContentWarnings.Status.OK, ContentWarnings.Status.NOT_FOUND]
+        ).count(),
+    }
 
 
 def _integration_rows_context(request):
@@ -7367,14 +7398,14 @@ _INSTANCE_CONFIG_FIELDS = [
     "simkl_client_id", "simkl_client_secret",
     "wetrakr_client_id", "wetrakr_client_secret", "wetrakr_redirect_uri",
     "mal_client_id", "mal_client_secret",
-    "tmdb_api_key", "mdblist_api_key", "fanart_api_key",
+    "tmdb_api_key", "mdblist_api_key", "fanart_api_key", "doesthedogdie_api_key",
     "spool_wrapped_url", "sso_shared_secret",
     "google_client_id", "google_client_secret",
     "dropbox_app_key", "dropbox_app_secret",
 ]
 _INSTANCE_CONFIG_PROVIDER_DISPLAY_NAMES = {
     "trakt": "Trakt", "simkl": "Simkl", "wetrakr": "WeTrakr", "mal": "MyAnimeList",
-    "tmdb": "TMDB", "mdblist": "MDBList", "fanart": "Fanart.tv",
+    "tmdb": "TMDB", "mdblist": "MDBList", "fanart": "Fanart.tv", "doesthedogdie": "DoesTheDogDie",
 }
 _INSTANCE_CONFIG_CLEARABLE = {**_INSTANCE_CONFIG_PROVIDER_DISPLAY_NAMES, "gdrive": "Google Drive", "dropbox": "Dropbox"}
 
@@ -7432,6 +7463,7 @@ def save_instance_config(request):
         ("tmdb_api_key", cfg.set_tmdb_api_key),
         ("mdblist_api_key", cfg.set_mdblist_api_key),
         ("fanart_api_key", cfg.set_fanart_api_key),
+        ("doesthedogdie_api_key", cfg.set_doesthedogdie_api_key),
         ("sso_shared_secret", cfg.set_sso_shared_secret),
         ("google_client_secret", cfg.set_google_client_secret),
         ("dropbox_app_secret", cfg.set_dropbox_app_secret),
@@ -7483,9 +7515,16 @@ def clear_instance_config_field(request, provider):
         cfg.set_tmdb_api_key("")
     elif provider == "fanart":
         cfg.set_fanart_api_key("")
+    elif provider == "doesthedogdie":
+        cfg.set_doesthedogdie_api_key("")
     else:
         cfg.set_mdblist_api_key("")
     cfg.save()
+    if provider == "doesthedogdie" and not instance_config.get_doesthedogdie_api_key():
+        # Removing the key removes everything saved from them.
+        from . import content_warnings
+
+        content_warnings.forget_everything()
     messages.success(request, f"Cleared {_INSTANCE_CONFIG_CLEARABLE[provider]} credentials.")
     return _render_server_integrations(request, profile)
 
@@ -7524,12 +7563,19 @@ def test_provider_credentials(request, provider):
     elif provider == "fanart":
         credential = request.POST.get("fanart_api_key", "").strip() or instance_config.get_fanart_api_key()
         caveat = ""
+    elif provider == "doesthedogdie":
+        credential = request.POST.get("doesthedogdie_api_key", "").strip() or instance_config.get_doesthedogdie_api_key()
+        caveat = ""
     else:
         credential = request.POST.get("tmdb_api_key", "").strip() or instance_config.get_tmdb_api_key()
         caveat = ""
 
     if not credential:
         messages.error(request, f"No {display_name} credentials to test - fill in a value first.")
+        return _render_server_integrations(request, profile)
+
+    if provider == "doesthedogdie":
+        _test_doesthedogdie(request, credential)
         return _render_server_integrations(request, profile)
 
     try:
@@ -7554,6 +7600,25 @@ def test_provider_credentials(request, provider):
     else:
         messages.success(request, f"{display_name} connection succeeded{caveat}.")
     return _render_server_integrations(request, profile)
+
+
+def _test_doesthedogdie(request, credential):
+    """The key test is one counted request on the free plan, so it goes
+    through the same monthly and per-minute counts as a lookup."""
+    from . import content_warnings
+    from .integrations import doesthedogdie
+
+    try:
+        content_warnings.send(doesthedogdie.test_api_key, credential)
+    except content_warnings.MonthUsedUp:
+        messages.error(request, "DoesTheDogDie: this month's requests are used up, so the key wasn't tested.")
+    except content_warnings.Wait as e:
+        messages.error(request, f"DoesTheDogDie: too many requests this minute - try again in {int(e.seconds)} seconds.")
+    except content_warnings.Failed as e:
+        reason = "the key was refused" if str(e) == "unauthorized" else str(e) or "couldn't reach the API"
+        messages.error(request, f"DoesTheDogDie connection failed ({reason}). This used 1 request.")
+    else:
+        messages.success(request, "DoesTheDogDie connection succeeded. This used 1 of this month's requests.")
 
 
 @login_required
@@ -10890,3 +10955,174 @@ def _wrapped_card_stats():
     from .wrapped import service as wrapped_service
 
     return wrapped_service.CARD_STATS
+
+
+# --- Content warnings (DoesTheDogDie) -------------------------------------
+# Every view here only reads the saved copy, except the two POSTs (Show
+# warnings, Try again) and opening the topic picker - the only things that
+# may lead to a request (tracker/content_warnings.py). Polling never starts
+# a lookup. Without a key they all 404 and the page shows nothing new.
+
+CW_POLL_EVERY_SECONDS = 2
+CW_POLL_LIMIT = 15  # 15 polls x 2 s = 30 s
+
+
+def _content_warnings_context(profile, kind, tmdb_id):
+    """The closed tile: reads the saved copy only (0 requests)."""
+    from . import content_warnings
+
+    if not tmdb_id or kind not in ("movie", "tv") or not content_warnings.enabled():
+        return {"cw": None}
+    row = content_warnings.saved_copy(kind, int(tmdb_id))
+    return {
+        "cw": {
+            "kind": kind,
+            "tmdb_id": int(tmdb_id),
+            "is_show": kind == "tv",
+            "flagged": content_warnings.flagged_for(row, profile) if profile else 0,
+        }
+    }
+
+
+def _cw_target(kind, tmdb_id):
+    from . import content_warnings
+
+    if kind not in ("movie", "tv") or not content_warnings.enabled():
+        raise Http404
+    return kind, int(tmdb_id)
+
+
+def _cw_render(request, kind, tmdb_id, state, row=None, poll=0, slow=False):
+    from . import content_warnings
+    from .integrations import doesthedogdie
+
+    profile = Profile.objects.filter(user=request.user).first()
+    context = {
+        "cw": {
+            "kind": kind,
+            "tmdb_id": tmdb_id,
+            "is_show": kind == "tv",
+            "flagged": content_warnings.flagged_for(row, profile) if profile else 0,
+        },
+        "state": state,
+        "row": row,
+        "poll_next": poll + 1,
+        "polling": state == "waiting" and not slow and poll < CW_POLL_LIMIT,
+        "slow": slow or (state == "waiting" and poll >= CW_POLL_LIMIT),
+        "poll_every": CW_POLL_EVERY_SECONDS,
+        "site_url": doesthedogdie.SITE_URL,
+        "attribution": doesthedogdie.ATTRIBUTION,
+    }
+    if state == "ok" and row is not None:
+        context["groups"] = content_warnings.grouped(row, profile)
+        context["saved_label"] = content_warnings.saved_label(row)
+    elif state == "not_found" and row is not None:
+        context["look_again_on"] = content_warnings.look_again_on(row)
+    return render(request, "tracker/partials/content_warnings_tile.html", context)
+
+
+@login_required
+@require_POST
+def content_warnings_show(request, kind, tmdb_id):
+    """Show warnings: 0 requests for a saved copy, else queues one lookup."""
+    from . import content_warnings
+
+    kind, tmdb_id = _cw_target(kind, tmdb_id)
+    row, state = content_warnings.click(kind, tmdb_id)
+    return _cw_render(request, kind, tmdb_id, state, row)
+
+
+@login_required
+@require_POST
+def content_warnings_retry(request, kind, tmdb_id):
+    from . import content_warnings
+
+    kind, tmdb_id = _cw_target(kind, tmdb_id)
+    row, state = content_warnings.try_again(kind, tmdb_id)
+    return _cw_render(request, kind, tmdb_id, state, row)
+
+
+@login_required
+def content_warnings_view(request, kind, tmdb_id):
+    """Reads only: polling (?poll=n), Hide (?view=closed) and going back from
+    the topic picker. Never starts a lookup."""
+    from . import content_warnings
+
+    kind, tmdb_id = _cw_target(kind, tmdb_id)
+    if request.GET.get("view") == "closed":
+        return _cw_render(request, kind, tmdb_id, "closed", content_warnings.saved_copy(kind, tmdb_id))
+    row = ContentWarnings.objects.filter(tmdb_kind=kind, tmdb_id=tmdb_id).first()
+    state = content_warnings.state_of(row)
+    if state == "gone":
+        return _cw_render(request, kind, tmdb_id, "closed", None)
+    try:
+        poll = max(0, int(request.GET.get("poll") or 0))
+    except ValueError:
+        poll = 0
+    return _cw_render(request, kind, tmdb_id, state, row, poll=poll)
+
+
+def _cw_topics_render(request, kind, tmdb_id, state, row=None, poll=0):
+    from . import content_warnings
+
+    profile = Profile.objects.filter(user=request.user).first()
+    chosen = content_warnings.profile_topics(profile) if profile else set()
+    groups = []
+    if state == "ok" and row is not None:
+        by_group = {}
+        for topic in row.topics:
+            by_group.setdefault(topic.get("group") or "Other", []).append(
+                {**topic, "chosen": topic.get("id") in chosen}
+            )
+        groups = [{"name": name, "topics": by_group[name]} for name in row.groups if name in by_group]
+    return render(request, "tracker/partials/content_warnings_topics.html", {
+        "cw": {"kind": kind, "tmdb_id": tmdb_id, "is_show": kind == "tv"},
+        "state": state,
+        "groups": groups,
+        "chosen_count": len(chosen),
+        "poll_next": poll + 1,
+        "polling": state == "waiting" and poll < CW_POLL_LIMIT,
+        "slow": state == "waiting" and poll >= CW_POLL_LIMIT,
+        "poll_every": CW_POLL_EVERY_SECONDS,
+    })
+
+
+@login_required
+def content_warnings_topics(request, kind, tmdb_id):
+    """Opening the topic picker (?open=1) may fetch or renew the server's
+    topic list; polling (?poll=n) only reads it."""
+    from . import content_warnings
+
+    kind, tmdb_id = _cw_target(kind, tmdb_id)
+    if request.GET.get("open"):
+        row, state = content_warnings.open_topics()
+        return _cw_topics_render(request, kind, tmdb_id, state, row)
+    row = ContentWarningTopicList.objects.filter(pk=content_warnings.TOPIC_LIST_PK).first()
+    state = content_warnings.state_of(row)
+    try:
+        poll = max(0, int(request.GET.get("poll") or 0))
+    except ValueError:
+        poll = 0
+    return _cw_topics_render(request, kind, tmdb_id, "waiting" if state == "gone" else state, row, poll=poll)
+
+
+@login_required
+@require_POST
+def content_warnings_topics_save(request, kind, tmdb_id):
+    """Saves this person's topics (private to them) and goes back to the
+    warnings, read from the saved copy (0 requests)."""
+    from . import content_warnings
+
+    kind, tmdb_id = _cw_target(kind, tmdb_id)
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    known = {t.get("id") for t in (getattr(content_warnings.topic_list(), "topics", None) or [])}
+    ids = []
+    for value in request.POST.getlist("topic"):
+        if value.isdigit() and int(value) not in ids and (not known or int(value) in known):
+            ids.append(int(value))
+    profile.content_warning_topics = ids[:100]
+    profile.save(update_fields=["content_warning_topics"])
+    row = content_warnings.saved_copy(kind, tmdb_id)
+    return _cw_render(request, kind, tmdb_id, row.status if row else "closed", row)

@@ -190,6 +190,13 @@ def scan_file_import(session):
                 "backup_season_ratings_data": data["season_ratings"],
             }
             session.save(update_fields=["source_metadata"])
+        if data is not None and backup.clean_topic_ids(data.get("content_warning_topics")):
+            # And the person's chosen content warning topics (ids only).
+            session.source_metadata = {
+                **session.source_metadata,
+                "backup_content_warning_topics": backup.clean_topic_ids(data["content_warning_topics"]),
+            }
+            session.save(update_fields=["source_metadata"])
     scan_normalized_items(session, normalize_file_rows(rows, parse_errors))
 
 
@@ -451,6 +458,16 @@ def _commit_candidates(session):
         session.source_metadata = {
             **{k: v for k, v in session.source_metadata.items() if k != "backup_season_ratings_data"},
             "backup_season_ratings_restored": added,
+        }
+        session.save(update_fields=["source_metadata"])
+
+    topics_data = session.source_metadata.get("backup_content_warning_topics")
+    if topics_data is not None:
+        from tracker import backup
+
+        backup.restore_content_warning_topics(session.profile, {"content_warning_topics": topics_data})
+        session.source_metadata = {
+            k: v for k, v in session.source_metadata.items() if k != "backup_content_warning_topics"
         }
         session.save(update_fields=["source_metadata"])
 

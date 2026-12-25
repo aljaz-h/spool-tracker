@@ -72,6 +72,7 @@ RECLASSIFY_ANIME_TASK_NAME = "reclassify-anime-titles"
 IMPORT_CLEANUP_TASK_NAME = "expire-import-sessions"
 BACKUP_TASK_NAME = "run-due-backups"
 WETRAKR_RESUME_TASK_NAME = "resume-paused-wetrakr-imports"
+CONTENT_WARNINGS_CLEANUP_TASK_NAME = "clean-up-content-warnings"
 
 
 def ensure_release_sync_task(hour=3, minute=0):
@@ -144,6 +145,24 @@ def ensure_log_retention_task(hour=4, minute=15):
         defaults={
             "crontab": schedule,
             "task": "tracker.tasks.prune_old_logs",
+            "args": "[]",
+            "enabled": True,
+        },
+    )
+
+
+def ensure_content_warnings_cleanup_task(hour=4, minute=25):
+    """(Re)creates the daily PeriodicTask that deletes DoesTheDogDie copies
+    older than 30 days (tasks.cleanup_content_warnings). It never sends a
+    request - their data is only ever asked for when a person clicks."""
+    schedule, _ = CrontabSchedule.objects.get_or_create(
+        minute=str(minute), hour=str(hour), day_of_week="*", day_of_month="*", month_of_year="*"
+    )
+    PeriodicTask.objects.update_or_create(
+        name=CONTENT_WARNINGS_CLEANUP_TASK_NAME,
+        defaults={
+            "crontab": schedule,
+            "task": "tracker.tasks.cleanup_content_warnings",
             "args": "[]",
             "enabled": True,
         },

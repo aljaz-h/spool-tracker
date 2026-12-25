@@ -65,19 +65,15 @@
       one of the form's filters.
     {% endcomment %}
     {% if all_profiles|length > 1 and active_profile %}
-      <label class="lst-sort">
-        <span class="text-ink-dim">Who</span>
-        <select data-dd aria-label="Whose history" @change.stop="window.location.href = $event.target.value">
-          {% for p in all_profiles %}
-            {% if p.pk == active_profile.pk %}
-              <option value="{% url 'history' %}" {% if p.pk == profile.pk %}selected{% endif %}>{{ p.display_name }} (you)</option>
-            {% elif p.share_activity %}
-              <option value="{% url 'member_history' p.pk %}" {% if p.pk == profile.pk %}selected{% endif %}>{{ p.display_name }}</option>
-            {% endif %}
-          {% endfor %}
-        </select>
-        {% icon "chevron-down" "ico-sm w-4 h-4" %}
-      </label>
+      <select data-dd="pill" data-dd-label="Who" aria-label="Whose history" @change.stop="window.location.href = $event.target.value">
+        {% for p in all_profiles %}
+          {% if p.pk == active_profile.pk %}
+            <option value="{% url 'history' %}" {% if p.pk == profile.pk %}selected{% endif %}>{{ p.display_name }} (you)</option>
+          {% elif p.share_activity %}
+            <option value="{% url 'member_history' p.pk %}" {% if p.pk == profile.pk %}selected{% endif %}>{{ p.display_name }}</option>
+          {% endif %}
+        {% endfor %}
+      </select>
     {% endif %}
     {% comment %}
       Same Alpine popover pattern as Discover's own Filters panel (see

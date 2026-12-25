@@ -2,7 +2,7 @@
 {% load tracker_extras icons settings_ui %}
 <div
   x-show="tab === 'server_integrations'" x-cloak data-set-section="server_integrations" data-set-part="server_integrations"
-  x-data="{ dirty: false, showTraktSecret: false, showSimklSecret: false, showWetrakrSecret: false, showMalSecret: false, showTmdb: false, showMdblist: false, showFanart: false, showSsoSecret: false, showGoogleSecret: false, showDropboxSecret: false }"
+  x-data="{ dirty: false, showTraktSecret: false, showSimklSecret: false, showWetrakrSecret: false, showMalSecret: false, showTmdb: false, showMdblist: false, showFanart: false, showDtdd: false, showSsoSecret: false, showGoogleSecret: false, showDropboxSecret: false }"
   @input="if ($event.target.form && $event.target.form.id === 'si-form') dirty = true" @reset="dirty = false"
   class="min-w-0"
 >
@@ -40,6 +40,22 @@
                 {% include "tracker/partials/integration_field_row.html" with label="API key" name="fanart_api_key" value=integration_field_values.fanart_api_key configured=fanart_configured secret=True show="showFanart" help="" %}
               </div>
               {% include "tracker/partials/integration_panel_foot.html" with configured=fanart_configured clear_slug="fanart" help_url=integration_help.fanart clear_confirm="Clear the stored Fanart.tv API key? This turns off title logos/better backdrops until a new key is set." test_slug="fanart" test_tip="Makes a live request to Fanart.tv using the value above (without saving it) - fully validates the key" %}
+            </div>
+          </div>
+          <div class="set-avail" x-data="{ open: false }">
+            {% include "tracker/partials/integration_card_head.html" with title="DoesTheDogDie" icon="triangle-alert" icon_class="text-ink-dim" description="Content warnings on movies, shows and anime, only when someone asks for them. Free key for non-commercial use." configured=doesthedogdie_configured status=integration_status.doesthedogdie keys_label="Add key" %}
+            <div x-show="open" x-cloak class="set-int-panel">
+              <div class="set-int-fields">
+                {% include "tracker/partials/integration_field_row.html" with label="API key" name="doesthedogdie_api_key" value=integration_field_values.doesthedogdie_api_key configured=doesthedogdie_configured secret=True show="showDtdd" help="Each server needs its own key." %}
+              </div>
+              {% if doesthedogdie_configured %}
+                <div class="mt-3 min-w-0" data-dtdd-usage>
+                  <p class="s-help">{{ dtdd_usage.used|thousands }} of {{ dtdd_usage.limit|thousands }} free requests used this month. {{ dtdd_saved_titles|thousands }} title{{ dtdd_saved_titles|pluralize }} saved.</p>
+                  <div class="set-progress" aria-hidden="true"><div class="set-progress-fill" style="width: {{ dtdd_used_percent }}%"></div></div>
+                  <p class="s-help">{% if dtdd_usage.paused_until %}New lookups wait until {{ dtdd_usage.paused_until|date:"j F" }}.{% else %}At {{ dtdd_usage.stop_at|thousands }}, new lookups wait until next month.{% endif %} Saved warnings still show.</p>
+                </div>
+              {% endif %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=doesthedogdie_configured clear_slug="doesthedogdie" help_url=integration_help.doesthedogdie clear_confirm="Clear the stored DoesTheDogDie API key? Content warnings disappear and every saved warning from them is deleted." test_slug="doesthedogdie" test_tip="Makes one live request to DoesTheDogDie using the value above (without saving it). It counts as 1 of this month's requests." %}
             </div>
           </div>
         </div>

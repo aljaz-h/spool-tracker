@@ -13,13 +13,9 @@
   </div>
   {% if household|length > 1 %}
     <form method="get" class="flex-none">
-      <label class="lst-sort">
-        <span class="text-ink-dim">Viewing</span>
-        <select data-dd name="profile" onchange="this.form.submit()" aria-label="Whose badges">
-          {% for p in household %}<option value="{{ p.pk }}"{% if p.pk == target.pk %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}
-        </select>
-        {% icon "chevron-down" "ico-sm w-4 h-4" %}
-      </label>
+      <select data-dd="pill" data-dd-label="Viewing" name="profile" onchange="this.form.submit()" aria-label="Whose badges">
+        {% for p in household %}<option value="{{ p.pk }}"{% if p.pk == target.pk %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}
+      </select>
     </form>
   {% endif %}
 </div>
@@ -102,13 +98,9 @@
 
   <div class="bdg-toolbar">
     {% ui_tabs filters "segmented" "Filter badges" %}
-    <label class="lst-sort">
-      <span class="text-ink-dim">Sort</span>
-      <select data-dd aria-label="Sort badges" onchange="window.location.href = this.value">
-        {% for s in sorts %}<option value="{{ s.url }}"{% if s.active %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
-      </select>
-      {% icon "chevron-down" "ico-sm w-4 h-4" %}
-    </label>
+    <select data-dd="pill" data-dd-label="Sort" aria-label="Sort badges" onchange="window.location.href = this.value">
+      {% for s in sorts %}<option value="{{ s.url }}"{% if s.active %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
+    </select>
   </div>
 
   <div class="bdg-cats">

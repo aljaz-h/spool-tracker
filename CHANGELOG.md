@@ -8,6 +8,19 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.209.0] - 2026-12-26
+
+### Added
+- **Content warnings (optional).** A title's Age ratings tab (called Content warnings on shows) can show viewers' answers from [DoesTheDogDie.com](https://www.doesthedogdie.com): Yes, No or Mixed for each topic, with the topics you choose first. Your topics are private to you. Nothing is fetched until someone clicks Show warnings, one shared copy per title is kept for up to 30 days, and new lookups stop at 950 requests a month.
+- It needs your own free DoesTheDogDie API key, for non-commercial use, and each server needs its own. Add it in Settings, Integrations, or set `DOESTHEDOGDIE_API_KEY`. Without a key nothing changes. Removing the key deletes everything saved from them.
+
+### Changed
+- The SPOOL logo is as tall as the navigation bar on larger screens.
+- Tests run much faster: in parallel in Docker, with only the related tests while working.
+
+### Fixed
+- The Sort, Show, Who, Viewing and Year menus on Lists, a list, Badges, Household, History and Stats showed a second box inside the pill. Each is one pill now, and clicking anywhere on it, also on the word Sort, opens the menu.
+
 ## [0.208.2] - 2026-12-25
 
 ### Added

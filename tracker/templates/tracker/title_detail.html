@@ -26,7 +26,7 @@
   <div
     x-data="{
       tab: '{% if seasons %}episodes{% else %}overview{% endif %}',
-      tabs: ['overview'{% if seasons %}, 'episodes'{% endif %}{% if lazy_blocks or director or cast %}, 'cast'{% endif %}{% if lazy_blocks or gallery_items %}, 'media'{% endif %}{% if details.age_ratings %}, 'ages'{% endif %}, 'activity'],
+      tabs: ['overview'{% if seasons %}, 'episodes'{% endif %}{% if lazy_blocks or director or cast %}, 'cast'{% endif %}{% if lazy_blocks or gallery_items %}, 'media'{% endif %}{% if details.age_ratings or cw %}, 'ages'{% endif %}, 'activity'],
       view: 'you',
       extrasFailed: false,
       init() {
@@ -363,8 +363,9 @@
           <button type="button" role="tab" class="seg-item" :class="tab === 'overview' && 'is-active'" :aria-selected="(tab === 'overview').toString()" @click="go('overview')">Overview</button>
           {% include "tracker/partials/title_x_cast_tab.html" with pending=lazy_blocks %}
           {% include "tracker/partials/title_x_media_tab.html" with pending=lazy_blocks %}
-          {% if details.age_ratings %}
-            <button type="button" role="tab" class="seg-item" :class="tab === 'ages' && 'is-active'" :aria-selected="(tab === 'ages').toString()" @click="go('ages')">Age ratings</button>
+          {% if details.age_ratings or cw %}
+            {# Shows have no age ratings: with a DoesTheDogDie key the tab holds only their content warnings. #}
+            <button type="button" role="tab" class="seg-item" :class="tab === 'ages' && 'is-active'" :aria-selected="(tab === 'ages').toString()" @click="go('ages')">{% if cw and not details.age_ratings %}Content warnings{% else %}Age ratings{% endif %}</button>
           {% endif %}
           <button type="button" role="tab" class="seg-item" :class="tab === 'activity' && 'is-active'" :aria-selected="(tab === 'activity').toString()" @click="go('activity')">{% if household_enabled %}Activity{% else %}Your activity{% endif %}</button>
         </div>
@@ -395,6 +396,10 @@
           {% include "tracker/partials/title_x_gallery.html" with pending=lazy_blocks %}
         </div>
 
+        {% if cw %}
+          {# Content warnings (mockups 50/51): closed until the person asks; above the age ratings. #}
+          <div x-show="tab === 'ages'" x-cloak class="tl-stack">{% include "tracker/partials/content_warnings_tile.html" %}</div>
+        {% endif %}
         {% if details.age_ratings %}
           {# Age ratings (movies): every country's rating from TMDB's release dates. #}
           <div x-show="tab === 'ages'" x-cloak role="tabpanel" class="dash-tile tl-panel">
