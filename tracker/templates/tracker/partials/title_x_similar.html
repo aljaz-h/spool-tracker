@@ -1,10 +1,10 @@
 {% comment %}
-  context: similar, pending, oob, my_lists plus selectors.discover_action_context()'s keys. "More like this", the full-width
+  context: similar, pending, oob, details (a movie's copy sits in the main column, six across: mockup 17), my_lists plus selectors.discover_action_context()'s keys. "More like this", the full-width
   card at the end of a title page (mockups 07 and 17): one row of up to seven posters.
 {% endcomment %}
 <div id="tl-similar" {% if oob %}hx-swap-oob="true"{% endif %}>
 {% if pending %}
-  <section class="dash-tile tl-similar">
+  <section class="dash-tile tl-similar{% if details.media_type == 'movie' %} is-main{% endif %}">
     <h2 class="dash-tile-title">More like this</h2>
     <div x-show="!extrasFailed" role="status" aria-busy="true" class="tl-similar-row">
       <span class="sr-only">Loading similar titles</span>
@@ -18,11 +18,11 @@
     </div>
   </section>
 {% elif similar %}
-  <section class="dash-tile tl-similar">
+  <section class="dash-tile tl-similar{% if details.media_type == 'movie' %} is-main{% endif %}">
     <h2 class="dash-tile-title">More like this</h2>
     <div class="tl-similar-row">
-      {% for item in similar|slice:":7" %}
-        {% include "tracker/partials/discover_tile.html" with item=item width_class="min-w-0" %}
+      {% for item in similar|slice:":7" %}{% if forloop.counter < 7 or details.media_type != 'movie' %}
+        {% include "tracker/partials/discover_tile.html" with item=item width_class="min-w-0" home_meta=True %}{% endif %}
       {% endfor %}
     </div>
   </section>

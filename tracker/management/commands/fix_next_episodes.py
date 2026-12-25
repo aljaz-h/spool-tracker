@@ -7,6 +7,8 @@ stored pointed at S7E1. This works the right one out again
 WatchProgress.current_episode (plus the player position that belonged to the
 old episode). It never creates, changes or deletes a play, never touches a
 dropped or finished show, and keeps a player's real in-progress episode.
+A stored episode that hasn't aired (an undated new season) goes back to the
+last one watched.
 Running it again after --apply changes nothing.
 
     python manage.py fix_next_episodes          # only list what would change
@@ -16,7 +18,7 @@ Running it again after --apply changes nothing.
 from django.core.management.base import BaseCommand
 
 from tracker import completion
-from tracker.models import MediaType, WatchProgress
+from tracker.models import Episode, MediaType, WatchProgress
 
 
 def _label(key):
@@ -36,6 +38,8 @@ def _why(old, new, anchor, done, ever, fillers=()):
         why = "stored the episode watched last, not the next one"
     elif old in ever:
         why = "stored episode was already watched"
+    elif old in fillers:
+        why = "stored a filler episode"
     elif old <= anchor:
         why = "stored episode is before the last one watched"
     else:
@@ -74,28 +78,30 @@ class Command(BaseCommand):
             episode, changed = completion.resolve_current_episode(
                 progress.profile, title, progress, plays, details=details, filler_keys=fillers
             )
-            if not changed or episode is None:
+            if not changed:
                 continue
             anchor, done = completion.watch_anchor(plays)
             ever = {(p[0], p[1]) for p in plays if p[0]}
-            if fillers:
-                # Only filler that TMDB really lists between the two counts in
-                # the reason (some shows number later seasons on from the first).
-                from tracker.integrations import tmdb
-
-                real = {
-                    (number, ep.get("episode_number"))
-                    for number in range(anchor[0], episode.season + 1)
-                    for ep in (tmdb.get_season_details(title.external_ids["tmdb"], number) or {}).get("episodes") or []
-                }
-                fillers = fillers & real
-            last_at = max(p[2] for p in plays if (p[0], p[1]) == anchor)
             before = progress.current_episode
             old = (before.season, before.episode) if before else None
+            if episode is None:
+                # Nothing aired is next (up to date): back to the last
+                # episode watched, as the Watching row has it then.
+                episode = Episode.objects.filter(title=title, season=anchor[0], episode=anchor[1]).first()
+                if episode is None:
+                    continue
+                why = (
+                    "stored episode has not aired yet; up to date, so the last one watched"
+                    if old is not None and old > anchor
+                    else "nothing aired is next; up to date, so the last one watched"
+                )
+            else:
+                why = _why(old, (episode.season, episode.episode), anchor, done, ever, fillers)
+            last_at = max(p[2] for p in plays if (p[0], p[1]) == anchor)
             new = (episode.season, episode.episode)
             self.stdout.write(
                 f"{progress.profile.display_name} | {title.name} | last watched {_label(anchor)} on {last_at:%Y-%m-%d}"
-                f" | {_label(old)} -> {_label(new)} | {_why(old, new, anchor, done, ever, fillers)}"
+                f" | {_label(old)} -> {_label(new)} | {why}"
             )
             if apply:
                 # A player's position belonged to the old episode.

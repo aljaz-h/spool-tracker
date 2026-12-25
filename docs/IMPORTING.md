@@ -7,9 +7,9 @@
 ### Trakt / Simkl / WeTrakr
 
 1. Register an application with the provider:
-   - Trakt: create an app at Trakt's API settings page.
-   - Simkl: create an app at Simkl's developer settings page.
-   - WeTrakr: get an app at `wetrakr.com/profile/settings/api` (apps are
+   - Trakt: create an app at [Trakt's API settings page](https://trakt.tv/oauth/applications).
+   - Simkl: create an app at [Simkl's developer settings page](https://simkl.com/settings/developer/).
+   - WeTrakr: get an app at [wetrakr.com/profile/settings/api](https://wetrakr.com/profile/settings/api) (apps are
      added on request during their testing phase - ask on their Discord). It
      lists your `client_id` and `client_secret`. A new app may only have
      `urn:ietf:wg:oauth:2.0:oob` as its redirect URI, which Spool cannot use:
@@ -380,7 +380,7 @@ All three files are written from the layouts described below; **none has been tr
 Trakt's (and WeTrakr's) API doesn't serve poster images at all, and CSV
 exports never do either, so titles created via Trakt/Simkl/WeTrakr sync or
 CSV import get a best-effort poster looked up from TMDB at creation time — set
-`TMDB_API_KEY` (a free v3 API key from themoviedb.org) in `.env` and
+`TMDB_API_KEY` (a free v3 API key from [themoviedb.org](https://www.themoviedb.org/settings/api)) in `.env` and
 restart `web`/`worker` for this to take effect. It's matched by title +
 year search, so an unusual title or a wrong year in the source data can
 occasionally miss; titles with no match just keep the gradient-placeholder

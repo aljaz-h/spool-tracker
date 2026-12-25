@@ -8,6 +8,7 @@
   hx-include="[name='period']"
   class="flex justify-between items-center flex-wrap gap-3 mb-6"
 >
+  <div class="flex items-center gap-3 flex-wrap min-w-0">
   <div class="seg">
     <label class="seg-item cursor-pointer">
       <input type="radio" name="type" value="all" class="hidden" {% if type_filter == "all" %}checked{% endif %}>All <span class="ml-1.5 text-ink-dim tabular-nums">{{ total_count }}</span>
@@ -22,7 +23,31 @@
       <input type="radio" name="type" value="anime" class="hidden" {% if type_filter == "anime" %}checked{% endif %}>Anime <span class="ml-1.5 text-ink-dim tabular-nums">{{ type_counts.anime }}</span>
     </label>
   </div>
+  {% if total_count > 1 %}
+    {# Q11: narrows this list's own titles as you type; only the grid is swapped, so the field keeps its focus. #}
+    <label class="lst-search">
+      {% icon "search" "w-4 h-4" %}
+      <input
+        type="search" name="q" value="{{ q }}" placeholder="Search this list" aria-label="Search this list" autocomplete="off"
+        hx-get="{% url 'list_detail' watchlist.id %}" hx-target="#list-items" hx-swap="outerHTML" hx-push-url="true"
+        hx-trigger="input changed delay:250ms, search" hx-include="closest form, [name='period']"
+        onchange="event.stopPropagation()"
+      >
+    </label>
+  {% endif %}
+  </div>
   <div class="flex items-center gap-3 flex-wrap">
+    <label class="flex items-center gap-2.5 cursor-pointer text-sm min-h-11">
+      <input type="checkbox" role="switch" name="hide_watched" value="1" class="toggle toggle-primary toggle-sm" {% if hide_watched %}checked{% endif %}>
+      <span class="text-ink-dim">Hide watched</span>
+    </label>
+    <label for="list-filters-drawer" class="pf-pill cursor-pointer">
+      {% icon "filter" "w-4 h-4" %}
+      Filters
+      {% if period != "all" %}
+        <span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+      {% endif %}
+    </label>
     <label class="lst-sort">
       <span class="text-ink-dim">Sort</span>
       <select name="sort" aria-label="Sort">
@@ -34,17 +59,6 @@
         <option value="time_left" {% if sort == "time_left" %}selected{% endif %}>Shortest to watch</option>
       </select>
       {% icon "chevron-down" "w-4 h-4" %}
-    </label>
-    <label class="flex items-center gap-2.5 cursor-pointer text-sm min-h-11">
-      <input type="checkbox" role="switch" name="hide_watched" value="1" class="toggle toggle-primary toggle-sm" {% if hide_watched %}checked{% endif %}>
-      <span class="text-ink-dim">Hide watched</span>
-    </label>
-    <label for="list-filters-drawer" class="pf-pill cursor-pointer">
-      {% icon "filter" "w-4 h-4" %}
-      Filters
-      {% if period != "all" %}
-        <span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
-      {% endif %}
     </label>
   </div>
 </form>

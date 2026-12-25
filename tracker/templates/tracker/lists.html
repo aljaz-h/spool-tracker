@@ -14,7 +14,7 @@
     this.ranks = {
       mine: Object.fromEntries(cards.map((c, i) => [c.dataset.lst, i])),
       updated: rank((x, y) => +y.dataset.updated - +x.dataset.updated),
-      name: rank((x, y) => x.dataset.name.localeCompare(y.dataset.name)),
+      name: rank((x, y) => x.dataset.name.localeCompare(y.dataset.name, undefined, { numeric: true })),
       size: rank((x, y) => +y.dataset.count - +x.dataset.count),
     };
   },
@@ -80,6 +80,11 @@
         {% endfor %}
       </div>
       <p class="text-[13px] text-ink-dim mt-6" x-show="who !== 'all' && ![...$root.querySelectorAll('[data-lst]')].some(el => shows(el))" x-cloak>No lists here.</p>
+      {% if only_empty_watchlist %}
+        <div class="mt-6">
+          {% ui_empty_state "No lists yet" "Group titles your way, and share a list with someone at home." icon="list-checks" size="page" action_label="New list" action_icon="plus" action_attrs='@click="showCreate = true"' %}
+        </div>
+      {% endif %}
 
       {% if added_lately %}
         <section class="dash-tile lst-added" aria-labelledby="lst-added-h">

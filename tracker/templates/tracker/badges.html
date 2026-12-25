@@ -41,7 +41,7 @@
         <div class="text-ink-dim">{% if is_self %}Your level{% else %}{{ target.display_name }}&rsquo;s level{% endif %}: level {{ data.level.level }} of {{ data.level_count }}</div>
         <div class="bdg-level-name">{{ data.level.name }}</div>
         <div class="bdg-bar bdg-bar-lg" role="img" aria-label="{{ data.level_block.label }}"><span style="width: {{ data.level.percent }}%"></span></div>
-        <div class="text-ink-dim mt-2 tabular-nums">{% if data.level.next_name and data.level_block.side_sub %}{{ data.level_block.sub }}, {{ data.level_block.side_sub }} until {{ data.level.next_name }}{% else %}{{ data.level.xp }} XP, the top level{% endif %}</div>
+        <div class="text-ink-dim mt-2 tabular-nums">{% if data.level.next_name and data.level_block.side_sub %}{{ data.level_block.sub }}, {{ data.level_block.side_sub }} until {{ data.level.next_name }}{% else %}{{ data.xp_text|default:data.level.xp }} XP, the top level{% endif %}</div>
       </div>
     </section>
     <section class="dash-tile bdg-levels" aria-label="Levels">
@@ -49,7 +49,7 @@
         {% for lv in data.levels %}
           <li class="level-strip-item{% if lv.reached %} is-reached{% endif %}{% if lv.current %} is-current{% endif %}"{% if lv.current %} aria-current="true"{% endif %}>
             <span class="bdg-levels-col">
-              {% if lv.current %}<span class="bdg-you">{% if is_self %}You{% else %}{{ target.display_name|truncatechars:8 }}{% endif %}</span>{% endif %}
+              {% if lv.current %}<span class="bdg-you" style="bottom: {{ lv.height }}%">{% if is_self %}You{% else %}{{ target.display_name|truncatechars:8 }}{% endif %}</span>{% endif %}
               <span class="bdg-levels-bar" style="height: {{ lv.height }}%">{% if lv.current %}<span style="height: {{ data.level.percent }}%"></span>{% endif %}</span>
             </span>
             <span class="bdg-levels-num tabular-nums">{{ lv.level }}</span>
@@ -63,10 +63,11 @@
   <div class="bdg-stats">
     <div class="dash-tile"><div class="bdg-stat-value tabular-nums">{{ data.badges_earned }} <span>{{ data.badges_unit }}</span></div><div class="bdg-stat-label">Badges earned</div><div class="bdg-stat-note">{{ data.not_earned_note }}</div></div>
     <div class="dash-tile"><div class="bdg-stat-value tabular-nums">{{ data.tiers_earned }} <span>{{ data.tiers_unit }}</span></div><div class="bdg-stat-label">Tiers unlocked</div><div class="bdg-stat-note">across all badges</div></div>
-    <div class="dash-tile"><div class="bdg-stat-value tabular-nums">{{ data.xp }} <span>XP</span></div><div class="bdg-stat-label">Total XP</div><div class="bdg-stat-note">rare tiers add more</div></div>
+    <div class="dash-tile"><div class="bdg-stat-value tabular-nums">{{ data.xp_text|default:data.xp }} <span>XP</span></div><div class="bdg-stat-label">Total XP</div><div class="bdg-stat-note">rare tiers add more</div></div>
     <div class="dash-tile">
       {% if data.rarest %}
-        <div class="bdg-stat-value">{{ data.rarest.badge.name }}</div><div class="bdg-stat-label">Rarest tier</div><div class="bdg-stat-note">{{ data.rarest.note }}</div>
+        {# Mockup 13: how rare, big; which badge and tier under it. #}
+        <div class="bdg-stat-value tabular-nums">{{ data.rarest.share }}</div><div class="bdg-stat-label">Rarest: {{ data.rarest.badge.name }}, tier {{ data.rarest.tier }}</div><div class="bdg-stat-note">{{ data.rarest.note }}</div>
       {% else %}
         <div class="bdg-stat-value">None yet</div><div class="bdg-stat-label">Rarest tier</div><div class="bdg-stat-note">Earn a tier to see it</div>
       {% endif %}

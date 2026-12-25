@@ -1,5 +1,5 @@
 {% load tracker_extras icons %}
-{# The Discover hero, loaded after the page (discover.html asks for it with ?_part=hero). context: hero_items, type_key, page_title, page_blurb. Nothing to show (TMDB down or no backdrops): just the blurb; the page title lives in discover.html's toolbar. #}
+{# The Discover hero, loaded after the page (discover.html asks for it with ?_part=hero). context: hero_items, type_key, my_lists, page_title, page_blurb. Nothing to show (TMDB down or no backdrops): just the blurb; the page title lives in discover.html's toolbar. #}
 {% if hero_items %}
     {% comment %}
       The most popular titles for this page's type, rotating every 6 seconds
@@ -56,7 +56,7 @@
             {% endif %}
             <div class="mt-5 flex flex-wrap items-center gap-2">
               <a href="{{ hero_url }}" class="btn btn-primary min-h-11" :tabindex="i === {{ forloop.counter0 }} ? 0 : -1">View details</a>
-              <a href="{{ hero_url }}" class="btn btn-soft min-h-11" :tabindex="i === {{ forloop.counter0 }} ? 0 : -1">{% icon "plus" "ico-sm w-4 h-4" %}Add to list</a>
+              {% include "tracker/partials/discover_hero_lists.html" with slide=forloop.counter0 %}
               {% if h.trailer_key %}
                 <a href="https://www.youtube.com/watch?v={{ h.trailer_key }}" target="_blank" rel="noopener noreferrer" class="btn btn-soft min-h-11" :tabindex="i === {{ forloop.counter0 }} ? 0 : -1">{% icon "play" "ico-sm w-4 h-4" %}Trailer</a>
               {% endif %}

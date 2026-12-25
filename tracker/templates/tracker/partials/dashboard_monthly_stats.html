@@ -10,13 +10,10 @@
     <a href="{% url 'stats' %}" class="dash-tile-link">Stats</a>
   </div>
   <div class="dash-figures">
-    <div><div class="dash-figure-value">{{ monthly_stats.hours }}</div><div class="dash-figure-label">hours</div></div>
+    <div><div class="dash-figure-value">{{ monthly_stats.hours }}</div><div class="dash-figure-label">hours{% if monthly_stats.pct_change_vs_last_month is not None %} <span class="dash-figure-delta" title="Hours compared with last month">{% if monthly_stats.pct_change_vs_last_month >= 0 %}+{% endif %}{{ monthly_stats.pct_change_vs_last_month }}%<span class="sr-only"> hours vs last month</span></span>{% endif %}</div></div>
     <div><div class="dash-figure-value">{{ monthly_stats.episodes_logged }}</div><div class="dash-figure-label">episodes</div></div>
     <div><div class="dash-figure-value">{{ monthly_stats.movies|default:0 }}</div><div class="dash-figure-label">movies</div></div>
   </div>
-  {% if monthly_stats.pct_change_vs_last_month is not None %}
-    <p class="mt-2 text-sm text-ink-dim">{% if monthly_stats.pct_change_vs_last_month >= 0 %}+{% endif %}{{ monthly_stats.pct_change_vs_last_month }}% hours vs last month</p>
-  {% endif %}
   {% if monthly_stats.split.movie_pct or monthly_stats.split.tv_pct or monthly_stats.split.anime_pct %}
     <div class="dash-split" role="img" aria-label="Movies {{ monthly_stats.split.movie_pct }}%, TV {{ monthly_stats.split.tv_pct }}%, Anime {{ monthly_stats.split.anime_pct }}%">
       {% if monthly_stats.split.movie_pct %}<span class="bg-movie" style="flex: {{ monthly_stats.split.movie_pct }} 1 0"></span>{% endif %}
@@ -32,17 +29,20 @@
   {% if monthly_stats.weeks and monthly_stats.hours %}
     <div class="dash-weeks" role="img" aria-label="Hours per week: {% for w in monthly_stats.weeks %}{{ w.label }} {{ w.hours }}h{% if not forloop.last %}, {% endif %}{% endfor %}">
       {% for w in monthly_stats.weeks %}
+        {# The bar's height is its share of the busiest week, measured on a track of its own, so the labels never squeeze it (15.0h, 10.5h and 10.2h used to be equally tall). #}
         <div class="dash-week{% if w.is_peak %} is-peak{% endif %}">
-          <span class="dash-week-hours">{{ w.hours }}h</span>
-          <span class="dash-week-bar" style="height: {{ w.percent }}%"></span>
+          <span class="dash-week-track">
+            <span class="dash-week-bar{% if not w.hours %} is-zero{% endif %}" style="height: {{ w.percent }}%"></span>
+            <span class="dash-week-hours" style="bottom: {{ w.percent }}%">{{ w.hours }}h</span>
+          </span>
           <span>{{ w.label }}</span>
         </div>
       {% endfor %}
     </div>
   {% endif %}
   {% if stats %}
-    <p class="mt-auto pt-5 text-sm text-ink-dim inline-flex items-center gap-1.5">{% icon "flame" "w-4 h-4" %}<span><b class="font-semibold text-base-content">{{ stats.streak }} day streak</b>{% if stats.longest_streak %}, longest {{ stats.longest_streak }}{% endif %}</span></p>
-    <p class="mt-1 text-sm text-ink-dim">{{ stats.movies_this_year }} movies this year, {{ stats.shows_completed }} shows, {{ stats.total_watch_time }} watched</p>
+    {# Not in mockup 01, kept compact under the weeks: the streak and the year so far. #}
+    <p class="mt-auto pt-4 text-[0.8125rem] leading-snug text-ink-dim"><span class="inline-flex items-center gap-1.5 align-top">{% icon "flame" "w-4 h-4" %}<b class="font-semibold text-base-content">{{ stats.streak }} day streak</b></span>{% if stats.longest_streak %}, longest {{ stats.longest_streak }}{% endif %}. {{ stats.movies_this_year }} movies this year, {{ stats.shows_completed }} shows, {{ stats.total_watch_time }} watched</p>
     {% if milestone %}<p class="mt-1 text-sm">{{ milestone }}</p>{% endif %}
   {% endif %}
 </section>

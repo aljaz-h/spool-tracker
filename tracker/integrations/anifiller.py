@@ -28,6 +28,8 @@ anime-canon/mixed-manga/filler), so it can only ever contribute a
 Filler badge, never a Recap one - that distinction still comes from
 MAL (via Tenrai) alone."""
 
+import contextlib
+import contextvars
 import logging
 
 import requests
@@ -41,9 +43,31 @@ BUNDLE_URL = "https://github.com/AniraTeam/AniFiller/releases/latest/download/an
 # is a single static release asset anyway).
 _BUNDLE_TTL = 7 * 24 * 3600
 _CACHE_KEY = "anifiller:bundle"
+# Request-local copy of the bundle (see bundle_memo).
+_MEMO = contextvars.ContextVar("anifiller_bundle_memo", default=None)
+
+
+@contextlib.contextmanager
+def bundle_memo():
+    """Within this block the bundle is read from the cache once, not once
+    per anime looked up (it's large: every covered show's episode list)."""
+    token = _MEMO.set({})
+    try:
+        yield
+    finally:
+        _MEMO.reset(token)
 
 
 def _bundle():
+    memo = _MEMO.get()
+    if memo is not None:
+        if "shows" not in memo:
+            memo["shows"] = _load_bundle()
+        return memo["shows"]
+    return _load_bundle()
+
+
+def _load_bundle():
     """The raw list of shows from the latest AniFiller release, cached
     whole - fetched at most once a week regardless of how many titles
     are looked up against it. [] on any fetch failure (never None, so

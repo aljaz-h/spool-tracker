@@ -4,7 +4,7 @@
 <section class="dash-tile st-compare" aria-labelledby="compare-title">
   <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 pb-5">
     <div class="min-w-0">
-      <h3 id="compare-title" class="dash-tile-title">Compare</h3>
+      <h3 id="compare-title" class="dash-tile-title">Compare {{ period_labels.of }}</h3>
       <p class="text-[13px] text-ink-dim mt-1">Put {% if is_own_stats %}your{% else %}{{ profile.display_name }}&rsquo;s{% endif %} stats next to another profile&rsquo;s.</p>
     </div>
     {% if compare_sharing %}
@@ -13,7 +13,7 @@
           <span class="cmp-pill">{% include "tracker/partials/avatar.html" with profile=profile size="w-7 h-7" text="text-[12px]" %}<span class="font-semibold truncate max-w-[8rem]">{{ profile.display_name }}</span></span>
           <span class="text-[13px] text-ink-dim">vs</span>
           <button type="button" class="cmp-pill cmp-pill-button" aria-haspopup="listbox" :aria-expanded="open.toString()" @click="open = !open">
-            {% if compare %}{% include "tracker/partials/avatar.html" with profile=compare.b.profile size="w-7 h-7" text="text-[12px]" %}<span class="font-semibold truncate max-w-[8rem]">{{ compare.b.profile.display_name }}</span>{% else %}<span class="font-semibold">Choose a profile</span>{% endif %}
+            {% if compare %}{% include "tracker/partials/avatar.html" with profile=compare.b.profile size="w-7 h-7" text="text-[12px]" %}<span class="font-semibold truncate max-w-[8rem]">{{ compare.b.profile.display_name }}</span>{% elif compare_brief %}{% include "tracker/partials/avatar.html" with profile=compare_brief.other size="w-7 h-7" text="text-[12px]" %}<span class="font-semibold truncate max-w-[8rem]">{{ compare_brief.other.display_name }}</span>{% else %}<span class="font-semibold">Choose a profile</span>{% endif %}
             {% icon "chevron-down" "w-4 h-4 text-ink-dim" %}
           </button>
         </div>
@@ -45,7 +45,12 @@
       <a href="{% url 'settings' %}?tab=account" class="btn btn-soft min-h-11 mt-5">Privacy settings</a>
     </div>
   {% elif not compare %}
-    <p class="py-8 text-[14px] text-ink-dim">Pick a profile to compare with.</p>
+    {% if compare_brief %}
+      {% include "tracker/partials/stats_compare_brief.html" %}
+      <a href="{{ compare_full_url }}#st-household" class="btn btn-soft min-h-11 mt-4">Full comparison</a>
+    {% else %}
+      <p class="py-8 text-[14px] text-ink-dim">Pick a profile to compare with.</p>
+    {% endif %}
   {% elif not compare.b.has_history %}
     <div class="py-6 max-w-xl">
       <div class="flex items-center gap-3">
@@ -59,6 +64,7 @@
       </dl>
     </div>
   {% else %}
+    {% if compare_brief %}{% include "tracker/partials/stats_compare_brief.html" %}<h4 class="mt-6 text-[13px] text-ink-dim">All time</h4>{% endif %}
     {# Verdict: both profiles and the genre match between them. #}
     <div class="grid grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)] md:grid-cols-[minmax(0,1fr)_16rem_minmax(0,1fr)] md:divide-x divide-line py-6 border-b border-line items-center">
       <div class="min-w-0 flex items-center gap-4 md:pr-6">

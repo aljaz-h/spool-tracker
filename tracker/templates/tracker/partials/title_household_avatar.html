@@ -3,5 +3,5 @@
 {% if profile.avatar_image %}
   <span class="block w-8 h-8 flex-none rounded-full bg-cover bg-center" style="background-image:url('{{ profile.avatar_image.url }}')" aria-hidden="true"></span>
 {% else %}
-  <span class="flex w-8 h-8 flex-none items-center justify-center rounded-full text-[13px] font-bold" style="background:{{ profile.avatar_color }};color:{{ profile.avatar_color|on_color }}" aria-hidden="true">{{ profile.display_name|first|upper }}</span>
+  <span class="flex w-8 h-8 flex-none items-center justify-center rounded-full text-[13px] font-bold" style="background:{{ profile.avatar_tone }};color:{{ profile.avatar_tone|on_color }}" aria-hidden="true">{{ profile.display_name|first|upper }}</span>
 {% endif %}

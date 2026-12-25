@@ -59,3 +59,7 @@ class Command(BaseCommand):
             time.sleep(0.1)  # stay well clear of TMDB's rate limit over a large backfill
 
         self.stdout.write(self.style.SUCCESS(f"Done: {found}/{total} titles got reports metadata."))
+        # Q4: title data changed under the history: award what is now earned.
+        from tracker import badges
+
+        badges.refresh_all()

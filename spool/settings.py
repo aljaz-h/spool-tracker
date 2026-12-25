@@ -328,6 +328,9 @@ TENRAI_THROTTLE_ENABLED = "test" not in sys.argv
 # in the request (badges.ensure_fresh_in_background). The test suite has no
 # broker, so there it rebuilds on the spot as it always did.
 BADGE_REBUILD_IN_BACKGROUND = "test" not in sys.argv
+# The sign-in/404 artwork warm-up (views._queue_auth_artwork_warm) also needs
+# a worker, so the test suite skips it.
+AUTH_ART_WARM_IN_BACKGROUND = "test" not in sys.argv
 # Same reasoning as TENRAI_THROTTLE_ENABLED above, for tvmaze.py's own
 # _throttle - a release_sync test that touches several TV titles in one
 # go has no real TVmaze API to protect either.
@@ -441,8 +444,14 @@ LOGGING = {
     "formatters": {
         "simple": {"format": "[{asctime}] {levelname} {name}: {message}", "style": "{"},
     },
+    # Keys, tokens, passwords and webhook URLs never reach a log: a failed
+    # request's URL (api_key=...) is hidden in the message and the
+    # traceback alike (tracker/redact.py).
+    "filters": {
+        "redact_secrets": {"()": "tracker.redact.RedactSecretsFilter"},
+    },
     "handlers": {
-        "console": {"class": "logging.StreamHandler", "formatter": "simple"},
+        "console": {"class": "logging.StreamHandler", "formatter": "simple", "filters": ["redact_secrets"]},
     },
     "root": {
         "handlers": ["console"],
@@ -506,6 +515,8 @@ SENTRY_DSN = env("SENTRY_DSN", default="")
 if SENTRY_DSN:
     import sentry_sdk
 
+    from tracker.redact import sentry_before_send
+
     sentry_sdk.init(
         dsn=SENTRY_DSN,
         environment=env("SENTRY_ENVIRONMENT", default="production"),
@@ -523,4 +534,7 @@ if SENTRY_DSN:
         # include cookies/usernames/IPs unless an operator deliberately
         # wants that level of detail for debugging.
         send_default_pii=env.bool("SENTRY_SEND_DEFAULT_PII", default=False),
+        # Keys and tokens in error messages and request URLs never leave
+        # the server (tracker/redact.py).
+        before_send=sentry_before_send,
     )

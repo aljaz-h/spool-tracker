@@ -69,10 +69,12 @@ def pct_of(value, total):
 def month_spans(month_labels):
     """The heatmap's per-week month labels ("Jan", None, None, ...) as
     [{"label", "span"}] runs, so each month name centres under its weeks."""
+    names = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     runs = []
     for label in month_labels or []:
         if label or not runs:
-            runs.append({"label": label or "", "span": 1})
+            num = names.index(label[:3]) + 1 if label and label[:3] in names else None
+            runs.append({"label": label or "", "span": 1, "num": num, "num_2": f"{num:02d}" if num else ""})
         else:
             runs[-1]["span"] += 1
     return runs
@@ -103,9 +105,9 @@ def short_range(label):
 def household_now(members, limit=4):
     """The cards across the top of Household (mockup 14): for each member who
     shares their activity, what they are watching right now (Profile.
-    watching_now, from the Nuvio sync) or else their latest play. Real data
-    only: no "next up" guess. One query for the latest plays, one for the
-    artwork. Returns [{profile, title, live, label, percent, backdrop, at}]."""
+    watching_now, from the Nuvio sync) or else their latest play; a show still
+    in progress says its next episode, as its Home card does (cached data only).
+    Returns [{profile, title, live, label, percent, backdrop, at, next_up}]."""
     from tracker.models import Profile, TitleFanartCache, WatchEvent
 
     members = list(members or [])[:limit]
@@ -139,7 +141,21 @@ def household_now(members, limit=4):
                 label = f"Last watched S{event.episode.season}E{event.episode.episode}"
             else:
                 label = "Last watched"
-            cards.append({"profile": m, "title": title, "live": False, "label": label, "percent": None, "at": event.watched_at})
+            card = {"profile": m, "title": title, "live": False, "label": label, "percent": None, "at": event.watched_at}
+            if event.episode:
+                # Mockup 14: a show still in progress says what's next, with the same
+                # progress line as its Home card (cached TMDB data only, never a call).
+                from tracker import selectors
+                from tracker.integrations import tmdb
+
+                with tmdb.cache_only():
+                    nxt = selectors.continue_watching(m, limit=1, title_id=title.pk)
+                if nxt and nxt[0].get("season") and nxt[0].get("episode_number"):
+                    card["label"] = f"Next up, S{nxt[0]['season']}E{nxt[0]['episode_number']}"
+                    card["next_up"] = True
+                    if nxt[0].get("percent") is not None:
+                        card["percent"] = round(nxt[0]["percent"])
+            cards.append(card)
         else:
             continue
         title_ids.add(title.pk)
@@ -184,10 +200,14 @@ def others_than(profiles, profile):
     return [p for p in profiles or [] if p.pk != pk]
 
 
-@register.simple_tag
-def stats_extras(profile):
-    """The redesigned Stats page's extra figures (tracker/stats_page.py):
-    two queries over the profile's own plays and their titles."""
+@register.simple_tag(takes_context=True)
+def stats_extras(context, profile, period="year"):
+    """The redesigned Stats page's extra figures (tracker/stats_page.py) for a
+    period ("30d", "year", "all"): two queries over the profile's own plays
+    and their titles. views.stats has usually worked them out already
+    (stats_sx), and then they are not asked for twice."""
     from tracker.stats_page import stats_extras as compute
 
-    return compute(profile)
+    if "stats_sx" in context:
+        return context["stats_sx"]
+    return compute(profile, period)

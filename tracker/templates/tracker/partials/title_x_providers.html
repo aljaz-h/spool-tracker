@@ -1,6 +1,6 @@
-{% load tracker_extras %}
+{% load tracker_extras icons %}
 {% comment %}
-  context: watch_providers, pending, oob. The side column's "Where to watch" card (display:contents wrapper: the section stays a flex item of the rail).
+  context: watch_providers, release_rows (views._release_rows: a movie's cinema/streaming dates), pending, oob. The side column's "Where to watch" card (display:contents wrapper: the section stays a flex item of the rail).
 {% endcomment %}
 <div id="tl-providers" class="contents" {% if oob %}hx-swap-oob="true"{% endif %}>
 {% if pending %}
@@ -13,21 +13,28 @@
       {% endfor %}
     </div>
   </section>
-{% elif watch_providers %}
+{% elif watch_providers or release_rows %}
   <section class="dash-tile tl-card">
-    <h2 class="dash-tile-title">Where to watch</h2>
-    <div class="tl-providers">
+    <div class="dash-tile-head"><h2 class="dash-tile-title">Where to watch</h2><span class="dash-tile-note">United States</span></div>
+    {% if release_rows %}
+      <ul class="tl-release-rows">
+        {% for r in release_rows %}
+          <li class="tl-release-row">{% icon r.icon "w-5 h-5 text-primary flex-none" %}<span class="min-w-0"><span class="block">{{ r.label }}</span><span class="block text-[0.8125rem] text-ink-dim">{% if r.past %}Since{% else %}From{% endif %} {{ r.date|date:"M j, Y" }}</span></span></li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if watch_providers %}<div class="tl-providers">
       {% for p in watch_providers %}
-        <div class="tl-provider">
+        {% if p.link %}<a href="{{ p.link }}" target="_blank" rel="noopener noreferrer" class="tl-provider is-link">{% else %}<div class="tl-provider">{% endif %}
           {% if p.logo_url %}
             <div class="tl-provider-logo" style="background-image:url('{{ p.logo_url|tmdb_size:'w92' }}')"></div>
           {% else %}
             <div class="tl-provider-logo"></div>
           {% endif %}
-          <span>{{ p.name }}</span>
-        </div>
+          <span class="min-w-0 flex-1"><span class="block truncate">{{ p.name }}</span>{% if p.kind %}<span class="block text-[0.8125rem] text-ink-dim">{{ p.kind }}</span>{% endif %}</span>
+        {% if p.link %}{% icon "chevron-right" "w-4 h-4 text-ink-dim flex-none" %}<span class="sr-only">(opens TMDB's offers page)</span></a>{% else %}</div>{% endif %}
       {% endfor %}
-    </div>
+    </div>{% endif %}
   </section>
 {% endif %}
 </div>

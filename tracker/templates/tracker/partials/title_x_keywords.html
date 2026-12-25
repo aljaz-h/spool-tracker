@@ -1,0 +1,4 @@
+{% comment %}
+  context: keywords, pending, oob. The Details tile's keyword chips (mockup 17), from TMDB's cached keywords; they arrive with the other extras, after the page.
+{% endcomment %}
+<div id="tl-keywords" class="tl-keywords" {% if oob %}hx-swap-oob="true"{% endif %}>{% if not pending and keywords %}<ul class="tl-chips" aria-label="Keywords">{% for k in keywords %}<li class="chip">{{ k.name|capfirst }}</li>{% endfor %}</ul>{% endif %}</div>

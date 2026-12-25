@@ -26,7 +26,7 @@
   <div
     x-data="{
       tab: '{% if seasons %}episodes{% else %}overview{% endif %}',
-      tabs: ['overview'{% if seasons %}, 'episodes'{% endif %}{% if lazy_blocks or director or cast %}, 'cast'{% endif %}{% if details.age_ratings %}, 'ages'{% endif %}, 'activity'],
+      tabs: ['overview'{% if seasons %}, 'episodes'{% endif %}{% if lazy_blocks or director or cast %}, 'cast'{% endif %}{% if lazy_blocks or gallery_items %}, 'media'{% endif %}{% if details.age_ratings %}, 'ages'{% endif %}, 'activity'],
       view: 'you',
       extrasFailed: false,
       init() {
@@ -106,7 +106,7 @@
                     header in place via HTMX would leave the page inconsistent.
                   {% endcomment %}
                   <div class="relative flex-1 min-w-0" x-data="{ open: false, showCustom: false }" @keydown.escape.window="open = false">
-                    <button type="button" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" class="atile" :class="open && 'atile-open'">{% icon "bookmark" %}<span>Track</span></button>
+                    <button type="button" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" class="atile atile-next" :class="open && 'atile-open'">{% icon "check" %}<span>Mark watched</span></button>
                     <div
                       x-show="open" x-cloak x-transition @click.outside="open = false"
                       class="absolute z-50 top-full mt-1.5 left-0 w-72 menu-surface p-2"
@@ -204,7 +204,7 @@
                     @scroll.window="open = false"
                     @htmx:after-request.camel="if ($event.detail.successful) open = false"
                   >
-                    <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="atile" :class="open && 'atile-open'">{% icon "bookmark" %}<span>Track</span></button>
+                    <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="atile atile-next" :class="open && 'atile-open'">{% icon "check" %}<span>Mark watched</span></button>
                     <div
                       x-ref="panel"
                       x-show="open" x-cloak x-transition @click.outside="open = false"
@@ -362,6 +362,7 @@
           {% endif %}
           <button type="button" role="tab" class="seg-item" :class="tab === 'overview' && 'is-active'" :aria-selected="(tab === 'overview').toString()" @click="go('overview')">Overview</button>
           {% include "tracker/partials/title_x_cast_tab.html" with pending=lazy_blocks %}
+          {% include "tracker/partials/title_x_media_tab.html" with pending=lazy_blocks %}
           {% if details.age_ratings %}
             <button type="button" role="tab" class="seg-item" :class="tab === 'ages' && 'is-active'" :aria-selected="(tab === 'ages').toString()" @click="go('ages')">Age ratings</button>
           {% endif %}
@@ -371,24 +372,45 @@
 
       <div class="tl-panels">
         {% if seasons %}
-          <div x-show="tab === 'episodes'" role="tabpanel" class="dash-tile tl-panel">
-            {% include "tracker/partials/title_episodes.html" %}
+          <div x-show="tab === 'episodes'" role="tabpanel" class="tl-stack">
+            <div class="dash-tile tl-panel">
+              {% include "tracker/partials/title_episodes.html" %}
+            </div>
+            {% include "tracker/partials/title_x_cast_tile.html" with pending=lazy_blocks %}
           </div>
         {% endif %}
 
         <div x-show="tab === 'overview'" {% if seasons %}x-cloak{% endif %} role="tabpanel" class="tl-stack">
           {% include "tracker/partials/title_x_cast_row.html" with pending=lazy_blocks %}
           {% include "tracker/partials/title_x_collection.html" with pending=lazy_blocks %}
-          {% include "tracker/partials/title_x_gallery.html" with pending=lazy_blocks %}
+
           {% include "tracker/partials/title_x_overview_note.html" with pending=lazy_blocks %}
+          {# Movies (mockup 17): More like this sits in the main column, six across. #}
+          {% if details.media_type == "movie" %}{% include "tracker/partials/title_x_similar.html" with pending=lazy_blocks %}{% endif %}
         </div>
 
         {% include "tracker/partials/title_x_cast_panel.html" with pending=lazy_blocks %}
+        {# Media (mockup 07): the trailer and stills, a tab of their own. #}
+        <div x-show="tab === 'media'" x-cloak role="tabpanel" class="dash-tile tl-panel">
+          {% include "tracker/partials/title_x_gallery.html" with pending=lazy_blocks %}
+        </div>
 
         {% if details.age_ratings %}
           {# Age ratings (movies): every country's rating from TMDB's release dates. #}
           <div x-show="tab === 'ages'" x-cloak role="tabpanel" class="dash-tile tl-panel">
             <div class="dash-tile-head"><h2 class="dash-tile-title">Age ratings</h2><span class="dash-tile-note">From TMDB</span></div>
+            {% if age_summary %}
+              <div class="tl-age-sum">
+                {% if age_summary.here %}<div class="tl-age-fact"><span class="tl-age-k">Where you are</span><span class="tl-cert">{{ age_summary.here.rating }}</span><span class="tl-age-sub">{{ age_summary.here.name }}</span></div>{% endif %}
+                {% if age_summary.origin %}<div class="tl-age-fact"><span class="tl-age-k">Original</span><span class="tl-cert">{{ age_summary.origin.rating }}</span><span class="tl-age-sub">{{ age_summary.origin.name }}</span></div>{% endif %}
+                <div class="tl-age-fact is-wide">
+                  <span class="tl-age-k">Most countries say {{ age_summary.top }}</span>
+                  <span class="tl-age-bar" role="img" aria-label="{% for b in age_summary.bars %}{{ b.rating }}: {{ b.count }}{% if not forloop.last %}, {% endif %}{% endfor %}">{% for b in age_summary.bars %}<span style="flex-grow: {{ b.count }}" title="{{ b.rating }}: {{ b.count }}"></span>{% endfor %}</span>
+                  <span class="tl-age-sub">{{ age_summary.top_pct }}% of them</span>
+                </div>
+              </div>
+              <p class="tl-age-from">From {{ age_summary.countries }} countr{{ age_summary.countries|pluralize:"y,ies" }}</p>
+            {% endif %}
             <ul class="tl-ages">
               {% for r in details.age_ratings %}
                 <li class="tl-age">
@@ -433,13 +455,28 @@
 
     <aside class="tl-rail min-w-0" :class="tab === 'overview' ? '' : 'max-lg:hidden'">
       <section class="dash-tile tl-card" aria-labelledby="tl-scores-h">
-        <h2 id="tl-scores-h" class="dash-tile-title">Scores</h2>
         {% if not is_preview %}
-          {% include "tracker/partials/title_rating_pills.html" %}
+          {# Mockup 07: your rating as 1 to 10 (the same whole points the stars save), then the scores. #}
+          <div class="dash-tile-head"><h2 id="tl-scores-h" class="dash-tile-title">Your rating</h2>{% if latest_rating %}<span class="tl-rate-now tabular-nums">{{ latest_rating }}</span>{% endif %}</div>
+          <form method="post" action="{% url 'title_rate' title.pk %}" class="tl-rate-row" role="group" aria-label="Rate {{ title.name }} from 1 to 10">
+            {% csrf_token %}
+            {% for _ in "0123456789" %}
+              <button type="submit" name="rating" value="{{ forloop.counter }}" class="tl-rate-n{% if latest_rating and forloop.counter <= latest_rating %} is-on{% endif %}" aria-label="Rate {{ forloop.counter }} out of 10" aria-pressed="{% if latest_rating == forloop.counter %}true{% else %}false{% endif %}">{{ forloop.counter }}</button>
+            {% endfor %}
+          </form>
+          {% include "tracker/partials/title_rating_pills.html" with hide_you=True %}
         {% else %}
+          <h2 id="tl-scores-h" class="dash-tile-title">Scores</h2>
           {% include "tracker/partials/preview_rating_pills.html" %}
         {% endif %}
       </section>
+
+      {% if household_enabled and not is_preview %}
+        {# Household (mockup 07): the short version here; the Activity tab keeps the full one. #}
+        <section class="dash-tile tl-card" aria-label="Household">
+          {% include "tracker/partials/title_household_rail.html" with household=household_rail %}
+        </section>
+      {% endif %}
 
       {% firstof preview_media_type title.media_type as details_media_type %}
       <section class="dash-tile tl-card" aria-labelledby="tl-details-h">
@@ -449,10 +486,12 @@
           Language and country link to Discover filtered to the same language or country.
         {% endcomment %}
         <div class="tl-facts">
-          {% if status_badge %}<span class="hero-fact"><span class="hero-label">Status</span> <span class="chip {{ status_badge.color|chip_color_class }}">{{ status_badge.label }}</span></span>{% endif %}
           {% if release_info %}<span class="hero-fact"><span class="hero-label">{% if release_info.prefix %}{{ release_info.prefix }}{% else %}Aired{% endif %}</span> {{ release_info.date }}</span>{% endif %}
+          {% if status_badge %}<span class="hero-fact"><span class="hero-label">Status</span> <span><span class="chip {{ status_badge.color|chip_color_class }}">{{ status_badge.label }}</span>{% if air_day %} <span class="tl-air-day">{{ air_day }}</span>{% endif %}</span></span>{% endif %}
+          {% if details.networks %}<span class="hero-fact"><span class="hero-label">Network</span> {{ details.networks|join:", " }}</span>{% endif %}
           {% if details.runtime %}<span class="hero-fact"><span class="hero-label">Runtime</span> {{ details.runtime|runtime_hm }}</span>{% endif %}
-          {% if details.number_of_seasons %}<span class="hero-fact"><span class="hero-label">Seasons</span> {{ details.number_of_seasons }}, {{ details.number_of_episodes }} episodes</span>{% endif %}
+          {% if details.number_of_seasons %}<span class="hero-fact"><span class="hero-label">Seasons</span> {{ details.number_of_seasons }}, {{ details.number_of_episodes }} episodes{% if details.episode_runtime %}, about {{ details.episode_runtime }} min each{% endif %}</span>{% endif %}
+          {% if details.created_by %}<span class="hero-fact"><span class="hero-label">Created by</span> {{ details.created_by|join:", " }}</span>{% endif %}
           {% if details.certification %}<span class="hero-fact"><span class="hero-label">Rated</span> <span class="tl-cert">{{ details.certification }}</span></span>{% endif %}
           {% if mal_studios %}<span class="hero-fact"><span class="hero-label">Studio</span> {{ mal_studios|join:", " }}</span>{% endif %}
           {% if mal_source %}<span class="hero-fact"><span class="hero-label">Source</span> {{ mal_source }}</span>{% endif %}
@@ -465,17 +504,18 @@
             <span class="hero-fact"><span class="hero-label">Country</span> <span>{% for country in details.countries_display %}<a href="{% url details_media_type|discover_url_name 'popular' %}?origin_country={{ country.code }}" class="tl-fact-link">{% if country.flag %}{{ country.flag }} {% endif %}{{ country.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</span></span>
           {% endif %}
           {% if details.digital_release_date %}<span class="hero-fact"><span class="hero-label">Digital release</span> {{ details.digital_release_date|date:"M j, Y" }}{% if details.digital_release_upcoming %} (upcoming){% endif %}</span>{% endif %}
-          {% if details.production_companies %}<span class="hero-fact"><span class="hero-label">Production companies</span> {{ details.production_companies|join:", " }}</span>{% endif %}
+          {% if details.production_companies %}<span class="hero-fact is-wide"><span class="hero-label">Production companies</span> {{ details.production_companies|join:", " }}</span>{% endif %}
           {% if details.budget %}<span class="hero-fact"><span class="hero-label">Budget</span> {{ details.budget|format_money }}</span>{% endif %}
           {% if details.revenue %}<span class="hero-fact"><span class="hero-label">Revenue</span> {{ details.revenue|format_money }}</span>{% endif %}
         </div>
+        {% include "tracker/partials/title_x_keywords.html" with pending=lazy_blocks %}
       </section>
 
       {% include "tracker/partials/title_x_providers.html" with pending=lazy_blocks %}
     </aside>
   </div>
 
-  {% include "tracker/partials/title_x_similar.html" with pending=lazy_blocks %}
+  {% if details.media_type != "movie" %}{% include "tracker/partials/title_x_similar.html" with pending=lazy_blocks %}{% endif %}
   </div>
   {% endwith %}
 

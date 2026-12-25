@@ -183,9 +183,24 @@ def tile_text(title, info):
 
 def tile_texts(profile, titles):
     """{title.pk: text} for a grid of tiles, from local data and the cache only - never a TMDB call."""
+    return tile_texts_and_progress(profile, titles)[0]
+
+
+def tile_texts_and_progress(profile, titles):
+    """tile_texts, plus {title.pk: percent} for the shows started but not finished
+    (mockup 10's progress line under the poster). Cache only, never a TMDB call."""
     titles = list(titles)
     infos = title_infos(profile, titles, fetch=False)
-    return {t.pk: tile_text(t, infos.get(t.pk)) for t in titles}
+    return {t.pk: tile_text(t, infos.get(t.pk)) for t in titles}, progress_from_infos(infos)
+
+
+def progress_from_infos(infos):
+    """{title pk: percent watched} for the shows started but not finished."""
+    progress = {}
+    for pk, info in infos.items():
+        if info and not info.get("done") and info["total"] and 0 < info["watched_min"] < info["total"]:
+            progress[pk] = max(2, min(99, round(info["watched_min"] * 100 / info["total"])))
+    return progress
 
 
 def time_left_order(titles, infos):
@@ -272,7 +287,10 @@ def summarize(titles, infos):
         "watched_short": hm_short(watched),
         "left_short": hm_short(left),
         "left_minutes": left,
-        "by_type": [{"key": t, "label": TYPE_LABELS[t], "time": hm_headline(minutes[t])} for t in TYPE_ORDER if counts[t] and minutes[t]],
+        "by_type": [
+            {"key": t, "label": TYPE_LABELS[t], "time": hm_headline(minutes[t]), "minutes": minutes[t]}
+            for t in TYPE_ORDER if counts[t] and minutes[t]
+        ],
         "unaired": unaired,
         "percent": percent,
         "titles_done": titles_done,
@@ -281,3 +299,31 @@ def summarize(titles, infos):
         "partial_shows": partial_shows,
         "unknown": unknown,
     }
+
+
+def done_by(profile, left_minutes, today=None, days=90):
+    """Mockup 10's "Done by": the month the list's time left runs out at this
+    profile's own pace (everything it watched in the last `days` days). None
+    when there is no pace yet, or the date is more than ten years away."""
+    from datetime import timedelta
+
+    from django.db.models import Sum
+    from django.db.models.functions import Coalesce
+    from django.utils import timezone
+
+    from .models import WatchEvent
+
+    if profile is None or not left_minutes:
+        return None
+    now = timezone.now()
+    watched = (
+        WatchEvent.objects.filter(profile=profile, watched_at__gte=now - timedelta(days=days), watched_at__lte=now)
+        .aggregate(total=Sum(Coalesce("episode__runtime_minutes", "title__runtime_minutes", 0)))["total"]
+        or 0
+    )
+    if watched <= 0:
+        return None
+    days_needed = left_minutes * days / watched
+    if days_needed > 3650:
+        return None
+    return (today or timezone.localdate()) + timedelta(days=round(days_needed))

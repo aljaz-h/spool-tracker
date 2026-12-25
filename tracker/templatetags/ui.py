@@ -19,6 +19,16 @@ from tracker.formatting import episode_code
 
 register = template.Library()
 
+
+@register.filter
+def redact(value):
+    """Keys, tokens, passwords and webhook URLs in an error message hidden
+    (tracker/redact.py) - for messages stored before they were cleaned on
+    save."""
+    from ..redact import redact as _redact
+
+    return _redact(value)
+
 MEDIA_LABELS = {"movie": "Movie", "tv": "TV", "anime": "Anime"}
 MEDIA_DOTS = {"movie": "bg-movie", "tv": "bg-tv", "anime": "bg-anime"}
 BUTTON_VARIANTS = {

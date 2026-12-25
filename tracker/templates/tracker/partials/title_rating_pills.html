@@ -6,11 +6,11 @@
   {% if mdblist_pending %}hx-get="{% url 'title_rating_pills_partial' title.pk %}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}
 >
   <div class="ext-scores">
-    {% if latest_rating %}<div class="ext-score is-you" title="Your rating"><span class="ext-score-value">{{ latest_rating }}</span><span class="ext-score-source">You</span></div>{% endif %}
+    {% if latest_rating and not hide_you %}<div class="ext-score is-you" title="Your rating"><span class="ext-score-value">{{ latest_rating }}</span><span class="ext-score-source">You</span></div>{% endif %}
     {% if tmdb_pill %}<div class="ext-score" title="{{ tmdb_pill.label }}"><span class="ext-score-value">{{ tmdb_pill.display }}</span><span class="ext-score-source">{{ tmdb_pill.label }}</span></div>{% endif %}
     {% for p in mdblist_ratings %}<div class="ext-score" title="{{ p.label }}"><span class="ext-score-value">{{ p.display }}{% if p.unit == "%" %}%{% endif %}</span><span class="ext-score-source">{{ p.label }}</span></div>{% endfor %}
     {% for r in title.ratings.all %}<div class="ext-score" title="{{ r.get_source_display }}"><span class="ext-score-value">{{ r.score }}</span><span class="ext-score-source">{{ r.get_source_display }}</span></div>{% endfor %}
-    {% if not latest_rating and not tmdb_pill and not mdblist_ratings and not title.ratings.all %}<p class="text-ink-dim">No scores yet.</p>{% endif %}
+    {% if not tmdb_pill and not mdblist_ratings and not title.ratings.all %}{% if hide_you or not latest_rating %}<p class="text-ink-dim">No scores yet.</p>{% endif %}{% endif %}
   </div>
   {% if profile.is_owner and title %}
     <form method="post" action="{% url 'title_refresh_mdblist_ratings' title.pk %}" class="tl-scores-refresh">

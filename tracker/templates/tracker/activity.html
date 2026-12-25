@@ -17,15 +17,33 @@
   {% endcomment %}
   {% with others=members|others_than:active_profile %}
   {% if others %}
+    <div class="hh-filters">
     <nav class="seg hh-members" aria-label="Members">
-      <a href="?" class="seg-item" {% if not selected_member_id %}aria-current="page"{% endif %}>All members <span class="seg-count">{{ members|length }}</span></a>
+      <a href="?{% if show != 'everything' %}show={{ show }}{% endif %}" class="seg-item" {% if not selected_member_id %}aria-current="page"{% endif %}>All members <span class="seg-count">{{ members|length }}</span></a>
       {% for member in members %}
-        <a href="?member={{ member.pk }}" class="seg-item" {% if selected_member_id == member.pk %}aria-current="page"{% endif %}>
+        <a href="?{% if show != 'everything' %}show={{ show }}&amp;{% endif %}member={{ member.pk }}" class="seg-item" {% if selected_member_id == member.pk %}aria-current="page"{% endif %}>
           {% include "tracker/partials/avatar.html" with profile=member size="w-7 h-7" text="text-[12px]" %}
           {{ member.display_name }}
         </a>
       {% endfor %}
     </nav>
+    {# Mockup 14: Show, which kinds of row the feed holds. A plain GET form, like the member links. #}
+    <form method="get" class="hh-show">
+      {% if selected_member_id %}<input type="hidden" name="member" value="{{ selected_member_id }}">{% endif %}
+      <label class="lst-sort">
+        <span class="text-ink-dim">Show</span>
+        <select name="show" aria-label="Show" onchange="this.form.requestSubmit()">
+          <option value="everything"{% if show == "everything" %} selected{% endif %}>Everything</option>
+          <option value="watched"{% if show == "watched" %} selected{% endif %}>Watched</option>
+          <option value="rated"{% if show == "rated" %} selected{% endif %}>Ratings</option>
+          <option value="lists"{% if show == "lists" %} selected{% endif %}>Lists</option>
+          <option value="badges"{% if show == "badges" %} selected{% endif %}>Badges</option>
+        </select>
+        {% icon "chevron-down" "w-4 h-4" %}
+      </label>
+      <noscript><button type="submit" class="pf-pill">Show</button></noscript>
+    </form>
+    </div>
 
     {# What each member is watching right now (Nuvio sync), or else their latest play: real data only. #}
     {% household_now members as now_cards %}
@@ -44,7 +62,7 @@
             </span>
             <span class="hh-now-text">
               <span class="hh-now-title">{{ c.title.name }}</span>
-              <span class="hh-now-label">{{ c.label }}{% if not c.live and c.at %}, {{ c.at|ago_short }}{% endif %}</span>
+              <span class="hh-now-label">{{ c.label }}{% if not c.live and not c.next_up and c.at %}, {{ c.at|ago_short }}{% endif %}</span>
             </span>
             {% if c.percent is not None %}<span class="hh-now-bar" aria-hidden="true"><span style="width:{{ c.percent }}%"></span></span>{% endif %}
           </a>
@@ -85,7 +103,7 @@
 
         {% if page_obj.paginator.num_pages > 1 %}
           <nav class="pager hh-pager" aria-label="Pagination">
-            <span class="pager-note">Showing {{ page_obj.start_index }}&ndash;{{ page_obj.end_index }} of {{ page_obj.paginator.count }} household events</span>
+            <span class="pager-note">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}, {{ page_obj.paginator.count }} day{{ page_obj.paginator.count|pluralize }}</span>
             <div class="flex items-center gap-1">
               {% if page_obj.has_previous %}
                 <a href="?{{ base_query }}&page={{ page_obj.previous_page_number }}" class="pager-num" aria-label="Previous page">{% icon "chevron-left" "ico-sm w-4 h-4" %}</a>

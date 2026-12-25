@@ -38,7 +38,7 @@
             <span class="hh-board-name">{{ row.profile.display_name }}</span>
             <span class="hh-board-time tabular-nums">{{ row.duration }}</span>
           </div>
-          <div class="hh-board-track"><div style="width:{{ row.pct }}%;background:{{ row.profile.avatar_color }}"></div></div>
+          <div class="hh-board-track"><div style="width:{{ row.pct }}%;background:{{ row.profile.avatar_tone }}"></div></div>
           <div class="hh-board-note">
             {{ row.episode_count }} episode{{ row.episode_count|pluralize }}{% if row.movie_count %}, {{ row.movie_count }} movie{{ row.movie_count|pluralize }}{% endif %}
           </div>

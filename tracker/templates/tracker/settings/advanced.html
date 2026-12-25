@@ -18,22 +18,30 @@ Authorization: Bearer YOUR_TOKEN</pre>
     </section>
 
     {% comment %}
-      Only shown while a profile is still sharing with an external Wrapped app over
-      the Reports API (the old spool-wrapped opt-in) - so it can be turned off, never
-      newly turned on from here. Built-in recaps use wrapped_recaps_enabled instead
-      and never share anything outside Spool.
+      Sharing with an outside Wrapped app over the Reports API (mockup 37: always
+      shown). Off always saves. On needs a read-only report key the owner made in
+      Integrations > Outside Wrapped app - save_appearance refuses it otherwise, so
+      the switch is disabled with the reason. Built-in recaps use
+      wrapped_recaps_enabled and never share anything outside Spool.
     {% endcomment %}
-    {% if profile.wrapped_enabled %}
-      <section class="s-card">
-        <h3 class="s-section-title">External Wrapped app</h3>
-        <form hx-post="{% url 'save_appearance' %}" hx-trigger="change" hx-swap="none">
-          <input type="hidden" name="wrapped_sharing_submitted" value="1">
-          {% settings_row title="Share my history with an outside Wrapped app" help="Lets the older spool-wrapped app read your history through the Reports API. Turn this off to stop it. The built-in Wrapped doesn't need this." %}
+    <section class="s-card" x-data="{ on: {{ profile.wrapped_enabled|yesno:'true,false' }} }">
+      <h3 class="s-section-title">Sharing</h3>
+      <form hx-post="{% url 'save_appearance' %}" hx-trigger="change" hx-swap="none">
+        <input type="hidden" name="wrapped_sharing_submitted" value="1">
+        <div class="s-row">
+          <div class="s-row-text">
+            <div class="s-row-title">Share my history with an outside Wrapped app</div>
+            <p class="s-row-help" x-show="on"{% if not profile.wrapped_enabled %} x-cloak{% endif %}>On. An outside Wrapped app can read your history through the Reports API. The built-in Wrapped doesn't need this.</p>
+            <p class="s-row-help" x-show="!on"{% if profile.wrapped_enabled %} x-cloak{% endif %}>Off. Nothing is shared outside Spool.{% if not outside_wrapped_ready and not profile.wrapped_enabled %}{% if profile.is_owner %} There's no read-only report key yet, so it can't be turned on. <a href="{% url 'settings' %}?tab=server_integrations#si-report-keys" @click.prevent="setTab('server_integrations'); $nextTick(() => window.dispatchEvent(new CustomEvent('open-report-keys')))" class="s-link">Make a report key</a>{% else %} The server owner hasn't connected an outside Wrapped app, so this can't be turned on yet.{% endif %}{% endif %}</p>
+          </div>
+          <div class="s-row-control">
             <span class="spool-spinner" aria-hidden="true"></span>
-            {% include "tracker/partials/s_toggle.html" with name="wrapped_enabled" checked=True label="Share my watch history with an external Wrapped app" %}
-          {% endsettings_row %}
-        </form>
-      </section>
-    {% endif %}
+            <label class="flex flex-none min-h-11 min-w-11 items-center justify-end{% if outside_wrapped_ready or profile.wrapped_enabled %} cursor-pointer{% endif %}">
+              <input type="checkbox" role="switch" name="wrapped_enabled" class="toggle toggle-primary" aria-label="Share my watch history with an external Wrapped app" x-model="on"{% if profile.wrapped_enabled %} checked{% endif %}{% if not outside_wrapped_ready and not profile.wrapped_enabled %} disabled{% endif %}>
+            </label>
+          </div>
+        </div>
+      </form>
+    </section>
   </div>
 </div>

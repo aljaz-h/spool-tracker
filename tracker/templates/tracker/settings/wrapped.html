@@ -12,21 +12,23 @@
   <div class="wr-set-grid{% if wrapped_preview %} has-preview{% endif %}">
   <form hx-post="{% url 'save_appearance' %}" hx-trigger="change" hx-swap="none" class="set-stack min-w-0">
     <input type="hidden" name="wrapped_settings_submitted" value="1">
-    <section class="s-card">
+    {# With "Make my recaps" off, the switches under it are disabled but keep their saved values. #}
+    {# The switch-off runs in this (inner) change handler, synchronously, so it is settled before the form's own change listener sends the values. #}
+    <section class="s-card" x-data="{ recaps: {{ profile.wrapped_recaps_enabled|yesno:'true,false' }} }" @change="if ($event.target.name === 'wrapped_recaps_enabled') { recaps = $event.target.checked; $el.querySelectorAll('[data-toggle-group=recaps]').forEach((i) => { i.disabled = !recaps; }); }">
       <h3 class="s-section-title">Recaps</h3>
       {% settings_row title="Make my recaps" help="Creates them automatically and tells you when one is ready. You can always open any period yourself on the Wrapped page." %}
         <span class="spool-spinner" aria-hidden="true"></span>
         {% include "tracker/partials/s_toggle.html" with name="wrapped_recaps_enabled" checked=profile.wrapped_recaps_enabled label="Make my recaps" %}
       {% endsettings_row %}
-      <div class="set-subrows">
+      <div class="set-subrows transition-opacity{% if not profile.wrapped_recaps_enabled %} opacity-50{% endif %}" :class="{ 'opacity-50': !recaps }">
         {% settings_row title="Every month" help="On the first, for the month before. Kept for a year." %}
-          {% include "tracker/partials/s_toggle.html" with name="wrapped_monthly" checked=profile.wrapped_monthly label="Monthly recap" %}
+          {% include "tracker/partials/s_toggle.html" with name="wrapped_monthly" checked=profile.wrapped_monthly label="Monthly recap" group="recaps" disabled=profile.wrapped_recaps_enabled|yesno:",1" %}
         {% endsettings_row %}
         {% settings_row title="Every year" help="Early in January, for the year before. Kept for good." %}
-          {% include "tracker/partials/s_toggle.html" with name="wrapped_yearly" checked=profile.wrapped_yearly label="Yearly recap" %}
+          {% include "tracker/partials/s_toggle.html" with name="wrapped_yearly" checked=profile.wrapped_yearly label="Yearly recap" group="recaps" disabled=profile.wrapped_recaps_enabled|yesno:",1" %}
         {% endsettings_row %}
         {% settings_row title="Year in Review" help="A much longer yearly report with charts, genres, countries, cast and crew." %}
-          {% include "tracker/partials/s_toggle.html" with name="wrapped_year_in_review" checked=profile.wrapped_year_in_review label="Year in Review" %}
+          {% include "tracker/partials/s_toggle.html" with name="wrapped_year_in_review" checked=profile.wrapped_year_in_review label="Year in Review" group="recaps" disabled=profile.wrapped_recaps_enabled|yesno:",1" %}
         {% endsettings_row %}
       </div>
     </section>

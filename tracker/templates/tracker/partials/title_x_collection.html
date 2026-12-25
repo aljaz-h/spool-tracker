@@ -20,10 +20,10 @@
 {% elif collection_parts %}
   <div id="tl-collection" class="section" {% if oob %}hx-swap-oob="true"{% endif %}>
     <section>
-      <div class="section-head"><h2 class="section-title">Collection</h2></div>
+      <div class="section-head"><h2 class="section-title">{{ collection_name|default:"Collection" }}</h2><span class="dash-tile-note">{{ collection_watched|default:0 }} of {{ collection_parts|length }} watched</span></div>
       <div class="media-row media-row-sm">
         {% for item in collection_parts %}
-          {% include "tracker/partials/discover_tile.html" with item=item %}
+          {% include "tracker/partials/discover_tile.html" with item=item tile_caption=item.collection_caption %}
         {% endfor %}
       </div>
     </section>

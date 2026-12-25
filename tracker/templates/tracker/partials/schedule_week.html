@@ -18,6 +18,7 @@
           <div class="sch-day-name">{{ col.date|date:"D" }}</div>
           <div class="sch-day-num">{{ col.date|date:"j" }}{% if col.date.day == 1 %} <span class="sch-day-month">{{ col.date|date:"M" }}</span>{% endif %}</div>
           <div class="sch-day-window">{% if col.window %}{{ col.window.0|time:time_format_str }} to {{ col.window.1|time:time_format_str }}{% else %}Not free{% endif %}</div>
+          {% if col.slots %}<div class="sch-day-count">{{ col.slots|length }} planned</div>{% endif %}
         </div>
       {% endfor %}
     </div>
@@ -33,6 +34,11 @@
           {% for h in week.hours %}<div class="sch-hour-line" style="top: {{ h.top }}px"></div>{% endfor %}
           {% if col.window %}
             <div class="sch-window" style="top: {{ col.window_top }}px; height: {{ col.window_height }}px"></div>
+            {# Out (mockup 08, Q27): the time outside the free window, nothing guessed about it. #}
+            {% if col.window_top > 0 %}<div class="sch-out is-before" style="top: 0; height: {{ col.window_top }}px"><span>Out</span></div>{% endif %}
+            <div class="sch-out" style="top: calc({{ col.window_top }}px + {{ col.window_height }}px); bottom: 0"><span>Out</span></div>
+          {% else %}
+            <div class="sch-out" style="top: 0; bottom: 0"><span>Out</span></div>
           {% endif %}
           {% if col.is_today and week.now_top is not None %}<div class="sch-now" style="top: {{ week.now_top }}px"></div>{% endif %}
           {% for slot in col.slots %}

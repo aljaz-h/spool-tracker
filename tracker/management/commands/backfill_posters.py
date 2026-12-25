@@ -52,3 +52,7 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(f"Done: {posters_found}/{total} got a poster, {ids_found}/{total} got a TMDB id.")
         )
+        # Q4: title data changed under the history: award what is now earned.
+        from tracker import badges
+
+        badges.refresh_all()

@@ -1,0 +1,4 @@
+{% comment %}
+  context: gallery_items, pending, oob. The "Media" tab button (mockup 07): shown while the gallery loads, then only when there is something in it. display:contents wrapper so the button stays a flex item of the tab bar.
+{% endcomment %}
+<span id="tl-media-tab" class="contents" {% if oob %}hx-swap-oob="true"{% endif %}>{% if pending or gallery_items %}<button type="button" role="tab" class="seg-item" :class="tab === 'media' && 'is-active'" :aria-selected="(tab === 'media').toString()" @click="go('media')">Media</button>{% endif %}</span>

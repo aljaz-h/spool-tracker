@@ -1,10 +1,14 @@
 {% load icons tracker_extras %}
 {# context: plan, tonight (dict or None), time_format_str, target ("pane" re-renders the whole schedule pane, "tonight" just this block - the Dashboard). No card: the caller supplies the surroundings. #}
 <div id="schedule-tonight-body">
+  {% if target == "tonight" %}
+    {# Home's tile head corner (mockup 01 "Free until 23:00"), filled from here so it follows every re-render of this block. #}
+    <span id="dash-tonight-corner" hx-swap-oob="true" class="dash-tile-link dash-tonight-corner">{% if tonight.window %}{% if tonight.is_today %}Free until {{ tonight.window.1|time:time_format_str }}{% elif tonight.is_tomorrow %}Tomorrow, free until {{ tonight.window.1|time:time_format_str }}{% else %}{{ tonight.day|date:"l" }}, free until {{ tonight.window.1|time:time_format_str }}{% endif %}{% elif tonight and not tonight.is_today %}{% if tonight.is_tomorrow %}Tomorrow{% else %}{{ tonight.day|date:"l" }}{% endif %}{% endif %}</span>
+  {% endif %}
   {% if tonight %}
     <div class="sch-eyebrow">{{ tonight.day|date:"l j M" }}</div>
     <div class="sch-big mt-1">{% if tonight.is_today %}Tonight{% elif tonight.is_tomorrow %}Tomorrow{% else %}{{ tonight.day|date:"l" }}{% endif %}</div>
-    <div class="text-[12.5px] text-ink-dim mt-1.5">
+    <div class="sch-free-line text-[12.5px] text-ink-dim mt-1.5">
       {% if tonight.window %}{{ tonight.window.0|time:time_format_str }} to {{ tonight.window.1|time:time_format_str }} free{% if tonight.planned_label %}, {{ tonight.planned_label }} planned{% endif %}{% elif tonight.planned_label %}{{ tonight.planned_label }} planned{% endif %}
     </div>
     {% if tonight.bar %}
@@ -19,17 +23,30 @@
             <span>{{ slot.start|time:time_format_str }}</span>
             <span class="text-ink-faint">{{ slot.end|time:time_format_str }}</span>
           </div>
+          {% if target == "tonight" %}
+            {# Home (mockup 01): a wide still - the title's backdrop, its poster when it has none. #}
+            <a href="{% url 'title_detail' slot.title.pk %}" aria-label="{{ slot.title.name }}" class="sch-tonight-still {% if not slot.title.backdrop_url and not slot.title.poster_url %}{{ slot.title.pk|gradient_class }}{% endif %}">
+              {% if slot.title.backdrop_url %}<img src="{{ slot.title.backdrop_url|tmdb_size:"w300" }}" alt="" loading="lazy">{% elif slot.title.poster_url %}<img src="{{ slot.title.poster_url|poster_size:"w185" }}" alt="" loading="lazy">{% endif %}
+            </a>
+          {% else %}
           <a href="{% url 'title_detail' slot.title.pk %}" aria-label="{{ slot.title.name }}" class="sch-tonight-poster {% if not slot.title.poster_url %}{{ slot.title.pk|gradient_class }}{% endif %}">
             {% if slot.title.poster_url %}<img src="{{ slot.title.poster_url|poster_size:"w185" }}" alt="" loading="lazy">{% endif %}
           </a>
+          {% endif %}
           <div class="min-w-0 flex-1">
             <a href="{% url 'title_detail' slot.title.pk %}" class="block text-[14px] font-semibold truncate hover:text-white py-0.5 {% if slot.status == 'done' %}line-through{% endif %}">{{ slot.title.name }}</a>
             <div class="flex items-center gap-1.5 mt-1 text-[12px] text-ink-dim">
               <span class="w-2 h-2 rounded-full flex-none bg-{{ slot.kind }}" title="{% if slot.kind == 'movie' %}Movie{% elif slot.kind == 'anime' %}Anime{% else %}TV{% endif %}"></span>
               <span class="sr-only">{% if slot.kind == "movie" %}Movie{% elif slot.kind == "anime" %}Anime{% else %}TV{% endif %}</span>
-              <span class="font-mono truncate">{{ slot.label }}</span>
+              <span class="font-mono truncate">{{ slot.label }}{% if target == "tonight" and slot.label != slot.duration %}, {{ slot.duration }}{% endif %}</span>
             </div>
           </div>
+          {% if target == "tonight" and slot.watchers %}
+            {# Who's watching (mockup 01): you, then members who share their activity and have it planned at the same time. #}
+            <span class="sch-watchers" aria-label="Watching: {% for p in slot.watchers %}{% if p.pk == plan.profile_id %}you{% else %}{{ p.display_name }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}">
+              {% for p in slot.watchers|slice:":3" %}{% include "tracker/partials/avatar.html" with profile=p size="w-7 h-7" text="text-[11px]" %}{% endfor %}
+            </span>
+          {% endif %}
           {% if slot.status == "done" %}
             <span class="text-success flex-none px-2" title="Watched">{% icon "check" "w-4 h-4" %}</span>
           {% else %}
@@ -48,12 +65,22 @@
         <div class="sch-open mt-3">{{ tonight.open.start|time:time_format_str }} to {{ tonight.open.end|time:time_format_str }} open, nothing left in your lists that fits</div>
       {% endif %}
     </div>
+  {% elif target == "tonight" %}
+    {# The Dashboard's Tonight tile with nothing planned (mockup 01): a short message and the way to the schedule. #}
+    <div class="dash-tonight-empty">
+      <p class="text-base font-semibold">Nothing planned tonight</p>
+      <p class="text-sm text-ink-dim mt-1 leading-snug">{% if plan.enabled and plan.mode == "manual" %}Add something to your schedule.{% elif plan.enabled %}Nothing fits your free time yet.{% else %}Plan your evenings with My schedule.{% endif %}</p>
+      <a href="{% url 'calendar' %}?tab=schedule" class="btn btn-soft min-h-11 w-full mt-4">{% icon "calendar-days" "w-4 h-4" %}Show my schedule</a>
+    </div>
   {% else %}
     <div class="sch-eyebrow">Tonight</div>
     <div class="sch-big mt-1 text-ink-faint">Nothing planned</div>
     <p class="text-[12.5px] text-ink-dim mt-2 leading-snug">
       {% if plan.enabled and plan.mode == "manual" %}Nothing is scheduled yet. Add something from the schedule tab.{% elif plan.enabled %}No free time with something releasable to watch in the next two weeks. Check the free days, or add titles to a source list.{% else %}Turn on My schedule to plan your evenings.{% endif %}
     </p>
+  {% endif %}
+  {% if target == "tonight" and tonight %}
+    <a href="{% url 'calendar' %}?tab=schedule" class="btn btn-soft min-h-11 w-full mt-4">{% icon "calendar-days" "w-4 h-4" %}Show my schedule</a>
   {% endif %}
   {% if together_possible and plan.enabled %}
     {# Watching with others? Loads when opened; the people picked are only used for this look. #}

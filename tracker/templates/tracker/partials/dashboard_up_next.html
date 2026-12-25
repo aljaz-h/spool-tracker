@@ -6,7 +6,7 @@
       <h2 id="dash-up-next" class="dash-tile-title">Up next</h2>
       <a href="{% url 'calendar' %}" class="dash-tile-link">Calendar</a>
     </div>
-    <div class="dash-list">
+    <div class="dash-list dash-list-fill">
       {% for item in up_next|slice:":4" %}
         <a href="{% url 'title_detail' item.title.pk %}" class="dash-list-row">
           <span class="dash-list-thumb {% if not item.title.poster_url %}{{ item.title.pk|gradient_class }}{% endif %}">

@@ -78,6 +78,7 @@
                 <span>{{ best.kind|media_label }}{% if best.year %}, {{ best.year }}{% endif %}</span>
                 {% if best.genres %}<span>{{ best.genres }}</span>{% endif %}
               </div>
+              {% if best.progress %}<div class="st-top-progress"><span class="st-track" role="img" aria-label="{{ best.progress.pct }}% of season {{ best.next_episode.season }} watched"><span style="width: {{ best.progress.pct }}%"></span></span><span class="text-sm text-ink-dim">{{ best.progress.seen }} of {{ best.progress.total }}</span></div>{% endif %}
               {% if best.overview %}<p class="sr-best-overview">{{ best.overview }}</p>{% endif %}
               <div class="flex flex-wrap gap-2 mt-5">
                 {% if best.next_episode %}
@@ -164,6 +165,7 @@
         <section class="dash-tile" aria-labelledby="sr-tmdb">
           <div class="dash-tile-head">
             <h2 id="sr-tmdb" class="dash-tile-title">More on TMDB</h2>
+            {% if tmdb_results %}<span class="dash-tile-note">Not in your library yet</span>{% endif %}
           </div>
           {% if tmdb_results %}
             <div class="media-grid">

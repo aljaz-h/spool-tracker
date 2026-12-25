@@ -4,7 +4,7 @@
     <div class="dash-tile-head">
       <h2 id="dash-on-this-day" class="dash-tile-title">On this day</h2>
     </div>
-    <div class="rows">
+    <div class="rows dash-list-fill">
       {% for entry in on_this_day|slice:":5" %}
         {% include "tracker/partials/dashboard_on_this_day_item.html" with entry=entry %}
       {% endfor %}

@@ -19,7 +19,8 @@
 {% endcomment %}
 {% now "Y-m-d" as today_key %}
 <div class="ntf-page" x-data="{
-    cat: 'all',
+    {# ?cat=household etc. opens on that filter (Home's Recommended at home See all). #}
+    cat: ['all', 'releases', 'household', 'system'].includes(new URLSearchParams(location.search).get('cat')) ? new URLSearchParams(location.search).get('cat') : 'all',
     unread: { all: 0, releases: 0, household: 0, system: 0 },
     total: { all: 0, releases: 0, household: 0, system: 0 },
     init() {
@@ -83,17 +84,12 @@
       </nav>
 
       <div class="ntf-feed">
-        {% regroup page_obj.object_list by created_at|date:"Y-m-d" as days %}
-        {% for day in days %}
+        {# Q28 / mockup 03: Today, Yesterday, Earlier this week, Last week, then by month (views._notification_week_buckets). #}
+        {% for bucket in feed_buckets %}
           <section class="ntf-day">
-            <h2 class="ntf-day-label">
-              {% for g in groups.personal.recent %}{% if g.date|date:"Y-m-d" == day.grouper %}<span>{{ g.date|notif_day_label }}</span>{% endif %}{% endfor %}
-              {% for g in groups.system.recent %}{% if g.date|date:"Y-m-d" == day.grouper %}<span>{{ g.date|notif_day_label }}</span>{% endif %}{% endfor %}
-            </h2>
-            {% for n in day.list %}
-              {% if n.kind != "upcoming_release" %}
-                {% include "tracker/partials/notification_page_row.html" with n=n is_today=day.grouper|eq:today_key %}
-              {% endif %}
+            <h2 class="ntf-day-label"><span>{{ bucket.label }}</span></h2>
+            {% for n in bucket.items %}
+              {% include "tracker/partials/notification_page_row.html" with n=n when=bucket.when %}
             {% endfor %}
           </section>
         {% endfor %}
@@ -118,7 +114,8 @@
                   {% if n.title and n.title.poster_url %}<img src="{{ n.title.poster_url|poster_size:"w92" }}" alt="" loading="lazy">{% elif not n.title %}{% icon "calendar-days" "w-4 h-4" %}{% endif %}
                 </div>
                 <div class="min-w-0 flex-1">
-                  {% if n.title %}<a href="{% url 'title_detail' n.title.pk %}" class="ntf-soon-name">{{ n.display_message }}</a>{% else %}<span class="ntf-soon-name">{{ n.display_message }}</span>{% endif %}
+                  {% if n.title %}<a href="{% url 'title_detail' n.title.pk %}" class="ntf-soon-name">{% if n.episode_line %}{{ n.title.name }}{% else %}{{ n.display_message }}{% endif %}</a>{% else %}<span class="ntf-soon-name">{{ n.display_message }}</span>{% endif %}
+                  {% if n.title and n.episode_line %}<span class="ntf-soon-ep">{{ n.episode_line }}</span>{% endif %}
                 </div>
                 {% if n.release_schedule and n.release_schedule.has_exact_time %}
                   <span class="ntf-soon-time">{% if active_profile.time_format == "24h" %}{{ n.release_schedule.release_date|time:"H:i" }}{% else %}{{ n.release_schedule.release_date|time:"g:i A" }}{% endif %}</span>

@@ -4,32 +4,38 @@
 {% if not s.empty %}
   <section class="lst-stats" aria-label="List stats">
     <div class="dash-tile min-w-0">
-      <h2 class="dash-tile-title">Composition</h2>
+      <h2 class="dash-tile-title">What's in it</h2>
       <div class="mt-2.5 flex items-baseline gap-2.5 flex-wrap"><span class="font-display text-[1.75rem] font-bold leading-none">{{ s.label }}</span><span class="text-[13.5px] text-ink-dim">{{ s.label_note }}</span></div>
       <div class="mt-3.5">{% include "tracker/partials/list_composition_bar.html" with thin=True %}</div>
-      <div class="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[13.5px]">
-        {% for seg in s.segments %}<span class="inline-flex items-center gap-1.5 text-ink-dim"><span class="w-2 h-2 rounded-full {{ seg.key|media_dot_class }}"></span>{{ seg.label }} <b class="font-semibold text-base-content tabular-nums">{{ seg.count }}</b></span>{% endfor %}
-      </div>
+      <dl class="lst-rows">
+        {% for seg in s.segments %}<div><dt><span class="w-2 h-2 rounded-full {{ seg.key|media_dot_class }}"></span>{{ seg.label }}</dt><dd>{{ seg.count }}</dd></div>{% endfor %}
+      </dl>
     </div>
     <div class="dash-tile min-w-0">
       <h2 class="dash-tile-title">Time to watch</h2>
       <div class="mt-2.5 flex items-baseline gap-2.5 flex-wrap"><span class="font-display text-[1.75rem] font-bold leading-none tabular-nums">{{ s.total }}</span>{% if s.total_days %}<span class="text-[13.5px] text-ink-dim">{{ s.total_days }}</span>{% endif %}</div>
-      <dl class="mt-3 text-[14px]">
-        <div class="flex justify-between gap-3 py-1"><dt class="text-ink-dim">Watched</dt><dd class="font-semibold tabular-nums">{{ s.watched }}</dd></div>
-        <div class="flex justify-between gap-3 py-1"><dt class="text-ink-dim">Left</dt><dd class="font-semibold tabular-nums">{{ s.left }}</dd></div>
+      {% if s.by_type %}
+        <div class="mt-3.5 flex gap-0.5 overflow-hidden rounded-full h-[7px]" aria-hidden="true">
+          {% for t in s.by_type %}<div class="{{ t.key|media_dot_class }}" style="flex: {{ t.share|default:t.minutes }} 1 0"></div>{% endfor %}
+        </div>
+      {% endif %}
+      <dl class="lst-rows">
+        {% for t in s.by_type %}<div><dt><span class="w-2 h-2 rounded-full {{ t.key|media_dot_class }}"></span>{{ t.label }}</dt><dd>{{ t.time }}</dd></div>{% endfor %}
       </dl>
-      <div class="mt-2 pt-2.5 border-t border-line flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-dim">
-        {% for t in s.by_type %}<span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full {{ t.key|media_dot_class }}"></span><span class="tabular-nums">{{ t.time }}</span></span>{% endfor %}
-        {% if s.unaired %}<span>+ {{ s.unaired }} episode{{ s.unaired|pluralize }} not aired yet, not counted</span>{% endif %}
-      </div>
+      {% if s.unaired %}<p class="mt-2 text-[13px] text-ink-faint">+ {{ s.unaired }} episode{{ s.unaired|pluralize }} not aired yet, not counted</p>{% endif %}
     </div>
     <div class="dash-tile min-w-0">
       <div class="flex items-center justify-between gap-2">
         <h2 class="dash-tile-title">Progress</h2>
         {% if s.all_watched %}<span class="inline-flex items-center gap-1.5 rounded-md bg-success/15 text-success text-[12px] font-semibold px-2 py-0.5">{% icon "check" "w-3 h-3" %} All watched</span>{% endif %}
       </div>
-      <div class="mt-2.5">{% include "tracker/partials/list_progress_block.html" %}</div>
-      <p class="mt-3 text-[14px]"><b class="font-semibold">{{ s.titles_done }}</b> <span class="text-ink-dim">of</span> <b class="font-semibold">{{ s.count }}</b> <span class="text-ink-dim">title{{ s.count|pluralize }} watched</span></p>
+      <div class="mt-2.5 flex items-baseline gap-2.5 flex-wrap"><span class="font-display text-[1.75rem] font-bold leading-none tabular-nums">{{ s.percent }}%</span><span class="text-[13.5px] text-ink-dim">{{ s.watched_short }} watched</span></div>
+      <div class="mt-3.5 h-[7px] rounded-full bg-base-300 overflow-hidden" role="img" aria-label="{{ s.percent }}% watched, {{ s.left_short }} left">{% if s.percent %}<div class="h-full rounded-full bg-success" style="width: {{ s.percent }}%"></div>{% endif %}</div>
+      <dl class="lst-rows">
+        <div><dt>Titles watched</dt><dd>{{ s.titles_done }} of {{ s.count }}</dd></div>
+        <div><dt>Left</dt><dd>{{ s.left }}{% if s.titles_left %}, {{ s.titles_left }} title{{ s.titles_left|pluralize }}{% endif %}</dd></div>
+        {% if s.done_by %}<div title="At your pace over the last 90 days"><dt>Done by</dt><dd>{{ s.done_by|date:"F Y" }}</dd></div>{% endif %}
+      </dl>
       {% if s.partial_shows %}<p class="mt-2 text-[13px] text-ink-faint">Partly watched shows count by episode, so this moves as you watch.</p>{% endif %}
     </div>
   </section>

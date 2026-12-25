@@ -25,7 +25,10 @@ def send(from_profile, to_profile, title, is_blind=False):
     it stays a surprise until opened on the Dashboard card itself
     (dashboard_recommendations.html); notifications_panel.html links
     straight to the title page whenever a notification carries a title,
-    which would give it away instantly otherwise."""
+    which would give it away instantly otherwise.
+
+    Returns "already_watched" when nothing was sent because a recipient who
+    shares their activity has watched it (Q14), else "sent"."""
     if WatchEvent.objects.filter(profile=to_profile, title=title).exists():
         if not to_profile.share_activity:
             # A recipient who keeps their activity private must look the
@@ -43,7 +46,11 @@ def send(from_profile, to_profile, title, is_blind=False):
                     status=Recommendation.Status.WATCHED,
                     is_blind=is_blind,
                 )
-        return
+            # Looks like any other send to the sender (no watch state leaks).
+            return "sent"
+        # Q14: a sharing recipient's watch state is visible anyway, so the
+        # sender is told why nothing was delivered instead of seeing "Sent".
+        return "already_watched"
     _, created = Recommendation.objects.get_or_create(
         from_profile=from_profile,
         to_profile=to_profile,
@@ -51,6 +58,8 @@ def send(from_profile, to_profile, title, is_blind=False):
         status=Recommendation.Status.PENDING,
         defaults={"is_blind": is_blind},
     )
+    if not created:
+        return "sent"
     if created:
         if is_blind:
             notifications.notify(
@@ -65,6 +74,7 @@ def send(from_profile, to_profile, title, is_blind=False):
                 title=title,
                 message=f"{from_profile.display_name} recommended: {title.name}",
             )
+    return "sent"
 
 
 def mark_title_watched(profile, title):

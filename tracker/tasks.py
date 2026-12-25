@@ -82,6 +82,10 @@ def _call_with_refresh(account, provider_module, client_id, client_secret, call)
     except requests.HTTPError as e:
         if e.response is None or e.response.status_code != 401:
             raise
+        # A MyAnimeList login used without a server key: there is nothing to
+        # renew it with, so the 401 stands.
+        if not client_id and account.provider == ExternalAccount.Provider.MAL:
+            raise
         if not _refresh_account_token(account, provider_module, client_id, client_secret):
             raise
         return call()
@@ -165,6 +169,12 @@ def sync_trakt_history(profile_id):
     # picked up by the *next* sync rather than falling in a gap.
     sync_start = timezone.now()
 
+    if not instance_config.key_is_set("trakt"):
+        # No Trakt key on this server: not a failure, so no SyncLog and no
+        # notification. The next scheduled run works once a key is set.
+        logger.info("sync_trakt_history: no Trakt key set on this server - skipped")
+        return 0
+
     client_id, client_secret = instance_config.get_trakt_credentials()
 
     def fetch_and_upsert():
@@ -198,6 +208,12 @@ def sync_simkl_history(profile_id):
 
     if not sync_direction.allows_pull(account):
         logger.info("sync_simkl_history: profile %s has Simkl set to %s - not reading from it", profile_id, account.sync_direction)
+        return 0
+
+    if not instance_config.key_is_set("simkl"):
+        # No Simkl key on this server: not a failure, so no SyncLog and no
+        # notification. The next scheduled run works once a key is set.
+        logger.info("sync_simkl_history: no Simkl key set on this server - skipped")
         return 0
 
     client_id, client_secret = instance_config.get_simkl_credentials()
@@ -298,6 +314,12 @@ def sync_wetrakr_history(profile_id):
         logger.info(
             "sync_wetrakr_history: profile %s has WeTrakr set to %s - nothing to do", profile_id, account.sync_direction
         )
+        return 0
+
+    if not instance_config.key_is_set("wetrakr"):
+        # No WeTrakr key on this server: not a failure, so no SyncLog and no
+        # notification. The next scheduled run works once a key is set.
+        logger.info("sync_wetrakr_history: no WeTrakr key set on this server - skipped")
         return 0
 
     created = 0
@@ -429,6 +451,12 @@ def sync_tmdb_lists(profile_id):
         logger.info("sync_tmdb_lists: profile %s has TMDB set to %s - not reading from it", profile_id, account.sync_direction)
         return 0
 
+    if not instance_config.key_is_set("tmdb"):
+        # No TMDB key on this server: not a failure, so no SyncLog and no
+        # notification. The next scheduled run works once a key is set.
+        logger.info("sync_tmdb_lists: no TMDB key set on this server - skipped")
+        return 0
+
     api_key = instance_config.get_tmdb_api_key()
 
     def fetch_and_upsert():
@@ -463,6 +491,14 @@ def sync_mal_history(profile_id):
 
     if not sync_direction.allows_pull(account):
         logger.info("sync_mal_history: profile %s has MyAnimeList set to %s - not reading from it", profile_id, account.sync_direction)
+        return 0
+
+    if not instance_config.account_can_sync(account):
+        # No MyAnimeList key on this server and the member's saved login has
+        # run out (renewing it needs the key): not a failure, so no SyncLog
+        # and no notification. A login that is still valid keeps syncing
+        # without the key; the next run works again once a key is set.
+        logger.info("sync_mal_history: profile %s - login expired and no MyAnimeList key set on this server - skipped", profile_id)
         return 0
 
     client_id, client_secret = instance_config.get_mal_credentials()
@@ -949,7 +985,10 @@ def resume_paused_wetrakr_imports():
     here (this already runs inside a Celery worker). Same unbounded-
     sweep shape as queue_due_mdblist_refreshes, minus that one's [:200]
     cap - a single self-hosted instance isn't going to have hundreds of
-    paused WeTrakr sessions at once."""
+    paused WeTrakr sessions at once. Paused sessions stay paused (no
+    failure) while the server has no WeTrakr key."""
+    if not instance_config.key_is_set("wetrakr"):
+        return 0
     paused = ImportSession.objects.filter(
         source=ImportSession.Source.WETRAKR, status=ImportSession.Status.PAUSED,
     )
@@ -1078,6 +1117,11 @@ def generate_release_notifications():
     created += notifications.generate_digital_release_notifications(labels_out=labels)
     logger.info("generate_release_notifications: %d notification(s) created", created)
     _log_system_datalog(DataLog.Action.RELEASE_NOTIFICATIONS, created, labels)
+    # Q4: the nightly pass also awards badges whose counts moved without a new watch
+    # (release sync and backfills change title data, not the history).
+    from . import badges
+
+    badges.refresh_all()
     return created
 
 
@@ -1301,6 +1345,16 @@ def build_export(job_id):
         link = None
         raise
     else:
+        # Cancelled while it was being built (views.cancel_export_job): drop
+        # the file and leave the job as the person left it.
+        if ExportJob.objects.filter(id=job.id, status=ExportJob.Status.FAILED).exists():
+            import os
+
+            try:
+                os.remove(os.path.join(exports.EXPORT_DIR, name))
+            except OSError:
+                pass
+            return
         done, counted = result_summary["done"], result_summary["counted"]
         job.status, job.file_name, job.finished_at = ExportJob.Status.READY, name, timezone.now()
         job.summary = {"done": done, "counted": counted, "left_out": exports.left_out_text(result_summary)}
@@ -1351,6 +1405,11 @@ def run_due_backups():
     queued = 0
     now = timezone.now()
     for destination in BackupDestination.objects.filter(enabled=True):
+        # A Google Drive/Dropbox destination whose OAuth app was removed from
+        # this server skips quietly (no failed log, no notification) until a
+        # key is set again. "Back up now" still reports the problem.
+        if not instance_config.key_is_set(destination.kind):
+            continue
         if is_due(destination, now):
             run_scheduled_backup.delay(destination.id)
             queued += 1
@@ -1503,6 +1562,15 @@ def fetch_mdblist_ratings(title_id, force=False):
     if not tmdb_id:
         return
 
+    if not instance_config.key_is_set("mdblist"):
+        # No MDBList key: skip quietly - no FAILED DataLog, no quota spent.
+        # Leaves a short-retry row (like the quota pause below) so the title
+        # page's self-poll stops and the hourly sweep tries again later.
+        TitleRatingsCache.objects.get_or_create(
+            title=title, defaults={"next_refresh_at": timezone.now() + timedelta(hours=6)}
+        )
+        return
+
     cfg = InstanceConfig.load()
     _roll_mdblist_quota(cfg)
     if not force and not _mdblist_quota_ok(cfg):
@@ -1568,7 +1636,12 @@ def fetch_preview_mdblist_ratings(tmdb_kind, tmdb_id):
     preview page): populates PreviewRatingsCache for this TMDB kind + id,
     spending the same daily MDBList quota. Queued by
     views._preview_mdblist_context, which re-queues it once next_refresh_at
-    has passed."""
+    has passed. Skips quietly (no quota spent) while no MDBList key is set."""
+    if not instance_config.key_is_set("mdblist"):
+        PreviewRatingsCache.objects.get_or_create(
+            tmdb_kind=tmdb_kind, tmdb_id=tmdb_id, defaults={"next_refresh_at": timezone.now() + timedelta(hours=6)}
+        )
+        return
     cfg = InstanceConfig.load()
     _roll_mdblist_quota(cfg)
     if not _mdblist_quota_ok(cfg):
@@ -1615,7 +1688,9 @@ def queue_due_mdblist_refreshes():
     ever queues titles whose own next_refresh_at has actually passed,
     never a scan-everything-on-a-timer sweep. Capped per run so one sweep
     can't itself blow the daily quota; whatever's left over gets picked up
-    on the next hourly run."""
+    on the next hourly run. Queues nothing while no MDBList key is set."""
+    if not instance_config.key_is_set("mdblist"):
+        return 0
     due_ids = TitleRatingsCache.objects.filter(next_refresh_at__lte=timezone.now()).values_list(
         "title_id", flat=True
     )[:200]
@@ -1875,3 +1950,17 @@ def _check_wetrakr_plan(account, client_id, force=False):
     account.wetrakr_plan_checked_at = timezone.now()
     account.save(update_fields=["wetrakr_plan", "wetrakr_plan_checked_at"])
     return account.wetrakr_plan
+
+
+@shared_task
+def warm_auth_artwork():
+    """Q25: fill TMDB's first trending page into the cache when the sign-in
+    page and the 404 found it empty (views._queue_auth_artwork_warm), so the
+    next visit has artwork. The pages themselves only ever read the cache."""
+    from .integrations import tmdb
+
+    for media_type in ("movie", "tv"):
+        try:
+            tmdb.discover(media_type, "trending", page=1, page_size=1)
+        except Exception:
+            logger.warning("Sign-in artwork warm-up failed for %s", media_type, exc_info=True)

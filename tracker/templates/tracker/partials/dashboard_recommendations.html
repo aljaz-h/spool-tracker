@@ -7,9 +7,10 @@
   (#recommendations-block, outerHTML). Nothing at all when there are none, so the partner tile takes the row.
 {% endcomment %}
 {% if received_recommendations %}
-  <section id="recommendations-block" class="dash-tile dash-wide" aria-labelledby="dash-rec-home">
+  <section id="recommendations-block" class="dash-tile dash-wide" data-dash-pair="keep" aria-labelledby="dash-rec-home">
     <div class="dash-tile-head">
       <h2 id="dash-rec-home" class="dash-tile-title">Recommended at home<span class="sr-only">, Recommended by Friends</span>{% if received_recommendations|length > 1 %}<span class="dash-tile-count">{{ received_recommendations|length }} new</span>{% endif %}</h2>
+      <a href="{% url 'notifications_list' %}?cat=household" class="dash-tile-link">See all</a>
     </div>
     <div class="media-row">
       {% for rec in received_recommendations %}

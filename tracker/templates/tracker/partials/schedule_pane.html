@@ -43,7 +43,7 @@
     <div class="sch-toolbar">
       <button type="button" class="pf-pill" aria-controls="sch-settings" :aria-expanded="settingsOpen.toString()" :class="settingsOpen && 'is-on'" @click="toggleSettings()">{% icon "settings" "w-4 h-4" %}Plan settings</button>
       {% if plan.mode == "manual" %}
-        <button type="button" class="pf-pill is-primary" @click="const t = document.getElementById('sch-add'); t?.scrollIntoView({behavior: 'smooth', block: 'center'}); t?.querySelector('input, select')?.focus({preventScroll: true})">{% icon "plus" "w-4 h-4" %}Add to schedule</button>
+        <button type="button" class="pf-pill is-primary" @click="const t = document.getElementById('sch-add'); t?.scrollIntoView({behavior: 'smooth', block: 'center'}); t?.querySelector('input:not([type=hidden]), select, textarea')?.focus({preventScroll: true})">{% icon "plus" "w-4 h-4" %}Add to schedule</button>
       {% endif %}
     </div>
 
@@ -68,7 +68,7 @@
               {% for value, label in day_options %}
                 <button
                   type="button" class="seg-item {% if days|stringformat:'s' == value %}is-active{% endif %}"
-                  hx-get="{% url 'schedule_pane' %}?days={{ value }}&start={{ home_start|date:'Y-m-d' }}" hx-target="#schedule-pane" hx-swap="outerHTML"
+                  hx-get="{% url 'schedule_pane' %}?days={{ value }}&start={% if value == '7' %}{{ week_start|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" hx-target="#schedule-pane" hx-swap="outerHTML"
                   @click="(() => { try { localStorage.setItem('spool-schedule-days', '{{ value }}') } catch (e) {} })()"
                 >{{ label }}</button>
               {% endfor %}

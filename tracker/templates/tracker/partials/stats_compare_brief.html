@@ -1,0 +1,18 @@
+{% comment %}
+  Stats > Compare in brief (mockup 12, "Compare 2026"): five figures for the period, the higher one bold.
+  context: profile, compare_brief (views._compare_brief), period_labels.
+{% endcomment %}
+<div class="st-cmp-brief" role="table" aria-label="{{ profile.display_name }} and {{ compare_brief.other.display_name }}, {{ period_labels.of }}">
+  <div class="st-cmp-head" role="row">
+    <span role="columnheader" class="st-cmp-a">{% include "tracker/partials/avatar.html" with profile=profile size="w-7 h-7" text="text-[12px]" %}<span class="truncate">{{ profile.display_name }}</span></span>
+    <span role="columnheader" class="sr-only">Figure</span>
+    <span role="columnheader" class="st-cmp-b"><span class="truncate">{{ compare_brief.other.display_name }}</span>{% include "tracker/partials/avatar.html" with profile=compare_brief.other size="w-7 h-7" text="text-[12px]" %}</span>
+  </div>
+  {% for row in compare_brief.rows %}
+    <div class="st-cmp-row" role="row">
+      <span role="cell" class="st-cmp-a tabular-nums{% if row.a_wins %} is-win{% endif %}"><span class="st-cmp-v">{{ row.a }}</span><span class="st-cmp-bar is-a" aria-hidden="true"><span style="width: {{ row.a_pct }}%"></span></span></span>
+      <span role="rowheader" class="st-cmp-label">{{ row.label }}</span>
+      <span role="cell" class="st-cmp-b tabular-nums{% if row.b_wins %} is-win{% endif %}"><span class="st-cmp-bar is-b" aria-hidden="true"><span style="width: {{ row.b_pct }}%"></span></span><span class="st-cmp-v">{{ row.b }}</span></span>
+    </div>
+  {% endfor %}
+</div>

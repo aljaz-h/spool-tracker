@@ -1,0 +1,37 @@
+{% load icons %}
+{% comment %}
+  context: type_key, h (hero item: tmdb_id, name), my_lists, slide (the slide's index, for the roving tabindex).
+  The Discover hero's "Add to list" (mockups 04 to 06): a list picker like the
+  title page's. Each pick posts to title_preview_add_to_list (which adds the
+  title to the library first when it isn't yet) and stays on Discover; the
+  button shows the list it went to. No lists yet: a link to the title page.
+{% endcomment %}
+{% if my_lists %}
+<div class="relative" x-data="{
+  open: false, added: [],
+  toggle(button) { this.open = !this.open; if (this.open) this.$nextTick(() => window.positionPopover(button, this.$refs.panel, 288, true)); },
+}" @keydown.escape.window="open = false">
+  <button type="button" class="btn btn-soft min-h-11" @click="toggle($el)" :aria-expanded="open.toString()" aria-haspopup="true" :tabindex="i === {{ slide }} ? 0 : -1">
+    <span x-show="!added.length">{% icon "plus" "ico-sm w-4 h-4" %}</span><span x-show="added.length" x-cloak>{% icon "check" "ico-sm w-4 h-4" %}</span>
+    <span x-text="added.length ? 'On ' + added.length + (added.length === 1 ? ' list' : ' lists') : 'Add to list'">Add to list</span>
+  </button>
+  <div x-ref="panel" x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" class="fixed z-50 w-72 menu-surface p-2" role="menu" aria-label="Add {{ h.name }} to a list">
+    {% for list in my_lists %}
+      <button type="button" role="menuitem"
+        hx-post="{% url 'title_preview_add_to_list' type_key h.tmdb_id list.id %}" hx-swap="none" hx-disabled-elt="this"
+        @htmx:after-request.camel="if ($event.detail.successful && !added.includes({{ list.id }})) added.push({{ list.id }})"
+        class="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full">
+        <span class="w-7 h-7 rounded-md flex items-center justify-center flex-none bg-base-300 text-ink-dim">
+          <span x-show="!added.includes({{ list.id }})">{% icon "list-checks" "w-4 h-4" %}</span><span x-show="added.includes({{ list.id }})" x-cloak class="text-primary">{% icon "check" "w-4 h-4" %}</span>
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-[13px] font-semibold truncate">{{ list.name }}</span>
+          <span class="block text-[12px] text-ink-faint" x-text="added.includes({{ list.id }}) ? 'Added' : 'Add to this list'">Add to this list</span>
+        </span>
+      </button>
+    {% endfor %}
+  </div>
+</div>
+{% else %}
+  <a href="{% url 'title_preview' type_key h.tmdb_id %}" class="btn btn-soft min-h-11" :tabindex="i === {{ slide }} ? 0 : -1">{% icon "plus" "ico-sm w-4 h-4" %}Add to list</a>
+{% endif %}

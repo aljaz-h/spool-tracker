@@ -31,7 +31,7 @@
             <span class="sq-name">{{ t.name|mark_query:query }}</span>
             <span class="sq-sub">{{ row.sub }}</span>
           </span>
-          {% if row.aside %}<span class="sq-aside">{{ row.aside }}</span>{% endif %}
+          {% if row.aside %}<span class="sq-aside">{% if row.aside_play %}{% icon "play" "w-3.5 h-3.5 inline-block align-[-2px]" %}<span class="sr-only">Watched </span>{% endif %}{{ row.aside }}</span>{% endif %}
         </a>
       {% endwith %}
     {% endfor %}

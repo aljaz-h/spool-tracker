@@ -1,5 +1,5 @@
 {% comment %}
-  context: cast, directors, pending, oob. The Cast and crew tab's panel: every director, then the cast, in one grid.
+  context: cast, directors, crew, pending, oob. The Cast and crew tab's panel: every director, then the cast, in one grid.
 {% endcomment %}
 <div id="tl-cast-panel" {% if oob %}hx-swap-oob="true"{% endif %}>
 {% if pending %}
@@ -15,17 +15,31 @@
       {% endfor %}
     </div>
   </div>
-{% elif cast or directors %}
-  <div x-show="tab === 'cast'" x-cloak role="tabpanel" class="dash-tile tl-panel">
+{% elif cast or directors or crew %}
+  <div x-show="tab === 'cast'" x-cloak role="tabpanel" class="dash-tile tl-panel" x-data="{ all: false }">
     <div class="dash-tile-head"><h2 class="dash-tile-title">Cast and crew</h2>{% if cast %}<span class="dash-tile-note">{{ cast|length }}</span>{% endif %}</div>
     <div class="tl-people-grid">
       {% for d in directors %}
         {% include "tracker/partials/title_person.html" with person=d role="Director" card=True %}
       {% endfor %}
       {% for actor in cast %}
+        {% if forloop.counter > 24 %}<template x-if="all">{% endif %}
         {% include "tracker/partials/title_person.html" with person=actor role=actor.character card=True %}
+        {% if forloop.counter > 24 %}</template>{% endif %}
       {% endfor %}
     </div>
+    {% if cast|length > 24 %}
+      <button type="button" class="btn btn-soft min-h-11 mt-5" x-show="!all" @click="all = true">Show all {{ cast|length }}</button>
+    {% endif %}
+    {% if crew %}
+      {# Crew (mockup 18): writers, producers, camera, editing, music and the rest, one card per person. #}
+      <div class="dash-tile-head mt-8"><h2 class="dash-tile-title">Crew</h2><span class="dash-tile-note">{{ crew|length }}</span></div>
+      <div class="tl-people-grid">
+        {% for person in crew %}
+          {% include "tracker/partials/title_person.html" with person=person role=person.job card=True %}
+        {% endfor %}
+      </div>
+    {% endif %}
   </div>
 {% endif %}
 </div>
