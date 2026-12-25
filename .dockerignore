@@ -15,3 +15,5 @@ media/
 pw.db
 trakt-export-*.zip
 .claude/
+# Screenshot tool: saved sign-in and pictures (scripts/screenshots.py), never committed
+.screenshots/
