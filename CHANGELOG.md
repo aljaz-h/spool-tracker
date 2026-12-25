@@ -8,6 +8,11 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.208.1] - 2026-12-25
+
+### Changed
+- Home: At home and On this day now sit on the right of their row.
+
 ## [0.208.0] - 2026-12-25
 
 ### Added

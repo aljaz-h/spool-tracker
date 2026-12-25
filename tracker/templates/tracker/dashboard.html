@@ -23,7 +23,7 @@
   {% endcomment %}
   {% include "tracker/partials/dashboard_top.html" %}
 
-  {# Mockup 01: rows of a narrow tile and a wide one, in this order. The script after the grid pairs tiles of different sizes so the fewest tiles are alone on a row; a tile with no partner takes the whole row. So without household recommendations At home sits bottom left with Start watching beside it. #}
+  {# Mockup 01: rows of a narrow tile and a wide one, in this order. The script after the grid pairs tiles of different sizes so the fewest tiles are alone on a row; a tile with no partner takes the whole row. So without household recommendations At home sits on the right with Start watching beside it on the left (side="end" puts a narrow tile on the right of its pair). #}
   <div class="dash-grid">
     {% if schedule_enabled %}
       <section class="dash-tile dash-narrow" aria-labelledby="dash-tonight">
@@ -67,15 +67,15 @@
     {% include "tracker/partials/dashboard_recommendations.html" %}
     {% if has_household %}
       {% url 'dashboard_social_activity' as social_activity_url %}
-      {% include "tracker/partials/lazy_block.html" with url=social_activity_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" pair="keep" skeleton="tracker/partials/skeleton_tile_list.html" heading="At home" label="household activity" %}
+      {% include "tracker/partials/lazy_block.html" with url=social_activity_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" pair="keep" side="end" skeleton="tracker/partials/skeleton_tile_list.html" heading="At home" label="household activity" %}
     {% endif %}
     {% url 'dashboard_start_watching' as start_watching_url %}
     {% include "tracker/partials/lazy_block.html" with url=start_watching_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Start watching" label="Start watching" %}
-    {# Not in the mockup, kept: Recently watched beside On this day, then Featured lists. #}
+    {# Not in the mockup, kept: Recently watched with On this day on its right, then Featured lists. #}
     {% url 'dashboard_recently_watched' as recently_watched_url %}
     {% include "tracker/partials/lazy_block.html" with url=recently_watched_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Recently watched" label="your recently watched" %}
     {% url 'dashboard_on_this_day' as on_this_day_url %}
-    {% include "tracker/partials/lazy_block.html" with url=on_this_day_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" skeleton="tracker/partials/skeleton_tile_list.html" heading="On this day" label="On this day" %}
+    {% include "tracker/partials/lazy_block.html" with url=on_this_day_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" side="end" skeleton="tracker/partials/skeleton_tile_list.html" heading="On this day" label="On this day" %}
     {% include "tracker/partials/dashboard_featured_lists.html" %}
   </div>
   <script>
@@ -117,6 +117,8 @@
         var a = tiles[i], ka = kind(a);
         if (pick[i]) {
           var b = tiles[i + 1], kb = kind(b);
+          // data-dash-side="end": the tile sits on the right of its pair (At home, On this day).
+          if (a.dataset.dashSide === "end") { var t = a; a = b; b = t; t = ka; ka = kb; kb = t; }
           a.style.setProperty("--dr", row); a.style.setProperty("--dc", 1); a.style.setProperty("--ds", span[ka]);
           b.style.setProperty("--dr", row); b.style.setProperty("--dc", 1 + span[ka]); b.style.setProperty("--ds", span[kb]);
           i++;

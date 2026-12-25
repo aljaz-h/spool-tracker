@@ -254,13 +254,14 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
             for (let mask = 0; mask < (1 << tiles.length); mask++) {
               const grid = document.createElement('div'); grid.className = 'dash-grid';
               tiles.forEach(([name, cls], i) => { if (mask & (1 << i)) { const t = document.createElement('section');
-                t.className = ("dash-tile " + cls).trim(); t.dataset.name = name; if (name === "rechome") t.dataset.dashPair = "keep"; if (name === "athome") t.dataset.dashPair = "keep"; t.textContent = name; grid.appendChild(t); } });
+                t.className = ("dash-tile " + cls).trim(); t.dataset.name = name; if (name === "rechome") t.dataset.dashPair = "keep"; if (name === "athome") t.dataset.dashPair = "keep"; if (name === "athome" || name === "onthisday") t.dataset.dashSide = "end"; t.textContent = name; grid.appendChild(t); } });
               document.querySelector('#main').appendChild(grid);
               window.spoolPackDash(grid);
               const rows = {};
               for (const t of grid.children) { const r = +t.style.getPropertyValue('--dr');
                 (rows[r] = rows[r] || []).push({name: t.dataset.name, c: +t.style.getPropertyValue('--dc'), s: +t.style.getPropertyValue('--ds'),
                   narrow: t.classList.contains('dash-narrow')}); }
+              for (const row of Object.values(rows)) row.sort((x, y) => x.c - y.c);
               const names = [...grid.children].map(t => t.dataset.name);
               for (const [r, row] of Object.entries(rows)) {
                 const total = row.reduce((a, t) => a + t.s, 0);
@@ -275,10 +276,13 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
                 if (p.length === 1 && q.length === 1 && p[0].name !== 'featured' && q[0].name !== 'featured'
                     && p[0].narrow !== q[0].narrow) problems.push([names.join(','), 'wasted', p[0].name, q[0].name]);
               }
-              // Without household recommendations, At home sits bottom left with Start watching beside it.
+              // Without household recommendations, At home sits on the right with Start watching on its left.
               const a = rows[+[...grid.children].find(t => t.dataset.name === 'athome')?.style.getPropertyValue('--dr')];
               if (names.includes('athome') && names.includes('start') && !names.includes('rechome')
-                  && !(a && a.length === 2 && a[0].name === 'athome' && a[1].name === 'start')) problems.push([names.join(','), 'athome']);
+                  && !(a && a.length === 2 && a[0].name === 'start' && a[1].name === 'athome')) problems.push([names.join(','), 'athome']);
+              // On this day sits on the right of whatever it pairs with.
+              const o = rows[+[...grid.children].find(t => t.dataset.name === 'onthisday')?.style.getPropertyValue('--dr')];
+              if (o && o.length === 2 && o[1].name !== 'onthisday') problems.push([names.join(','), 'onthisday']);
               if (names.includes('athome') && names.includes('rechome')
                   && !(a && a.length === 2 && a[0].name === 'rechome' && a[1].name === 'athome')) problems.push([names.join(','), 'rechome']);
               grid.remove();
