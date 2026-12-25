@@ -433,7 +433,6 @@ def _continue_watching(profile, media_types=None, limit=8, title_id=None):
             episodes_by_season.setdefault((r["title_id"], r["season"]), []).append(
                 (r["episode"], r["runtime_minutes"] or 0)
             )
-    season_totals = {key: len(eps) for key, eps in episodes_by_season.items()}
 
     # One batched query for every row's current_episode's own play count
     # (episode_watched_button.html's ×N badge) instead of one WatchEvent
@@ -605,12 +604,18 @@ def _continue_watching(profile, media_types=None, limit=8, title_id=None):
                     total_eps = len(tmdb_episodes)
                     last_known_episode = max(n for n, _ in tmdb_episodes)
                 else:
+                    # No TMDB season data: the local rows are not the whole
+                    # season, so no total, percent or "season finale" (0.208.2).
                     tmdb_episodes = episodes_by_season.get((title.id, ep.season), [])
-                    total_eps = season_totals.get((title.id, ep.season), 0)
-                    last_known_episode = max((n for n, _ in tmdb_episodes), default=0)
+                    total_eps = 0
+                    last_known_episode = 0
 
                 if total_eps:
-                    percent = min(100, round(ep.episode / total_eps * 100))
+                    # Its place in the season, not its number: One Piece's S23E1170
+                    # is the 15th of 25 (TMDB numbers it straight through).
+                    numbers = sorted(n for n, _ in tmdb_episodes)
+                    place = numbers.index(ep.episode) + 1 if ep.episode in numbers else ep.episode
+                    percent = min(100, round(place / total_eps * 100))
                     is_season_finale = ep.episode >= last_known_episode
 
                     # Calculate total episodes/time left for the ENTIRE show,
@@ -2481,10 +2486,12 @@ def watched_by_both(profile_a, profile_b):
 
 def days_or_hours(minutes):
     """Watch time the way the popup shows it - whole days from a day up,
-    else whole hours; never "25d 8h 26m"."""
+    else whole hours, in words (mockup 43: "25 days"); never "25d 8h 26m"."""
     if minutes >= 24 * 60:
-        return f"{round(minutes / 1440):,} d"
-    return f"{round(minutes / 60):,} h"
+        n = round(minutes / 1440)
+        return f"{n:,} day{'s' if n != 1 else ''}"
+    n = round(minutes / 60)
+    return f"{n:,} hour{'s' if n != 1 else ''}"
 
 
 # The popup's "Recently watched" groups the latest plays by title; this many
@@ -2526,7 +2533,8 @@ def popup_recent_groups(profile, now=None):
             ]
             multi_season = len({p.season for p in plays if p.episode is not None}) > 1
             n = len(sittings.group_sittings(plays))
-            label = sittings.episodes_label(plays, multi_season)
+            # Always with the season, "S9E1 to S9E11" (0.208.2, mockup 43).
+            label = sittings.episodes_label(plays, True, joiner=" to ")
             row["detail"] = ", ".join(
                 part for part in (label, f"{n} sitting{'s' if n != 1 else ''}") if part
             )
@@ -2540,7 +2548,11 @@ def profile_popup_context(viewer, target):
     since - no stats call is made for it at all, so no count, match figure
     or recent play can leak. A fixed number of queries however much
     history either profile has."""
-    context = {"target": target, "is_self": viewer.pk == target.pk}
+    context = {
+        "target": target,
+        "is_self": viewer.pk == target.pk,
+        "joined_today": bool(target.created_at) and timezone.localtime(target.created_at).date() == timezone.localdate(),
+    }
     if viewer.pk != target.pk and not target.share_activity:
         context["private"] = True
         return context
@@ -2552,13 +2564,13 @@ def profile_popup_context(viewer, target):
         types = (MediaType.MOVIE, MediaType.TV, MediaType.ANIME)
         total = sum(bucket[t].get("minutes", 0) for t in types)
         rows = []
-        for t, noun in ((MediaType.MOVIE, "film"), (MediaType.TV, "ep"), (MediaType.ANIME, "ep")):
+        for t, noun in ((MediaType.MOVIE, "play"), (MediaType.TV, "episode"), (MediaType.ANIME, "episode")):
             minutes = bucket[t].get("minutes", 0)
             count = bucket[t]["count"]
             rows.append(
                 {
                     "type": t,
-                    "label": {"movie": "Movies", "tv": "TV", "anime": "Anime"}[t],
+                    "label": {"movie": "Movies", "tv": "TV shows", "anime": "Anime"}[t],
                     "time": days_or_hours(minutes),
                     "count": f"{count:,} {noun}{'s' if count != 1 else ''}",
                     "pct": round(minutes / total * 100, 1) if total else 0,
@@ -2571,6 +2583,7 @@ def profile_popup_context(viewer, target):
             "movies_watched": overview["movies_watched"],
             "shows_completed": overview["shows_completed"],
             "watch_hours": f"{overview['total_watch_hours']:,} h",
+            "watch_hours_n": overview["total_watch_hours"],
             "current_streak": overview["current_streak"],
             "longest_streak": overview["longest_streak"],
             "split_30": split(breakdown["last_30_days"]),
@@ -3273,13 +3286,9 @@ def episode_totals_for_group(title, last_episode, details=None):
         this_season = next((s for s in seasons if s["season_number"] == last_episode[0]), None)
         completed_season = bool(this_season) and last_episode[1] == this_season.get("episode_count")
     else:
-        total_episodes = Episode.objects.filter(title=title).count()
-        final_known = Episode.objects.filter(title=title).order_by("-season", "-episode").first()
-        completed_series = bool(final_known) and last_episode == (final_known.season, final_known.episode)
-        final_known_in_season = (
-            Episode.objects.filter(title=title, season=last_episode[0]).order_by("-episode").first()
-        )
-        completed_season = bool(final_known_in_season) and last_episode[1] == final_known_in_season.episode
+        # No TMDB data: the local Episode rows are only the episodes something
+        # has touched, so they give neither a total nor a finale (0.208.2).
+        total_episodes, completed_season, completed_series = None, False, False
     return total_episodes, completed_season, completed_series
 
 
@@ -3514,6 +3523,7 @@ def title_watch_history_context(profile, title):
         "recent_events": events[:10],
         "history_status": _history_status(title, progress, bool(events)),
         "timeline": _title_timeline(profile, title, events, progress),
+        "activity": title_activity_you(profile, title, events),
         "household_enabled": household_enabled(profile),
     }
 
@@ -3578,8 +3588,11 @@ def title_household(viewer, title):
     ]
     if is_movie:
         return household.build_movie(members, viewer.pk, now)
-    total = Episode.objects.filter(title=title).count() or None
-    return household.build_tv(members, viewer.pk, total, now, tz)
+    # The released total from TMDB (the progress bar's own figure), never the
+    # count of local Episode rows, which can be far short of the real total.
+    from .show_progress import released_total
+
+    return household.build_tv(members, viewer.pk, released_total(title), now, tz)
 
 
 def profile_zoneinfo(profile):
@@ -3645,6 +3658,58 @@ def _title_timeline(profile, title, events, progress):
         completed=progress is not None and progress.status == WatchProgress.Status.COMPLETED,
         h24=profile.time_format == Profile.TimeFormat.H24,
     )
+
+
+def title_activity_you(profile, title, events=None, offset=0):
+    """The Activity tab's "You" view (title_activity.py, mockups 47/48).
+    events: the profile's WatchEvents for the title with their episode
+    (title_watch_history_context already has them); fetched when None.
+    offset > 0 is a "Show more" page: only its rows are rendered."""
+    from . import title_activity
+
+    if events is None:
+        events = list(
+            WatchEvent.objects.filter(profile=profile, title=title).select_related("episode").order_by("-watched_at")
+        )
+    if not events:
+        return None
+    tz = profile_zoneinfo(profile)
+    h24 = profile.time_format == Profile.TimeFormat.H24
+    today = timezone.now().astimezone(tz).date()
+    if title.media_type == MediaType.MOVIE:
+        plays = [title_activity.APlay(e.id, e.watched_at.astimezone(tz), None, None, is_rewatch=e.is_rewatch) for e in events]
+        return title_activity.build_movie(plays, title.runtime_minutes, h24, today, offset=offset)
+    plays = [
+        title_activity.APlay(
+            e.id,
+            e.watched_at.astimezone(tz),
+            e.episode.season if e.episode else None,
+            e.episode.episode if e.episode else None,
+            name=(e.episode.name if e.episode else "") or "",
+            runtime=(e.episode.runtime_minutes if e.episode else None) or title.runtime_minutes,
+            is_rewatch=e.is_rewatch,
+        )
+        for e in events
+    ]
+    from . import show_progress
+
+    data = title_activity.build_tv(plays, show_progress.released_total(title, cached_only=True), h24, 0, today, offset=offset)
+    # Pictures and missing names for the episodes on this page only, from
+    # TMDB's cached season data (never a network call while rendering).
+    seasons = {i["season"] for r in data["rows"] for i in r["items"] if i["season"] is not None}
+    eps = {}
+    tmdb_id = (title.external_ids or {}).get("tmdb")
+    if tmdb_id and seasons:
+        with tmdb.cache_only():
+            for s in seasons:
+                for ep in (tmdb.get_season_details(tmdb_id, s) or {}).get("episodes") or []:
+                    eps[(s, ep.get("episode_number"))] = ep
+    for r in data["rows"]:
+        for i in r["items"]:
+            ep = eps.get((i["season"], i["episode"])) or {}
+            i["still_url"] = ep.get("still_url")
+            i["name"] = i["name"] or ep.get("name") or ""
+    return data
 
 
 def title_local_context(profile, title):
@@ -3952,15 +4017,15 @@ def discover_action_context(profile, items):
         discover_list_membership[key] = list_membership_by_title.get(title.pk, set()) if title else set()
 
     # "15 of 20 episodes" under a show you're partway through (mockups 05
-    # and 06): distinct episodes seen against the episodes known locally
-    # (specials left out). Two grouped queries, only for those shows.
+    # and 06): distinct episodes seen against TMDB's released total (cached
+    # only, specials left out; 0.208.2 - the local Episode rows are not the
+    # whole show). One grouped query, only for those shows.
     progress_ids = {matched_title_by_key[k].pk for k, v in discover_in_progress.items() if v}
     discover_progress = {}
     if progress_ids:
-        totals = dict(
-            Episode.objects.filter(title_id__in=progress_ids, season__gt=0)
-            .values("title_id").annotate(n=Count("id")).values_list("title_id", "n")
-        )
+        from .show_progress import released_totals
+
+        totals = released_totals(t for t in matched_title_by_key.values() if t is not None and t.pk in progress_ids)
         seen = dict(
             WatchEvent.objects.filter(profile=profile, title_id__in=progress_ids, episode__season__gt=0)
             .values("title_id").annotate(n=Count("episode_id", distinct=True)).values_list("title_id", "n")
@@ -4070,9 +4135,10 @@ def person_in_progress_details(profile, action_context):
             "current_episode"
         )
     }
-    total_by_title = dict(
-        Episode.objects.filter(title_id__in=title_ids).values_list("title_id").annotate(n=Count("id"))
-    )
+    # TMDB's released total (cached only), never the local Episode rows (0.208.2).
+    from .show_progress import released_totals
+
+    total_by_title = released_totals(title_by_key.values())
     seen_by_title = dict(
         WatchEvent.objects.filter(profile=profile, title_id__in=title_ids, episode__isnull=False)
         .values_list("title_id")

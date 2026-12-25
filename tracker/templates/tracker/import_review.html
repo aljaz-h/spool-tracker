@@ -73,7 +73,7 @@
     <form method="get" class="flex flex-wrap gap-2.5 items-end mb-3.5">
       <div>
         <label class="block text-xs text-ink-dim mb-1">Content type</label>
-        <select name="content_type" aria-label="Content type" class="select select-sm" onchange="this.form.submit()">
+        <select data-dd name="content_type" aria-label="Content type" class="select select-sm" onchange="this.form.submit()">
           <option value="">All</option>
           <option value="movie" {% if content_type == "movie" %}selected{% endif %}>Movies</option>
           <option value="tv" {% if content_type == "tv" %}selected{% endif %}>TV</option>
@@ -82,7 +82,7 @@
       </div>
       <div>
         <label class="block text-xs text-ink-dim mb-1">Status</label>
-        <select name="status" aria-label="Status" class="select select-sm" onchange="this.form.submit()">
+        <select data-dd name="status" aria-label="Status" class="select select-sm" onchange="this.form.submit()">
           <option value="">All</option>
           <option value="new" {% if status_filter == "new" %}selected{% endif %}>New</option>
           <option value="existing" {% if status_filter == "existing" %}selected{% endif %}>Existing</option>
@@ -192,7 +192,7 @@
             <a href="?{{ base_query }}&page={{ page_obj.previous_page_number }}" class="btn btn-sm btn-ghost text-ink-dim">&larr; Prev</a>
           {% endif %}
           {% if page_obj.has_next %}
-            <a href="?{{ base_query }}&page={{ page_obj.next_page_number }}" class="btn btn-sm btn-ghost text-ink-dim">Next &rarr;</a>
+            <a href="?{{ base_query }}&page={{ page_obj.next_page_number }}" class="btn btn-sm btn-ghost text-ink-dim">Next</a>
           {% endif %}
         </div>
       </div>

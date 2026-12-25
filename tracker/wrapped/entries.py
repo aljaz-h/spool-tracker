@@ -18,6 +18,15 @@ _COUNTRY_ALIASES = {
     "czech republic": "Czechia",
     "viet nam": "Vietnam",
     "türkiye": "Turkey",
+    "united kingdom of great britain and northern ireland": "United Kingdom",
+    "uk": "United Kingdom",
+    "great britain": "United Kingdom",
+    "korea, democratic people's republic of": "North Korea",
+    "iran, islamic republic of": "Iran",
+    "taiwan, province of china": "Taiwan",
+    "hong kong sar china": "Hong Kong",
+    "netherlands, kingdom of the": "Netherlands",
+    "the netherlands": "Netherlands",
 }
 
 
@@ -25,6 +34,24 @@ def normalize_country(name):
     if not name:
         return name
     return _COUNTRY_ALIASES.get(name.strip().lower(), name)
+
+
+def split_countries(raw):
+    """A title's stored country text ("United States, United States of
+    America") as one name per country, in order, each once. Names that hold
+    a comma themselves ("Korea, Republic of") are joined back first. The
+    stored text is never changed."""
+    parts = [p.strip() for p in (raw or "").split(",") if p.strip()]
+    names, i = [], 0
+    while i < len(parts):
+        pair = f"{parts[i]}, {parts[i + 1]}" if i + 1 < len(parts) else None
+        if pair and pair.lower() in _COUNTRY_ALIASES:
+            names.append(_COUNTRY_ALIASES[pair.lower()])
+            i += 2
+        else:
+            names.append(normalize_country(parts[i]))
+            i += 1
+    return list(dict.fromkeys(names))
 
 
 class HistoryEntry:

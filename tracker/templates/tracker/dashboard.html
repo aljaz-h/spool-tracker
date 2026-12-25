@@ -71,11 +71,11 @@
     {% endif %}
     {% url 'dashboard_start_watching' as start_watching_url %}
     {% include "tracker/partials/lazy_block.html" with url=start_watching_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Start watching" label="Start watching" %}
-    {# Not in the mockup, kept: Recently watched with On this day on its right, then Featured lists. #}
+    {# Not in the mockup, kept: On this day with Recently watched on its right, then Featured lists. #}
     {% url 'dashboard_recently_watched' as recently_watched_url %}
     {% include "tracker/partials/lazy_block.html" with url=recently_watched_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Recently watched" label="your recently watched" %}
     {% url 'dashboard_on_this_day' as on_this_day_url %}
-    {% include "tracker/partials/lazy_block.html" with url=on_this_day_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" side="end" skeleton="tracker/partials/skeleton_tile_list.html" heading="On this day" label="On this day" %}
+    {% include "tracker/partials/lazy_block.html" with url=on_this_day_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" side="start" skeleton="tracker/partials/skeleton_tile_list.html" heading="On this day" label="On this day" %}
     {% include "tracker/partials/dashboard_featured_lists.html" %}
   </div>
   <script>
@@ -117,8 +117,8 @@
         var a = tiles[i], ka = kind(a);
         if (pick[i]) {
           var b = tiles[i + 1], kb = kind(b);
-          // data-dash-side="end": the tile sits on the right of its pair (At home, On this day).
-          if (a.dataset.dashSide === "end") { var t = a; a = b; b = t; t = ka; ka = kb; kb = t; }
+          // data-dash-side="end": the tile sits on the right of its pair (At home); "start": on the left (On this day).
+          if (a.dataset.dashSide === "end" || b.dataset.dashSide === "start") { var t = a; a = b; b = t; t = ka; ka = kb; kb = t; }
           a.style.setProperty("--dr", row); a.style.setProperty("--dc", 1); a.style.setProperty("--ds", span[ka]);
           b.style.setProperty("--dr", row); b.style.setProperty("--dc", 1 + span[ka]); b.style.setProperty("--ds", span[kb]);
           i++;

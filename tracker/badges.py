@@ -906,6 +906,7 @@ def popup_context(viewer, target):
         "badges_shown": True,
         "level": info,
         "level_block": level_block(info, LEVEL_FILL),
+        "levels_total": len(LEVELS),
         "pinned": pinned_cards(target),
         "badges_earned": ProfileBadgeTier.objects.filter(profile=target).values("badge_key").distinct().count(),
         "badges_link": f"?profile={target.pk}" if viewer.pk != target.pk else "",

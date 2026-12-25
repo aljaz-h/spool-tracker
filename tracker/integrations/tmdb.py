@@ -1714,8 +1714,11 @@ def get_keywords(media_type, tmdb_id, api_key=None, limit=8):
         data = _list_request(f"{media_type}/{tmdb_id}/keywords", api_key=api_key) or {}
     except Exception:
         return []
-    rows = data.get("keywords") or data.get("results") or []
-    return [{"id": k.get("id"), "name": k["name"]} for k in rows if k.get("name")][:limit]
+    rows = [{"id": k.get("id"), "name": k["name"]} for k in (data.get("keywords") or data.get("results") or []) if k.get("name")]
+    # The two credits-scene tags never count towards the limit: they are not
+    # shown as chips but feed the after-credits note (views._keywords_and_credits_note).
+    stingers = [k for k in rows if k["name"].lower() in ("duringcreditsstinger", "aftercreditsstinger")]
+    return [k for k in rows if k not in stingers][:limit] + stingers
 
 
 def get_directors(media_type, tmdb_id, api_key=None):

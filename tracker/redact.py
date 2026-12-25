@@ -24,7 +24,7 @@ before_send, the pre_save cleanup of stored error fields (apps.py) and the
 
 import logging
 import re
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 HIDDEN = "[hidden]"
 
@@ -107,14 +107,24 @@ def _known_secrets():
                 values.add(value)
         # The database's and the broker's own passwords, wherever they show.
         passwords = [(getattr(settings, "DATABASES", {}).get("default") or {}).get("PASSWORD")]
-        for name in _URL_SETTING_NAMES:
-            url = getattr(settings, name, "")
+        urls = [getattr(settings, name, "") for name in _URL_SETTING_NAMES]
+        # The cache's address lives in CACHES (CACHE_URL is only read by settings.py).
+        for cache in (getattr(settings, "CACHES", {}) or {}).values():
+            location = (cache or {}).get("LOCATION")
+            urls.extend(location if isinstance(location, (list, tuple)) else [location])
+        for url in urls:
             if isinstance(url, str) and "@" in url:
                 try:
                     passwords.append(urlsplit(url).password)
                 except ValueError:
                     pass
-        values.update(p for p in passwords if isinstance(p, str) and len(p) >= 8)
+        # A password can show as written in the address (percent-encoded) or
+        # decoded, the way the client library uses it: hide both.
+        for p in passwords:
+            if isinstance(p, str):
+                for form in {p, unquote(p), quote(unquote(p), safe="")}:
+                    if len(form) >= 8:
+                        values.add(form)
     except Exception:
         pass
     return sorted(values, key=len, reverse=True)

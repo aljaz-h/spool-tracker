@@ -5,7 +5,7 @@ from django.http import Http404
 from django.shortcuts import render
 from django.views.decorators.http import require_POST
 
-from . import badges
+from . import badges, viewing
 from .models import Profile
 
 FILTERS = (
@@ -174,6 +174,7 @@ def badges_page(request):
             "sorts": [{"label": label, "url": link(sort=key), "active": key == sort} for key, label in SORTS],
             "filter": flt,
             "household": Profile.objects.order_by("display_name"),
+            "vh": viewing.header(request, "badges", me, target),
         },
     )
 

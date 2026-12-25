@@ -1,5 +1,5 @@
 {% load tracker_extras icons badges_ui %}
-{# Stats -> Compare, a head-to-head. context: profile, compare_available, compare_sharing, compare_picker (rows), compare (selectors.compare_profiles or None), compare_rows, compare_match, level_a/level_b, genre_type, genre_metric, is_own_stats. Hairline dividers like the rest of Stats, no cards, no filled panels; the first profile is white, the compared one grey. #}
+{# Stats -> Compare, a head-to-head. context: profile, compare_available, compare_sharing, compare_picker (rows), compare (selectors.compare_profiles or None), compare_rows, compare_match, level_a/level_b, genre_type, genre_metric, is_own_stats. Sections are darker inset tiles with gaps between them, no hairlines; the first profile is white, the compared one grey. #}
 {% if compare_available %}
 <section class="dash-tile st-compare" aria-labelledby="compare-title">
   <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 pb-5">
@@ -58,15 +58,15 @@
         <div class="min-w-0"><div class="text-[17px] font-semibold truncate">{{ compare.b.profile.display_name }}</div><div class="text-[13px] text-ink-dim">No activity yet</div></div>
       </div>
       <p class="mt-4 text-[14px] text-ink-dim leading-relaxed">{{ compare.b.profile.display_name }} has not watched anything yet, so there is nothing to compare. Your numbers show on their own until they do.</p>
-      <dl class="mt-5 border-t border-line">
-        <div class="flex items-baseline justify-between gap-4 py-3 border-b border-line"><dt class="text-[14px] text-ink-dim">Watch time</dt><dd class="text-xl font-bold tabular-nums">{{ compare.a.watch_time }}</dd></div>
-        <div class="flex items-baseline justify-between gap-4 py-3 border-b border-line"><dt class="text-[14px] text-ink-dim">Titles</dt><dd class="text-xl font-bold tabular-nums">{{ compare.a.titles_label }}</dd></div>
+      <dl class="mt-5 grid grid-cols-2 gap-2">
+        <div class="rounded-2xl bg-base-100 px-4 py-3"><dt class="text-[14px] text-ink-dim">Watch time</dt><dd class="text-xl font-bold tabular-nums">{{ compare.a.watch_time }}</dd></div>
+        <div class="rounded-2xl bg-base-100 px-4 py-3"><dt class="text-[14px] text-ink-dim">Titles</dt><dd class="text-xl font-bold tabular-nums">{{ compare.a.titles_label }}</dd></div>
       </dl>
     </div>
   {% else %}
     {% if compare_brief %}{% include "tracker/partials/stats_compare_brief.html" %}<h4 class="mt-6 text-[13px] text-ink-dim">All time</h4>{% endif %}
     {# Verdict: both profiles and the genre match between them. #}
-    <div class="grid grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)] md:grid-cols-[minmax(0,1fr)_16rem_minmax(0,1fr)] md:divide-x divide-line py-6 border-b border-line items-center">
+    <div class="grid grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)] md:grid-cols-[minmax(0,1fr)_16rem_minmax(0,1fr)] rounded-2xl bg-base-100 p-4 md:p-6 items-center">
       <div class="min-w-0 flex items-center gap-4 md:pr-6">
         <span class="hidden md:block">{% include "tracker/partials/avatar.html" with profile=compare.a.profile size="w-24 h-24" text="text-3xl" %}</span>
         <div class="min-w-0">
@@ -97,14 +97,14 @@
       </div>
     </div>
 
-    <div class="py-6 border-b border-line">
+    <div class="mt-3 rounded-2xl bg-base-100 p-5 md:p-6">
       <h3 class="dash-tile-title">Head to head</h3>
       <p class="text-[12.5px] text-ink-dim mt-1 mb-4">The higher number is bold. Bars are scaled to the higher of the two.</p>
       <div>{% for row in compare_rows %}{% include "tracker/partials/compare_row.html" with row=row %}{% endfor %}</div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:divide-x divide-line">
-      <div class="py-6 min-w-0 lg:pr-8">
+    <div class="mt-3 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
+      <div class="rounded-2xl bg-base-100 p-5 md:p-6 min-w-0">
         <div class="flex items-baseline justify-between gap-3 mb-3 flex-wrap">
           <h3 class="dash-tile-title">Genres</h3>
           <p class="text-[12.5px] text-ink-dim">Share of each profile&rsquo;s own watching</p>
@@ -116,8 +116,8 @@
         {% endif %}
       </div>
 
-      <div class="py-6 min-w-0 lg:pl-8 flex flex-col gap-8">
-        <div>
+      <div class="min-w-0 flex flex-col gap-3">
+        <div class="rounded-2xl bg-base-100 p-5 md:p-6">
           <h3 class="dash-tile-title mb-4">Titles by type</h3>
           <div class="flex flex-col gap-5">
             {% for side in compare_sides %}
@@ -141,7 +141,7 @@
           </div>
         </div>
 
-        <div class="border-t border-line pt-6">
+        <div class="rounded-2xl bg-base-100 p-5 md:p-6">
           <div class="flex items-center justify-between gap-3 mb-4 flex-wrap">
             <h3 class="dash-tile-title">Release decades</h3>
             <div class="flex items-center gap-3 text-[12.5px] text-ink-dim">
@@ -154,11 +154,11 @@
               {% for d in compare.decades %}
                 <div class="flex-1 min-w-0 h-full flex items-end justify-center gap-[3px] sm:gap-1">
                   <div class="h-full flex flex-col items-center justify-end flex-1 max-w-[1.5rem] spool-tooltip" role="img" tabindex="0" aria-label="{{ d.label }}, {{ compare.a.profile.display_name }}: {{ d.a_share|floatformat:"-1" }}% of titles ({{ d.a }})" data-tooltip="{{ compare.a.profile.display_name }}: {{ d.a_share|floatformat:"-1" }}% ({{ d.a }})">
-                    <span class="hidden sm:block font-mono text-[11px] text-ink-dim mb-1 whitespace-nowrap">{{ d.a_share|floatformat:"-1" }}</span>
+                    <span class="hidden sm:block tabular-nums text-[11px] text-ink-dim mb-1 whitespace-nowrap">{{ d.a_share|floatformat:"-1" }}</span>
                     <span class="w-full rounded-t cmp-a" style="height: {{ d.a_h }}%"></span>
                   </div>
                   <div class="h-full flex flex-col items-center justify-end flex-1 max-w-[1.5rem] spool-tooltip" role="img" tabindex="0" aria-label="{{ d.label }}, {{ compare.b.profile.display_name }}: {{ d.b_share|floatformat:"-1" }}% of titles ({{ d.b }})" data-tooltip="{{ compare.b.profile.display_name }}: {{ d.b_share|floatformat:"-1" }}% ({{ d.b }})">
-                    <span class="hidden sm:block font-mono text-[11px] text-ink-dim mb-1 whitespace-nowrap">{{ d.b_share|floatformat:"-1" }}</span>
+                    <span class="hidden sm:block tabular-nums text-[11px] text-ink-dim mb-1 whitespace-nowrap">{{ d.b_share|floatformat:"-1" }}</span>
                     <span class="w-full rounded-t cmp-b" style="height: {{ d.b_h }}%"></span>
                   </div>
                 </div>

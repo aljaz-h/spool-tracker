@@ -204,7 +204,7 @@
 
   {# Native modal <dialog>: showModal() traps focus and Escape closes it. On phones it is a bottom sheet (app.css, #profile_popup_modal) whose handle closes on tap or a downward drag. #}
   <dialog id="profile_popup_modal" class="modal" aria-modal="true" aria-labelledby="profile-popup-title">
-    <div class="modal-box bg-base-200 p-5 sm:p-6" x-data="{ y0: null, dy: 0 }" :style="dy ? `transform:translateY(${dy}px);transition:none` : ''">
+    <div class="modal-box bg-base-200" x-data="{ y0: null, dy: 0 }" :style="dy ? `transform:translateY(${dy}px);transition:none` : ''">
       <button
         type="button"
         class="popup-handle sm:hidden"

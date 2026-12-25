@@ -57,7 +57,7 @@
             type="button"
             hx-post="{% url 'history_delete_group' %}"
             hx-vals='{"event_ids": "{{ group.event_ids }}"}'
-            hx-confirm="Remove all {{ group.count }} plays of &quot;{{ group.title.name }}&quot; from your watch history? This can't be undone."
+            hx-confirm="Remove all {{ group.count }} plays of &quot;{{ group.title.name }}&quot; from your watch history? This can't be undone." data-confirm-label="Remove from history"
             hx-target="closest [data-history-tile]"
             hx-swap="outerHTML swap:150ms"
             title="Remove all {{ group.count }} plays"
@@ -75,7 +75,7 @@
                   hx-vals='{"remaining_ids": "{{ event.remaining_ids }}"}'
                   hx-target="closest [data-history-tile]"
                   hx-swap="outerHTML swap:150ms"
-                  hx-confirm="Remove {{ event.episode|epcode_text }} from your watch history?"
+                  hx-confirm="Remove {{ event.episode|epcode_text }} from your watch history?" data-confirm-label="Remove from history"
                   title="Remove this episode"
                   aria-label="Remove {{ event.episode|epcode_text }}"
                   class="hist-menu-x"

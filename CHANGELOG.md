@@ -8,6 +8,28 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.208.2] - 2026-12-25
+
+### Added
+- **Activity tab on every title page.** Your own history: episodes seen, hours, sittings, a chart of when you watched, and every sitting or viewing. Below it, "At home": who in the household has started it, how far they are, and a Recommend button for everyone else.
+- **New dropdowns, date and time pickers and confirm dialogs** everywhere. They work by keyboard and with screen readers, open as a sheet on phones, and long lists like time zones can be searched. Delete dialogs start on Cancel and say what they will do.
+
+### Changed
+- Drop and Resume watching are on the Watched button at the top of a show.
+- Seasons are a cleaner grid of posters.
+- The profile pop-up shows level, pinned badges, what someone is watching now and where their time goes.
+- The time zone menu is grouped by region and lists cities.
+- Discover filters, Stats and Compare are laid out in tiles.
+- Episode counts come from TMDB, never from the episodes Spool happens to have stored.
+
+### Fixed
+- Long anime numbered straight through (One Piece, Naruto Shippūden) showed about twice their real episode count.
+- "In cinemas" only shows while a movie is really in cinemas.
+- Home: On this day sits on the left of Recently watched again.
+- Discover: the Filters panel no longer opens partly off screen on phones and tablets.
+- Stats: single items fill their row, and large numbers get thousands separators.
+- Keys and secrets are hidden in Logs and error reports.
+
 ## [0.208.1] - 2026-12-25
 
 ### Changed

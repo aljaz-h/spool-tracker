@@ -106,6 +106,7 @@
     scripts execute in document order, so this only works with the
     plugin's <script> tag ahead of alpinejs.js's own, not after.
   {% endcomment %}
+  <script defer src="{% static 'js/ui-controls.js' %}"></script>
   <script defer src="{% static 'vendor/alpine-focus.js' %}"></script>
   <script defer src="{% static 'vendor/alpinejs.js' %}"></script>
   <script>
@@ -410,17 +411,33 @@
     // the app: history delete, bulk delete, the watched button's rewatch
     // guard, ...) and directly by the odd plain (non-htmx) form that
     // needs the same guard, like title_detail's own "Mark as Watched".
-    window.confirmModal = (question) => {
+    // opts.label: the button names the action itself (data-confirm-label); the dialog
+    // always starts on Cancel, so Enter never deletes by accident.
+    window.confirmModal = (question, opts = {}) => {
       return new Promise((resolve) => {
         const modal = document.getElementById('confirm_modal');
-        document.getElementById('confirm-modal-message').textContent = question;
+        // Mockup 49: the question is the title, what follows its first "?"
+        // the explanation under it ('Delete "Movie night"?' / 'The list
+        // and its order are gone for good.').
+        const text = String(question || '');
+        const cut = text.indexOf('?');
+        const head = cut >= 0 ? text.slice(0, cut + 1).trim() : text.trim();
+        const body = cut >= 0 ? text.slice(cut + 1).trim() : '';
+        document.getElementById('confirm-modal-title').textContent = head;
+        const message = document.getElementById('confirm-modal-message');
+        message.textContent = body;
+        message.hidden = !body;
         const confirmBtn = document.getElementById('confirm-modal-confirm-btn');
+        confirmBtn.textContent = opts.label || 'Confirm';
+        confirmBtn.classList.toggle('btn-error', opts.danger !== false);
+        confirmBtn.classList.toggle('btn-primary', opts.danger === false);
         let confirmed = false;
         const onConfirm = () => { confirmed = true; modal.close(); };
         const onClose = () => { confirmBtn.removeEventListener('click', onConfirm); resolve(confirmed); };
         confirmBtn.addEventListener('click', onConfirm, { once: true });
         modal.addEventListener('close', onClose, { once: true });
         modal.showModal();
+        document.getElementById('confirm-modal-cancel-btn').focus();
       });
     };
     // Opens a title detail/preview page's own trailer <dialog> (id
@@ -520,7 +537,8 @@
     document.addEventListener('htmx:confirm', (e) => {
       if (!e.detail.question) return;
       e.preventDefault();
-      window.confirmModal(e.detail.question).then((ok) => { if (ok) e.detail.issueRequest(true); });
+      const elt = e.detail.elt;
+      window.confirmModal(e.detail.question, { label: elt && elt.dataset.confirmLabel, danger: !(elt && elt.dataset.confirmTone === 'neutral') }).then((ok) => { if (ok) e.detail.issueRequest(true); });
     });
     // login.html (a separate, non-extending template - see its own head)
     // registers the same worker so installability doesn't depend on
@@ -531,7 +549,7 @@
     }
   </script>
 </head>
-<body class="bg-base-100 text-base-content min-h-screen" data-animations="{% if active_profile.animations_enabled %}on{% else %}off{% endif %}" data-blur-unwatched="{% if active_profile.blur_unwatched_episodes %}on{% else %}off{% endif %}"{% block body_attrs %}{% endblock %}>
+<body class="bg-base-100 text-base-content min-h-screen" data-animations="{% if active_profile.animations_enabled %}on{% else %}off{% endif %}" data-blur-unwatched="{% if active_profile.blur_unwatched_episodes %}on{% else %}off{% endif %}" data-time-format="{% if active_profile.time_format == '24h' %}24{% else %}12{% endif %}" data-today="{% now 'Y-m-d' %}"{% block body_attrs %}{% endblock %}>
   <a href="#main" class="skip-link">Skip to content</a>
   <div id="spool-progress-bar" class="fixed top-0 left-0 h-[2.5px] w-0 bg-primary z-[200] opacity-0 pointer-events-none transition-[width,opacity] duration-200 ease-out" aria-hidden="true"></div>
   {% comment %}
@@ -586,12 +604,13 @@
     {% include "tracker/partials/bottom_sheet.html" %}
   </div>
 
-  <dialog id="confirm_modal" class="modal" aria-labelledby="confirm-modal-message">
-    <div class="modal-box bg-base-200 rounded-2xl p-5 max-w-sm">
-      <div id="confirm-modal-message" class="text-sm leading-relaxed mb-5"></div>
-      <div class="flex gap-2.5 justify-end">
-        <form method="dialog"><button type="submit" class="btn btn-soft min-h-11">Cancel</button></form>
-        <button type="button" id="confirm-modal-confirm-btn" class="btn btn-error min-h-11">Confirm</button>
+  <dialog id="confirm_modal" class="modal modal-bottom md:modal-middle confirm-modal" aria-labelledby="confirm-modal-title" aria-describedby="confirm-modal-message">
+    <div class="confirm-box">
+      <h2 id="confirm-modal-title" class="confirm-title"></h2>
+      <p id="confirm-modal-message" class="confirm-body"></p>
+      <div class="confirm-actions">
+        <form method="dialog"><button type="submit" id="confirm-modal-cancel-btn" class="btn btn-soft min-h-11 rounded-full">Cancel</button></form>
+        <button type="button" id="confirm-modal-confirm-btn" class="btn btn-error min-h-11 rounded-full">Confirm</button>
       </div>
     </div>
     <form method="dialog" class="modal-backdrop bg-black/70"><button>close</button></form>

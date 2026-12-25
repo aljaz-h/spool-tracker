@@ -79,11 +79,13 @@ from . import (
     wetrakr_push,
     totp,
     tvtime_import,
+    viewing,
 )
 from .integrations import anifiller, animelist, fanart, mdblist, myanimelist, nuvio, simkl, tenrai, tmdb, tmdb_account, trakt, wetrakr
 from .watchlists import WATCHLIST_NAME, ensure_watchlist
 from .models import (
     AVATAR_COLOR_CHOICES,
+    Genre,
     PROFILE_AVATAR_COLORS,
     avatar_tone,
     PROFILE_BIO_MAX_LENGTH,
@@ -244,6 +246,29 @@ DISCOVER_RUNTIME_BUCKETS = [
 PROFILE_TIMEZONES = sorted(
     tz for tz in zoneinfo.available_timezones() if "/" in tz and not tz.startswith("Etc/")
 )
+
+
+def timezone_city(tz):
+    """The place a zone is named after, as people say it: "Ljubljana" for
+    Europe/Ljubljana, "Buenos Aires (Argentina)" for
+    America/Argentina/Buenos_Aires. The zone itself when it has no region."""
+    parts = tz.split("/")
+    if len(parts) < 2:
+        return tz
+    city = parts[-1].replace("_", " ")
+    return f"{city} ({parts[1].replace('_', ' ')})" if len(parts) > 2 else city
+
+
+def _timezone_groups():
+    """[(region, [(zone, city), ...]), ...] for the Time zone menu (mockup 49:
+    group headings, city names only), regions and cities in A to Z order."""
+    groups = {}
+    for tz in PROFILE_TIMEZONES:
+        groups.setdefault(tz.split("/")[0], []).append((tz, timezone_city(tz)))
+    return [(region, sorted(zones, key=lambda z: z[1].lower())) for region, zones in sorted(groups.items())]
+
+
+PROFILE_TIMEZONE_GROUPS = _timezone_groups()
 
 
 _SERVICE_WORKER_PATH = Path(__file__).resolve().parent / "templates" / "sw.js"
@@ -418,7 +443,8 @@ def _dashboard_hero(profile, item):
                 season_data = tmdb.get_season_details(tmdb_id, season)
             except Exception:
                 season_data = None
-        total = len((season_data or {}).get("episodes") or []) or Episode.objects.filter(title=title, season=season).count()
+        # TMDB's season (0.208.2: never the local Episode rows, which are not the whole season).
+        total = len((season_data or {}).get("episodes") or [])
         watched = (
             WatchEvent.objects.filter(profile=profile, title=title, episode__season=season)
             .values("episode_id").distinct().count()
@@ -750,6 +776,20 @@ DISCOVER_THIRD_TAB = {
 }
 
 
+def _kit_genre_counts(title_ids):
+    """[(name, count)] for the genres of these titles, the most common
+    first, plus one genre none of them has (shown disabled, mockup 49)."""
+    from django.db.models import Count
+
+    rows = list(
+        Genre.objects.filter(titles__pk__in=title_ids).annotate(n=Count("titles", distinct=True)).order_by("-n", "name").values_list("name", "n")[:5]
+    )
+    unused = Genre.objects.exclude(titles__pk__in=title_ids).order_by("name").values_list("name", flat=True).first()
+    if unused:
+        rows.append((unused, 0))
+    return rows
+
+
 @login_required
 def ui_kit(request):
     """Every shared UI component on one page (templatetags/ui.py and the
@@ -929,9 +969,23 @@ def ui_kit(request):
             ],
             "sort_options": [
                 {"value": "", "label": "Popularity", "icon": "flame"}, {"value": "newest", "label": "Newest", "icon": "calendar-days"},
-                {"value": "rating", "label": "Rating", "icon": "star"}, {"value": "name", "label": "Name (A-Z)", "icon": "sort"},
+                {"value": "rating", "label": "Rating", "icon": "star"}, {"value": "name", "label": "Name, A to Z", "icon": "sort"},
             ],
             "year_options": [{"value": str(today.year), "label": str(today.year)}, {"value": str(today.year - 1), "label": str(today.year - 1)}],
+            # Mockup 49's dropdown section, from this profile's own data: the
+            # list sort menu, the household, genres with how many of the
+            # profile's titles have them, the time zone menu and two form
+            # menus from Settings.
+            "kit_list_sorts": [("manual", "Manual order"), ("added_new", "Date added"), ("added_old", "Oldest added"),
+                               ("name", "Name, A to Z"), ("year", "Release year"), ("time_left", "Shortest to watch")],
+            "kit_people": [profile, *others][:6],
+            "kit_genres": _kit_genre_counts(own_ids),
+            "timezone_groups": PROFILE_TIMEZONE_GROUPS,
+            "server_time_zone": django_settings.TIME_ZONE,
+            "server_time_zone_city": timezone_city(django_settings.TIME_ZONE),
+            "landing_pages": [(v, "Home" if v == Profile.LandingPage.DASHBOARD else lbl) for v, lbl in Profile.LandingPage.choices],
+            "languages": DISCOVER_LANGUAGES,
+            "kit_list": WatchList.objects.filter(profile=profile).exclude(name="").order_by("pk").first(),
             "medal_levels": [{"level": i + 1, "name": n, "floor": f"{f:,}"} for i, (n, f) in enumerate(badges.LEVELS)],
             "kit_badges": [
                 {"key": c.key, "name": c.name, "cards": [
@@ -975,7 +1029,7 @@ def _discover_category_tabs(media_type, category):
 
 
 # The Sort select: "" keeps the tab's own order (named per tab below).
-DISCOVER_SORTS = {"rating": "Rating", "newest": "Newest", "name": "Name (A-Z)"}
+DISCOVER_SORTS = {"rating": "Rating", "newest": "Newest", "name": "Name, A to Z"}
 DISCOVER_DEFAULT_SORT_LABELS = {"top_rated": "Top rated", "upcoming": "Release date"}
 DISCOVER_SORT_LABELS = {
     "trending": "Sorted by popularity", "popular": "Sorted by popularity", "airing": "Sorted by popularity",
@@ -1486,7 +1540,7 @@ def _search_page_extras(request, profile, query, selected_type, library_results,
             # "8 of 10" with a bar (mockup 16): episodes seen of the next episode's season.
             progress = None
             if next_ep is not None:
-                season_total = Episode.objects.filter(title=title, season=next_ep.season).count()
+                season_total = show_progress.season_total(title, next_ep.season)
                 if season_total:
                     seen = min(season_total, WatchEvent.objects.filter(
                         profile=profile, title=title, episode__season=next_ep.season
@@ -1564,7 +1618,7 @@ def search_quick(request):
                 if nxt.get("episode_name"):
                     state += f", {nxt['episode_name']}"
                 # "8 of 10" at the right (mockup 15): episodes seen of that season's.
-                season_total = Episode.objects.filter(title=t, season=nxt["season"]).count()
+                season_total = show_progress.season_total(t, nxt["season"])
                 if season_total:
                     season_seen = (
                         WatchEvent.objects.filter(profile=profile, title=t, episode__season=nxt["season"])
@@ -1844,6 +1898,27 @@ def _release_info(details):
     return None
 
 
+_STINGERS = {"duringcreditsstinger": "during", "aftercreditsstinger": "after"}
+
+
+def _keywords_and_credits_note(keywords):
+    """TMDB's keyword chips without its two bookkeeping tags,
+    Duringcreditsstinger and Aftercreditsstinger, which become the Details
+    tile's note instead: "A scene during the credits", "... after the
+    credits", or both."""
+    keywords = keywords or []
+    found = {_STINGERS[k["name"].lower()] for k in keywords if (k.get("name") or "").lower() in _STINGERS}
+    note = None
+    if found == {"during", "after"}:
+        note = "Scenes during and after the credits"
+    elif found:
+        note = f"A scene {found.pop()} the credits"
+    return {
+        "keywords": [k for k in keywords if (k.get("name") or "").lower() not in _STINGERS],
+        "credits_note": note,
+    }
+
+
 def _release_rows(details):
     """The Where to watch tile's release rows for a movie (mockup 17): "In
     cinemas" from the US release date and "Streaming" from the US digital
@@ -1853,12 +1928,19 @@ def _release_rows(details):
         return []
     today = timezone.localdate()
     rows = []
+    digital = details.get("digital_release_date")
     for label, icon, day in (
         ("In cinemas", "film", _parse_tmdb_date(details.get("release_date"))),
-        ("Streaming", "play", details.get("digital_release_date")),
+        ("Streaming", "play", digital),
     ):
         if not day:
             continue
+        if label == "In cinemas" and day <= today:
+            # Only while it is really still in cinemas: the hero's own rule
+            # (_title_hero_eyebrow), the last 90 days and not streaming yet.
+            # Never "In cinemas since 2012".
+            if (today - day).days > 90 or (digital is not None and digital <= today):
+                continue
         rows.append({"label": label, "icon": icon, "date": day, "past": day <= today})
     return rows
 
@@ -2590,6 +2672,8 @@ def _episode_panel_context(request, profile, title, tmdb_id, details, force_seas
             }
         )
     context["season_cards"] = season_cards
+    # A season without its own poster shows the show's (season_cards.html).
+    context["show_poster_url"] = (title.poster_url if title is not None else None) or (details or {}).get("poster_url")
 
     if force_season is not None:
         season = force_season
@@ -2827,7 +2911,7 @@ def title_extras(request, pk):
         "similar": similar or [],
         "directors": directors or [],
         "crew": crew or [],
-        "keywords": keywords or [],
+        **_keywords_and_credits_note(keywords),
         "watch_providers": watch_providers,
         "release_rows": _release_rows(details),
         "status_badge": tmdb.status_badge(details["status"]) if details else None,
@@ -2960,6 +3044,9 @@ def send_recommendation(request, pk):
         {
             "title": title,
             "list_all": include_sharers,
+            # The mystery switch sits on the Household view's own heading
+            # (title_household.html), so the re-rendered card leaves it out.
+            "blind_toggle_elsewhere": request.POST.get("toggle_elsewhere") == "1",
             **_recommend_context(profile, title, include_sharers=include_sharers),
         },
     )
@@ -3433,8 +3520,38 @@ def title_drop(request, pk):
         profile=profile, title=title, defaults={"status": WatchProgress.Status.DROPPED}
     )
     if request.headers.get("HX-Request"):
-        return render(request, "tracker/partials/title_history_card.html", selectors.title_watch_history_context(profile, title))
+        # 0.208.2: Drop and Resume live in the hero's status button; its label and menu follow.
+        return HttpResponse(
+            render_to_string(
+                "tracker/partials/title_history_card.html",
+                selectors.title_watch_history_context(profile, title),
+                request=request,
+            )
+            + _hero_watched_button_oob(request, profile, title)
+        )
     return redirect("title_detail", pk=pk)
+
+
+@login_required
+def title_activity_you(request, pk):
+    """The Activity tab's "You" view (0.208.2, mockups 47/48). ?offset=N is
+    a "Show more" page: the next rows plus their own "Show more"; without
+    it, the whole "Your history" card, fetched again after a play is
+    removed from history so the numbers, chart and rows agree."""
+    title = get_object_or_404(Title, pk=pk)
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    try:
+        offset = max(0, int(request.GET.get("offset") or 0))
+    except ValueError:
+        offset = 0
+    if offset:
+        activity = selectors.title_activity_you(profile, title, offset=offset)
+        if activity is None:
+            return HttpResponse("")
+        return render(request, "tracker/partials/title_activity_rows.html", {"title": title, "activity": activity})
+    return render(request, "tracker/partials/title_history_card.html", selectors.title_watch_history_context(profile, title))
 
 
 @login_required
@@ -3477,7 +3594,15 @@ def title_resume_watching(request, pk):
         status=WatchProgress.Status.WATCHING
     )
     if request.headers.get("HX-Request"):
-        return render(request, "tracker/partials/title_history_card.html", selectors.title_watch_history_context(profile, title))
+        # 0.208.2: Drop and Resume live in the hero's status button; its label and menu follow.
+        return HttpResponse(
+            render_to_string(
+                "tracker/partials/title_history_card.html",
+                selectors.title_watch_history_context(profile, title),
+                request=request,
+            )
+            + _hero_watched_button_oob(request, profile, title)
+        )
     return redirect("title_detail", pk=pk)
 
 
@@ -3810,6 +3935,7 @@ def _hero_watched_button_oob(request, profile, title, episode_context=None):
             "title": title,
             "watch_count": selectors.title_watch_count(profile, title),
             "progress_state": card["state"] if card else None,
+            "progress": WatchProgress.objects.filter(profile=profile, title=title).first(),
             "show_completed": episode_context.get("show_completed", False),
             "season_cards": episode_context.get("season_cards", []),
             "oob": True,
@@ -5006,6 +5132,8 @@ def history(request, profile_id=None):
     target, is_own = _resolve_stats_profile(request, profile_id)
     context = _history_context(request, target)
     context["is_own_history"] = is_own
+    if not is_own and target is not None:
+        context["vh"] = viewing.header(request, "history", Profile.objects.filter(user=request.user).first(), target)
     context["history_base_url"] = reverse("history") if is_own or target is None else reverse("member_history", args=[target.pk])
     hx_target = request.headers.get("HX-Target") or ""
     if hx_target == "history-page":
@@ -6179,6 +6307,19 @@ def _stats(request, profile, is_own_stats):
         "period_labels": stats_page.period_labels(period, today),
         "periods": _stats_period_links(request, period, today),
     }
+    # Someone else's stats say their name where your own say "you"/"your"
+    # (0.208.2): every heading, note, tooltip and screen reader text.
+    own = is_own_stats or profile is None
+    name = profile.display_name if profile is not None else ""
+    context.update({
+        "st_who": "you" if own else name,
+        "st_Who": "You" if own else name,
+        "st_poss": "your" if own else viewing.possessive(name),
+        "st_Poss": "Your" if own else viewing.possessive(name),
+        "st_watches": "you watch" if own else f"{name} watches",
+    })
+    if not own:
+        context["vh"] = viewing.header(request, "stats", Profile.objects.filter(user=request.user).first(), profile)
     # The heatmap and the genre card load after the page (stats.html's lazy blocks),
     # each from its own endpoint, with the page's own genre toggles and period carried over.
     context["heatmap_url"] = context["heatmap_base_url"]
@@ -6241,6 +6382,7 @@ def _stats_heatmap(request, profile, is_own_stats):
         "heatmap_base_url": reverse("stats_heatmap") if is_own_stats or profile is None else reverse("member_stats_heatmap", args=[profile.pk]),
         "heatmap_history_url": reverse("history") if is_own_stats or profile is None else reverse("member_history", args=[profile.pk]),
         "heatmap_this_month": timezone.localdate().strftime("%Y-%m"),
+        "heatmap_whose": "your" if is_own_stats or profile is None else viewing.possessive(profile.display_name),
     }
     if profile is not None:
         context["heatmap_years"] = selectors.heatmap_available_years(profile)
@@ -6898,7 +7040,9 @@ def _settings_page_context(request, profile):
         "wetrakr_awaiting_code": bool(request.session.get("wetrakr_awaiting_code"))
         and request.session.get("wetrakr_awaiting_code") == instance_config.get_wetrakr_redirect_uri(),
         "timezones": PROFILE_TIMEZONES,
+        "timezone_groups": PROFILE_TIMEZONE_GROUPS,
         "server_time_zone": django_settings.TIME_ZONE,
+        "server_time_zone_city": timezone_city(django_settings.TIME_ZONE),
         "avatar_swatches": _avatar_swatches(profile),
         "bio_max_length": PROFILE_BIO_MAX_LENGTH,
         "name_max_length": PROFILE_NAME_MAX_LENGTH,

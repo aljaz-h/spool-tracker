@@ -38,6 +38,7 @@ urlpatterns = [
     path("titles/<int:pk>/drop/", views.title_drop, name="title_drop"),
     path("titles/<int:pk>/resume-watching/", views.title_resume_watching, name="title_resume_watching"),
     path("titles/<int:pk>/household/", views.title_household, name="title_household"),
+    path("titles/<int:pk>/activity/", views.title_activity_you, name="title_activity_you"),
     path(
         "titles/<int:pk>/refresh-mdblist-ratings/",
         views.title_refresh_mdblist_ratings,

@@ -21,6 +21,8 @@ from django.utils import timezone
 
 from .models import Episode, MediaType, Title, WatchEvent, WatchProgress
 from .selectors import format_hm as _hm
+from .show_progress import released_total
+from .wrapped.entries import split_countries
 
 logger = logging.getLogger(__name__)
 STATS_PAGE_TTL = 900  # the same window as selectors.STATS_PAGE_TTL
@@ -398,7 +400,8 @@ def _compute(events, today, period=DEFAULT_PERIOD):
             seen[kind][name][0] += n_eps
             seen[kind][name][1] += 1 if is_movie else 0
 
-        for c in [c.strip() for c in (t.country or "").split(",") if c.strip()]:
+        # "United States" and "United States of America" are one country.
+        for c in split_countries(t.country):
             countries[c] += 1
         for name in _names(t.cast)[:10]:
             tally("actors", actors, name)
@@ -434,7 +437,8 @@ def _compute(events, today, period=DEFAULT_PERIOD):
     most_shows = ranked(False, 4)
     if most_shows:
         top = most_shows[0]["title"]
-        total = Episode.objects.filter(title=top, season__gt=0).count()
+        # TMDB's released total (cached only), never the local Episode rows (0.208.2).
+        total = released_total(top, cached_only=True)
         if total:
             seen_eps = {p["episode"] for p in plays if p["title"] == top.pk and p["episode"]}
             watched = Episode.objects.filter(pk__in=seen_eps, season__gt=0).count() if seen_eps else 0

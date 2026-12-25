@@ -45,7 +45,7 @@ once show_completed is actually true.
     aria-haspopup="true"
     class="atile {% if watch_count > 0 %}{% if done %}atile-green{% else %}atile-primary{% endif %}{% endif %}"
     :class="open && 'ring-2 ring-white/40'"
-  >{% if watch_count > 0 %}{% if done %}{% icon "check" %}<span>Watched{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span>{% else %}{% icon "play" %}<span>Watching{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span>{% endif %}{% else %}{% icon "check" %}<span>Mark watched</span>{% endif %}</button>
+  >{% if progress.status == "dropped" %}{% icon "circle-x" %}<span>Dropped</span>{% elif watch_count > 0 %}{% if done %}{% icon "check" %}<span>Watched{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span>{% else %}{% icon "play" %}<span>Watching{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span>{% endif %}{% else %}{% icon "check" %}<span>Mark watched</span>{% endif %}</button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"

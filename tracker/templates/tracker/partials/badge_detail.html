@@ -18,7 +18,7 @@
   {% if not d.card.masked %}
     <div class="mt-6">{% include "tracker/badges/progress_block.html" with b=d.block %}</div>
 
-    <ol class="mt-4 list-none divide-y divide-line border-t border-line" aria-label="Tiers">
+    <ol class="mt-4 list-none flex flex-col gap-1" aria-label="Tiers">
       {% for row in d.ladder %}
         <li class="flex items-center gap-3.5 py-3">
           {% if row.earned %}<span class="tier-mark is-done" aria-hidden="true">{% icon "check" "w-4 h-4" %}</span>
@@ -27,17 +27,17 @@
             <div class="text-[15px] font-semibold{% if row.locked %} text-ink-dim{% endif %}">{{ row.goal }}</div>
             <div class="text-[13px] text-ink-dim">{% if row.earned %}Earned{% if row.earned_at %} {{ row.earned_at|date:"M j" }}{% endif %}{% elif row.current %}{{ d.progress_label }}{% else %}Locked{% endif %}</div>
           </div>
-          <span class="font-mono text-sm {% if row.earned %}text-success{% else %}text-ink-dim{% endif %}">+{{ row.xp }} XP</span>
+          <span class="tabular-nums text-sm {% if row.earned %}text-success{% else %}text-ink-dim{% endif %}">+{{ row.xp }} XP</span>
         </li>
       {% endfor %}
     </ol>
 
-    <section class="mt-4 pt-4 border-t border-line" aria-label="Household">
+    <section class="mt-6" aria-label="Household">
       <h3 class="text-[13px] text-ink-dim">Household, {{ d.household_text }}</h3>
       {% if d.members %}
         <div class="mt-3 flex flex-wrap gap-2">
           {% for m in d.members %}
-            <span class="fchip !cursor-default"><span class="fchip-dot" style="background: {{ m.profile.avatar_tone }}" aria-hidden="true"></span>{{ m.profile.display_name }} <span class="font-mono text-[12.5px] text-ink-dim">Tier {{ m.tier }}</span></span>
+            <span class="fchip !cursor-default"><span class="fchip-dot" style="background: {{ m.profile.avatar_tone }}" aria-hidden="true"></span>{{ m.profile.display_name }} <span class="tabular-nums text-[12.5px] text-ink-dim">Tier {{ m.tier }}</span></span>
           {% endfor %}
         </div>
       {% endif %}

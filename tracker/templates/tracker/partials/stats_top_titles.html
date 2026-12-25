@@ -17,10 +17,10 @@
             </div>
           {% endif %}
           <dl class="st-top-stats">
-            <div><dt>play{{ top.plays|pluralize }}</dt><dd>{{ top.plays }}</dd></div>
-            {% if unit != "movie" %}<div><dt>episode{{ top.episodes|pluralize }}</dt><dd>{{ top.episodes }}</dd></div>{% endif %}
-            {% if top.watched %}<div><dt>watched</dt><dd>{{ top.watched }}</dd></div>{% endif %}
-            {% if top.rating %}<div><dt>your rating</dt><dd>{{ top.rating }}</dd></div>{% endif %}
+            <div><dt>play{{ top.plays|pluralize }}</dt><dd>{{ top.plays|thousands }}</dd></div>
+            {% if unit != "movie" %}<div><dt>episode{{ top.episodes|pluralize }}</dt><dd>{{ top.episodes|thousands }}</dd></div>{% endif %}
+            {% if top.watched %}<div><dt>watched</dt><dd>{{ top.watched|thousands }}</dd></div>{% endif %}
+            {% if top.rating %}<div><dt>{{ st_poss }} rating</dt><dd>{{ top.rating }}</dd></div>{% endif %}
           </dl>
         </div>
       </div>
@@ -33,8 +33,8 @@
             <span class="min-w-0">
               <span class="st-top-rank" aria-hidden="true">{{ forloop.counter|add:1 }}</span>
               <a href="{% url 'title_detail' r.title.pk %}" class="block font-semibold truncate hover:text-white">{{ r.title.name }}</a>
-              <span class="block text-sm text-ink-dim">{% if unit == "movie" %}{{ r.plays }} play{{ r.plays|pluralize }}{% else %}{{ r.episodes }} episode{{ r.episodes|pluralize }}{% endif %}</span>
-              {% if r.watched %}<span class="block text-sm text-ink-dim">{{ r.watched }}</span>{% endif %}
+              <span class="block text-sm text-ink-dim">{% if unit == "movie" %}{{ r.plays|thousands }} play{{ r.plays|pluralize }}{% else %}{{ r.episodes|thousands }} episode{{ r.episodes|pluralize }}{% endif %}</span>
+              {% if r.watched %}<span class="block text-sm text-ink-dim">{{ r.watched|thousands }}</span>{% endif %}
             </span>
           </li>
         {% endfor %}

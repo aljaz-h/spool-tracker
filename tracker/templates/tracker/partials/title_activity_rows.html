@@ -1,0 +1,56 @@
+{% load icons tracker_extras %}{# context: title, activity. One page of rows (title_activity.PAGE) plus the "Showing N of M" footer whose Show more fetches the next page in its place. Mockups 47/48: a sitting of several episodes opens to list them (chevron), a single episode or a movie viewing has its "..." menu right on the row. #}
+{% url 'title_activity_you' title.pk as you_url %}
+{% if activity.kind == "tv" %}
+  {% for r in activity.rows %}
+    {% if r.heading %}<h4 class="ta-month">{{ r.heading.label }}<span>{{ r.heading.count }}</span></h4>{% endif %}
+    {% if r.count > 1 %}
+      <details class="ta-sit">
+        <summary class="ta-sit-row">
+          <span class="ta-date" title="{{ r.date_label }}"><span class="ta-day">{{ r.day }}</span><span class="ta-wd">{{ r.weekday }}</span><span class="sr-only">, {{ r.date_label }}</span></span>
+          <span class="ta-what"><span class="ta-eps">{{ r.episodes }}</span><span class="ta-time">{{ r.time }}</span></span>
+          <span class="ta-count">{{ r.count_label }}</span>
+          <span class="ta-caret" aria-hidden="true">{% icon "chevron-down" "w-5 h-5" %}</span>
+        </summary>
+        <ul class="ta-eplist">
+          {% for i in r.items %}
+            <li class="ta-ep">
+              <span class="ta-still{% if not i.still_url %} {{ title.pk|gradient_class }}{% endif %}">
+                {% if i.still_url %}<img src="{{ i.still_url|tmdb_size:'w185' }}" alt="" loading="lazy" width="76" height="44">{% endif %}
+              </span>
+              <span class="ta-ep-what"><span class="ta-ep-name">{{ i.code }}{% if i.name %}, {{ i.name }}{% endif %}</span><span class="ta-ep-time">{{ i.time }}</span></span>
+              {% include "tracker/partials/title_activity_more.html" with play_id=i.id what=i.code %}
+            </li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% else %}
+      {% with i=r.items.0 %}
+        <div class="ta-sit ta-sit-one">
+          <div class="ta-sit-row">
+            <span class="ta-date" title="{{ r.date_label }}"><span class="ta-day">{{ r.day }}</span><span class="ta-wd">{{ r.weekday }}</span><span class="sr-only">, {{ r.date_label }}</span></span>
+            <span class="ta-what"><span class="ta-eps"{% if i.name %} title="{{ i.code }}, {{ i.name }}"{% endif %}>{{ r.episodes }}{% if i.name %}<span class="sr-only">, {{ i.name }}</span>{% endif %}</span><span class="ta-time">{{ r.time }}</span></span>
+            <span class="ta-count">{{ r.count_label }}</span>
+            {% include "tracker/partials/title_activity_more.html" with play_id=i.id what=i.code %}
+          </div>
+        </div>
+      {% endwith %}
+    {% endif %}
+  {% endfor %}
+{% else %}
+  {% for r in activity.rows %}
+    <div class="ta-view">
+      <span class="ta-num">{{ r.number }}</span>
+      <span class="ta-view-what"><span class="ta-view-date">{{ r.date }}</span><span class="ta-time">{{ r.time }}</span></span>
+      <span class="ta-after">{{ r.after }}</span>
+      {% include "tracker/partials/title_activity_more.html" with play_id=r.id what="this viewing" %}
+    </div>
+  {% endfor %}
+{% endif %}
+{% if activity.next_offset is not None %}
+  <div class="ta-foot">
+    <span>Showing {{ activity.shown }} of {% if activity.kind == "tv" %}{{ activity.sittings_total }} sitting{{ activity.sittings_total|pluralize }}{% else %}{{ activity.total }} viewing{{ activity.total|pluralize }}{% endif %}</span>
+    <button type="button" class="btn btn-soft btn-sm rounded-full ta-more-btn"
+      hx-get="{{ you_url }}?offset={{ activity.next_offset }}" hx-target="closest .ta-foot" hx-swap="outerHTML"
+    >Show more</button>
+  </div>
+{% endif %}

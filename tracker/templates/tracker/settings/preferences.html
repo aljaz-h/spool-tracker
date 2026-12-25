@@ -72,10 +72,14 @@
         <form hx-post="{% url 'save_appearance' %}" hx-trigger="change" hx-swap="none">
           {% settings_row title="Time zone" %}
             <span class="spool-spinner" aria-hidden="true"></span>
-            <select name="timezone" aria-label="Time zone" class="s-select">
-              <option value="">Server default ({{ server_time_zone }})</option>
-              {% for tz in timezones %}
-                <option value="{{ tz }}" {% if profile.timezone == tz %}selected{% endif %}>{{ tz }}</option>
+            <select data-dd name="timezone" aria-label="Time zone" class="s-select">
+              <optgroup label="Suggested">
+                <option value="" data-count="{{ server_time_zone_city }}" title="{{ server_time_zone }}">Server default</option>
+              </optgroup>
+              {% for region, zones in timezone_groups %}
+                <optgroup label="{{ region }}">
+                  {% for tz, city in zones %}<option value="{{ tz }}" title="{{ tz }}" {% if profile.timezone == tz %}selected{% endif %}>{{ city }}</option>{% endfor %}
+                </optgroup>
               {% endfor %}
             </select>
           {% endsettings_row %}
@@ -87,7 +91,7 @@
         <form hx-post="{% url 'save_appearance' %}" hx-trigger="change" hx-swap="none">
           {% settings_row title="First page" help="What you see right after signing in." %}
             <span class="spool-spinner" aria-hidden="true"></span>
-            <select name="default_landing_page" aria-label="First page" class="s-select">
+            <select data-dd name="default_landing_page" aria-label="First page" class="s-select">
               {% for value, label in landing_pages %}
                 <option value="{{ value }}" {% if profile.default_landing_page == value %}selected{% endif %}>{{ label }}</option>
               {% endfor %}
@@ -97,7 +101,7 @@
         <form hx-post="{% url 'save_appearance' %}" hx-trigger="change" hx-swap="none">
           {% settings_row title="Preferred language" help="Pre-fills the language filter." %}
             <span class="spool-spinner" aria-hidden="true"></span>
-            <select name="preferred_language" aria-label="Preferred language" class="s-select">
+            <select data-dd name="preferred_language" aria-label="Preferred language" class="s-select">
               <option value="">Any language</option>
               {% for code, name in languages %}
                 <option value="{{ code }}" {% if profile.preferred_language == code %}selected{% endif %}>{{ name }}</option>
@@ -147,7 +151,7 @@
           <span class="spool-spinner" aria-hidden="true"></span>
           <label class="set-select-labelled">
             <span>Region</span>
-            <select name="preferred_region" aria-label="Region" class="s-select">
+            <select data-dd name="preferred_region" aria-label="Region" class="s-select">
               {% for code, name in discover_regions %}
                 <option value="{{ code }}" {% if profile.preferred_region == code %}selected{% endif %}>{{ name }}</option>
               {% endfor %}

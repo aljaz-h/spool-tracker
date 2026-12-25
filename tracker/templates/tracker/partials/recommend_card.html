@@ -6,13 +6,13 @@
     with the household's friend list, and an always-expanded list here
     would eventually push everything below it further down.
   {% endcomment %}
-  <section id="recommend-card" class="mt-5 pt-5 border-t border-line" x-data="{ expanded: false }">
+  <section id="recommend-card" class="mt-6" x-data="{ expanded: false }">
     <div class="flex items-start justify-between gap-3 mb-2.5">
       <div>
         <h3 class="subhead">Recommend to</h3>
         {% if not list_all %}<p class="text-[12px] text-ink-dim mt-0.5">Housemates who keep their activity private</p>{% endif %}
       </div>
-      {% include "tracker/partials/recommend_blind_toggle.html" %}
+      {% if not blind_toggle_elsewhere %}{% include "tracker/partials/recommend_blind_toggle.html" %}{% endif %}
     </div>
     <div class="flex flex-col gap-2.5">
       {% for op in other_profiles %}
@@ -66,6 +66,7 @@
               {% csrf_token %}
               <input type="hidden" name="to_profile_id" value="{{ op.id }}">
               {% if list_all %}<input type="hidden" name="all" value="1">{% endif %}
+              {% if blind_toggle_elsewhere %}<input type="hidden" name="toggle_elsewhere" value="1">{% endif %}
               <button
                 type="submit"
                 title="Recommend to {{ op.display_name }}" aria-label="Recommend to {{ op.display_name }}"

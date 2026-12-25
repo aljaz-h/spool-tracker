@@ -1,6 +1,6 @@
 {% extends "tracker/base.html" %}
 {% load tracker_extras icons ui badges_ui activity_ui %}
-{% block title %}Stats | Spool{% endblock %}
+{% block title %}{% if vh %}{{ vh.title|capfirst }}{% else %}Stats{% endif %} | Spool{% endblock %}
 {% block content %}
 
   {% comment %}
@@ -11,7 +11,7 @@
   <div class="act-head">
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
       {% if is_own_stats or not profile %}{% include "tracker/partials/activity_subnav.html" with current="stats" %}{% else %}{% include "tracker/partials/activity_subnav.html" with current="stats" member=profile %}{% endif %}
-      <h1 class="{% if is_own_stats or not profile %}sr-only{% else %}act-head-title{% endif %}">{% if is_own_stats or not profile %}Stats{% else %}{{ profile.display_name }}&rsquo;s stats{% endif %}</h1>
+      {% if not vh %}<h1 class="sr-only">Stats</h1>{% endif %}
     </div>
     {% if profile %}
       <div class="flex flex-wrap items-center gap-2.5">
@@ -27,6 +27,8 @@
       </div>
     {% endif %}
   </div>
+
+  {% if vh %}{% include "tracker/partials/viewing_header.html" %}{% endif %}
 
   <div id="stats-body">
     {% include "tracker/partials/stats_body.html" %}

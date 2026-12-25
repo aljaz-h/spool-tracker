@@ -13,12 +13,13 @@
     {% if is_own_stats %}
         {% ui_empty_state "Not enough to count" "Your first numbers show up after a handful of plays." icon="bar-chart-3" size="page" action_label="Log a play" action_icon="plus" action_url="/search/" action_attrs="onclick=\"if (document.getElementById('sq-root')) { event.preventDefault(); window.dispatchEvent(new CustomEvent('spool:search')); }\"" %}
       {% else %}
-        {% ui_empty_state "Not enough to count" "Nothing has been logged on this profile so far." icon="bar-chart-3" size="page" %}
+        {% ui_empty_state "Not enough to count" vh.profile.display_name|add:" hasn’t logged anything yet." icon="bar-chart-3" size="page" %}
     {% endif %}
   {% else %}
 
   {# In-page sections (mockup 12's second row of pills). #}
-  <nav class="seg st-jump" aria-label="Stats sections" x-data="{ at: 'overview' }">
+  <nav class="seg st-jump{% if vh %} st-jump-sticky{% endif %}" aria-label="{% if vh %}{{ st_poss|capfirst }} stats sections{% else %}Stats sections{% endif %}" x-data="{ at: 'overview' }" x-init="if (location.hash.startsWith('#st-')) at = location.hash.slice(4)">
+    {% if vh %}<span class="st-jump-who">{% include "tracker/partials/avatar.html" with profile=vh.profile size="w-7 h-7" text="text-[12px]" %}<span class="truncate">{{ vh.profile.display_name }}</span></span>{% endif %}
     <a href="#st-overview" class="seg-item" :class="at === 'overview' && 'is-active'" @click="at = 'overview'">Overview</a>
     <a href="#st-when" class="seg-item" :class="at === 'when' && 'is-active'" @click="at = 'when'">When</a>
     <a href="#st-titles" class="seg-item" :class="at === 'titles' && 'is-active'" @click="at = 'titles'">Titles</a>
@@ -34,11 +35,11 @@
       <div class="dash-tile st-spent">
         <div class="min-w-0">
           <div class="text-ink-dim">Spent watching {{ period_labels.in }}</div>
-          <div class="st-big"><b>{{ sx.spent.days }}</b><span>day{{ sx.spent.days|pluralize }}</span><b>{{ sx.spent.hours }}</b><span>hour{{ sx.spent.hours|pluralize }}</span></div>
+          <div class="st-big"><b>{{ sx.spent.days|thousands }}</b><span>day{{ sx.spent.days|pluralize }}</span><b>{{ sx.spent.hours|thousands }}</b><span>hour{{ sx.spent.hours|pluralize }}</span></div>
           {% if sx.spent.has_plays %}
-            <div class="st-split" role="img" aria-label="{{ sx.spent.movie_hours }} of movies, {{ sx.spent.episode_hours }} of episodes">
-              {% if sx.spent.movie_pct %}<span class="st-split-movies" style="flex-grow: {{ sx.spent.movie_pct }}"><b>{{ sx.spent.movie_hours }}</b>&nbsp;movies</span>{% endif %}
-              {% if sx.spent.episode_pct %}<span class="st-split-eps" style="flex-grow: {{ sx.spent.episode_pct }}"><b>{{ sx.spent.episode_hours }}</b>&nbsp;episodes</span>{% endif %}
+            <div class="st-split" role="img" aria-label="{{ sx.spent.movie_hours|thousands }} of movies, {{ sx.spent.episode_hours|thousands }} of episodes">
+              {% if sx.spent.movie_pct %}<span class="st-split-movies" style="flex-grow: {{ sx.spent.movie_pct }}"><b>{{ sx.spent.movie_hours|thousands }}</b>&nbsp;movies</span>{% endif %}
+              {% if sx.spent.episode_pct %}<span class="st-split-eps" style="flex-grow: {{ sx.spent.episode_pct }}"><b>{{ sx.spent.episode_hours|thousands }}</b>&nbsp;episodes</span>{% endif %}
             </div>
           {% endif %}
           <div class="st-avg">
@@ -52,14 +53,14 @@
         </div>
         <ol class="st-months{% if sx.spent.dense %} is-dense{% endif %}" style="grid-template-columns: repeat({{ sx.spent.months|length }}, minmax(0, 1fr))" aria-label="Plays {% if period == "year" %}per month{% elif period == "30d" %}per day{% else %}per year{% endif %} {{ period_labels.in }}, episodes grey, movies amber">
           {% for m in sx.spent.months %}
-            <li class="{% if m.future %}is-future{% endif %}" title="{{ m.title }}: {{ m.episodes }} episode{{ m.episodes|pluralize }}, {{ m.movies }} movie{{ m.movies|pluralize }}">
+            <li class="{% if m.future %}is-future{% endif %}" title="{{ m.title }}: {{ m.episodes|thousands }} episode{{ m.episodes|pluralize }}, {{ m.movies|thousands }} movie{{ m.movies|pluralize }}">
               {# The bar has a track of its own, so the number above it and the month under it never squeeze it: heights follow the plays. #}
               <span class="st-months-track">
                 <span class="st-months-bar" style="height: {{ m.pct }}%">
                   <span class="st-months-eps" style="flex-grow: {{ m.episodes }}"></span>
                   <span class="st-months-mov" style="flex-grow: {{ m.movies }}"></span>
                 </span>
-                <span class="st-months-n tabular-nums" style="bottom: {{ m.pct }}%">{% if m.plays %}{{ m.plays }}{% endif %}</span>
+                <span class="st-months-n tabular-nums" style="bottom: {{ m.pct }}%">{% if m.plays %}{{ m.plays|thousands }}{% endif %}</span>
               </span>
               <span class="st-months-label">{{ m.label }}</span>
             </li>
@@ -73,12 +74,12 @@
             {% level_medal badge_summary.level.level "lg" %}
             <div class="min-w-0">
               <div class="text-xl font-bold">{{ badge_summary.level.name }}</div>
-              <div class="text-ink-dim">Level {{ badge_summary.level.level }}{% if badge_summary.level.next_name %}, {{ badge_summary.level.to_next }} XP to {{ badge_summary.level.next_name }}{% endif %}</div>
+              <div class="text-ink-dim">Level {{ badge_summary.level.level }}{% if badge_summary.level.next_name %}, {{ badge_summary.level.to_next|thousands }} XP to {{ badge_summary.level.next_name }}{% endif %}</div>
             </div>
           </div>
           <div class="st-level-bar">
             <span class="bdg-bar" role="img" aria-label="{{ badge_summary.level_block.label }}"><span style="width: {{ badge_summary.level.percent }}%"></span></span>
-            <span class="text-ink-dim tabular-nums">{% if badge_summary.level.next_floor %}{{ badge_summary.level_block.sub }}{% else %}{{ badge_summary.level.xp }} XP{% endif %}</span>
+            <span class="text-ink-dim tabular-nums">{% if badge_summary.level.next_floor %}{{ badge_summary.level_block.sub }}{% else %}{{ badge_summary.level.xp|thousands }} XP{% endif %}</span>
           </div>
         </div>
       {% endif %}
@@ -87,10 +88,10 @@
     <div class="st-kpis">
       <div class="dash-tile st-kpi">
         {% icon "flame" "w-6 h-6 text-primary" %}
-        <div class="st-kpi-value"><b>{{ current_streak }}</b> day streak</div>
+        <div class="st-kpi-value"><b>{{ current_streak|thousands }}</b> day streak</div>
         <div class="st-kpi-label">Current streak</div>
         <span class="st-track st-kpi-track"><span style="width: {{ dial_pct }}%"></span></span>
-        {% if longest_streak %}<div class="st-kpi-note">{% if current_streak and current_streak == longest_streak %}Your longest yet{% else %}Record {{ longest_streak }} days{% endif %}</div>{% endif %}
+        {% if longest_streak %}<div class="st-kpi-note">{% if current_streak and current_streak == longest_streak %}{{ st_Poss }} longest yet{% else %}Record {{ longest_streak|thousands }} days{% endif %}</div>{% endif %}
       </div>
       <div class="dash-tile st-kpi">
         {% icon "clapperboard" "w-6 h-6 text-primary" %}
@@ -113,12 +114,12 @@
         {% else %}
           <div class="st-kpi-value"><b>{{ sx.tiles.shows_completed|default:0|thousands }}</b></div>
           <div class="st-kpi-label">Shows completed {{ period_labels.in }}</div>
-          <div class="st-kpi-note"{% if completion_efficiency_pct is not None %} title="{{ completion_efficiency_pct|floatformat:0 }}% of the shows you finished or dropped were finished"{% endif %}>{{ shows_completed|thousands }} all time{% if completion_efficiency_pct is not None %}, {{ completion_efficiency_pct|floatformat:0 }}% finished{% endif %}</div>
+          <div class="st-kpi-note"{% if completion_efficiency_pct is not None %} title="{{ completion_efficiency_pct|floatformat:0 }}% of the shows {{ st_who }} finished or dropped were finished"{% endif %}>{{ shows_completed|thousands }} all time{% if completion_efficiency_pct is not None %}, {{ completion_efficiency_pct|floatformat:0 }}% finished{% endif %}</div>
         {% endif %}
       </div>
       <div class="dash-tile st-kpi">
         {% icon "trophy" "w-6 h-6 text-primary" %}
-        <div class="st-kpi-value"><b>{{ sx.tiles.record_plays }}</b> play{{ sx.tiles.record_plays|pluralize }}</div>
+        <div class="st-kpi-value"><b>{{ sx.tiles.record_plays|thousands }}</b> play{{ sx.tiles.record_plays|pluralize }}</div>
         <div class="st-kpi-label">Record day{% if period != "all" %} {{ period_labels.in }}{% endif %}</div>
         <div class="st-kpi-note">{{ sx.tiles.record_day|date:"l, M j, Y" }}</div>
       </div>
@@ -136,24 +137,24 @@
 
     <div class="st-row st-row-2-1">
       <div class="dash-tile">
-        <div class="dash-tile-head"><h2 class="dash-tile-title">Watch time</h2><span class="text-sm text-ink-dim">Total {{ total_watch_days_rounded }} days, {{ total_watch_hours_display }}</span></div>
+        <div class="dash-tile-head"><h2 class="dash-tile-title">Watch time</h2><span class="text-sm text-ink-dim">Total {{ total_watch_days_rounded|thousands }} days, {{ total_watch_hours_display }}</span></div>
         <div class="st-wt">
           <div>
             <h3 class="st-wt-head">Last 30 days</h3>
             <dl class="st-wt-rows">
-              <div><dt><span class="st-dot st-dot-movie"></span>Movies</dt><dd><b>{{ watch_time_breakdown.last_30_days.movie.duration }}</b><span>{{ watch_time_breakdown.last_30_days.movie.count }} plays</span></dd></div>
-              <div><dt><span class="st-dot st-dot-tv"></span>TV</dt><dd><b>{{ watch_time_breakdown.last_30_days.tv.duration }}</b><span>{{ watch_time_breakdown.last_30_days.tv.count }} episodes</span></dd></div>
-              <div><dt><span class="st-dot st-dot-anime"></span>Anime</dt><dd><b>{{ watch_time_breakdown.last_30_days.anime.duration }}</b><span>{{ watch_time_breakdown.last_30_days.anime.count }} episodes</span></dd></div>
-              <div class="is-total"><dt>Combined</dt><dd><b class="text-base-content">{{ watch_time_breakdown.last_30_days.combined.days_rounded }} day{{ watch_time_breakdown.last_30_days.combined.days_rounded|pluralize }}</b> <span class="text-ink-faint">(&asymp; {{ watch_time_breakdown.last_30_days.combined.hours_display }})</span></dd></div>
+              <div><dt><span class="st-dot st-dot-movie"></span>Movies</dt><dd><b>{{ watch_time_breakdown.last_30_days.movie.duration }}</b><span>{{ watch_time_breakdown.last_30_days.movie.count|thousands }} plays</span></dd></div>
+              <div><dt><span class="st-dot st-dot-tv"></span>TV</dt><dd><b>{{ watch_time_breakdown.last_30_days.tv.duration }}</b><span>{{ watch_time_breakdown.last_30_days.tv.count|thousands }} episodes</span></dd></div>
+              <div><dt><span class="st-dot st-dot-anime"></span>Anime</dt><dd><b>{{ watch_time_breakdown.last_30_days.anime.duration }}</b><span>{{ watch_time_breakdown.last_30_days.anime.count|thousands }} episodes</span></dd></div>
+              <div class="is-total"><dt>Combined</dt><dd><b class="text-base-content">{{ watch_time_breakdown.last_30_days.combined.days_rounded|thousands }} day{{ watch_time_breakdown.last_30_days.combined.days_rounded|pluralize }}</b> <span class="text-ink-faint">(&asymp; {{ watch_time_breakdown.last_30_days.combined.hours_display }})</span></dd></div>
             </dl>
           </div>
           <div>
             <h3 class="st-wt-head">All time</h3>
             <dl class="st-wt-rows">
-              <div><dt><span class="st-dot st-dot-movie"></span>Movies</dt><dd><b>{{ watch_time_breakdown.all_time.movie.duration }}</b><span>{{ watch_time_breakdown.all_time.movie.count }} plays</span></dd></div>
-              <div><dt><span class="st-dot st-dot-tv"></span>TV</dt><dd><b>{{ watch_time_breakdown.all_time.tv.duration }}</b><span>{{ watch_time_breakdown.all_time.tv.count }} episodes</span></dd></div>
-              <div><dt><span class="st-dot st-dot-anime"></span>Anime</dt><dd><b>{{ watch_time_breakdown.all_time.anime.duration }}</b><span>{{ watch_time_breakdown.all_time.anime.count }} episodes</span></dd></div>
-              <div class="is-total"><dt>Combined</dt><dd><b class="text-base-content">{{ total_watch_days_rounded }} day{{ total_watch_days_rounded|pluralize }}</b> <span class="text-ink-faint">(&asymp; {{ total_watch_hours_display }})</span></dd></div>
+              <div><dt><span class="st-dot st-dot-movie"></span>Movies</dt><dd><b>{{ watch_time_breakdown.all_time.movie.duration }}</b><span>{{ watch_time_breakdown.all_time.movie.count|thousands }} plays</span></dd></div>
+              <div><dt><span class="st-dot st-dot-tv"></span>TV</dt><dd><b>{{ watch_time_breakdown.all_time.tv.duration }}</b><span>{{ watch_time_breakdown.all_time.tv.count|thousands }} episodes</span></dd></div>
+              <div><dt><span class="st-dot st-dot-anime"></span>Anime</dt><dd><b>{{ watch_time_breakdown.all_time.anime.duration }}</b><span>{{ watch_time_breakdown.all_time.anime.count|thousands }} episodes</span></dd></div>
+              <div class="is-total"><dt>Combined</dt><dd><b class="text-base-content">{{ total_watch_days_rounded|thousands }} day{{ total_watch_days_rounded|pluralize }}</b> <span class="text-ink-faint">(&asymp; {{ total_watch_hours_display }})</span></dd></div>
             </dl>
           </div>
         </div>
@@ -190,9 +191,9 @@
           <div class="st-donut-mid"><span class="text-2xl font-bold tabular-nums" x-text="segments[active].pct + '%'">{{ sx.split.movie_pct }}%</span></div>
         </div>
         <div class="st-legend">
-          <button type="button" :class="active === 'movie' && 'is-active'" :aria-pressed="(pinned === 'movie').toString()" @pointerenter="$event.pointerType === 'mouse' && (hovered = 'movie')" @pointerleave="hovered = null" @click="toggle('movie')"><span class="st-dot st-dot-movie"></span><span class="flex-1 text-left">Movies</span><b class="tabular-nums">{{ sx.split.movie_pct }}%</b><span class="st-legend-hours tabular-nums">{{ sx.split.movie_hours }}</span></button>
-          <button type="button" :class="active === 'tv' && 'is-active'" :aria-pressed="(pinned === 'tv').toString()" @pointerenter="$event.pointerType === 'mouse' && (hovered = 'tv')" @pointerleave="hovered = null" @click="toggle('tv')"><span class="st-dot st-dot-tv"></span><span class="flex-1 text-left">TV shows</span><b class="tabular-nums">{{ sx.split.tv_pct }}%</b><span class="st-legend-hours tabular-nums">{{ sx.split.tv_hours }}</span></button>
-          <button type="button" :class="active === 'anime' && 'is-active'" :aria-pressed="(pinned === 'anime').toString()" @pointerenter="$event.pointerType === 'mouse' && (hovered = 'anime')" @pointerleave="hovered = null" @click="toggle('anime')"><span class="st-dot st-dot-anime"></span><span class="flex-1 text-left">Anime</span><b class="tabular-nums">{{ sx.split.anime_pct }}%</b><span class="st-legend-hours tabular-nums">{{ sx.split.anime_hours }}</span></button>
+          <button type="button" :class="active === 'movie' && 'is-active'" :aria-pressed="(pinned === 'movie').toString()" @pointerenter="$event.pointerType === 'mouse' && (hovered = 'movie')" @pointerleave="hovered = null" @click="toggle('movie')"><span class="st-dot st-dot-movie"></span><span class="flex-1 text-left">Movies</span><b class="tabular-nums">{{ sx.split.movie_pct }}%</b><span class="st-legend-hours tabular-nums">{{ sx.split.movie_hours|thousands }}</span></button>
+          <button type="button" :class="active === 'tv' && 'is-active'" :aria-pressed="(pinned === 'tv').toString()" @pointerenter="$event.pointerType === 'mouse' && (hovered = 'tv')" @pointerleave="hovered = null" @click="toggle('tv')"><span class="st-dot st-dot-tv"></span><span class="flex-1 text-left">TV shows</span><b class="tabular-nums">{{ sx.split.tv_pct }}%</b><span class="st-legend-hours tabular-nums">{{ sx.split.tv_hours|thousands }}</span></button>
+          <button type="button" :class="active === 'anime' && 'is-active'" :aria-pressed="(pinned === 'anime').toString()" @pointerenter="$event.pointerType === 'mouse' && (hovered = 'anime')" @pointerleave="hovered = null" @click="toggle('anime')"><span class="st-dot st-dot-anime"></span><span class="flex-1 text-left">Anime</span><b class="tabular-nums">{{ sx.split.anime_pct }}%</b><span class="st-legend-hours tabular-nums">{{ sx.split.anime_hours|thousands }}</span></button>
         </div>
       </div>
     </div>
@@ -201,18 +202,18 @@
   {# ---- When you watch --------------------------------------------- #}
   <section id="st-when" class="st-section" aria-labelledby="st-when-title">
     <div class="st-section-head">
-      <h2 id="st-when-title" class="st-section-title">When you watch</h2>
-      {% if sx.busiest %}<p class="text-ink-dim">Your busiest window is {{ sx.busiest }}</p>{% endif %}
+      <h2 id="st-when-title" class="st-section-title">When {{ st_watches }}</h2>
+      {% if sx.busiest %}<p class="text-ink-dim">{{ st_Poss }} busiest window is {{ sx.busiest }}</p>{% endif %}
     </div>
     <div class="st-row st-row-3">
       <div class="dash-tile">
         <div class="dash-tile-head"><h3 class="dash-tile-title">By hour</h3><span class="text-sm text-ink-dim">Plays, {{ period_labels.of }}</span></div>
         <ol class="st-bars st-bars-hour">
           {% for h in sx.by_hour %}
-            <li title="{{ h.hour|stringformat:'02d' }}:00: {{ h.plays }} play{{ h.plays|pluralize }}">
+            <li title="{{ h.hour|stringformat:'02d' }}:00: {{ h.plays|thousands }} play{{ h.plays|pluralize }}">
               <span class="st-bar-track"><span class="st-bar{% if h.peak %} is-peak bg-primary{% endif %}" style="height: {{ h.pct }}%"></span></span>
               <span class="st-bar-label">{{ h.label }}</span>
-              <span class="sr-only">{{ h.hour }}:00, {{ h.plays }} play{{ h.plays|pluralize }}</span>
+              <span class="sr-only">{{ h.hour }}:00, {{ h.plays|thousands }} play{{ h.plays|pluralize }}</span>
             </li>
           {% endfor %}
         </ol>
@@ -256,8 +257,8 @@
         <div class="st-parts">
           {% for bucket in sx.part_of_day %}
             <div>
-              <div class="st-part-head"><span><b>{{ bucket.label }}</b> <span class="text-ink-dim text-sm">{{ bucket.range }}</span></span><b class="tabular-nums">{{ bucket.count }}</b></div>
-              <div role="img" tabindex="0" aria-label="{{ bucket.count }} play{{ bucket.count|pluralize }}" class="st-track spool-tooltip" data-tooltip="{{ bucket.count }} play{{ bucket.count|pluralize }}"><span style="width:{{ bucket.pct }}%"></span></div>
+              <div class="st-part-head"><span><b>{{ bucket.label }}</b> <span class="text-ink-dim text-sm">{{ bucket.range }}</span></span><b class="tabular-nums">{{ bucket.count|thousands }}</b></div>
+              <div role="img" tabindex="0" aria-label="{{ bucket.count|thousands }} play{{ bucket.count|pluralize }}" class="st-track spool-tooltip" data-tooltip="{{ bucket.count }} play{{ bucket.count|pluralize }}"><span style="width:{{ bucket.pct }}%"></span></div>
             </div>
           {% endfor %}
         </div>
@@ -269,7 +270,7 @@
   <section id="st-titles" class="st-section" aria-labelledby="st-titles-title">
     <div class="st-section-head">
       <h2 id="st-titles-title" class="st-section-title">Most watched</h2>
-      <p class="text-ink-dim">The titles you came back to most {{ period_labels.in }}</p>
+      <p class="text-ink-dim">The titles {{ st_who }} came back to most {{ period_labels.in }}</p>
     </div>
     <div class="st-row st-row-2">
       {% include "tracker/partials/stats_top_titles.html" with rows=sx.most_movies heading="Movies" unit="movie" see_all=history_url|add:"?type=movie&sort=most_watched" %}
@@ -278,7 +279,7 @@
     <div class="st-row st-row-2">
       {% if sx.time_went %}
         <div class="dash-tile">
-          <div class="dash-tile-head"><h3 class="dash-tile-title">Where your time went</h3><span class="text-sm text-ink-dim">Share of {{ sx.time_went_total }} {{ period_labels.in }}</span></div>
+          <div class="dash-tile-head"><h3 class="dash-tile-title">Where {{ st_poss }} time went</h3><span class="text-sm text-ink-dim">Share of {{ sx.time_went_total|thousands }} {{ period_labels.in }}</span></div>
           <ol class="st-went">
             {% for r in sx.time_went %}
               <li>
@@ -295,12 +296,12 @@
       {% endif %}
       {% if sx.ratings %}
         <div class="dash-tile">
-          <div class="dash-tile-head"><h3 class="dash-tile-title">Your ratings</h3><span class="text-sm text-ink-dim">{{ sx.rated }} rated, watched {{ period_labels.in }}</span></div>
+          <div class="dash-tile-head"><h3 class="dash-tile-title">{{ st_Poss }} ratings</h3><span class="text-sm text-ink-dim">{{ sx.rated|thousands }} rated, watched {{ period_labels.in }}</span></div>
           <div class="st-rating-avg">{% icon "star-fill" "w-7 h-7 text-primary" %}<b class="tabular-nums">{{ sx.rating_avg }}</b><span class="text-ink-dim">average</span></div>
           <ol class="st-bars st-bars-rating">
             {% for b in sx.ratings %}
               <li>
-                <span class="st-bar-value{% if b.peak %} is-peak text-primary font-semibold{% endif %}">{{ b.count }}</span>
+                <span class="st-bar-value{% if b.peak %} is-peak text-primary font-semibold{% endif %}">{{ b.count|thousands }}</span>
                 <span class="st-bar-track"><span class="st-bar{% if b.peak %} is-peak bg-primary{% endif %}" style="height: {{ b.pct }}%"></span></span>
                 <span class="st-bar-label">{{ b.score }}</span>
               </li>
@@ -314,8 +315,8 @@
   {# ---- Your taste ------------------------------------------------- #}
   <section id="st-taste" class="st-section" aria-labelledby="st-taste-title">
     <div class="st-section-head">
-      <h2 id="st-taste-title" class="st-section-title">Your taste</h2>
-      <p class="text-ink-dim">Genres, where your plays came from and when your titles were made</p>
+      <h2 id="st-taste-title" class="st-section-title">{{ st_Poss }} taste</h2>
+      <p class="text-ink-dim">Genres, where {{ st_poss }} plays came from and when {{ st_poss }} titles were made</p>
     </div>
     <div class="st-row st-row-2">
       {% include "tracker/partials/lazy_block.html" with wrapper_class="dash-tile" url=genre_breakdown_url trigger="intersect once" skeleton="tracker/partials/skeleton_stats_genres.html" heading="Genres" label="genres" %}
@@ -331,7 +332,7 @@
           </div>
           {% if sx.countries %}
             <div class="dash-tile">
-              <div class="dash-tile-head"><h3 class="dash-tile-title">Countries</h3><span class="text-sm text-ink-dim">{{ sx.country_count }} {{ period_labels.in }}</span></div>
+              <div class="dash-tile-head"><h3 class="dash-tile-title">Countries</h3><span class="text-sm text-ink-dim">{{ sx.country_count|thousands }} {{ period_labels.in }}</span></div>
               <ol class="st-list">
                 {% for c in sx.countries %}
                   <li><div class="st-part-head"><span class="font-medium">{{ c.name }}</span><b class="tabular-nums">{{ c.pct }}%</b></div><div class="st-track"><span style="width: {{ c.pct }}%"></span></div></li>
@@ -346,8 +347,8 @@
             <ol class="st-bars st-bars-decades">
               {% for d in sx.release_years.decades %}
                 <li>
-                  <span class="st-bar-value{% if d.pct == 100 %} is-peak text-primary font-semibold{% endif %}">{{ d.count }}</span>
-                  <span class="st-bar-track"><span role="img" tabindex="0" aria-label="{{ d.label }}, {{ d.count }} title{{ d.count|pluralize }}" class="st-bar{% if d.pct == 100 %} is-peak bg-primary{% endif %}" style="height:{{ d.pct }}%"></span></span>
+                  <span class="st-bar-value{% if d.pct == 100 %} is-peak text-primary font-semibold{% endif %}">{{ d.count|thousands }}</span>
+                  <span class="st-bar-track"><span role="img" tabindex="0" aria-label="{{ d.label }}, {{ d.count|thousands }} title{{ d.count|pluralize }}" class="st-bar{% if d.pct == 100 %} is-peak bg-primary{% endif %}" style="height:{{ d.pct }}%"></span></span>
                   <span class="st-bar-label">{{ d.label }}</span>
                 </li>
               {% endfor %}
@@ -365,7 +366,7 @@
     <section id="st-people" class="st-section" aria-labelledby="st-people-title">
       <div class="st-section-head">
         <h2 id="st-people-title" class="st-section-title">People and studios</h2>
-        <p class="text-ink-dim">Who you watched the most of {{ period_labels.in }}</p>
+        <p class="text-ink-dim">Who {{ st_who }} watched the most of {{ period_labels.in }}</p>
       </div>
       <div class="st-row st-row-3 st-row-even">
         {% for kind, rows in sx.people.items %}
@@ -378,7 +379,7 @@
                   <li class="{% if forloop.first %}is-first{% endif %}"{% if forloop.counter > 5 %} x-show="all" x-cloak{% endif %}>
                     <span class="st-initials" aria-hidden="true">{{ p.name|initials }}</span>
                     <span class="min-w-0 flex-1"><span class="block font-semibold truncate">{{ p.name }}</span><span class="block text-sm text-ink-dim">{{ p.label }}</span></span>
-                    {% if not forloop.first %}<span class="text-ink-dim tabular-nums">{{ forloop.counter }}</span>{% endif %}
+                    {% if not forloop.first %}<span class="text-ink-dim tabular-nums">{{ forloop.counter|thousands }}</span>{% endif %}
                   </li>
                 {% endfor %}
               </ol>
@@ -431,7 +432,7 @@
       {# Latest earned first (mockup 12); pinned badges keep their own switch. #}
       <div class="dash-tile" x-data="{ bd: '{% if badge_latest %}latest{% else %}pinned{% endif %}' }">
         <div class="dash-tile-head">
-          <h3 class="dash-tile-title" {% if badge_latest and badge_summary.pinned %}x-text="bd === 'latest' ? 'Latest badges' : 'Pinned badges'"{% endif %}>{% if badge_latest %}Latest badges{% elif badge_summary.pinned %}Pinned badges{% else %}Your badges{% endif %}</h3>
+          <h3 class="dash-tile-title" {% if badge_latest and badge_summary.pinned %}x-text="bd === 'latest' ? 'Latest badges' : 'Pinned badges'"{% endif %}>{% if badge_latest %}Latest badges{% elif badge_summary.pinned %}Pinned badges{% else %}{{ st_Poss }} badges{% endif %}</h3>
           <div class="flex items-center gap-4">
             {% if badge_latest and badge_summary.pinned %}
               <div class="seg seg-sm" role="group" aria-label="Show">

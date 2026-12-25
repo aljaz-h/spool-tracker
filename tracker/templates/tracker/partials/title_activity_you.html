@@ -1,0 +1,67 @@
+{% load icons %}{# context: title, activity (title_activity.build_tv / build_movie). 0.208.2, mockups 47 (TV and anime) and 48 (movies): the numbers in one dark inset tile, the chart (or the line of viewings), then the rows. #}
+<div class="ta">
+  <dl class="ta-stats">
+    {% for s in activity.stats %}
+      <div class="ta-stat">
+        <dt>{{ s.label }}{% if s.sub %}<span class="ta-sub">{{ s.sub }}</span>{% endif %}</dt>
+        <dd class="ta-fig">{{ s.value }}</dd>
+      </div>
+    {% endfor %}
+  </dl>
+
+  {% if activity.kind == "tv" %}
+    <section class="ta-chart-wrap" aria-labelledby="ta-chart-title" x-data="{ tip: '' }">
+      <div class="ta-chart-head">
+        <h3 id="ta-chart-title" class="ta-title">{{ activity.chart_title }}</h3>
+        <p class="ta-tip" aria-live="polite" x-text="tip" x-show="tip" x-cloak></p>
+      </div>
+      <div class="ta-chart" role="list" @mouseleave="tip = ''">
+        {% for b in activity.bars %}
+          <div class="ta-col" role="listitem">
+            <button type="button" class="ta-bar{% if b.peak %} is-peak{% endif %}{% if not b.count %} is-empty{% endif %}"
+              aria-label="{{ b.title }}" data-tip="{{ b.title }}"
+              @mouseenter="tip = $el.dataset.tip" @focus="tip = $el.dataset.tip" @click="tip = $el.dataset.tip" @blur="tip = ''">
+              <span style="height: {% if b.count %}max(8%, {{ b.pct }}%){% else %}4px{% endif %}">{% if b.count %}<em class="ta-n" aria-hidden="true">{{ b.count }}</em>{% endif %}</span>
+            </button>
+            <span class="ta-axis" aria-hidden="true">{{ b.label }}</span>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section aria-labelledby="ta-plays-title">
+      <h3 id="ta-plays-title" class="sr-only">Plays by month</h3>
+      <div class="ta-rows">
+        {% include "tracker/partials/title_activity_rows.html" %}
+      </div>
+    </section>
+  {% else %}
+    {% if activity.line %}
+      <section class="ta-line-wrap" aria-labelledby="ta-line-title">
+        <h3 id="ta-line-title" class="ta-title">Every time you watched it</h3>
+        <div class="ta-line" role="list">
+          {% for d in activity.line.dots %}
+            <span role="listitem" class="ta-dot{% if d.first %} is-first{% endif %}{% if d.count > 1 %} is-many{% endif %}" style="left: {{ d.left }}%" title="{{ d.title }}"><span class="sr-only">{{ d.title }}</span>{% if d.count > 1 %}<span aria-hidden="true">{{ d.count }}</span>{% endif %}</span>
+          {% endfor %}
+        </div>
+        <div class="ta-ticks" aria-hidden="true">
+          {% for t in activity.line.ticks %}<span style="left: {{ t.left }}%">{{ t.label }}</span>{% endfor %}
+        </div>
+      </section>
+    {% endif %}
+
+    <section aria-labelledby="ta-plays-title">
+      <h3 id="ta-plays-title" class="sr-only">Every viewing</h3>
+      <div class="ta-rows">
+        {% include "tracker/partials/title_activity_rows.html" %}
+      </div>
+      <button
+        type="button"
+        hx-post="{% url 'title_mark_watched' title.pk %}"
+        hx-target="#watched-btn-detail-{{ title.pk }}"
+        hx-swap="outerHTML"
+        class="btn btn-soft btn-sm rounded-full mt-4"
+      >{% icon "plus" "w-4 h-4" %}Log another viewing</button>
+    </section>
+  {% endif %}
+</div>

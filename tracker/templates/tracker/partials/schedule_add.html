@@ -12,7 +12,7 @@
   {% if add_form.titles %}
     <label class="block">
       <span class="sch-eyebrow block mb-1">Title</span>
-      <select name="title" required class="select w-full bg-base-300 min-h-11" @change="kind = $event.target.selectedOptions[0].dataset.kind">
+      <select data-dd name="title" required class="select w-full bg-base-300 min-h-11" @change="kind = $event.target.selectedOptions[0].dataset.kind">
         <option value="" data-kind="">Choose&hellip;</option>
         {% for t in add_form.titles %}<option value="{{ t.id }}" data-kind="{{ t.kind }}">{{ t.name }}</option>{% endfor %}
       </select>
@@ -20,16 +20,16 @@
     <div class="flex items-end gap-2">
       <label class="block flex-1 min-w-0">
         <span class="sch-eyebrow block mb-1">Day</span>
-        <input type="date" name="date" value="{{ add_form.date|date:'Y-m-d' }}" min="{{ add_form.date|date:'Y-m-d' }}" required class="sch-time w-full">
+        <input type="text" data-picker="date" name="date" value="{{ add_form.date|date:'Y-m-d' }}" min="{{ add_form.date|date:'Y-m-d' }}" required class="sch-time w-full">
       </label>
       <label class="block">
         <span class="sch-eyebrow block mb-1">From</span>
-        <input type="time" name="time" value="{{ add_form.time }}" required class="sch-time">
+        <input type="text" data-picker="time" name="time" value="{{ add_form.time }}" required class="sch-time">
       </label>
     </div>
     <label class="block" x-show="kind === 'tv' || kind === 'anime'" x-cloak>
       <span class="sch-eyebrow block mb-1">Episodes</span>
-      <select name="count" class="select bg-base-300 min-h-11">
+      <select data-dd name="count" class="select bg-base-300 min-h-11">
         {% for n in "123456" %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
       </select>
     </label>

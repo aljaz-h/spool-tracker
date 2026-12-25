@@ -8,13 +8,13 @@
   </div>
   {% if not is_all_time %}
   {# The options carry plain numbers; static/js/wrapped-actions.js builds the address from them. #}
-  <select class="wp-select" aria-label="Year" data-wp-nav="year" data-wp-kind="{% if kind == 'monthly' %}monthly{% elif is_review %}review{% else %}yearly{% endif %}" data-wp-month="{{ month }}">
+  <select data-dd class="wp-select" aria-label="Year" data-wp-nav="year" data-wp-kind="{% if kind == 'monthly' %}monthly{% elif is_review %}review{% else %}yearly{% endif %}" data-wp-month="{{ month }}">
     {% for y in years %}
       <option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}</option>
     {% endfor %}
   </select>
   {% if kind == 'monthly' %}
-    <select class="wp-select" aria-label="Month" data-wp-nav="month" data-wp-year="{{ year }}">
+    <select data-dd class="wp-select" aria-label="Month" data-wp-nav="month" data-wp-year="{{ year }}">
       {% for m, name in months %}
         <option value="{{ m }}" {% if m == month %}selected{% endif %}>{{ name }}</option>
       {% endfor %}

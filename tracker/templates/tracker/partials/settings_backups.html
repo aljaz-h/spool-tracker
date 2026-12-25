@@ -102,7 +102,7 @@
                 <input type="hidden" name="enabled" value="{% if d.enabled %}0{% else %}1{% endif %}">
                 <button type="submit" class="s-link inline-flex min-h-11 items-center">{% if d.enabled %}Pause backups{% else %}Resume backups{% endif %}</button>
               </form>
-              <form method="post" action="{% url 'backup_destination_delete' kind %}" onsubmit="return confirm('Stop backing up to {{ row.label|escapejs }}? Backups already saved there are kept.');">
+              <form method="post" action="{% url 'backup_destination_delete' kind %}" data-confirm="Stop backing up to {{ row.label }}? Backups already saved there are kept." data-confirm-label="Stop backing up">
                 {% csrf_token %}
                 <button type="submit" class="s-link inline-flex min-h-11 items-center">Remove</button>
               </form>

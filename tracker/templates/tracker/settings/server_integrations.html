@@ -199,7 +199,7 @@
                   </button>
                   <form
                     method="post" action="{% url 'revoke_service_api_key' key.pk %}"
-                    onsubmit="return confirm('Revoke the &quot;{{ key.name|escapejs }}&quot; key? Anything still using it will get 401s immediately.');"
+                    data-confirm="Revoke the &quot;{{ key.name }}&quot; key? Anything still using it will get 401s immediately." data-confirm-label="Revoke key"
                   >
                     {% csrf_token %}
                     <button type="submit" title="Revoke" aria-label="Revoke {{ key.name }}" class="s-btn s-btn-icon hover:!text-error">{% icon "trash-2" "w-5 h-5" %}</button>

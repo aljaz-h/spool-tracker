@@ -143,8 +143,10 @@ def choose_layout(media_type, plays):
     return "months"
 
 
-def episodes_label(plays, multi_season):
-    """E1-E3 / E4 / S1E9-S2E2; runs of consecutive episodes collapse."""
+def episodes_label(plays, multi_season, joiner="–"):
+    """E1-E3 / E4 / S1E9-S2E2; runs of consecutive episodes collapse.
+    joiner goes between a run's first and last episode (the profile popup
+    uses " to ")."""
     codes = sorted({(p.season, p.episode) for p in plays if p.episode is not None})
     if not codes:
         return ""
@@ -159,8 +161,8 @@ def episodes_label(plays, multi_season):
         else:
             runs.append([(season, ep), (season, ep)])
     if len(runs) > 3:
-        return f"{code(*runs[0][0])}–{code(*runs[-1][1])}"
-    return ", ".join(code(*a) if a == b else f"{code(*a)}–{code(*b)}" for a, b in runs)
+        return f"{code(*runs[0][0])}{joiner}{code(*runs[-1][1])}"
+    return ", ".join(code(*a) if a == b else f"{code(*a)}{joiner}{code(*b)}" for a, b in runs)
 
 
 def _pct(dt, start, end):

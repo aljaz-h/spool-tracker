@@ -56,7 +56,7 @@
             {% if rs.title.poster_url %}<img src="{{ rs.title.poster_url|poster_size:"w92" }}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">{% endif %}
           </div>
           <span class="min-w-0 flex-1 text-[13px] truncate {% if group.date == today %}text-base-content font-medium{% else %}text-ink-dim{% endif %} group-hover:text-base-content">{{ rs.title.name }}</span>
-          <span class="flex-none text-[12.5px] {% if rs.episode %}font-mono{% endif %} text-ink-faint">
+          <span class="flex-none text-[12.5px] {% if rs.episode %}tabular-nums{% endif %} text-ink-faint">
             {% if rs.episode %}{% epcode rs.episode.season rs.episode.episode %}{% else %}{{ rs.get_release_type_display }}{% endif %}{% if rs.has_exact_time %}<span class="font-sans text-ink-dim">, {{ rs.release_date|time:time_format_str }}</span>{% endif %}
           </span>
         </a>

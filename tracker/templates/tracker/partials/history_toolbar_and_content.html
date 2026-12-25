@@ -67,7 +67,7 @@
     {% if all_profiles|length > 1 and active_profile %}
       <label class="lst-sort">
         <span class="text-ink-dim">Who</span>
-        <select aria-label="Whose history" @change.stop="window.location.href = $event.target.value">
+        <select data-dd aria-label="Whose history" @change.stop="window.location.href = $event.target.value">
           {% for p in all_profiles %}
             {% if p.pk == active_profile.pk %}
               <option value="{% url 'history' %}" {% if p.pk == profile.pk %}selected{% endif %}>{{ p.display_name }} (you)</option>
@@ -116,7 +116,7 @@
         <div class="flex flex-col gap-4 px-4 pb-4">
           <label class="block">
             <span class="block text-sm text-ink-dim mb-1.5">Period</span>
-            <select name="period" aria-label="Period" class="select w-full rounded-full">
+            <select data-dd name="period" aria-label="Period" class="select w-full rounded-full">
               <option value="all" {% if period == "all" %}selected{% endif %}>All time</option>
               <option value="today" {% if period == "today" %}selected{% endif %}>Today</option>
               <option value="yesterday" {% if period == "yesterday" %}selected{% endif %}>Yesterday</option>
@@ -127,7 +127,7 @@
           </label>
           <label class="block">
             <span class="block text-sm text-ink-dim mb-1.5">Sort</span>
-            <select name="sort" aria-label="Sort" class="select w-full rounded-full">
+            <select data-dd name="sort" aria-label="Sort" class="select w-full rounded-full">
               <option value="new" {% if sort == "new" %}selected{% endif %}>Newest first</option>
               <option value="old" {% if sort == "old" %}selected{% endif %}>Oldest first</option>
               <option value="most_watched" {% if sort == "most_watched" %}selected{% endif %}>Most watched</option>
