@@ -713,6 +713,30 @@
     });
   }, true);
 
+  // ---------------------------------------------------------------- pinned bars
+  // A sticky bar marked data-stick-bg gets .is-stuck while it is pinned, so
+  // it only paints the page colour behind itself then (title page tabs: see
+  // .tl-tabs in app.css). Checked once per frame while scrolling.
+  const trackStuck = () => {
+    const bars = document.querySelectorAll('[data-stick-bg]');
+    if (!bars.length) return;
+    const update = () => bars.forEach((bar) => {
+      const style = getComputedStyle(bar);
+      const pin = parseFloat(style.top) || 0;
+      bar.classList.toggle('is-stuck', style.position === 'sticky' && bar.getBoundingClientRect().top <= pin + 0.5);
+    });
+    let queued = false;
+    const later = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; update(); });
+    };
+    window.addEventListener('scroll', later, { passive: true });
+    window.addEventListener('resize', later, { passive: true });
+    update();
+  };
+  document.addEventListener('DOMContentLoaded', trackStuck);
+
   // ---------------------------------------------------------------- start
   const scan = (root) => {
     if (!root || !root.querySelectorAll) return;
