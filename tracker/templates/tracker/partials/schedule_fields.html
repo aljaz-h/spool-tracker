@@ -58,7 +58,7 @@
   {% if not setup %}
     <div x-show="mode === 'auto'">
       <label class="sch-eyebrow mb-1.5 block" for="sch-focus">Focus on one show</label>
-      <select id="sch-focus" name="focus_title" class="select bg-base-200 border-line w-full min-h-11">
+      <select data-dd id="sch-focus" name="focus_title" class="select bg-base-200 border-line w-full min-h-11">
         <option value="">Off, use my lists</option>
         {% for t in settings.focus_choices %}
           <option value="{{ t.pk }}"{% if plan.focus_title_id == t.pk %} selected{% endif %}>{{ t.name }}</option>
@@ -82,9 +82,9 @@
               <span>{{ row.name }}</span>
             </label>
             <div class="sch-free-times" x-show="on"{% if not row.free %} x-cloak{% endif %}>
-              <input type="time" name="day_start_{{ row.index }}" value="{{ row.eff_start }}" x-model="s" class="sch-time" aria-label="{{ row.name }} from">
+              <input type="text" data-picker="time" name="day_start_{{ row.index }}" value="{{ row.eff_start }}" x-model="s" class="sch-time" aria-label="{{ row.name }} from">
               <span class="text-ink-dim text-[13px]">to</span>
-              <input type="time" name="day_end_{{ row.index }}" value="{{ row.eff_end }}" x-model="e" class="sch-time" aria-label="{{ row.name }} until">
+              <input type="text" data-picker="time" name="day_end_{{ row.index }}" value="{{ row.eff_end }}" x-model="e" class="sch-time" aria-label="{{ row.name }} until">
               <span class="sch-free-note" x-show="s !== '{{ plan.window_start|time:'H:i' }}' || e !== '{{ plan.window_end|time:'H:i' }}'"{% if not row.own_time %} x-cloak{% endif %}>Own time</span>
             </div>
             <span class="sch-free-note" x-show="!on"{% if row.free %} x-cloak{% endif %}>Not planned</span>
@@ -109,9 +109,9 @@
   <div>
     <div class="sch-eyebrow mb-1.5">Window</div>
     <div class="flex items-center gap-2">
-      <input type="time" name="window_start" value="{{ plan.window_start|time:'H:i' }}" class="sch-time" aria-label="Free from">
+      <input type="text" data-picker="time" name="window_start" value="{{ plan.window_start|time:'H:i' }}" class="sch-time" aria-label="Free from">
       <span class="text-ink-dim text-[12px]">to</span>
-      <input type="time" name="window_end" value="{{ plan.window_end|time:'H:i' }}" class="sch-time" aria-label="Free until">
+      <input type="text" data-picker="time" name="window_end" value="{{ plan.window_end|time:'H:i' }}" class="sch-time" aria-label="Free until">
     </div>
     {% if not setup %}
       <details class="mt-2 group">
@@ -121,9 +121,9 @@
             {% if row.free %}
               <div class="flex items-center gap-2 text-[12px]">
                 <span class="w-8 text-ink-dim">{{ row.name }}</span>
-                <input type="time" name="day_start_{{ row.index }}" value="{{ row.start }}" class="sch-time" aria-label="{{ row.name }} from">
+                <input type="text" data-picker="time" name="day_start_{{ row.index }}" value="{{ row.start }}" class="sch-time" aria-label="{{ row.name }} from">
                 <span class="text-ink-faint">to</span>
-                <input type="time" name="day_end_{{ row.index }}" value="{{ row.end }}" class="sch-time" aria-label="{{ row.name }} until">
+                <input type="text" data-picker="time" name="day_end_{{ row.index }}" value="{{ row.end }}" class="sch-time" aria-label="{{ row.name }} until">
               </div>
             {% endif %}
           {% endfor %}

@@ -6318,6 +6318,26 @@ class SettingsTimezoneTests(TestCase):
         self.assertContains(resp, "Time zone")
         self.assertContains(resp, "Server default")
 
+    def test_timezone_menu_groups_cities_by_region(self):
+        # Mockup 49: "Suggested" (Server default, its city on the right), then
+        # regions with city names only; the stored value is still the zone.
+        self.profile.timezone = "Europe/Ljubljana"
+        self.profile.save(update_fields=["timezone"])
+        html = self.client.get(reverse("settings")).content.decode()
+        self.assertIn('<optgroup label="Suggested">', html)
+        self.assertRegex(html, r'<option value="" data-count="[^"]+" title="[^"]+">Server default</option>')
+        europe = html.split('<optgroup label="Europe">', 1)[1].split("</optgroup>", 1)[0]
+        self.assertIn('<option value="Europe/Ljubljana" title="Europe/Ljubljana" selected>Ljubljana</option>', europe)
+        self.assertNotIn(">Europe/Ljubljana</option>", html)
+
+    def test_timezone_city_names(self):
+        from tracker.views import timezone_city
+
+        self.assertEqual(timezone_city("Europe/Ljubljana"), "Ljubljana")
+        self.assertEqual(timezone_city("America/New_York"), "New York")
+        self.assertEqual(timezone_city("America/Argentina/Buenos_Aires"), "Buenos Aires (Argentina)")
+        self.assertEqual(timezone_city("UTC"), "UTC")
+
     def test_saves_a_valid_timezone(self):
         self.client.post(reverse("save_appearance"), {"timezone": "America/New_York"})
         self.profile.refresh_from_db()
@@ -9354,15 +9374,14 @@ class CombinedLogsTests(TestCase):
         self.assertEqual(page.object_list[0]["action"], "Sync, Trakt")
 
     def test_date_range_filters_out_entries_outside_it(self):
-        from datetime import date
-
         from django.utils import timezone
 
         in_range = DataLog.objects.create(profile=self.profile, action=DataLog.Action.IMPORT, status=DataLog.Status.SUCCESS)
         out_of_range = DataLog.objects.create(profile=self.profile, action=DataLog.Action.EXPORT, status=DataLog.Status.SUCCESS)
         DataLog.objects.filter(pk=out_of_range.pk).update(created_at=timezone.now() - timedelta(days=30))
 
-        today = date.today()
+        # The server's day (what the __date filter uses), not the computer's.
+        today = timezone.localdate()
         page = selectors.combined_logs(None, date_from=today, date_to=today)
 
         self.assertEqual(len(page.object_list), 1)
@@ -11581,7 +11600,8 @@ class ProfilePopupViewTests(TestCase):
 
     def test_shows_the_new_figures_and_labels(self):
         resp = self.client.get(reverse("profile_popup", args=[self.target.id]))
-        for label in ("Member since", "Movies", "Shows finished", "Watch time", "Streak", "Full stats", "Recently watched"):
+        # 0.208.2 (mockup 43): lower-case figure labels; a profile made today says "Joined today".
+        for label in ("Joined today", "movie", "show", "hours watched", "best streak", "Full stats", "Recently watched"):
             self.assertContains(resp, label)
         self.assertContains(resp, 'aria-labelledby="popup-time-heading"')
         self.assertContains(resp, 'id="profile-popup-title"')
@@ -11598,7 +11618,7 @@ class ProfilePopupViewTests(TestCase):
         movie = Title.objects.create(media_type=MediaType.MOVIE, name="Fresh Movie", year=2024, runtime_minutes=120)
         WatchEvent.objects.create(profile=self.target, title=movie, watched_at=timezone.now())
         resp = self.client.get(reverse("profile_popup", args=[self.target.id]))
-        self.assertContains(resp, "2 h")
+        self.assertContains(resp, "2 hours")
         self.assertNotContains(resp, "Combined")
         self.assertNotRegex(resp.content.decode(), r"\d+d \d+h \d+m")
 
@@ -11606,7 +11626,7 @@ class ProfilePopupViewTests(TestCase):
         Profile.objects.filter(pk=self.target.pk).update(share_activity=False)
         resp = self.client.get(reverse("profile_popup", args=[self.target.id]))
         self.assertContains(resp, "PopupTarget")
-        self.assertContains(resp, "Member since")
+        self.assertContains(resp, "Joined today")  # 0.208.2: "Member since" for anyone who joined before today
         self.assertContains(resp, "keeps their activity private")
         body = resp.content.decode()
         for leaked in ("Watched By Target", "Shows finished", "Taste match", "Watched by both", "Full stats", "Top genres", "Recently watched", "Movies"):
@@ -11618,7 +11638,10 @@ class ProfilePopupViewTests(TestCase):
         viewer = Profile.objects.get(user__username="popupviewer")
         Profile.objects.filter(pk=viewer.pk).update(share_activity=False)
         resp = self.client.get(reverse("profile_popup", args=[viewer.pk]))
-        self.assertContains(resp, "Recently watched")
+        # 0.208.2: with no plays yet one's own popup says so instead of an empty "Recently watched".
+        self.assertContains(resp, "You haven't watched anything yet")
+        self.assertNotContains(resp, "keeps their activity private")
+        self.assertContains(resp, "Full stats")
         self.assertNotIn("you_and", resp.context)
 
     def test_you_and_section_hides_figures_that_cannot_be_computed(self):
@@ -11632,9 +11655,9 @@ class ProfilePopupViewTests(TestCase):
         attach_genres(shared, ["Comedy"])
         WatchEvent.objects.create(profile=viewer, title=shared, watched_at="2024-02-01T00:00:00Z")
         resp = self.client.get(reverse("profile_popup", args=[self.target.id]))
-        self.assertContains(resp, "Taste match")
-        self.assertContains(resp, "Watched by both")
-        self.assertContains(resp, "Shared favourite")
+        self.assertContains(resp, "taste match")  # 0.208.2: lower-case labels under the figures
+        self.assertContains(resp, "both seen")
+        self.assertContains(resp, "shared favourite")
         self.assertEqual(resp.context["you_and"], {"match": 100, "both": 1, "genre": "Comedy"})
 
     def test_recently_watched_groups_a_shows_episodes_and_links_to_the_title(self):
@@ -11648,7 +11671,7 @@ class ProfilePopupViewTests(TestCase):
         resp = self.client.get(reverse("profile_popup", args=[self.target.id]))
         groups = [g for g in resp.context["recent_groups"] if g["title"] == show]
         self.assertEqual(len(groups), 1)
-        self.assertEqual(groups[0]["detail"], "E1\u2013E4, 2 sittings")
+        self.assertEqual(groups[0]["detail"], "S1E1 to S1E4, 2 sittings")  # 0.208.2: always the season
         self.assertContains(resp, reverse("title_detail", args=[show.pk]))
 
     def test_recently_watched_movie_rows_show_their_rating(self):
@@ -11782,11 +11805,12 @@ class PopupSelectorTests(TestCase):
         self.assertEqual(selectors.watched_by_both(self.a, self.b), 0)
 
     def test_days_or_hours(self):
-        self.assertEqual(selectors.days_or_hours(0), "0 h")
-        self.assertEqual(selectors.days_or_hours(120), "2 h")
-        self.assertEqual(selectors.days_or_hours(24 * 60), "1 d")
-        self.assertEqual(selectors.days_or_hours(25 * 24 * 60 + 8 * 60), "25 d")
-        self.assertEqual(selectors.days_or_hours(1500 * 60 * 24), "1,500 d")
+        self.assertEqual(selectors.days_or_hours(0), "0 hours")
+        self.assertEqual(selectors.days_or_hours(60), "1 hour")
+        self.assertEqual(selectors.days_or_hours(120), "2 hours")
+        self.assertEqual(selectors.days_or_hours(24 * 60), "1 day")
+        self.assertEqual(selectors.days_or_hours(25 * 24 * 60 + 8 * 60), "25 days")
+        self.assertEqual(selectors.days_or_hours(1500 * 60 * 24), "1,500 days")
 
 
 class MemberScopedViewsTests(TestCase):
@@ -12833,6 +12857,12 @@ class SeedDemoCommandTests(TestCase):
 
         mock_find_match.return_value = {"id": 1, "kind": "movie", "poster_url": "https://image.tmdb.org/t/p/w500/x.jpg"}
         mock_details.return_value = self._mock_details()
+        # seed_demo spreads plays 1-3 a day at random; about 1 run in 40 ran
+        # out of plays before today and the streak read 6. A fixed seed makes
+        # the data the same every run; the checks below are unchanged.
+        import random
+
+        random.seed(0)
         call_command("seed_demo")
 
         demo = Profile.objects.get(display_name="Demo")
@@ -17912,7 +17942,14 @@ class ActivityFeedGroupingTests(TestCase):
                 episode=Episode.objects.get(title=self.show, season=1, episode=1 + i),
                 watched_at=self.now - timedelta(minutes=minutes_ago),
             )
+        # 0.208.2: the total comes from TMDB, never from the local Episode rows.
         feed = selectors.activity_feed()
+        self.assertFalse(feed[0]["completed_series"])
+        self.assertIsNone(feed[0]["total_episodes"])
+        self.show.external_ids = {"tmdb": 77}
+        self.show.save()
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value={"number_of_episodes": 5, "seasons": [{"season_number": 1, "episode_count": 5}]}):
+            feed = selectors.activity_feed()
         self.assertFalse(feed[0]["completed_series"])
         self.assertEqual(feed[0]["total_episodes"], 5)
 
@@ -17933,7 +17970,15 @@ class ActivityFeedGroupingTests(TestCase):
                 episode=Episode.objects.get(title=self.show, season=1, episode=1 + i),
                 watched_at=self.now - timedelta(minutes=minutes_ago),
             )
+        # 0.208.2: without a TMDB total nothing is called finished (the local
+        # rows are only what has been touched); with one, the finale is.
         feed = selectors.activity_feed()
+        self.assertFalse(feed[0]["completed_series"])
+        self.assertIsNone(feed[0]["total_episodes"])
+        self.show.external_ids = {"tmdb": 77}
+        self.show.save()
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value={"number_of_episodes": 3, "seasons": [{"season_number": 1, "episode_count": 3}]}):
+            feed = selectors.activity_feed()
         self.assertTrue(feed[0]["completed_series"])
         self.assertEqual(feed[0]["total_episodes"], 3)
 
@@ -18432,7 +18477,7 @@ class TitleDetailViewTests(TestCase):
             original_language_display={"code": "ja", "name": "Japanese", "flag": "🇯🇵"}
         )
         resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
-        self.assertContains(resp, "🇯🇵")
+        self.assertNotContains(resp, "🇯🇵")  # 0.208.2: no flag (Windows shows it as the letters "jp")
         self.assertContains(resp, "Japanese")
         self.assertContains(resp, reverse("movies", args=["popular"]) + "?language=ja")
 
@@ -18444,7 +18489,7 @@ class TitleDetailViewTests(TestCase):
             countries_display=[{"code": "JP", "name": "Japan", "flag": "🇯🇵"}]
         )
         resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
-        self.assertContains(resp, "🇯🇵")
+        self.assertNotContains(resp, "🇯🇵")  # 0.208.2: no flag (Windows shows it as the letters "jp")
         self.assertContains(resp, "Japan")
         self.assertContains(resp, reverse("movies", args=["popular"]) + "?origin_country=JP")
 
@@ -22238,7 +22283,7 @@ class TitleMarkSeasonWatchedTests(TestCase):
         resp = self.client.get(reverse("title_episodes", args=[self.title.pk]), {"season": 1})
         cards = {c["number"]: c for c in resp.context["season_cards"]}
         self.assertEqual([cards[n]["state"] for n in (1, 2, 3)], ["in_progress", "not_started", "announced"])
-        self.assertContains(resp, 'aria-label="Season 1"')
+        self.assertContains(resp, '<span class="season-tile-name">Season 1</span>')  # 0.208.2: the visible name labels the tile
         self.assertContains(resp, "Apr 4, 2026")
         self.assertContains(resp, "Jan 10, 2027")
         self.assertContains(resp, "Announced")
@@ -22266,7 +22311,8 @@ class TitleMarkSeasonWatchedTests(TestCase):
         mock_season.return_value = self._season(["Ep1", "Ep2"])
         resp = self.client.get(reverse("title_episodes", args=[self.title.pk]), {"season": 1})
         self.assertEqual(resp.context["season_cards"][0]["state"], "not_started")
-        self.assertContains(resp, "0 of 2")
+        self.assertContains(resp, "2 episodes")  # 0.208.2: an unstarted season reads "2 episodes", not "0 of 2"
+        self.assertNotContains(resp, "Announced")
 
 
 class TitleUnmarkSeasonWatchedTests(TestCase):
@@ -23536,8 +23582,10 @@ class EpisodeMarkWatchedTests(TestCase):
         # feature this test predates. Both are real 6h-cached TMDB lookups
         # (tmdb._list_request), so the repeat costs nothing extra in
         # production; call_count here just documents that it's exactly
-        # these two, not something unbounded.
-        self.assertEqual(mock_season.call_count, 2)
+        # these two, not something unbounded. 0.208.2: plus a third, cache-only
+        # one from the Activity tab's "You" view (episode pictures for the
+        # history card that rides along), so three.
+        self.assertEqual(mock_season.call_count, 3)
         self.assertEqual({c.args for c in mock_season.call_args_list}, {("99", 1)})
 
     @patch("tracker.integrations.tmdb.get_season_details", return_value=None)
@@ -25261,7 +25309,14 @@ class PersonDetailViewTests(TestCase):
         WatchProgress.objects.create(profile=self.profile, title=show, current_episode=episodes[1], status=WatchProgress.Status.WATCHING)
         mock_details.return_value = self._person()
         mock_credits.return_value = self._credits(acting=[self._tv_credit(99, "Cinder Street")])
-        resp = self.client.get(reverse("person_detail", args=[500]))
+        # 0.208.2: the share comes from TMDB's released total, never the local Episode rows.
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=None):
+            resp = self.client.get(reverse("person_detail", args=[500]))
+        self.assertEqual(resp.context["credits"][0]["progress"], {"label": "S3 E2", "pct": 0})
+        tv = {"media_type": "tv", "seasons": [(3, 4)], "status": "Ended", "number_of_episodes": 4,
+              "last_episode_to_air": {"season_number": 3, "episode_number": 4}}
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=tv):
+            resp = self.client.get(reverse("person_detail", args=[500]))
         credit = resp.context["credits"][0]
         self.assertTrue(credit["in_progress"])
         self.assertEqual(credit["progress"], {"label": "S3 E2", "pct": 25})
@@ -27136,7 +27191,15 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
         for i in range(1, 4):
             self._watch(episode_num=i, minutes_ago=(10 - i))
         events = list(WatchEvent.objects.filter(title=self.show).order_by("-watched_at"))
+        # 0.208.2: no TMDB total, never "completed"; with one, the finale is.
         grouped = views._group_consecutive_episodes(events)
+        self.assertFalse(grouped[0]["completed_series"])
+        self.assertIsNone(grouped[0]["total_episodes"])
+        self.show.external_ids = {"tmdb": 77}
+        self.show.save()
+        events = list(WatchEvent.objects.filter(title=self.show).order_by("-watched_at"))
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value={"number_of_episodes": 3, "seasons": [{"season_number": 1, "episode_count": 3}]}):
+            grouped = views._group_consecutive_episodes(events)
         self.assertTrue(grouped[0]["completed_series"])
         self.assertEqual(grouped[0]["total_episodes"], 3)
 
@@ -27144,10 +27207,13 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
         for i in range(1, 4):
             self._watch(episode_num=i, minutes_ago=(10 - i))
         Episode.objects.create(title=self.show, season=1, episode=4)  # not watched
+        self.show.external_ids = {"tmdb": 77}
+        self.show.save()
         events = list(WatchEvent.objects.filter(title=self.show).order_by("-watched_at"))
-        grouped = views._group_consecutive_episodes(events)
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value={"number_of_episodes": 4, "seasons": [{"season_number": 1, "episode_count": 4}]}):
+            grouped = views._group_consecutive_episodes(events)
         self.assertFalse(grouped[0]["completed_series"])
-        self.assertEqual(grouped[0]["total_episodes"], 4)
+        self.assertEqual(grouped[0]["total_episodes"], 4)  # 0.208.2: TMDB's total, not the local rows
 
     def test_completed_series_ignores_a_locally_known_episode_that_isnt_really_the_finale(self):
         # The exact bug report this fix addresses: marking only Season 1
@@ -27236,23 +27302,36 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
 
         user = User.objects.create_user("histcompleter", password="pass12345")
         profile = Profile.objects.create(user=user, display_name="HistCompleter")
-        show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
+        # 0.208.2: the total comes from TMDB, never from the Episode rows we happen to have.
+        show = Title.objects.create(
+            media_type=MediaType.TV, name="Bleach", year=2004, external_ids={"tmdb": "30984", "tmdb_kind": "tv"}
+        )
         for i in range(1, 4):
             ep = Episode.objects.create(title=show, season=1, episode=i)
             WatchEvent.objects.create(
                 profile=profile, title=show, episode=ep, watched_at=timezone.now() - timedelta(minutes=i)
             )
         self.client.login(username="histcompleter", password="pass12345")
-        resp = self.client.get(reverse("history"))
+        tv_details = {"number_of_episodes": 3, "seasons": [{"season_number": 1, "episode_count": 3}]}
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value=tv_details):
+            resp = self.client.get(reverse("history"))
         self.assertContains(resp, "Series finished")
         self.assertContains(resp, "3/3 episodes")
+        # Without TMDB's total, three local rows don't make a finished show.
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value=None):
+            resp = self.client.get(reverse("history"))
+        self.assertNotContains(resp, "Series finished")
+        self.assertNotContains(resp, "3/3 episodes")
+        self.assertContains(resp, "3 episodes")
 
     def test_history_page_omits_completed_badge_when_the_show_isnt_finished(self):
         from django.utils import timezone
 
         user = User.objects.create_user("histunfinished", password="pass12345")
         profile = Profile.objects.create(user=user, display_name="HistUnfinished")
-        show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
+        show = Title.objects.create(
+            media_type=MediaType.TV, name="Bleach", year=2004, external_ids={"tmdb": "30984", "tmdb_kind": "tv"}
+        )
         for i in range(1, 3):
             ep = Episode.objects.create(title=show, season=1, episode=i)
             WatchEvent.objects.create(
@@ -27260,7 +27339,9 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
             )
         Episode.objects.create(title=show, season=1, episode=3)  # not watched yet
         self.client.login(username="histunfinished", password="pass12345")
-        resp = self.client.get(reverse("history"))
+        tv_details = {"number_of_episodes": 3, "seasons": [{"season_number": 1, "episode_count": 3}]}
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value=tv_details):
+            resp = self.client.get(reverse("history"))
         self.assertNotContains(resp, "Series finished")
         self.assertContains(resp, "2/3 episodes")
 
@@ -27405,7 +27486,10 @@ class HistoryPaginatesByDateTests(TestCase):
 
         user = User.objects.create_user("tileuser", password="pass12345")
         self.profile = Profile.objects.create(user=user, display_name="TileUser")
-        self.now = timezone.now()
+        # Yesterday at noon, local: a binge counted back from here stays on
+        # one date at any hour (from the real clock it crossed midnight in
+        # the early morning).
+        self.now = timezone.localtime().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
 
     def test_a_big_binge_day_shares_the_page_with_other_dates(self):
         show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
@@ -28898,21 +28982,22 @@ class TitleDropAndResumeWatchingTests(TestCase):
         resp = self.client.post(reverse("title_drop", args=[self.title.pk]), HTTP_HX_REQUEST="true")
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'id="history-card"')
-        self.assertContains(resp, "Resume watching")
-        self.assertNotContains(resp, ">Drop<")
+        self.assertContains(resp, "Resume watching")  # 0.208.2: in the hero status menu, sent along out of band
+        self.assertContains(resp, "<span>Dropped</span>")  # the hero button's own label
+        self.assertNotContains(resp, "Drop this show")
 
     def test_via_htmx_resume_returns_the_history_card_with_a_drop_button(self):
         WatchProgress.objects.create(profile=self.profile, title=self.title, status=WatchProgress.Status.DROPPED)
         resp = self.client.post(reverse("title_resume_watching", args=[self.title.pk]), HTTP_HX_REQUEST="true")
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'id="history-card"')
-        self.assertContains(resp, ">Drop<")
+        self.assertContains(resp, "Drop this show")
         self.assertNotContains(resp, "Resume watching")
 
     def test_title_detail_page_shows_drop_button_while_watching(self):
         WatchProgress.objects.create(profile=self.profile, title=self.title, status=WatchProgress.Status.WATCHING)
         resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
-        self.assertContains(resp, ">Drop<")
+        self.assertContains(resp, "Drop this show")
 
     def test_title_detail_page_shows_resume_button_once_dropped(self):
         WatchProgress.objects.create(profile=self.profile, title=self.title, status=WatchProgress.Status.DROPPED)
@@ -28922,7 +29007,7 @@ class TitleDropAndResumeWatchingTests(TestCase):
     def test_no_drop_or_resume_button_once_completed(self):
         WatchProgress.objects.create(profile=self.profile, title=self.title, status=WatchProgress.Status.COMPLETED)
         resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
-        self.assertNotContains(resp, ">Drop<")
+        self.assertNotContains(resp, "Drop this show")
         self.assertNotContains(resp, "Resume watching")
 
 
@@ -33206,7 +33291,9 @@ class HouseholdPrivacyTests(_HouseholdBase):
         self.watch("you", self.show, self.eps[0])
         row = next(r for r in selectors.title_household(self.profiles["you"], self.show)["rows"] if r["name"] == "Maya")
         self.assertEqual(row["relative"], "Ahead of you")
-        self.assertEqual(row["position"], "E3 of 4")
+        # 0.208.2: the position reads "S1E3" (asked for); with no TMDB total, "3 episodes", never "of 4" local rows.
+        self.assertEqual(row["position"], "S1E3")
+        self.assertEqual(row["count_label"], "3 episodes")
 
 
 class HouseholdContentTests(_HouseholdBase):
@@ -33226,7 +33313,8 @@ class HouseholdContentTests(_HouseholdBase):
         self.assertEqual(rows["Maya"]["rating"], 9)
         self.assertEqual(rows["Jon"]["relative"], "1 episode behind you")
         self.assertIsNone(rows["You"]["relative"])
-        self.assertEqual(rows["Jon"]["position"], "E1 of 4")
+        self.assertEqual(rows["Jon"]["position"], "S1E1")  # 0.208.2: was "E1 of 4" against local Episode rows
+        self.assertEqual(rows["Jon"]["count_label"], "1 episode")
 
     def test_a_profile_with_no_progress_gets_recommend(self):
         self.watch("you", self.show, self.eps[0])
@@ -33247,6 +33335,51 @@ class HouseholdContentTests(_HouseholdBase):
         self.assertEqual(rows["You"]["status_label"], "Watched")
         self.assertEqual(rows["Jon"]["status_label"], "On watchlist")
         self.assertFalse(rows["Jon"]["recommend"])
+
+    def test_tile_lines_follow_mockup_47(self):
+        # 0.208.2 request M: under the name where they are, under the count how it compares.
+        self.watch("you", self.show, self.eps[0], days_ago=5)
+        self.watch("you", self.show, self.eps[1], days_ago=4)
+        self.watch("jon", self.show, self.eps[0], days_ago=2)
+        for i in range(4):
+            self.watch("maya", self.show, self.eps[i], days_ago=403 - i, rating=9 if i == 3 else None)
+        WatchProgress.objects.create(profile=self.profiles["maya"], title=self.show, status=WatchProgress.Status.COMPLETED)
+        with patch("tracker.show_progress.released_total", return_value=4):
+            rows = {r["name"]: r for r in selectors.title_household(self.profiles["you"], self.show)["rows"]}
+        self.assertTrue(rows["You"]["tile_sub"].startswith("S1E2, "))
+        self.assertEqual(rows["You"]["tile_end"], "2 left")
+        self.assertEqual(rows["Jon"]["tile_end"], "1 behind you")
+        finished = (timezone.now() - timedelta(days=400)).year
+        self.assertEqual(rows["Maya"]["tile_sub"], f"Finished in {finished}")
+        self.assertEqual(rows["Maya"]["tile_end"], "Rated it 9")
+        self.assertIsNone(rows["Maya"]["tile_rated"])
+
+    def test_movie_tile_lines_follow_mockup_48(self):
+        self.watch("you", self.movie, rating=9, days_ago=900)
+        self.watch("you", self.movie, days_ago=30)
+        self.watch("maya", self.movie, days_ago=10)
+        rows = {r["name"]: r for r in selectors.title_household(self.profiles["you"], self.movie)["rows"]}
+        self.assertEqual(rows["You"]["times_label"], "2 times")
+        self.assertTrue(rows["You"]["tile_sub"].startswith("Last watched "))
+        self.assertEqual(rows["You"]["rated_label"], "Rated it 9")
+        self.assertEqual(rows["Maya"]["times_label"], "Once")
+        self.assertTrue(rows["Maya"]["tile_sub"].startswith("Watched "))
+        self.assertEqual(rows["Maya"]["rated_label"], "Not rated yet")
+
+    def test_the_mystery_switch_is_drawn_once_on_the_not_started_heading(self):
+        # Jon has not started (a grid row) and Eli keeps activity private (the
+        # "Recommend to" card): both send with the one switch, by its id.
+        self.watch("you", self.show, self.eps[0])
+        resp = self.client.get(reverse("title_household", args=[self.show.pk]))
+        body = resp.content.decode()
+        self.assertEqual(body.count('id="recommend-blind-toggle"'), 1)
+        self.assertLess(body.index("Not started yet"), body.index('id="recommend-blind-toggle"'))
+        self.assertLess(body.index('id="recommend-blind-toggle"'), body.index('id="recommend-card"'))
+        self.assertIn('name="toggle_elsewhere" value="1"', body)
+        # The card a send re-renders keeps it out too.
+        eli = self.profiles["eli"]
+        again = self.client.post(reverse("send_recommendation", args=[self.show.pk]), {"to_profile_id": eli.pk, "toggle_elsewhere": "1"})
+        self.assertNotContains(again, 'id="recommend-blind-toggle"')
 
     def test_window_stretches_back_to_the_earliest_play_within_the_cap(self):
         self.watch("maya", self.show, self.eps[0], days_ago=150)  # ~21 weeks: inside the 26 week cap
@@ -33269,13 +33402,14 @@ class HouseholdQueryCountTests(_HouseholdBase):
                 self.watch(who, media_title, self.eps[i] if media_title.media_type == MediaType.TV else None, days_ago=20 - i)
 
     def test_tv_household_uses_a_fixed_number_of_queries(self):
+        # 0.208.2: 4, the local Episode count query is gone (the total comes from TMDB's cache).
         self._seed(self.show, 2)
-        with self.assertNumQueries(5):
+        with self.assertNumQueries(4):
             selectors.title_household(self.profiles["you"], self.show)
         for name in ("a", "b", "c", "d"):
             Profile.objects.create(user=User.objects.create_user(f"extra_{name}", password="x" * 10), display_name=name)
         self._seed(self.show, 4)
-        with self.assertNumQueries(5):
+        with self.assertNumQueries(4):
             selectors.title_household(self.profiles["you"], self.show)
 
     def test_movie_household_uses_a_fixed_number_of_queries(self):
@@ -33294,8 +33428,8 @@ class YourActivityCardTests(_HouseholdBase):
             self.watch("you", self.show, self.eps[i], days_ago=40 - i * 15)
         resp = self.client.get(reverse("title_detail", args=[self.show.pk]))
         self.assertContains(resp, 'id="history-card"')
-        self.assertContains(resp, "tl-axis")
-        self.assertContains(resp, "All plays")
+        self.assertContains(resp, 'class="ta-chart"')  # 0.208.2 (mockup 47): bar chart, then plays by month
+        self.assertContains(resp, "Plays by month")
 
     def test_movie_watched_once_has_a_single_row_and_a_log_another_link(self):
         self.watch("you", self.movie)
@@ -33315,9 +33449,12 @@ class YourActivityCardTests(_HouseholdBase):
         resp = self.client.post(reverse("title_drop", args=[self.show.pk]), HTTP_HX_REQUEST="true")
         self.assertContains(resp, 'id="history-card"')
         self.assertContains(resp, "Resume watching")
-        self.assertNotContains(resp, 'hx-swap-oob')
+        # 0.208.2: the card itself is still the outer swap; only the hero status button rides along out of band.
+        card_tag = resp.content.decode().split('id="history-card"', 1)[1].split(">", 1)[0]
+        self.assertNotIn("hx-swap-oob", card_tag)
+        self.assertContains(resp, 'id="tv-watched-wrap-')
         resp = self.client.post(reverse("title_resume_watching", args=[self.show.pk]), HTTP_HX_REQUEST="true")
-        self.assertContains(resp, "Drop")
+        self.assertContains(resp, "Drop this show")
 
     def test_the_profile_timezone_is_used_for_timeline_times(self):
         Profile.objects.filter(pk=self.profiles["you"].pk).update(timezone="Pacific/Auckland")
@@ -33327,6 +33464,308 @@ class YourActivityCardTests(_HouseholdBase):
         Profile.objects.filter(pk=self.profiles["you"].pk).update(timezone="Not/AZone")
         self.profiles["you"].refresh_from_db()
         self.assertEqual(str(selectors.profile_zoneinfo(self.profiles["you"])), django_settings.TIME_ZONE)
+
+
+
+from tracker import title_activity as _ta  # noqa: E402
+
+
+class TitleActivityBuildTests(SimpleTestCase):
+    """title_activity.py, the Activity tab's "You" view (0.208.2, mockups 47/48)."""
+
+    tz = _ZoneInfo("Europe/Ljubljana")
+    today = _date(2026, 12, 20)
+
+    def at(self, y, m, d, h=20, mi=0):
+        return _datetime(y, m, d, h, mi, tzinfo=self.tz)
+
+    def ep(self, i, when, season=1):
+        return _ta.APlay(i, when, season, i, name=f"Ep {i}", runtime=45)
+
+    def test_never_watched_builds_nothing(self):
+        self.assertIsNone(_ta.build_tv([], 10, False, 0, self.today))
+        self.assertIsNone(_ta.build_movie([], 120, False, self.today))
+
+    def test_a_show_watched_once(self):
+        data = _ta.build_tv([self.ep(1, self.at(2026, 12, 1))], None, False, 0, self.today)
+        labels = [s["label"] for s in data["stats"]]
+        self.assertEqual(data["stats"][0], {"value": "1", "label": "episode"})
+        self.assertNotIn("longest break", labels)
+        self.assertEqual(len(data["bars"]), 1)
+        self.assertTrue(data["bars"][0]["peak"])
+        self.assertEqual(len(data["rows"]), 1)
+        self.assertIsNone(data["next_offset"])
+
+    def test_the_first_bar_names_the_month_of_the_first_play(self):
+        # Sun Nov 1 sits in the week of Mon Oct 26; the axis says Nov, not Oct.
+        plays = [self.ep(1, self.at(2026, 11, 1)), self.ep(2, self.at(2026, 12, 10))]
+        data = _ta.build_tv(plays, None, False, 0, self.today)
+        self.assertEqual(data["unit"], "week")
+        self.assertEqual(data["bars"][0]["label"], "Nov")
+        self.assertIn("Dec", [b["label"] for b in data["bars"]])
+
+    def test_seven_episodes_in_two_sittings_with_a_total(self):
+        plays = [self.ep(i, self.at(2026, 11, 1, 20, 0) + _td(minutes=45 * (i - 1))) for i in range(1, 4)]
+        plays += [self.ep(i, self.at(2026, 11, 20, 19, 0) + _td(minutes=45 * (i - 4))) for i in range(4, 8)]
+        data = _ta.build_tv(plays, 151, False, 0, self.today)
+        stats = {s["label"]: s for s in data["stats"]}
+        self.assertEqual(stats["of 151 episodes"]["value"], "7")
+        self.assertEqual(stats["sittings"]["value"], "2")
+        self.assertEqual(stats["watched"]["value"], "5h 15m")
+        self.assertIn("longest break", stats)
+        self.assertEqual(data["unit"], "week")
+        newest = data["rows"][0]
+        self.assertEqual(newest["episodes"], "S1E4 to S1E7")
+        self.assertEqual(newest["count_label"], "4 episodes")
+        self.assertEqual(newest["heading"]["label"], "November")
+        self.assertEqual(newest["heading"]["count"], "7 episodes")
+        self.assertIsNone(data["rows"][1]["heading"])  # same month, one heading
+        self.assertEqual([i["code"] for i in newest["items"]], ["S1E7", "S1E6", "S1E5", "S1E4"])
+
+    def test_a_500_episode_anime_over_three_years_keeps_the_chart_small(self):
+        start = self.at(2023, 12, 1)
+        plays = [self.ep(i, start + _td(days=2 * i, minutes=i)) for i in range(1, 501)]
+        data = _ta.build_tv(plays, 1100, False, 0, self.today)
+        self.assertLessEqual(len(data["bars"]), _ta.MAX_BARS)
+        self.assertEqual(sum(1 for b in data["bars"] if b["peak"]), 1)
+        self.assertLessEqual(sum(1 for b in data["bars"] if b["label"]), _ta.MAX_LABELS)
+        self.assertEqual(sum(b["count"] for b in data["bars"]), 500)
+        self.assertEqual(len(data["rows"]), _ta.PAGE)
+        self.assertEqual(data["stats"][0]["value"], "500")
+
+    def test_units_step_from_weeks_to_months_to_years(self):
+        self.assertEqual(_ta.bucket_unit((_date(2026, 1, 1), _date(2026, 6, 1))), "week")
+        self.assertEqual(_ta.bucket_unit((_date(2025, 1, 1), _date(2026, 6, 1))), "month")
+        self.assertEqual(_ta.bucket_unit((_date(2020, 1, 1), _date(2026, 6, 1))), "year")
+
+    def test_ten_sittings_first_then_show_more(self):
+        plays = [self.ep(i, self.at(2026, 1, 1) + _td(days=i)) for i in range(1, 26)]
+        first = _ta.build_tv(plays, None, False, 0, self.today)
+        self.assertEqual(len(first["rows"]), 10)
+        self.assertEqual(first["next_offset"], 10)
+        last = _ta.build_tv(plays, None, False, 0, self.today, offset=20)
+        self.assertEqual(len(last["rows"]), 5)
+        self.assertIsNone(last["next_offset"])
+        # A page that starts mid-month repeats no heading.
+        mid = _ta.build_tv(plays, None, False, 0, self.today, offset=10)
+        self.assertIsNone(mid["rows"][0]["heading"])
+
+    def test_a_movie_seen_once_has_no_line_and_no_longest_break(self):
+        data = _ta.build_movie([_ta.APlay(1, self.at(2024, 5, 4))], 169, False, self.today)
+        self.assertIsNone(data["line"])
+        self.assertEqual(data["stats"][0], {"value": "Once", "label": "watched"})
+        self.assertNotIn("longest break", [s["label"] for s in data["stats"]])
+        self.assertEqual(data["rows"][0]["after"], "First time")
+
+    def test_a_movie_seen_seven_times(self):
+        plays = [_ta.APlay(i, self.at(2014 + i, 3, 1)) for i in range(7)]
+        data = _ta.build_movie(plays, 169, False, self.today)
+        self.assertEqual(data["stats"][0], {"value": "7", "label": "times watched"})
+        self.assertEqual(len(data["line"]["dots"]), 7)
+        self.assertEqual(data["line"]["ticks"][0]["label"], "2014")
+        self.assertIn("longest break", [s["label"] for s in data["stats"]])
+        self.assertEqual(data["rows"][0]["number"], 7)
+        self.assertEqual(data["rows"][0]["after"], "1 year later")
+        self.assertEqual(data["rows"][-1]["after"], "First time")
+
+    def test_viewings_close_together_share_one_dot_and_list_ten_first(self):
+        plays = [_ta.APlay(i, self.at(2026, 3, 1) + _td(days=i)) for i in range(12)]
+        plays.append(_ta.APlay(99, self.at(2016, 3, 1)))
+        data = _ta.build_movie(plays, 100, False, self.today)
+        self.assertEqual(len(data["line"]["dots"]), 2)
+        self.assertEqual(data["line"]["dots"][1]["count"], 12)
+        self.assertEqual(len(data["rows"]), 10)
+        self.assertEqual(data["next_offset"], 10)
+
+
+class TitleActivityViewTests(_HouseholdBase):
+    def test_the_play_menu_offers_only_what_history_does(self):
+        event = self.watch("you", self.show, self.eps[0])
+        resp = self.client.get(reverse("title_detail", args=[self.show.pk]))
+        self.assertContains(resp, f'hx-delete="/api/history/{event.pk}"')
+        self.assertContains(resp, "Remove from history")
+        self.assertContains(resp, "Plays by month")
+        self.assertNotContains(resp, "font-mono")
+
+    def test_show_more_returns_the_next_rows(self):
+        for i in range(12):
+            self.watch("you", self.show, self.eps[i % 4], days_ago=i + 1)
+        url = reverse("title_activity_you", args=[self.show.pk])
+        page = self.client.get(url)
+        self.assertContains(page, 'id="history-card"')
+        self.assertContains(page, f"{url}?offset=10")
+        more = self.client.get(url, {"offset": 10})
+        self.assertEqual(more.content.decode().count('class="ta-day"'), 2)
+        self.assertNotContains(more, "Show more")
+        self.assertNotContains(more, 'id="history-card"')
+
+    def test_a_movie_keeps_log_another_viewing(self):
+        for d in (900, 400, 3):
+            self.watch("you", self.movie, days_ago=d)
+        resp = self.client.get(reverse("title_detail", args=[self.movie.pk]))
+        self.assertContains(resp, "Every viewing")
+        self.assertContains(resp, "Log another viewing")
+        self.assertContains(resp, 'class="ta-line"')
+
+    def test_a_dropped_show_says_so_on_the_hero_button(self):
+        self.watch("you", self.show, self.eps[0])
+        WatchProgress.objects.create(profile=self.profiles["you"], title=self.show, status=WatchProgress.Status.DROPPED)
+        resp = self.client.get(reverse("title_detail", args=[self.show.pk]))
+        self.assertContains(resp, "<span>Dropped</span>")
+        self.assertContains(resp, "Resume watching")
+        self.assertContains(resp, "Plays by month")
+
+    def test_a_rewatch_counts_every_play(self):
+        self.watch("you", self.show, self.eps[0], days_ago=30)
+        WatchEvent.objects.create(profile=self.profiles["you"], title=self.show, episode=self.eps[0], watched_at=_djtz.now() - _td(days=2), is_rewatch=True)
+        data = selectors.title_activity_you(self.profiles["you"], self.show)
+        self.assertEqual(sum(b["count"] for b in data["bars"]), 2)
+        self.assertEqual(data["stats"][0]["value"], "1")  # one distinct episode
+
+    def test_a_household_of_one_has_no_household_view(self):
+        Profile.objects.exclude(pk=self.profiles["you"].pk).update(share_activity=False)
+        Profile.objects.exclude(pk=self.profiles["you"].pk).delete()
+        self.watch("you", self.show, self.eps[0])
+        resp = self.client.get(reverse("title_detail", args=[self.show.pk]))
+        self.assertContains(resp, "Plays by month")
+        self.assertNotContains(resp, 'id="household-panel"')
+        self.assertEqual(self.client.get(reverse("title_household", args=[self.show.pk])).status_code, 404)
+
+    def test_household_splits_started_from_everyone_else_with_shared_bars(self):
+        self.watch("you", self.show, self.eps[0], days_ago=3)
+        self.watch("maya", self.show, self.eps[0], days_ago=20)
+        self.watch("maya", self.show, self.eps[1], days_ago=2)
+        self.watch("eli", self.show, self.eps[0], days_ago=2)  # does not share
+        data = selectors.title_household(self.profiles["you"], self.show)
+        self.assertEqual([r["name"] for r in data["started_rows"]], ["You", "Maya"])
+        self.assertEqual([r["name"] for r in data["other_rows"]], ["Jon"])
+        self.assertIsNotNone(data["started_rows"][1]["bars"])
+        self.assertIsNone(data["other_rows"][0]["bars"])
+        self.assertNotIn("Eli", [r["name"] for r in data["rows"]])
+        you, maya = data["started_rows"]
+        self.assertEqual(len(you["bars"]), len(maya["bars"]))  # one shared period
+        resp = self.client.get(reverse("title_household", args=[self.show.pk]))
+        self.assertContains(resp, "Not started yet")
+        self.assertNotContains(resp, "Timeline")
+
+    def test_a_show_with_only_some_episodes_stored_uses_the_tmdb_total(self):
+        for i in range(3):
+            self.watch("maya", self.show, self.eps[i], days_ago=5 - i)
+        with patch("tracker.show_progress.released_total", return_value=151):
+            rows = {r["name"]: r for r in selectors.title_household(self.profiles["you"], self.show)["rows"]}
+        self.assertEqual(rows["Maya"]["count_label"], "3 of 151")
+        self.assertEqual(rows["Maya"]["status"], "watching")
+        with patch("tracker.show_progress.released_total", return_value=None):
+            rows = {r["name"]: r for r in selectors.title_household(self.profiles["you"], self.show)["rows"]}
+        # 4 local Episode rows, 3 watched: never "of 4", never finished without a real total.
+        self.assertEqual(rows["Maya"]["count_label"], "3 episodes")
+        self.assertEqual(rows["Maya"]["status"], "watching")
+        self.watch("maya", self.show, self.eps[3], days_ago=1)
+        with patch("tracker.show_progress.released_total", return_value=None):
+            rows = {r["name"]: r for r in selectors.title_household(self.profiles["you"], self.show)["rows"]}
+        self.assertEqual(rows["Maya"]["status"], "watching")
+        self.assertEqual(rows["Maya"]["position"], "S1E4")
+
+
+
+class NoBrowserDefaultControlsTests(SimpleTestCase):
+    """0.208.2 (mockup 49): no browser-default dropdowns, pickers or dialogs.
+    Every <select> carries data-dd (static/js/ui-controls.js draws Spool's own
+    dropdown and keeps the select as the form field), dates and times are
+    data-picker text fields, and questions go through the styled confirm
+    dialog (data-confirm / hx-confirm), never confirm(), alert() or prompt().
+
+    ALLOWED lists deliberate exceptions as (path suffix, reason); file inputs
+    keep the browser's file window and are not checked at all. The number
+    field and the range sliders are not dropdowns, pickers or dialogs."""
+
+    ALLOWED = {
+        # ("tracker/templates/tracker/some.html", "why it must stay native"),
+    }
+    NATIVE_TYPES = ("date", "time", "datetime-local", "month", "week", "color")
+
+    def _files(self):
+        from pathlib import Path
+
+        root = Path(django_settings.BASE_DIR)
+        files = list((root / "tracker" / "templates").rglob("*.html")) + list((root / "static" / "js").glob("*.js"))
+        self.assertGreater(len(files), 100)  # the scan really sees the templates
+        self.assertTrue(any(f.name == "ui-controls.js" for f in files))
+        return [(f, f.relative_to(root).as_posix()) for f in files]
+
+    def _allowed(self, rel):
+        return any(rel.endswith(path) for path in self.ALLOWED)
+
+    def test_no_bare_select(self):
+        import re
+
+        bad = []
+        for f, rel in self._files():
+            if self._allowed(rel) or not rel.endswith(".html"):
+                continue
+            for tag in re.findall(r"<select\b[^>]*>", f.read_text(encoding="utf-8")):
+                if "data-dd" not in tag:
+                    bad.append(f"{rel}: {tag[:80]}")
+        self.assertEqual(bad, [], "Use <select data-dd ...> (Spool's dropdown), or add a reason to ALLOWED.")
+
+    def test_no_native_date_or_time_fields(self):
+        import re
+
+        bad = []
+        for f, rel in self._files():
+            if self._allowed(rel):
+                continue
+            text = f.read_text(encoding="utf-8")
+            for kind in self.NATIVE_TYPES:
+                if re.search(r"""type=["']%s["']""" % kind, text) or re.search(r"""\.type\s*=\s*["']%s["']""" % kind, text):
+                    bad.append(f"{rel}: type={kind}")
+        self.assertEqual(bad, [], 'Use <input type="text" data-picker="date|time|datetime">, or add a reason to ALLOWED.')
+
+    def test_no_browser_dialogs(self):
+        import re
+
+        bad = []
+        for f, rel in self._files():
+            if self._allowed(rel):
+                continue
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.strip()
+                if code.startswith(("//", "*", "/*", "{#")):
+                    continue
+                if re.search(r"(?<![\w.$-])(?:window\.)?(confirm|alert|prompt)\(", code):
+                    bad.append(f"{rel}:{n}: {code[:80]}")
+        self.assertEqual(bad, [], "Use data-confirm / hx-confirm (the styled dialog), or add a reason to ALLOWED.")
+
+    # Page shells (their own <html>) that draw no form controls, so they don't need
+    # ui-controls.js. Every other shell must load it, or its data-dd selects stay native
+    # (Wrapped's year/month pickers did, until 0.208.2).
+    SHELLS_WITHOUT_CONTROLS = {
+        "templates/500.html": "static error page, no forms",
+        "templates/offline.html": "offline fallback, no forms",
+        "tracker/change_credentials.html": "text and password fields only",
+        "tracker/errors/error_base.html": "error pages, no forms",
+        "tracker/login.html": "text and password fields only",
+        "tracker/totp_challenge.html": "one code field",
+        "tracker/wrapped_export.html": "image export, no controls",
+        "tracker/partials/pwa_head.html": "head fragment, not a page",
+    }
+
+    def test_every_page_shell_loads_the_controls(self):
+        missing = []
+        for f, rel in self._files():
+            if not rel.endswith(".html") or any(rel.endswith(p) for p in self.SHELLS_WITHOUT_CONTROLS):
+                continue
+            text = f.read_text(encoding="utf-8")
+            if "<html" in text and "js/ui-controls.js" not in text:
+                missing.append(rel)
+        self.assertEqual(missing, [], "This page shell must load js/ui-controls.js, or say why not in SHELLS_WITHOUT_CONTROLS.")
+
+    def test_the_guard_catches_what_it_should(self):
+        import re
+
+        self.assertTrue(re.search(r"(?<![\w.$-])(?:window\.)?(confirm|alert|prompt)\(", "onsubmit=\"return confirm('x')\""))
+        self.assertFalse(re.search(r"(?<![\w.$-])(?:window\.)?(confirm|alert|prompt)\(", "window.confirmModal('x')"))
+        self.assertNotIn("data-dd", "<select name=sort>")
 
 
 from tracker import search_text as _st  # noqa: E402
@@ -35178,6 +35617,17 @@ class AiredEpisodeCountTests(TestCase):
     def test_an_ended_show_without_a_last_episode_counts_everything(self):
         self.assertEqual(_sp.aired_episode_count(_show_details([(1, 8)], last=None, status="Ended")), 8)
 
+    def test_numbered_straight_through_is_not_counted_twice(self):
+        # 0.208.2: TMDB numbers One Piece straight through - the last aired
+        # episode is S23E1180 in a 25-episode season. That is the total; adding
+        # the earlier seasons again made it 2,335.
+        seasons = [(n, 50) for n in range(1, 23)] + [(23, 25)]
+        self.assertEqual(_sp.aired_episode_count(_show_details(seasons, last=(23, 1180), total=1180)), 1180)
+        # Never more than TMDB's own episode count.
+        self.assertEqual(_sp.aired_episode_count(_show_details(seasons, last=(23, 1180), total=1170)), 1170)
+        # Inside its season's size the number is per season, as before.
+        self.assertEqual(_sp.aired_episode_count(_show_details(seasons, last=(23, 20))), 22 * 50 + 20)
+
 
 class ShowProgressBuildTests(TestCase):
     def setUp(self):
@@ -35206,6 +35656,18 @@ class ShowProgressBuildTests(TestCase):
     def test_a_rewatch_does_not_count_twice(self):
         self.watch(1, 1, times=3)
         self.assertEqual(_sp.build(self.profile, self.title, self.details)["watched"], 1)
+
+    def test_numbered_straight_through_counts_plays_past_the_seasons_size(self):
+        # 0.208.2: One Piece on TMDB - S23E1170 sits in a 25-episode season.
+        details = _show_details([(n, 50) for n in range(1, 23)] + [(23, 25)], last=(23, 1180), total=1180)
+        self.watch(23, 1170)
+        self.watch(23, 1179)
+        self.watch(23, 1181)  # not aired yet
+        card = _sp.build(self.profile, self.title, details)
+        self.assertEqual(card["total"], 1180)
+        self.assertEqual(card["watched"], 2)
+        self.assertTrue(_sp.numbered_straight_through(details))
+        self.assertFalse(_sp.numbered_straight_through(self.details))
 
     def test_known_episode_runtimes_are_used_for_the_time_watched(self):
         self.watch(1, 1, runtime=58)
@@ -37222,7 +37684,8 @@ class FriendsWatchingTests(TestCase):
         self.assertContains(page, reverse("title_detail", args=[self.show.pk]))
         self.assertContains(page, "Anime S14 E13")
         popup = self.client.get(reverse("profile_popup", args=[self.profile.pk]))
-        self.assertContains(popup, "Currently watching")
+        self.assertContains(popup, "Watching <a")  # 0.208.2: "Watching Frieren now"
+        self.assertContains(popup, "</a> now")
         self.assertContains(popup, "Frieren")
         self.assertContains(popup, "1 hour ago")
         self.assertContains(popup, reverse("title_detail", args=[self.show.pk]))
@@ -37238,7 +37701,8 @@ class FriendsWatchingTests(TestCase):
         self.assertIn(reverse("profile_popup", args=[self.viewer.pk]), html[me:html.index(">Friends</div>")])
         self.assertIn("Active now", html)
         popup = self.client.get(reverse("profile_popup", args=[self.viewer.pk]))
-        self.assertContains(popup, "Currently watching")
+        self.assertContains(popup, "Watching <a")  # 0.208.2: "Watching Frieren now"
+        self.assertContains(popup, "</a> now")
 
     def test_not_watching_shows_neither(self):
         self.client.login(username="viewer", password="pass12345")
@@ -37556,8 +38020,8 @@ class DiscoverFiltersDrawerTests(TestCase):
         self.assertNotIn(">Discover</div>", html)
         self.assertNotIn(">Access</div>", html)
         for name in ("Genres", "Year"):
-            self.assertRegex(html, r'<details class="group border-t border-line" open>\s*<summary[^>]*>\s*<span[^>]*>%s</span>' % name)
-        self.assertNotRegex(html, r'<details class="group border-t border-line" open>\s*<summary[^>]*>\s*<span[^>]*>Runtime</span>')
+            self.assertRegex(html, r'<details class="group rounded-2xl bg-base-100 px-4 mb-2" open>\s*<summary[^>]*>\s*<span[^>]*>%s</span>' % name)
+        self.assertNotRegex(html, r'<details class="group rounded-2xl bg-base-100 px-4 mb-2" open>\s*<summary[^>]*>\s*<span[^>]*>Runtime</span>')
 
     def test_header_and_button_show_the_active_count(self):
         html = self._get(filters_submitted=1, genre=[28, 16], decade=2020, runtime_bucket="90_120").content.decode()
@@ -37653,7 +38117,7 @@ class DiscoverPageLayoutTests(TestCase):
         self.assertIn('<option value="" selected>Popularity</option>', self._get("movies", "popular")[0].content.decode())
         html = self._get("movies", "top_rated")[0].content.decode()
         self.assertIn('<option value="" selected>Top rated</option>', html)
-        self.assertIn('<select name="sort" form="discover-filters-form"', html)
+        self.assertIn('<select data-dd name="sort" form="discover-filters-form"', html)
         self.assertIn('<option value="rating">Rating</option>', html)
 
     def test_a_picked_sort_reaches_tmdb_and_stays_selected(self):
@@ -37919,9 +38383,9 @@ class UiKitTests(TestCase):
         self.assertIn("Page 2 of 20", html)
         self.assertIn('href="?language=fr&amp;page=1"', html)
         self.assertIn('<span class="pager-num" aria-current="page">2</span>', html)
-        self.assertIn("Next &rarr;", html)
+        self.assertIn(">Next</a>", html)  # 0.208.2: no arrow in links
         last = self.render("{% ui_pagination 20 20 %}")
-        self.assertNotIn("Next &rarr;", last)
+        self.assertNotIn(">Next</a>", last)
         self.assertIn('href="?page=19"', last)
 
     def test_meta_line_has_the_dot_year_and_an_unstyled_star(self):
@@ -38519,7 +38983,7 @@ class BadgePagesTests(TestCase):
         self.other.pinned_badges = ["night_owl"]
         self.other.save()
         resp = self.client.get(reverse("profile_popup", args=[self.other.pk]))
-        self.assertContains(resp, 'class="level-dot level-dot-lg"')
+        self.assertContains(resp, 'class="medal medal-lg"')  # 0.208.2: the shared level medal
         self.assertContains(resp, "Pinned badges")
         self.assertContains(resp, "Night owl")
         self.assertContains(resp, ">Badges<")
@@ -38528,6 +38992,7 @@ class BadgePagesTests(TestCase):
         resp = self.client.get(reverse("profile_popup", args=[self.other.pk]))
         self.assertNotContains(resp, "Pinned badges")
         self.assertNotContains(resp, "level-dot")
+        self.assertNotContains(resp, "medal-lg")
 
     def test_unlock_toasts_and_the_level_up_popup_show_once_on_a_full_page(self):
         ProfileBadgeTier.objects.create(profile=self.profile, badge_key="marathoner", tier=4, xp=40)
@@ -45066,9 +45531,16 @@ class StatsMockup12Tests(TestCase):
 
     def test_the_top_show_has_its_progress_and_figures_have_separators(self):
         self._show("Long one", 12, 9)
-        top = self._extras()["most_shows"][0]
+        Title.objects.filter(name="Long one").update(external_ids={"tmdb": "912", "tmdb_kind": "tv"})
+        # 0.208.2: "of 12" is TMDB's released total; 12 local Episode rows alone say nothing.
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=None):
+            self.assertIsNone(self._extras()["most_shows"][0].get("progress"))
+        tv = {"media_type": "tv", "seasons": [(1, 12)], "status": "Ended", "number_of_episodes": 12,
+              "last_episode_to_air": {"season_number": 1, "episode_number": 12}}
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=tv):
+            top = self._extras()["most_shows"][0]
+            html = self.client.get(reverse("stats")).content.decode()
         self.assertEqual(top["progress"], {"seen": 9, "total": 12, "pct": 75})
-        html = self.client.get(reverse("stats")).content.decode()
         self.assertIn("9 of 12", html)
         from tracker.templatetags.tracker_extras import initials, thousands
 
@@ -45325,6 +45797,29 @@ class MoviePageMockup17Tests(TitleDetailViewTests):
         self.assertEqual(views._release_rows(self._details(media_type="tv", release_date=past.isoformat())), [])
         self.assertEqual(views._release_rows(self._details()), [])
 
+    def test_where_to_watch_never_says_in_cinemas_for_an_old_movie(self):
+        today = timezone.localdate()
+        old = views._release_rows(self._details(release_date="2012-07-20", digital_release_date=_date(2012, 11, 1)))
+        self.assertEqual([r["label"] for r in old], ["Streaming"])
+        streaming = views._release_rows(self._details(release_date=(today - timedelta(days=30)).isoformat(), digital_release_date=today - timedelta(days=2)))
+        self.assertEqual([r["label"] for r in streaming], ["Streaming"])
+        coming = views._release_rows(self._details(release_date=(today + timedelta(days=5)).isoformat()))
+        self.assertEqual([(r["label"], r["past"]) for r in coming], [("In cinemas", False)])
+
+    def test_credits_stingers_become_a_note_never_a_chip(self):
+        kw = [{"id": 1, "name": "space"}, {"id": 2, "name": "aftercreditsstinger"}, {"id": 3, "name": "duringcreditsstinger"}]
+        out = views._keywords_and_credits_note(kw)
+        self.assertEqual(out["keywords"], [{"id": 1, "name": "space"}])
+        self.assertEqual(out["credits_note"], "Scenes during and after the credits")
+        self.assertEqual(views._keywords_and_credits_note(kw[:2])["credits_note"], "A scene after the credits")
+        self.assertIsNone(views._keywords_and_credits_note(kw[:1])["credits_note"])
+        from django.template.loader import render_to_string
+
+        html = render_to_string("tracker/partials/title_x_keywords.html", {**out, "pending": False})
+        self.assertIn("Scenes during and after the credits", html)
+        self.assertNotIn("Aftercreditsstinger", html)
+        self.assertNotIn("Duringcreditsstinger", html)
+
     @patch("tracker.integrations.tmdb.get_credits", return_value=[])
     @patch("tracker.integrations.tmdb.get_full_details")
     def test_more_like_this_sits_in_the_main_column_six_across_for_movies(self, mock_details, _credits):
@@ -45383,6 +45878,13 @@ class MoviePageMockup17TmdbTests(TestCase):
             self.assertEqual(tmdb.get_keywords("tv", 7), [{"id": 2, "name": "heist"}])
         with patch("tracker.integrations.tmdb._list_request", side_effect=RuntimeError("down")):
             self.assertEqual(tmdb.get_keywords("movie", 42), [])
+
+    def test_get_keywords_keeps_the_credits_stingers_past_the_limit(self):
+        rows = [{"id": i, "name": f"k{i}"} for i in range(12)] + [{"id": 99, "name": "aftercreditsstinger"}]
+        with patch("tracker.integrations.tmdb._list_request", return_value={"keywords": rows}):
+            got = tmdb.get_keywords("movie", 42)
+        self.assertEqual(len(got), 9)
+        self.assertEqual(got[-1]["name"], "aftercreditsstinger")
 
 
 class EpisodePageMockup20Tests(RedesignEpisodePageTests):
@@ -45485,7 +45987,13 @@ class DiscoverMockup04Tests(TestCase):
         WatchProgress.objects.create(profile=self.profile, title=show, status=WatchProgress.Status.WATCHING)
         items = [{"tmdb_id": 904, "media_type": "tv", "name": "Partway04", "year": "2020", "genre_ids": [], "genre_names": []},
                  {"tmdb_id": 905, "media_type": "tv", "name": "Fresh04", "year": "2023", "genre_ids": [], "genre_names": ["Drama"]}]
-        ctx = selectors.discover_action_context(self.profile, items)
+        # 0.208.2: the total is TMDB's released count, not the four local Episode rows.
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=None):
+            self.assertIsNone(selectors.discover_action_context(self.profile, items)["discover_progress"].get("tv:904"))
+        tv = {"media_type": "tv", "seasons": [(1, 4)], "status": "Ended", "number_of_episodes": 4,
+              "last_episode_to_air": {"season_number": 1, "episode_number": 4}}
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=tv):
+            ctx = selectors.discover_action_context(self.profile, items)
         self.assertEqual(ctx["discover_progress"]["tv:904"], {"seen": 1, "total": 4, "pct": 25})
         from django.template.loader import render_to_string
 
@@ -45546,7 +46054,11 @@ class SearchMockup15Tests(TestCase):
         self.assertEqual(self._search(type="movie").context["people"], [])
 
     def test_best_match_has_the_season_bar_and_tmdb_posters_say_genre_and_year(self):
-        resp = self._search()
+        # 0.208.2: the season's size comes from TMDB, not the local Episode rows.
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value=None):
+            self.assertIsNone(self._search().context["best"]["progress"])
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value={"seasons": [{"season_number": 1, "episode_count": 4}]}):
+            resp = self._search()
         self.assertEqual(resp.context["best"]["progress"], {"seen": 3, "total": 4, "pct": 75})
         self.assertContains(resp, "3 of 4</span>")
         self.assertContains(resp, "Not in your library yet")
@@ -45554,7 +46066,9 @@ class SearchMockup15Tests(TestCase):
 
     def test_quick_rows_name_the_next_episode_and_the_seasons_progress(self):
         nxt = [{"season": 1, "episode_number": 4, "episode_name": "Part 4"}]
+        # 0.208.2: the season's size comes from TMDB's cached season list, not the local Episode rows.
         with patch("tracker.selectors.continue_watching", return_value=nxt), \
+             patch("tracker.integrations.tmdb.get_tv_details", return_value={"seasons": [{"season_number": 1, "episode_count": 4}]}), \
              patch("tracker.integrations.tmdb.search", return_value={"results": []}):
             resp = self.client.get(reverse("search_quick"), {"q": "kestrel"})
         row = resp.context["library"][0]
@@ -45623,8 +46137,12 @@ class CalendarMockup08Tests(PlannerTestBase):
         self.assertIn("input:not([type=hidden]), select, textarea", body)
 
     def test_out_blocks_and_planned_counts(self):
+        # A fixed clock (Monday 10:00 in the profile's zone): on the real
+        # clock a Friday evening left no free day this week for the movie,
+        # so the count this checks for was missing at some hours.
         self.add_movie("Heat", 100)
-        body = self.client.get(reverse("schedule_pane"), {"days": "7"}).content.decode()
+        with patch("django.utils.timezone.now", return_value=self.now):
+            body = self.client.get(reverse("schedule_pane"), {"days": "7"}).content.decode()
         self.assertIn('class="sch-out is-before"', body)
         self.assertIn("<span>Out</span>", body)
         self.assertRegex(body, r'class="sch-day-count">\d+ planned<')
@@ -46521,6 +47039,20 @@ class SecretsHiddenEverywhereTests(TestCase):
         from tracker.redact import redact
 
         self.assertEqual(redact("auth failed with Br0ker-Passw0rd"), "auth failed with [hidden]")
+
+    @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                                           "LOCATION": "rediss://:Cache-Passw0rd@cache:6380/1"}})
+    def test_the_cache_password_from_caches_is_hidden_anywhere(self):
+        from tracker.redact import redact
+
+        self.assertEqual(redact("NOAUTH Cache-Passw0rd"), "NOAUTH [hidden]")
+
+    @override_settings(DATABASE_URL="postgres://spool:p%40ss%2Fw0rd-long@db/spool")
+    def test_a_percent_encoded_password_is_hidden_in_both_forms(self):
+        from tracker.redact import redact
+
+        self.assertEqual(redact("bad p@ss/w0rd-long here"), "bad [hidden] here")
+        self.assertEqual(redact("bad p%40ss%2Fw0rd-long here"), "bad [hidden] here")
 
     def test_the_worker_and_scheduler_keep_the_settings_logging(self):
         from spool.celery import app

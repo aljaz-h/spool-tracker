@@ -587,11 +587,17 @@ def mark_query(text, query):
 
 @register.filter
 def thousands(value):
-    """12345 -> "12,345"; anything that is not a whole number is left as it is."""
-    try:
-        return f"{int(value):,}"
-    except (TypeError, ValueError):
+    """12345 -> "12,345"; anything that is not a whole number (12.8, "2d 17h",
+    None) is left exactly as it is."""
+    if isinstance(value, bool):
         return value
+    if isinstance(value, int):
+        return f"{value:,}"
+    if isinstance(value, float) and value.is_integer():
+        return f"{int(value):,}"
+    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        return f"{int(value):,}"
+    return value
 
 
 @register.filter

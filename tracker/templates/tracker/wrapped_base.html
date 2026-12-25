@@ -24,6 +24,8 @@
     {% block content %}{% endblock %}
   </main>
   {% include "tracker/partials/toasts.html" %}
+  {# The year/month pickers are drawn dropdowns (data-dd), like everywhere else. #}
+  <script src="{% static 'js/ui-controls.js' %}" defer></script>
   <script src="{% static 'js/wrapped-actions.js' %}" defer></script>
   {% block scripts %}{% endblock %}
 </body>

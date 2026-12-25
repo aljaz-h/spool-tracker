@@ -32,7 +32,7 @@
       {% if selected_member_id %}<input type="hidden" name="member" value="{{ selected_member_id }}">{% endif %}
       <label class="lst-sort">
         <span class="text-ink-dim">Show</span>
-        <select name="show" aria-label="Show" onchange="this.form.requestSubmit()">
+        <select data-dd name="show" aria-label="Show" onchange="this.form.requestSubmit()">
           <option value="everything"{% if show == "everything" %} selected{% endif %}>Everything</option>
           <option value="watched"{% if show == "watched" %} selected{% endif %}>Watched</option>
           <option value="rated"{% if show == "rated" %} selected{% endif %}>Ratings</option>

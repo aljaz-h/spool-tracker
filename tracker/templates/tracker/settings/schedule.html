@@ -130,9 +130,9 @@
                   <span>{{ row.name }}</span>
                 </label>
                 <div class="sch-free-times" x-show="on"{% if not row.free %} x-cloak{% endif %}>
-                  <input type="time" name="day_start_{{ row.index }}" value="{{ row.eff_start }}" x-model="s" class="sch-time" aria-label="{{ row.name }} from">
+                  <input type="text" data-picker="time" name="day_start_{{ row.index }}" value="{{ row.eff_start }}" x-model="s" class="sch-time" aria-label="{{ row.name }} from">
                   <span class="text-ink-dim text-[13px]">to</span>
-                  <input type="time" name="day_end_{{ row.index }}" value="{{ row.eff_end }}" x-model="e" class="sch-time" aria-label="{{ row.name }} until">
+                  <input type="text" data-picker="time" name="day_end_{{ row.index }}" value="{{ row.eff_end }}" x-model="e" class="sch-time" aria-label="{{ row.name }} until">
                   <span class="sch-free-note" x-show="s !== '{{ plan.window_start|time:'H:i' }}' || e !== '{{ plan.window_end|time:'H:i' }}'"{% if not row.own_time %} x-cloak{% endif %}>Own time</span>
                 </div>
                 <span class="sch-free-note" x-show="!on"{% if row.free %} x-cloak{% endif %}>Not planned</span>

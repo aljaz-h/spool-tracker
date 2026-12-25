@@ -89,7 +89,7 @@
           <div class="relative" x-data="{ more: false }" @click.outside="more = false" @keydown.escape.window="more = false">
             <button type="button" class="sch-nav" aria-label="More list actions" aria-haspopup="true" :aria-expanded="more.toString()" @click="more = !more">{% icon "ellipsis" "w-5 h-5" %}</button>
             <div x-show="more" x-cloak class="menu-surface absolute right-0 top-full mt-2 z-30 w-48 p-1.5 rounded-2xl">
-              <form method="post" action="{% url 'delete_list' watchlist.id %}" onsubmit="return confirm('Delete \'{{ watchlist.name|escapejs }}\'? This can\'t be undone.');">
+              <form method="post" action="{% url 'delete_list' watchlist.id %}" data-confirm="Delete '{{ watchlist.name }}'? This can't be undone." data-confirm-label="Delete list">
                 {% csrf_token %}
                 <button type="submit" class="w-full text-left px-3 min-h-11 rounded-xl text-[14px] text-error hover:bg-base-300">Delete list</button>
               </form>
@@ -167,7 +167,7 @@
           the Filters button's dot and the type toggle both refresh
           along with the results.
         {% endcomment %}
-        <select
+        <select data-dd
           name="period" aria-label="Added"
           hx-get="{% url 'list_detail' watchlist.id %}"
           hx-target="#list-page"

@@ -75,6 +75,16 @@
           // Below lg the floating bottom tab bar sits over the page's lower edge.
           const reserve = window.innerWidth < 1024 ? 108 : 24;
           this.$refs.panel.style.maxHeight = Math.max(360, window.innerHeight - button.bottom - reserve) + 'px';
+          // It hangs from the button's right edge; on a phone the button sits on
+          // the left, so pull the drawer back inside the window (0.208.2).
+          const panel = this.$refs.panel;
+          panel.style.left = ''; panel.style.right = '';
+          const r = panel.getBoundingClientRect();
+          if (r.left < 16) {
+            const wrap = (panel.offsetParent || panel.parentElement).getBoundingClientRect();
+            panel.style.right = 'auto';
+            panel.style.left = (16 - wrap.left) + 'px';
+          }
         },
         toggle() {
           this.open = !this.open;
@@ -112,7 +122,7 @@
             {% endcomment %}
             <input type="hidden" name="filters_submitted" value="1">
 
-            <details class="group border-t border-line" open>
+            <details class="group rounded-2xl bg-base-100 px-4 mb-2" open>
               <summary class="flex items-center justify-between gap-3 py-4 min-h-11 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                 <span class="text-[15px] font-semibold">Genres</span>
                 <span class="flex items-center gap-2 text-[13px] text-ink-dim">
@@ -132,7 +142,7 @@
               </div>
             </details>
 
-            <details class="group border-t border-line" open>
+            <details class="group rounded-2xl bg-base-100 px-4 mb-2" open>
               <summary class="flex items-center justify-between gap-3 py-4 min-h-11 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                 <span class="text-[15px] font-semibold">Year</span>
                 <span class="flex items-center gap-2 text-[13px] text-ink-dim">
@@ -152,7 +162,7 @@
               </div>
             </details>
 
-            <details class="group border-t border-line" {% if selected_runtime_bucket %}open{% endif %}>
+            <details class="group rounded-2xl bg-base-100 px-4 mb-2" {% if selected_runtime_bucket %}open{% endif %}>
               <summary class="flex items-center justify-between gap-3 py-4 min-h-11 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                 <span class="text-[15px] font-semibold">Runtime</span>
                 <span class="flex items-center gap-2 text-[13px] text-ink-dim">
@@ -172,11 +182,11 @@
               </div>
             </details>
 
-            <details class="group border-t border-line" {% if request.GET.rating_from or request.GET.rating_to %}open{% endif %}>
+            <details class="group rounded-2xl bg-base-100 px-4 mb-2" {% if request.GET.rating_from or request.GET.rating_to %}open{% endif %}>
               <summary class="flex items-center justify-between gap-3 py-4 min-h-11 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                 <span class="text-[15px] font-semibold">Rating</span>
                 <span class="flex items-center gap-2 text-[13px] text-ink-dim">
-                  <span class="font-mono"><span x-text="fmt(ratingFrom)"></span> &ndash; <span x-text="fmt(ratingTo)"></span></span>
+                  <span class="tabular-nums"><span x-text="fmt(ratingFrom)"></span> &ndash; <span x-text="fmt(ratingTo)"></span></span>
                   {% icon "chevron-down" "w-3.5 h-3.5 transition-transform group-open:rotate-180" %}
                 </span>
               </summary>
@@ -185,7 +195,7 @@
               </div>
             </details>
 
-            <details class="group border-t border-line" {% if selected_language or selected_availability or selected_certification or selected_status %}open{% endif %}>
+            <details class="group rounded-2xl bg-base-100 px-4 mb-2" {% if selected_language or selected_availability or selected_certification or selected_status %}open{% endif %}>
               <summary class="flex items-center justify-between gap-3 py-4 min-h-11 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                 <span class="text-[15px] font-semibold">Language and availability</span>
                 <span class="flex items-center gap-2 text-[13px] text-ink-dim">
@@ -197,7 +207,7 @@
                 <div class="grid grid-cols-2 gap-3">
                   <div>
                     <label for="filter-language" class="block text-[13px] text-ink-dim mb-1.5">Language</label>
-                    <select id="filter-language" name="language" class="select select-sm w-full">
+                    <select data-dd id="filter-language" name="language" class="select select-sm w-full">
                       <option value="">Any language</option>
                       {% for code, name in languages %}
                         <option value="{{ code }}" {% if selected_language == code %}selected{% endif %}>{{ name }}</option>
@@ -211,7 +221,7 @@
                       profile's own Settings > Preferences setting.
                     {% endcomment %}
                     <label for="filter-availability" class="block text-[13px] text-ink-dim mb-1.5">Availability</label>
-                    <select id="filter-availability" name="availability" class="select select-sm w-full">
+                    <select data-dd id="filter-availability" name="availability" class="select select-sm w-full">
                       <option value="">Any</option>
                       {% for value, availability_label in availability_choices %}
                         <option value="{{ value }}" {% if selected_availability == value %}selected{% endif %}>{{ availability_label }}</option>
@@ -262,7 +272,7 @@
                   {% endcomment %}
                   <div>
                     <label for="filter-certification" class="block text-[13px] text-ink-dim mb-1.5">Age rating</label>
-                    <select id="filter-certification" name="certification" class="select select-sm w-full">
+                    <select data-dd id="filter-certification" name="certification" class="select select-sm w-full">
                       <option value="">Any rating</option>
                       {% for cert in certifications %}
                         <option value="{{ cert }}" {% if selected_certification == cert %}selected{% endif %}>{{ cert }}</option>
@@ -275,7 +285,7 @@
                   {% endcomment %}
                   <div>
                     <label for="filter-status" class="block text-[13px] text-ink-dim mb-1.5">Status</label>
-                    <select id="filter-status" name="status" class="select select-sm w-full">
+                    <select data-dd id="filter-status" name="status" class="select select-sm w-full">
                       <option value="">Any status</option>
                       {% for status_value in tv_statuses %}
                         <option value="{{ status_value }}" {% if selected_status == status_value %}selected{% endif %}>{{ status_value }}</option>
@@ -293,7 +303,7 @@
             (Profile.discover_watched_display / discover_watchlisted_display),
             saved on click via save_appearance, not on Apply.
           {% endcomment %}
-          <details class="group border-t border-line">
+          <details class="group rounded-2xl bg-base-100 px-4 mb-2">
             <summary class="flex items-center justify-between gap-3 py-4 min-h-11 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
               <span class="text-[15px] font-semibold">Display</span>
               <span class="flex items-center gap-2 text-[13px] text-ink-dim">
@@ -341,7 +351,7 @@
           </details>
           </div>
 
-          <div class="flex-none px-6 py-4 bg-base-200 border-t border-line flex items-center gap-3">
+          <div class="flex-none px-6 py-4 flex items-center gap-3">
             <button type="submit" form="discover-filters-form" class="btn btn-primary flex-1">Apply filters</button>
             <a href="?filters_submitted=1" class="btn btn-ghost">Clear all</a>
           </div>
@@ -356,7 +366,7 @@
       {% endcomment %}
       <label class="discover-sort max-sm:hidden">
         <span>Sort</span>
-        <select name="sort" form="discover-filters-form" onchange="this.form.requestSubmit()">
+        <select data-dd name="sort" form="discover-filters-form" onchange="this.form.requestSubmit()">
           {% for value, sort_name in sort_options %}<option value="{{ value }}"{% if value == selected_sort %} selected{% endif %}>{{ sort_name }}</option>{% endfor %}
         </select>
       </label>

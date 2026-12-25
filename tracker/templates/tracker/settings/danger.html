@@ -14,7 +14,7 @@
       <div class="set-item-title">Clear watch history</div>
       <div class="set-item-sub">Deletes every play and rating. Your lists and watchlist stay.</div>
     </div>
-    <form method="post" action="{% url 'clear_watch_history' %}" class="set-item-actions" onsubmit="return confirm('Clear your entire watch history? This deletes every watch event and rating - permanently. Your lists and watchlist stay as they are.');">
+    <form method="post" action="{% url 'clear_watch_history' %}" class="set-item-actions" data-confirm="Clear your entire watch history? This deletes every watch event and rating - permanently. Your lists and watchlist stay as they are." data-confirm-label="Clear watch history">
       {% csrf_token %}
       <button type="submit" class="s-btn s-btn-danger">Clear history</button>
     </form>
@@ -26,7 +26,7 @@
         <div class="set-item-title">Disconnect and wipe {{ row.name }}</div>
         <div class="set-item-sub">Disconnects {{ row.name }} and removes watch history for titles matched via {{ row.name }}.</div>
       </div>
-      <form method="post" action="{% url 'disconnect_and_wipe_provider' row.key %}" class="set-item-actions" onsubmit="return confirm('Disconnect {{ row.name|escapejs }} and remove watch history for titles matched via {{ row.name|escapejs }}? This is permanent.');">
+      <form method="post" action="{% url 'disconnect_and_wipe_provider' row.key %}" class="set-item-actions" data-confirm="Disconnect {{ row.name }} and remove watch history for titles matched via {{ row.name }}? This is permanent." data-confirm-label="Disconnect and remove">
         {% csrf_token %}
         <button type="submit" class="s-btn s-btn-danger">Disconnect and wipe</button>
       </form>
@@ -44,7 +44,7 @@
     </div>
     <div class="set-item-actions">
       {% if can_delete_own_account %}
-        <form method="post" action="{% url 'delete_own_account' %}" onsubmit="return confirm('Permanently delete your account? This deletes your entire watch history, lists, and login - this cannot be undone.');">
+        <form method="post" action="{% url 'delete_own_account' %}" data-confirm="Permanently delete your account? This deletes your entire watch history, lists, and login - this cannot be undone." data-confirm-label="Delete account">
           {% csrf_token %}
           <button type="submit" class="s-btn s-btn-danger">Delete account</button>
         </form>

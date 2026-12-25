@@ -36,7 +36,7 @@
         <form
           hx-post="{% url 'regenerate_api_token' token.pk %}"
           hx-target="#api-tokens-card" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          onsubmit="return confirm('Regenerate the &quot;{{ token.name|escapejs }}&quot; token? Anything still using the old value will stop working.');"
+          data-confirm="Regenerate the &quot;{{ token.name }}&quot; token? Anything still using the old value will stop working." data-confirm-label="Regenerate token"
         >
           {% csrf_token %}
           <button type="submit" title="Regenerate" aria-label="Regenerate {{ token.name }}" class="s-btn">New token</button>
@@ -44,7 +44,7 @@
         <form
           hx-post="{% url 'delete_api_token' token.pk %}"
           hx-target="#api-tokens-card" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          onsubmit="return confirm('Delete the &quot;{{ token.name|escapejs }}&quot; token? Anything still using it will stop working.');"
+          data-confirm="Delete the &quot;{{ token.name }}&quot; token? Anything still using it will stop working." data-confirm-label="Delete token"
         >
           {% csrf_token %}
           <button type="submit" title="Delete" aria-label="Delete {{ token.name }}" class="s-btn s-btn-icon hover:!text-error">{% icon "trash-2" "w-5 h-5" %}</button>

@@ -61,7 +61,7 @@ to avoid triggering navigation.
         <button
           type="button"
           hx-post="/api/watch-progress/{{ title.pk }}/drop"
-          hx-confirm="Mark &quot;{{ title.name }}&quot; as dropped? Your watch history stays intact - resume any time from its detail page."
+          hx-confirm="Mark &quot;{{ title.name }}&quot; as dropped? Your watch history stays intact - resume any time from its detail page." data-confirm-label="Drop this show"
           hx-target="#watch-progress-card-{{ title.pk }}"
           hx-swap="outerHTML swap:150ms"
           title="Drop - keeps your watch history, just leaves Watching"
@@ -71,7 +71,7 @@ to avoid triggering navigation.
         <button
           type="button"
           hx-delete="/api/watch-progress/{{ title.pk }}"
-          hx-confirm="Remove &quot;{{ title.name }}&quot; from Watching? This only clears its progress - your watch history isn't touched."
+          hx-confirm="Remove &quot;{{ title.name }}&quot; from Watching? This only clears its progress - your watch history isn't touched." data-confirm-label="Remove from history"
           hx-target="#watch-progress-card-{{ title.pk }}"
           hx-swap="outerHTML swap:150ms"
           title="Remove from Watching"

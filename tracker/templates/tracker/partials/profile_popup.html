@@ -1,33 +1,67 @@
 {% load tracker_extras icons badges_ui %}
-{# context: target, is_self, private (bool, optional), and - unless private - movies_watched, shows_completed, watch_hours, current_streak, longest_streak, split_30/split_all, top_genres, recent_groups, you_and. See selectors.profile_popup_context(). A private profile never gets the stats keys at all. #}
-<div x-data="{ range: 'all' }">
-  <div class="flex items-center gap-3.5">
+{# context: target, is_self, private (bool, optional), and - unless private - movies_watched, shows_completed, watch_hours_n, current_streak, longest_streak, split_30/split_all, top_genres, recent_groups, you_and; badges.popup_context's badges_shown, level, levels_total, pinned, badges_earned, badges_link. See selectors.profile_popup_context(). A private profile never gets the stats keys at all. #}
+{% comment %}
+  0.208.2, mockups 43 (desktop) and 44 (phone, private, just joined). The
+  head stays in view while the rest scrolls inside the popup (pp-head is
+  sticky in the dialog's own scroller). Darker inset tiles: level and "You
+  and ..." side by side (level full width on your own popup), pinned badges,
+  the numbers, where the time goes with the top genres, recently watched. One column below 50rem; on a phone the dialog
+  is a sheet from the bottom (app.css, #profile_popup_modal).
+{% endcomment %}
+{% with name=target.display_name watching=target.watching_now last=recent_groups.0 %}
+<div class="pp" x-data="{ range: 'all' }">
+  <div class="pp-head">
     <span class="relative flex-none">
-    {% if target.avatar_image %}
-      <div class="w-12 h-12 rounded-full flex-none bg-cover bg-center" style="background-image:url('{{ target.avatar_image.url }}')" aria-hidden="true"></div>
-    {% else %}
-      <div class="w-12 h-12 rounded-full flex items-center justify-center text-lg font-semibold flex-none" style="background:{{ target.avatar_tone }};color:{{ target.avatar_tone|on_color }};" aria-hidden="true">{{ target.display_name|first|upper }}</div>
-    {% endif %}
-    {% if badges_shown %}{% level_dot target own=True size="lg" %}{% endif %}
+      {% include "tracker/partials/avatar.html" with profile=target size="pp-avatar" text="text-[1.75rem]" %}
     </span>
     <div class="min-w-0 flex-1">
-      <h2 id="profile-popup-title" class="text-lg font-semibold leading-tight truncate">{{ target.display_name }}</h2>
-      <div class="text-[13px] text-ink-dim">Member since {{ target.created_at|date:"F Y" }}</div>
+      <h2 id="profile-popup-title" class="pp-name">{{ name }}</h2>
+      <p class="pp-sub">{% if joined_today %}Joined today{% else %}Member since {{ target.created_at|date:"F Y" }}{% endif %}</p>
+      {% if not private %}
+        {% if watching %}
+          <p class="pp-sub">Watching <a href="{% url 'title_detail' watching.pk %}" class="pp-link">{{ watching.name }}</a> now{% if target.watching_label %}, {{ target.watching_label }}{% endif %}{% if target.watching_changed_at %}, started {{ target.watching_changed_at|timesince }} ago{% endif %}</p>
+        {% elif last %}
+          <p class="pp-sub">Watched <a href="{% url 'title_detail' last.title.pk %}" class="pp-link">{{ last.title.name }}</a>, {{ last.ago }}</p>
+        {% endif %}
+      {% endif %}
     </div>
     {% if not private %}
-      <a href="{% url 'member_stats' target.pk %}" class="flex-none text-[13px] font-semibold text-ink-dim hover:text-base-content hover:underline">Full stats &rarr;</a>
+      <a href="{% url 'member_stats' target.pk %}" class="btn btn-soft pp-stats-top">{% icon "bar-chart-3" "w-4 h-4" %}Full stats</a>
     {% endif %}
     <form method="dialog" class="flex-none">
-      <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close" autofocus>{% icon "x" "w-4 h-4" %}</button>
+      <button class="pp-close" aria-label="Close" autofocus>{% icon "x" "w-5 h-5" %}</button>
     </form>
   </div>
 
-  {% if badges_shown %}
-    <div class="mt-4">{% include "tracker/badges/progress_block.html" with b=level_block %}</div>
+  <div class="pp-grid">
+    {% if badges_shown %}
+      <div class="pp-tile pp-level{% if is_self or private or not you_and or not last %} pp-wide{% endif %}">
+        {% level_medal level.level "lg" %}
+        <div class="min-w-0 flex-1">
+          <p class="pp-dim">Level {{ level.level }} of {{ levels_total }}</p>
+          <p class="pp-level-name">{{ level.name }}</p>
+          <span class="bdg-bar pp-level-bar" role="img" aria-label="{{ level.percent }}% of the way to {% if level.next_name %}{{ level.next_name }}{% else %}the top{% endif %}"><span style="width: {{ level.percent }}%"></span></span>
+          <p class="pp-dim">{% if level.next_floor %}{{ level.xp|thousands }} of {{ level.next_floor|thousands }} XP, {{ level.to_next|thousands }} to {{ level.next_name }}{% else %}{{ level.xp|thousands }} XP, the top level{% endif %}</p>
+        </div>
+        {% if private or not last %}<a href="{% url 'badges' %}{{ badges_link }}" class="pp-dim pp-link self-start whitespace-nowrap">Badges</a>{% endif %}
+      </div>
+    {% endif %}
+
+    {% if not private and last and you_and %}
+      <section class="pp-tile{% if not badges_shown %} pp-wide{% endif %}" aria-labelledby="pp-you-and">
+        <h3 id="pp-you-and" class="pp-title">You and {{ name }}</h3>
+        <dl class="pp-figs">
+          {% if you_and.match is not None %}<div><dd class="pp-fig">{{ you_and.match }}%</dd><dt>taste match</dt></div>{% endif %}
+          {% if you_and.both %}<div><dd class="pp-fig">{{ you_and.both|thousands }}</dd><dt>both seen</dt></div>{% endif %}
+          {% if you_and.genre %}<div class="min-w-0"><dd class="pp-fig truncate">{{ you_and.genre }}</dd><dt>shared favourite</dt></div>{% endif %}
+        </dl>
+      </section>
+    {% endif %}
+
     {% if pinned %}
-      <section class="mt-4" aria-label="Pinned badges">
-        <h3 class="text-[13px] text-ink-dim mb-2">Pinned badges</h3>
-        <div class="flex flex-wrap gap-x-4 gap-y-3">
+      <section class="pp-tile pp-wide" aria-labelledby="pp-pinned">
+        <h3 id="pp-pinned" class="pp-title">Pinned badges</h3>
+        <div class="pp-pins">
           {% for c in pinned %}
             <button type="button" class="badge-card !w-24" hx-get="{% url 'badge_detail' c.key %}{% if badges_link %}{{ badges_link }}{% endif %}" hx-target="#badge-modal-content" hx-swap="innerHTML" onclick="profile_popup_modal.close(); badge_modal.showModal()">
               {% badge_icon c "md" %}
@@ -37,91 +71,66 @@
         </div>
       </section>
     {% endif %}
-  {% endif %}
 
-  {% if private %}
-    <p class="mt-5 pt-5 border-t border-line text-[13px] text-ink-dim">{{ target.display_name }} keeps their activity private.</p>
-  {% else %}
+    {% if private %}
+      <p class="pp-note pp-wide">{% icon "lock" "w-4 h-4" %}{{ name }} keeps their activity private</p>
+    {% elif not last %}
+      <p class="pp-note pp-wide">{% icon "clapperboard" "w-4 h-4" %}{% if is_self %}You haven't{% else %}{{ name }} hasn't{% endif %} watched anything yet</p>
+    {% else %}
 
-    {% with watching=target.watching_now %}
-      {% if watching %}
-        <a href="{% url 'title_detail' watching.pk %}" aria-label="Open {{ watching.name }}" class="mt-5 flex items-center gap-3 rounded-xl bg-base-300 p-3 hover:bg-base-200">
-          {% if watching.poster_url %}<img src="{{ watching.poster_url|tmdb_size:"w92" }}" alt="" width="40" height="60" loading="lazy" class="w-10 h-[60px] rounded object-cover flex-none">{% else %}<div class="w-10 h-[60px] rounded bg-base-200 flex-none" aria-hidden="true"></div>{% endif %}
-          <div class="min-w-0 flex-1">
-            <div class="text-xs font-semibold text-ink-dim">Currently watching</div>
-            <div class="text-sm font-semibold truncate">{{ watching.name }}</div>
-            <div class="text-[12px] text-ink-dim truncate">{{ target.watching_label }}{% if target.watching_changed_at %}, {{ target.watching_changed_at|timesince }} ago{% endif %}</div>
+      <dl class="pp-tile pp-wide pp-figs pp-numbers">
+        <div><dd class="pp-fig">{{ watch_hours_n|thousands }}</dd><dt>hours watched</dt></div>
+        <div><dd class="pp-fig">{{ movies_watched|thousands }}</dd><dt>movie{{ movies_watched|pluralize }}</dt></div>
+        <div><dd class="pp-fig">{{ shows_completed|thousands }}</dd><dt>show{{ shows_completed|pluralize }} finished</dt></div>
+        {% if badges_shown %}<div><dd class="pp-fig"><a href="{% url 'badges' %}{{ badges_link }}" class="pp-link">{{ badges_earned|thousands }}</a></dd><dt>badge{{ badges_earned|pluralize }}</dt></div>{% endif %}
+        {% if current_streak %}<div><dd class="pp-fig">{{ current_streak|thousands }}</dd><dt>day{{ current_streak|pluralize }}, current streak</dt></div>{% endif %}
+        <div><dd class="pp-fig">{{ longest_streak|thousands }}</dd><dt>day{{ longest_streak|pluralize }}, best streak</dt></div>
+      </dl>
+
+
+      <section class="pp-tile" aria-labelledby="popup-time-heading">
+        <div class="pp-tile-head">
+          <h3 id="popup-time-heading" class="pp-title">Where {% if is_self %}your{% else %}the{% endif %} time goes</h3>
+          <div class="seg" role="group" aria-label="Time range">
+            <button type="button" class="seg-item" :aria-pressed="(range === '30').toString()" @click="range = '30'">30 days</button>
+            <button type="button" class="seg-item" :aria-pressed="(range === 'all').toString()" @click="range = 'all'">All time</button>
           </div>
-        </a>
-      {% endif %}
-    {% endwith %}
-
-    {% if you_and %}
-      <section class="mt-5 pt-5 border-t border-line" aria-label="You and {{ target.display_name }}">
-        <h3 class="subhead mb-3">You and {{ target.display_name }}</h3>
-        <dl class="grid grid-cols-3 gap-3">
-          {% if you_and.match is not None %}
-            <div><dd class="text-2xl font-bold tabular-nums leading-none">{{ you_and.match }}%</dd><dt class="text-[12px] text-ink-dim mt-1.5">Taste match</dt></div>
-          {% endif %}
-          {% if you_and.both %}
-            <div><dd class="text-2xl font-bold tabular-nums leading-none">{{ you_and.both }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Watched by both</dt></div>
-          {% endif %}
-          {% if you_and.genre %}
-            <div class="min-w-0"><dd class="text-2xl font-bold leading-none truncate">{{ you_and.genre }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Shared favourite</dt></div>
-          {% endif %}
-        </dl>
-      </section>
-    {% endif %}
-
-    <dl class="mt-5 pt-5 border-t border-line grid grid-cols-2 sm:grid-cols-5 gap-x-3 gap-y-4">
-      {% if badges_shown %}<div><dd class="text-xl font-bold tabular-nums leading-none"><a href="{% url 'badges' %}{{ badges_link }}" class="hover:underline">{{ badges_earned }}</a></dd><dt class="text-[12px] text-ink-dim mt-1.5">Badges</dt></div>{% endif %}
-      <div><dd class="text-xl font-bold tabular-nums leading-none">{{ movies_watched }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Movies</dt></div>
-      <div><dd class="text-xl font-bold tabular-nums leading-none">{{ shows_completed }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Shows finished</dt></div>
-      <div><dd class="text-xl font-bold tabular-nums leading-none">{{ watch_hours }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Watch time</dt></div>
-      <div><dd class="text-xl font-bold tabular-nums leading-none">{{ current_streak }} day{{ current_streak|pluralize }}</dd><dt class="text-[12px] text-ink-dim mt-1.5">Streak{% if longest_streak %}, best {{ longest_streak }}{% endif %}</dt></div>
-    </dl>
-
-    <section class="mt-5 pt-5 border-t border-line" aria-labelledby="popup-time-heading">
-      <div class="flex items-center justify-between gap-3 mb-3">
-        <h3 id="popup-time-heading" class="subhead">Where {% if is_self %}your{% else %}their{% endif %} time goes</h3>
-        <div class="seg" role="group" aria-label="Time range">
-          <button type="button" class="seg-item" :aria-pressed="(range === '30').toString()" @click="range = '30'">30 days</button>
-          <button type="button" class="seg-item" :aria-pressed="(range === 'all').toString()" @click="range = 'all'">All time</button>
         </div>
-      </div>
-      <div x-show="range === '30'" x-cloak>{% include "tracker/partials/profile_popup_split.html" with rows=split_30 %}</div>
-      <div x-show="range === 'all'">{% include "tracker/partials/profile_popup_split.html" with rows=split_all %}</div>
-    </section>
-
-    {% if top_genres %}
-      <section class="mt-5 pt-5 border-t border-line">
-        <h3 class="subhead mb-3">Top genres</h3>
-        <div class="flex flex-wrap gap-2">
-          {% for g in top_genres %}<span class="chip">{{ g.name }}</span>{% endfor %}
-        </div>
+        <div x-show="range === '30'" x-cloak>{% include "tracker/partials/profile_popup_split.html" with rows=split_30 %}</div>
+        <div x-show="range === 'all'">{% include "tracker/partials/profile_popup_split.html" with rows=split_all %}</div>
+        {% if top_genres %}
+          <h3 class="pp-title pp-genres-title">Top genres</h3>
+          <div class="flex flex-wrap gap-2">
+            {% for g in top_genres %}<span class="chip pp-genre">{{ g.name }}</span>{% endfor %}
+          </div>
+        {% endif %}
       </section>
-    {% endif %}
 
-    <section class="mt-5 pt-5 border-t border-line">
-      <h3 class="subhead mb-3">Recently watched</h3>
-      {% if recent_groups %}
-        <div class="rows">
+      <section class="pp-tile" aria-labelledby="pp-recent">
+        <div class="pp-tile-head">
+          <h3 id="pp-recent" class="pp-title">Recently watched</h3>
+          <a href="{% if is_self %}{% url 'history' %}{% else %}{% url 'member_history' target.pk %}{% endif %}" class="pp-dim pp-link">History</a>
+        </div>
+        <div class="pp-recent">
           {% for g in recent_groups %}
-            <a href="{% url 'title_detail' g.title.pk %}" class="flex items-center gap-3 py-1.5 rounded-lg">
-              <div class="poster w-12 aspect-[2/3] flex-none rounded-md overflow-hidden relative {% if not g.title.poster_url %}{{ g.title.pk|gradient_class }}{% endif %}">
-                {% if g.title.poster_url %}<img src="{{ g.title.poster_url|poster_size:'w154' }}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">{% endif %}
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="text-[14px] font-semibold truncate">{{ g.title.name }}</div>
-                <div class="text-[12.5px] text-ink-dim truncate">{{ g.detail }}</div>
-              </div>
-              <div class="flex-none text-[12.5px] text-ink-dim">{{ g.ago }}</div>
+            <a href="{% url 'title_detail' g.title.pk %}" class="pp-recent-row">
+              <span class="pp-recent-art {% if not g.title.poster_url %}{{ g.title.pk|gradient_class }}{% endif %}">
+                {% if g.title.poster_url %}<img src="{{ g.title.poster_url|tmdb_size:'w154' }}" alt="" loading="lazy" width="50" height="75">{% endif %}
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="pp-recent-name">{{ g.title.name }}</span>
+                <span class="pp-dim block truncate">{{ g.detail }}</span>
+              </span>
+              <span class="pp-dim flex-none whitespace-nowrap">{{ g.ago }}</span>
             </a>
           {% endfor %}
         </div>
-      {% else %}
-        <p class="text-[13px] text-ink-dim">Nothing watched yet.</p>
-      {% endif %}
-    </section>
+      </section>
+    {% endif %}
+  </div>
+
+  {% if not private %}
+    <a href="{% url 'member_stats' target.pk %}" class="btn btn-soft pp-stats-bottom">{% icon "bar-chart-3" "w-4 h-4" %}Full stats</a>
   {% endif %}
 </div>
+{% endwith %}

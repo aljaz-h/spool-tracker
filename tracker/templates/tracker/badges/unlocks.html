@@ -7,7 +7,7 @@
       <div class="min-w-0 flex-1">
         <div class="text-[12px] text-ink-dim">Badge unlocked</div>
         <div class="text-sm font-semibold truncate">{{ item.badge.name }}, tier {{ item.tier }}</div>
-        <div class="font-mono text-[12px] text-success">+{{ item.xp }} XP</div>
+        <div class="tabular-nums text-[12px] text-success">+{{ item.xp }} XP</div>
       </div>
       <button type="button" class="btn btn-ghost btn-sm min-h-11" hx-get="{% url 'badge_detail' item.badge.key %}" hx-target="#badge-modal-content" hx-swap="innerHTML" onclick="badge_modal.showModal()" @click="open = false">View</button>
     </div>

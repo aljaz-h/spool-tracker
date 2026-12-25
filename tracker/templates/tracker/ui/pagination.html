@@ -8,6 +8,6 @@
       {% elif p.current %}<span class="pager-num" aria-current="page">{{ p.n }}</span>
       {% else %}<a href="{{ p.url }}"{% if target %} hx-get="{{ p.url }}" hx-target="{{ target }}" hx-push-url="true"{% endif %} class="pager-num">{{ p.n }}</a>{% endif %}
     {% endfor %}
-    {% if next_url %}<a href="{{ next_url }}"{% if target %} hx-get="{{ next_url }}" hx-target="{{ target }}" hx-push-url="true"{% endif %} class="btn btn-soft min-h-11">Next &rarr;</a>{% endif %}
+    {% if next_url %}<a href="{{ next_url }}"{% if target %} hx-get="{{ next_url }}" hx-target="{{ target }}" hx-push-url="true"{% endif %} class="btn btn-soft min-h-11">Next</a>{% endif %}
   </div>
 </nav>

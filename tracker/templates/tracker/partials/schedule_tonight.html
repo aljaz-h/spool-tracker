@@ -38,7 +38,7 @@
             <div class="flex items-center gap-1.5 mt-1 text-[12px] text-ink-dim">
               <span class="w-2 h-2 rounded-full flex-none bg-{{ slot.kind }}" title="{% if slot.kind == 'movie' %}Movie{% elif slot.kind == 'anime' %}Anime{% else %}TV{% endif %}"></span>
               <span class="sr-only">{% if slot.kind == "movie" %}Movie{% elif slot.kind == "anime" %}Anime{% else %}TV{% endif %}</span>
-              <span class="font-mono truncate">{{ slot.label }}{% if target == "tonight" and slot.label != slot.duration %}, {{ slot.duration }}{% endif %}</span>
+              <span class="tabular-nums truncate">{{ slot.label }}{% if target == "tonight" and slot.label != slot.duration %}, {{ slot.duration }}{% endif %}</span>
             </div>
           </div>
           {% if target == "tonight" and slot.watchers %}

@@ -3,7 +3,7 @@
 <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
   <div class="min-w-0">
     <div class="font-semibold text-sm">Watched</div>
-    <div class="text-xs text-ink-faint truncate">{{ title.name }}</div>
+    <div class="text-xs text-ink-faint truncate">{{ title.name }}{% if progress.status %}, {{ progress.get_status_display|lower }}{% endif %}</div>
   </div>
   <button type="button" @click="open = false" title="Close" aria-label="Close" class="text-ink-faint hover:text-base-content leading-none p-0.5 flex-none">{% icon "x" "w-4 h-4" %}</button>
 </div>
@@ -16,11 +16,39 @@
   </span>
 </a>
 
+{% comment %} 0.208.2: the show's status and Drop / Resume, moved here from the Activity tab. {% endcomment %}
+{% if progress.status == "watching" %}
+  <button type="button"
+    hx-post="{% url 'title_drop' title.pk %}"
+    hx-target="#history-card" hx-swap="outerHTML"
+    hx-confirm="Mark &quot;{{ title.name }}&quot; as dropped? Your watch history stays intact - you can resume any time." data-confirm-label="Drop this show"
+    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
+  >
+    <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "circle-x" "w-4 h-4" %}</span>
+    <span class="min-w-0">
+      <span class="block text-[13px] font-semibold">Drop this show</span>
+      <span class="block text-[12px] text-ink-faint">Status: Watching. Your history stays</span>
+    </span>
+  </button>
+{% elif progress.status == "dropped" %}
+  <button type="button"
+    hx-post="{% url 'title_resume_watching' title.pk %}"
+    hx-target="#history-card" hx-swap="outerHTML"
+    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
+  >
+    <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "rotate-ccw" "w-4 h-4" %}</span>
+    <span class="min-w-0">
+      <span class="block text-[13px] font-semibold">Resume watching</span>
+      <span class="block text-[12px] text-ink-faint">Status: Dropped</span>
+    </span>
+  </button>
+{% endif %}
+
 {% if show_completed %}
   <button type="button"
     hx-post="{% url 'title_rewatch_all_seasons' title.pk %}"
     hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-    hx-confirm="Log a fresh watch of every episode of every season of “{{ title.name }}”? This can take a moment for shows with many seasons."
+    hx-confirm="Log a fresh watch of every episode of every season of “{{ title.name }}”? This can take a moment for shows with many seasons." data-confirm-label="Log rewatch" data-confirm-tone="neutral"
     class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
   >
     <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "eye" "w-4 h-4" %}</span>
@@ -32,7 +60,7 @@
   <button type="button"
     hx-post="{% url 'title_unmark_all_seasons_watched' title.pk %}"
     hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-    hx-confirm="Remove every watched mark for every season of “{{ title.name }}”? This can't be undone."
+    hx-confirm="Remove every watched mark for every season of “{{ title.name }}”? This can't be undone." data-confirm-label="Unmark"
     class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
   >
     <span class="w-7 h-7 rounded-md bg-error/15 flex items-center justify-center flex-none text-error">{% icon "trash-2" "w-4 h-4" %}</span>
@@ -45,7 +73,7 @@
   <button type="button"
     hx-post="{% url 'title_mark_all_seasons_watched' title.pk %}"
     hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-    hx-confirm="Mark every episode of every season of “{{ title.name }}” as watched? This can take a moment for shows with many seasons."
+    hx-confirm="Mark every episode of every season of “{{ title.name }}” as watched? This can take a moment for shows with many seasons." data-confirm-label="Mark watched" data-confirm-tone="neutral"
     class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
   >
     <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "check" "w-4 h-4" %}</span>
@@ -57,34 +85,34 @@
 {% endif %}
 
 {% if season_cards|length > 1 %}
-  <div class="border-t border-line mt-1 pt-1.5">
+  <div class="mt-2">
     <div class="px-2 pb-1 text-[12px] font-semibold text-ink-faint">By season</div>
     <div class="max-h-52 overflow-y-auto flex flex-col gap-0.5 pr-0.5">
       {% for card in season_cards %}
         <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-base-300">
           <div class="min-w-0 text-[12.5px] truncate">
             <span class="font-semibold">Season {{ card.number }}</span>
-            {% if card.total_episodes %}<span class="text-ink-faint font-mono text-[12px] ml-1.5">{{ card.watched_count }}/{{ card.total_episodes }}</span>{% endif %}
+            {% if card.total_episodes %}<span class="text-ink-faint text-[12px] ml-1.5 tabular-nums whitespace-nowrap">{{ card.watched_count|thousands }} of {{ card.total_episodes|thousands }}</span>{% endif %}
           </div>
           <div class="flex items-center gap-1 flex-none">
             {% if card.total_episodes and card.watched_count == card.total_episodes %}
               <button type="button" title="Watch Season {{ card.number }} again" aria-label="Watch Season {{ card.number }} again"
                 hx-post="{% url 'title_rewatch_season' title.pk card.number %}"
                 hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-                hx-confirm="Log a fresh watch of every episode of Season {{ card.number }}?"
+                hx-confirm="Log a fresh watch of every episode of Season {{ card.number }}?" data-confirm-label="Log rewatch" data-confirm-tone="neutral"
                 class="btn btn-square btn-xs bg-base-300 border-line text-ink-dim hover:text-base-content"
               >{% icon "eye" "w-3.5 h-3.5" %}</button>
               <button type="button" title="Unmark Season {{ card.number }}" aria-label="Unmark Season {{ card.number }}"
                 hx-post="{% url 'title_unmark_season_watched' title.pk card.number %}"
                 hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-                hx-confirm="Remove every watched mark for Season {{ card.number }}? This can't be undone."
+                hx-confirm="Remove every watched mark for Season {{ card.number }}? This can't be undone." data-confirm-label="Unmark"
                 class="btn btn-square btn-xs bg-error/15 border-error/30 text-error hover:bg-error/25"
               >{% icon "eye-off" "w-3.5 h-3.5" %}</button>
             {% else %}
               <button type="button" title="Mark Season {{ card.number }} watched" aria-label="Mark Season {{ card.number }} watched"
                 hx-post="{% url 'title_mark_season_watched' title.pk card.number %}"
                 hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-                hx-confirm="Mark every episode of Season {{ card.number }} as watched?"
+                hx-confirm="Mark every episode of Season {{ card.number }} as watched?" data-confirm-label="Mark watched" data-confirm-tone="neutral"
                 class="btn btn-square btn-xs bg-base-300 border-line text-ink-dim hover:text-base-content"
               >{% icon "check" "w-3.5 h-3.5" %}</button>
             {% endif %}

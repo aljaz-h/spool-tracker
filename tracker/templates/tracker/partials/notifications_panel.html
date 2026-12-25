@@ -23,7 +23,7 @@
           type="button"
           hx-post="{% url 'clear_all_notifications' %}"
           hx-target="#notifications-panel" hx-swap="outerHTML"
-          hx-confirm="Clear all notifications? This can't be undone."
+          hx-confirm="Clear all notifications? This can't be undone." data-confirm-label="Clear"
           title="Clear all notifications" aria-label="Clear all notifications"
           class="icon-plain text-ink-dim"
         >{% icon "eraser" "ico-menu w-5 h-5" %}</button>

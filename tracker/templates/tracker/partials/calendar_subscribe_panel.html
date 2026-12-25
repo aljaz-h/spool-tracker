@@ -20,7 +20,7 @@
   <form
     hx-post="{% url 'calendar_feed_regenerate' %}"
     hx-target="#calendar-subscribe-panel" hx-swap="outerHTML"
-    onsubmit="return confirm('Generate a new calendar URL? The old one will stop working anywhere it was already added.');"
+    data-confirm="Generate a new calendar URL? The old one will stop working anywhere it was already added." data-confirm-label="Generate new URL"
     class="mt-2.5"
   >
     {% csrf_token %}

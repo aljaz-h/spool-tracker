@@ -13,18 +13,18 @@
     {% if p.id != profile.id %}
       <div class="set-item-actions">
         {% if p.is_owner %}
-          <form method="post" action="{% url 'demote_from_owner' p.id %}" onsubmit="return confirm('Demote {{ p.display_name|escapejs }} to member? They will lose access to profiles, integrations, and server settings.');">
+          <form method="post" action="{% url 'demote_from_owner' p.id %}" data-confirm="Demote {{ p.display_name }} to member? They will lose access to profiles, integrations, and server settings." data-confirm-label="Demote to member">
             {% csrf_token %}
             <button type="submit" title="Demote to member" aria-label="Demote {{ p.display_name }} to member" class="s-btn">{% icon "user" "w-4 h-4" %}Make member</button>
           </form>
         {% else %}
-          <form method="post" action="{% url 'promote_to_owner' p.id %}" onsubmit="return confirm('Make {{ p.display_name|escapejs }} an owner? Owners can manage profiles, integrations, and server settings.');">
+          <form method="post" action="{% url 'promote_to_owner' p.id %}" data-confirm="Make {{ p.display_name }} an owner? Owners can manage profiles, integrations, and server settings." data-confirm-label="Make owner" data-confirm-tone="neutral">
             {% csrf_token %}
             <button type="submit" title="Make owner" aria-label="Make {{ p.display_name }} an owner" class="s-btn">{% icon "crown" "w-4 h-4" %}Make owner</button>
           </form>
         {% endif %}
         <button type="button" @click="showReset = !showReset" :aria-expanded="showReset.toString()" title="Reset password" aria-label="Reset password for {{ p.display_name }}" class="s-btn">{% icon "key" "w-4 h-4" %}Reset password</button>
-        <form method="post" action="{% url 'delete_profile' p.id %}" onsubmit="return confirm('Remove {{ p.display_name|escapejs }}? This deletes their entire watch history.');">
+        <form method="post" action="{% url 'delete_profile' p.id %}" data-confirm="Remove {{ p.display_name }}? This deletes their entire watch history." data-confirm-label="Remove profile">
           {% csrf_token %}
           <button type="submit" title="Delete profile" aria-label="Delete profile {{ p.display_name }}" class="s-btn s-btn-icon hover:!text-error">{% icon "trash-2" "w-5 h-5" %}</button>
         </form>

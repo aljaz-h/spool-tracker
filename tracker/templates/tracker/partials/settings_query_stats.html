@@ -21,7 +21,7 @@
           <button type="button" class="s-link" @click="copy($refs.all.textContent); copiedAll = true; setTimeout(() => copiedAll = false, 1500)"><span x-text="copiedAll ? 'Copied' : 'Copy all as text'">Copy all as text</span></button>
         {% endif %}
         <form hx-post="{% url 'query_stats_reset' %}" hx-target="#query-stats" hx-swap="innerHTML"
-              hx-confirm="Clear the collected query statistics? The next window starts empty.">
+              hx-confirm="Clear the collected query statistics? The next window starts empty." data-confirm-label="Clear">
           {% csrf_token %}
           <input type="hidden" name="sort" value="{{ sort }}">
           <button type="submit" class="text-ink-dim hover:text-error">Reset statistics</button>

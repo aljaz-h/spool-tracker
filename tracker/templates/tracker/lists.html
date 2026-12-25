@@ -53,7 +53,7 @@
         {% if watchlists|length > 1 %}
           <label class="lst-sort">
             <span class="text-ink-dim">Sort</span>
-            <select x-model="sort" aria-label="Sort lists">
+            <select data-dd x-model="sort" aria-label="Sort lists">
               <option value="mine">My order</option>
               <option value="updated">Recently updated</option>
               <option value="name">Name</option>

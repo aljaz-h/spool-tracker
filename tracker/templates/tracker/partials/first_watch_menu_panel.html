@@ -54,7 +54,7 @@
 
 <div x-show="showCustom" class="px-2 pb-1 pt-1">
   <label class="block text-[12px] text-ink-faint mb-1">Watched at</label>
-  <input type="datetime-local" name="custom_datetime" aria-label="Watched at" value="{% now 'Y-m-d\TH:i' %}" @keydown.enter.prevent class="input input-sm w-full mb-2">
+  <input type="text" data-picker="datetime" name="custom_datetime" aria-label="Watched at" value="{% now 'Y-m-d\TH:i' %}" @keydown.enter.prevent class="input input-sm w-full mb-2">
   <div class="flex gap-1.5">
     <button type="button" @click="showCustom = false" class="btn btn-xs btn-soft flex-1">Back</button>
     <button

@@ -24,7 +24,7 @@
       {% if logs_grouped %}{# the Flat list has no categories; switching to it clears one #}
       <label class="set-logs-pick-item">
         <span>Show</span>
-        <select name="log_category" onchange="this.form.submit()" class="s-select" aria-label="Show">
+        <select data-dd name="log_category" onchange="this.form.submit()" class="s-select" aria-label="Show">
           <option value=""{% if not log_category %} selected{% endif %}>Everything</option>
           {% for key, label in log_category_choices %}<option value="{{ key }}"{% if log_category == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
@@ -32,7 +32,7 @@
       {% endif %}
       <label class="set-logs-pick-item">
         <span>Who</span>
-        <select name="log_profile" onchange="this.form.submit()" class="s-select" aria-label="Who">
+        <select data-dd name="log_profile" onchange="this.form.submit()" class="s-select" aria-label="Who">
           <option value=""{% if not log_profile_id %} selected{% endif %}>Everyone</option>
           {% for p in profiles %}<option value="{{ p.id }}"{% if log_profile_id == p.id|stringformat:"s" %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}
         </select>
@@ -149,9 +149,9 @@
           <div>
             <div class="text-xs text-ink-dim mb-1.5 font-medium">Date range</div>
             <div class="flex items-center gap-2 mb-2">
-              <input type="date" name="log_date_from" aria-label="From date" x-model="dateFrom" class="input input-sm text-xs flex-1">
+              <input type="text" data-picker="date" name="log_date_from" aria-label="From date" x-model="dateFrom" class="input input-sm text-xs flex-1">
               <span class="text-ink-faint text-xs">–</span>
-              <input type="date" name="log_date_to" aria-label="To date" x-model="dateTo" class="input input-sm text-xs flex-1">
+              <input type="text" data-picker="date" name="log_date_to" aria-label="To date" x-model="dateTo" class="input input-sm text-xs flex-1">
             </div>
             <div class="flex flex-wrap gap-1.5">
               <button type="button" class="btn btn-xs btn-soft" @click="const d = new Date().toISOString().slice(0,10); dateFrom = d; dateTo = d;">Today</button>
@@ -179,7 +179,7 @@
       <input type="hidden" name="log_date_to" value="{{ log_date_to }}">
       <input type="hidden" name="log_view" value="{{ log_view }}">
       <input type="hidden" name="log_category" value="{{ log_category }}">
-      <select name="log_sort" aria-label="Sort" onchange="this.form.submit()" class="s-select">
+      <select data-dd name="log_sort" aria-label="Sort" onchange="this.form.submit()" class="s-select">
         <option value="newest" {% if log_sort == "newest" %}selected{% endif %}>Newest first</option>
         <option value="oldest" {% if log_sort == "oldest" %}selected{% endif %}>Oldest first</option>
       </select>

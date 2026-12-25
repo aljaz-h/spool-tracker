@@ -6,7 +6,7 @@
   <form method="post" action="{% url 'save_sync_direction' provider %}" x-data="{ changed: false }" @change="changed = true">
     {% csrf_token %}
     {% settings_row title="Direction" help=direction_text %}
-      <select name="sync_direction" class="s-select" aria-label="What {{ provider|title }} may do">
+      <select data-dd name="sync_direction" class="s-select" aria-label="What {{ provider|title }} may do">
         {% for value, label, help in direction_options %}<option value="{{ value }}" {% if account.sync_direction == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
       <button type="submit" class="s-btn s-btn-ghost" x-show="changed" x-cloak>Save</button>
@@ -26,8 +26,8 @@
       <input type="hidden" name="sync_interval_days" :value="choice.startsWith('d') ? choice.slice(1) : 1">
       {% settings_row title="Check for new activity" %}
         <span class="s-saved" x-show="saved" x-cloak role="status">Saved</span>
-        <input type="time" name="sync_time" value="{{ account.sync_hour|stringformat:'02d' }}:{{ account.sync_minute|stringformat:'02d' }}" class="s-input set-time" aria-label="Time of day to sync" x-show="choice.startsWith('d')" x-cloak>
-        <select class="s-select" x-model="choice" aria-label="How often to sync {{ provider|title }}">
+        <input type="text" data-picker="time" name="sync_time" value="{{ account.sync_hour|stringformat:'02d' }}:{{ account.sync_minute|stringformat:'02d' }}" class="s-input set-time" aria-label="Time of day to sync" x-show="choice.startsWith('d')" x-cloak>
+        <select data-dd class="s-select" x-model="choice" aria-label="How often to sync {{ provider|title }}">
           {% for value, label in sched.1 %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
         </select>
       {% endsettings_row %}
@@ -67,7 +67,7 @@
     {% if pstat.uncertain %}
       <div class="s-row">
         <p class="s-row-text s-row-help text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed. {{ pstat.uncertain|pluralize:"It was,They were" }} not retried automatically, because that could count {{ pstat.uncertain|pluralize:"it,them" }} twice.</p>
-        <form method="post" action="{% url 'push_retry_uncertain' provider %}" class="s-row-control" onsubmit="return confirm('Retry the rewatches that were not confirmed? Any that WeTrakr did log will be counted twice.');">
+        <form method="post" action="{% url 'push_retry_uncertain' provider %}" class="s-row-control" data-confirm="Retry the rewatches that were not confirmed? Any that WeTrakr did log will be counted twice." data-confirm-label="Retry rewatches" data-confirm-tone="neutral">
           {% csrf_token %}
           <button type="submit" class="s-btn">Retry anyway</button>
         </form>
@@ -101,7 +101,7 @@
             <button type="submit" class="set-menu-row" title="Scan and review a full import before anything's written, same as a first connection does">Review full import</button>
           </form>
         {% endif %}
-        <form method="post" action="{% url 'disconnect_provider' provider %}" onsubmit="return confirm('Disconnect {{ provider|title }}? Future syncs stop; history already imported stays.');">
+        <form method="post" action="{% url 'disconnect_provider' provider %}" data-confirm="Disconnect {{ provider|title }}? Future syncs stop; history already imported stays." data-confirm-label="Disconnect">
           {% csrf_token %}
           <button type="submit" class="set-menu-row is-danger">{% icon "unlink" "w-4 h-4" %}Disconnect</button>
         </form>

@@ -45,7 +45,7 @@
         {% if not autocorrect %}<input type="hidden" name="autocorrect" value="0">{% endif %}
         <label class="discover-sort">
           <span>Sort</span>
-          <select name="sort" onchange="this.form.requestSubmit()">
+          <select data-dd name="sort" onchange="this.form.requestSubmit()">
             {% for value, label in sort_options %}<option value="{{ value }}"{% if value == sort %} selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
         </label>

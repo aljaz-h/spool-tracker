@@ -3,7 +3,7 @@
   <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
     {% if help_url %}<a href="{{ help_url }}" target="_blank" rel="noopener" class="s-link text-[0.875rem]">Where do I find these?</a>{% endif %}
     {% if configured and clear_slug %}
-      <button type="submit" formaction="{% url 'clear_instance_config_field' clear_slug %}" onclick="return confirm('{{ clear_confirm|escapejs }}');" class="s-btn s-btn-danger">Clear</button>
+      <button type="submit" formaction="{% url 'clear_instance_config_field' clear_slug %}" data-confirm="{{ clear_confirm }}" data-confirm-label="Clear" class="s-btn s-btn-danger">Clear</button>
     {% endif %}
   </div>
   <div class="flex items-center gap-2">

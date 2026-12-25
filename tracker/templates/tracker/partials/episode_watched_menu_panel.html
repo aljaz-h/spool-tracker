@@ -52,7 +52,7 @@
   hx-target="closest div.relative"
   hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
   hx-vals='{"id_suffix": "{{ id_suffix }}"}'
-  hx-confirm="Remove all watched history for {% epcode season episode_number plain=True %} of “{{ title.name }}”? This can't be undone."
+  hx-confirm="Remove all watched history for {% epcode season episode_number plain=True %} of “{{ title.name }}”? This can't be undone." data-confirm-label="Remove from history"
   class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
 >
   <span class="w-7 h-7 rounded-md bg-error/15 flex items-center justify-center flex-none text-error">{% icon "trash-2" "w-4 h-4" %}</span>

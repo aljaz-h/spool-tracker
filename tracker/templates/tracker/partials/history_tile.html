@@ -30,7 +30,7 @@
           <button
             type="button"
             hx-delete="/api/history/{{ event.id }}"
-            hx-confirm="Remove &quot;{{ event.title.name }}&quot; from your watch history? This can't be undone."
+            hx-confirm="Remove &quot;{{ event.title.name }}&quot; from your watch history? This can't be undone." data-confirm-label="Remove from history"
             hx-target="#hist-item-{{ event.id }}"
             hx-swap="outerHTML swap:150ms"
             title="Remove from history"

@@ -139,7 +139,7 @@
                         </div>
                         <div x-show="showCustom" class="px-2 pb-1 pt-1">
                           <label class="block text-[12px] text-ink-faint mb-1">Watched at</label>
-                          <input type="datetime-local" name="custom_datetime" aria-label="Watched at" value="{% now 'Y-m-d\TH:i' %}" @keydown.enter.prevent class="input input-sm w-full mb-2">
+                          <input type="text" data-picker="datetime" name="custom_datetime" aria-label="Watched at" value="{% now 'Y-m-d\TH:i' %}" @keydown.enter.prevent class="input input-sm w-full mb-2">
                           <div class="flex gap-1.5">
                             <button type="button" @click="showCustom = false" class="btn btn-xs btn-soft flex-1">Back</button>
                             <button type="submit" name="when" value="custom" class="btn btn-xs btn-primary flex-1">Confirm</button>
@@ -217,7 +217,7 @@
                       <button type="button"
                         hx-post="{% url 'title_preview_mark_all_seasons_watched' preview_media_type preview_tmdb_id %}"
                         hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-                        hx-confirm="Mark every episode of every season of “{{ details.name }}” as watched? This can take a moment for shows with many seasons."
+                        hx-confirm="Mark every episode of every season of “{{ details.name }}” as watched? This can take a moment for shows with many seasons." data-confirm-label="Mark watched" data-confirm-tone="neutral"
                         class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
                       >
                         <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "check" "w-4 h-4" %}</span>
@@ -227,18 +227,18 @@
                         </span>
                       </button>
                       {% if season_cards|length > 1 %}
-                        <div class="border-t border-line mt-1 pt-1.5">
+                        <div class="mt-2">
                           <div class="px-2 pb-1 text-[12px] font-semibold text-ink-faint">By season</div>
                           <div class="max-h-52 overflow-y-auto flex flex-col gap-0.5 pr-0.5">
                             {% for card in season_cards %}
                               <button type="button"
                                 hx-post="{% url 'title_preview_mark_season_watched' preview_media_type preview_tmdb_id card.number %}"
                                 hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-                                hx-confirm="Mark every episode of Season {{ card.number }} as watched?"
+                                hx-confirm="Mark every episode of Season {{ card.number }} as watched?" data-confirm-label="Mark watched" data-confirm-tone="neutral"
                                 class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-base-300 text-left w-full"
                               >
                                 <span class="text-[12.5px]">Season {{ card.number }}</span>
-                                {% if card.total_episodes %}<span class="text-ink-faint font-mono text-[12px]">{{ card.total_episodes }} eps</span>{% endif %}
+                                {% if card.total_episodes %}<span class="text-ink-faint tabular-nums text-[12px]">{{ card.total_episodes|thousands }} episode{{ card.total_episodes|pluralize }}</span>{% endif %}
                               </button>
                             {% endfor %}
                           </div>
@@ -293,7 +293,7 @@
                           <div class="text-[12px] text-ink-faint px-2 py-1.5">No lists yet.</div>
                         {% endfor %}
                       </div>
-                      <a href="{% url 'lists' %}" class="block px-2 pt-2 mt-1 border-t border-line text-[12.5px] text-ink-faint hover:text-primary">New list…</a>
+                      <a href="{% url 'lists' %}" class="block px-2 pt-2 mt-2 text-[12.5px] text-ink-faint hover:text-primary">New list…</a>
                     </div>
                   </div>
                   <div class="flex-1 min-w-0"><button type="button" class="atile" disabled title="Track it first to rate it">{% icon "star" "atile-star" %}<span>Rate</span></button></div>
@@ -414,7 +414,7 @@
             <ul class="tl-ages">
               {% for r in details.age_ratings %}
                 <li class="tl-age">
-                  <span class="tl-age-country">{% if r.flag %}<span aria-hidden="true">{{ r.flag }}</span> {% endif %}{{ r.name }}</span>
+                  <span class="tl-age-country">{{ r.name }}</span>
                   <span class="tl-cert">{{ r.rating }}</span>
                   <span class="tl-age-sub">{% if r.release %}{{ r.release }}{% endif %}{% if r.date %}{% if r.release %}, {% endif %}{{ r.date|date:"M j, Y" }}{% endif %}{% if r.note %}. {{ r.note }}{% endif %}{% if r.descriptors %}. {{ r.descriptors|join:", " }}{% endif %}</span>
                 </li>
@@ -438,7 +438,7 @@
               {% endif %}
             >
               <div class="flex items-center justify-between gap-3 mb-3">
-                <h2 class="section-title section-title-sm">Household</h2>
+                <h2 class="section-title section-title-sm">At home</h2>
                 {% include "tracker/partials/title_activity_seg.html" %}
               </div>
               {% if is_preview %}
@@ -496,12 +496,12 @@
           {% if mal_studios %}<span class="hero-fact"><span class="hero-label">Studio</span> {{ mal_studios|join:", " }}</span>{% endif %}
           {% if mal_source %}<span class="hero-fact"><span class="hero-label">Source</span> {{ mal_source }}</span>{% endif %}
           {% if details.original_language_display %}
-            <span class="hero-fact"><span class="hero-label">Original language</span> <a href="{% url details_media_type|discover_url_name 'popular' %}?language={{ details.original_language_display.code }}" class="tl-fact-link">{% if details.original_language_display.flag %}{{ details.original_language_display.flag }} {% endif %}{{ details.original_language_display.name }}</a></span>
+            <span class="hero-fact"><span class="hero-label">Original language</span> <a href="{% url details_media_type|discover_url_name 'popular' %}?language={{ details.original_language_display.code }}" class="tl-fact-link">{{ details.original_language_display.name }}</a></span>
           {% elif details.original_language %}
             <span class="hero-fact"><span class="hero-label">Language</span> <span class="uppercase">{{ details.original_language }}</span></span>
           {% endif %}
           {% if details.countries_display %}
-            <span class="hero-fact"><span class="hero-label">Country</span> <span>{% for country in details.countries_display %}<a href="{% url details_media_type|discover_url_name 'popular' %}?origin_country={{ country.code }}" class="tl-fact-link">{% if country.flag %}{{ country.flag }} {% endif %}{{ country.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</span></span>
+            <span class="hero-fact"><span class="hero-label">Country</span> <span>{% for country in details.countries_display %}<a href="{% url details_media_type|discover_url_name 'popular' %}?origin_country={{ country.code }}" class="tl-fact-link">{{ country.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</span></span>
           {% endif %}
           {% if details.digital_release_date %}<span class="hero-fact"><span class="hero-label">Digital release</span> {{ details.digital_release_date|date:"M j, Y" }}{% if details.digital_release_upcoming %} (upcoming){% endif %}</span>{% endif %}
           {% if details.production_companies %}<span class="hero-fact is-wide"><span class="hero-label">Production companies</span> {{ details.production_companies|join:", " }}</span>{% endif %}

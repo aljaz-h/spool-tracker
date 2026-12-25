@@ -1,4 +1,4 @@
-{% load activity_ui icons %}
+{% load activity_ui icons tracker_extras %}
 {# context: heatmap_year, heatmap_years, heatmap_weeks, heatmap_months, heatmap_active_days, heatmap_base_url. request.GET.variant == "history" draws History's header (mockup 11: "2026  N of your plays", Hide heatmap); otherwise Stats' "Every day of 2026" (mockup 12). One cell per day, weeks as columns, Monday on top; brighter amber = more plays. #}
 {% with variant=request.GET.variant|default:"stats" %}
 <div id="heatmap-panel" class="heat-panel">
@@ -6,7 +6,7 @@
     {% if variant == "history" %}
       <div class="flex items-baseline gap-3 min-w-0">
         <h2 class="heat-year">{{ heatmap_year }}</h2>
-        <span class="text-ink-dim tabular-nums">{{ heatmap_weeks|heat_total }} of {% if request.resolver_match.url_name == "member_stats_heatmap" %}their{% else %}your{% endif %} plays</span>
+        <span class="text-ink-dim tabular-nums">{{ heatmap_weeks|heat_total }} of {{ heatmap_whose|default:"your" }} plays</span>
       </div>
       {% if heatmap_month %}
         {# Mockup 11: the month in the middle, its plays and time; the arrows open the month before / after in History. #}
@@ -23,11 +23,11 @@
       <h2 class="dash-tile-title">Every day of {{ heatmap_year }}</h2>
     {% endif %}
     <div class="flex items-center gap-3 flex-wrap">
-      {% if variant != "history" %}<span class="text-sm text-ink-dim tabular-nums">{{ heatmap_active_days }} day{{ heatmap_active_days|pluralize }} with something watched</span>{% endif %}
+      {% if variant != "history" %}<span class="text-sm text-ink-dim tabular-nums">{{ heatmap_active_days|thousands }} day{{ heatmap_active_days|pluralize }} with something watched</span>{% endif %}
       {% if heatmap_years|length > 1 %}
         <label class="lst-sort heat-year-pick">
           <span class="sr-only">Year</span>
-          <select
+          <select data-dd
             name="year"
             hx-get="{{ heatmap_base_url }}{% if variant == "history" %}?variant=history{% endif %}" hx-target="#heatmap-panel" hx-swap="outerHTML" hx-trigger="change"
             aria-label="Year"
@@ -51,7 +51,7 @@
           {% for cell in week %}
             {% if cell %}
               {% with iso=cell.date|date:"Y-m-d" %}
-                <span class="heat-cell heat-l{{ cell.level }}{% if cell.level == 4 %} bg-primary{% endif %}{% if iso == today_iso %} is-today{% elif iso > today_iso %} is-future{% endif %}" title="{{ cell.date|date:'D j M Y' }}: {{ cell.count }} play{{ cell.count|pluralize }}"></span>
+                <span class="heat-cell heat-l{{ cell.level }}{% if cell.level == 4 %} bg-primary{% endif %}{% if iso == today_iso %} is-today{% elif iso > today_iso %} is-future{% endif %}" title="{{ cell.date|date:'D j M Y' }}: {{ cell.count|thousands }} play{{ cell.count|pluralize }}"></span>
               {% endwith %}
             {% else %}
               <span class="heat-cell is-blank"></span>

@@ -9,7 +9,17 @@
   number over it, "N of M" and the year ("Now airing" while TMDB has a next
   episode in it, "Announced" before it has episodes). A tile is only a
   selector: it swaps #episodes-panel to that season (aria-current on the
-  selected one). The tiles scroll sideways once there are more than fit.
+  selected one).
+
+  0.208.2 (mockups 07 and 46): the poster on top (the show's own poster when
+  the season has none, no number on it), the name, "N of M episodes" and the
+  year and score below. Green check when watched, blue play while watching,
+  and an amber line at the poster's foot only for a season in progress. One
+  row that scrolls sideways with no visible scrollbar; the arrows in the head
+  show only when it doesn't all fit. The row opens with the selected season
+  (the one with the next episode, see views._episode_panel_context) in view,
+  by setting the row's own scrollLeft so the page itself never moves. Left
+  and Right move between seasons from the keyboard, swiping works on phones.
 {% endcomment %}
 {% firstof title.name preview_name as episodes_title_name %}
 {% if title %}
@@ -17,6 +27,43 @@
 {% else %}
   {% url 'title_preview_mark_all_seasons_watched' preview_media_type preview_tmdb_id as mark_all_url %}
 {% endif %}
+<div
+  class="season-picker"
+  x-data="{
+    fits: true, atStart: true, atEnd: true,
+    update() {
+      const r = this.$refs.row;
+      this.fits = r.scrollWidth <= r.clientWidth + 1;
+      this.atStart = r.scrollLeft <= 1;
+      this.atEnd = r.scrollLeft + r.clientWidth >= r.scrollWidth - 1;
+    },
+    page(dir) {
+      const r = this.$refs.row;
+      const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      r.scrollBy({ left: dir * Math.max(r.clientWidth * 0.8, 160), behavior: smooth ? 'smooth' : 'auto' });
+    },
+    reveal(el, center) {
+      const r = this.$refs.row;
+      const left = el.offsetLeft - r.offsetLeft;
+      if (center) r.scrollLeft = left - (r.clientWidth - el.offsetWidth) / 2;
+      else if (left < r.scrollLeft) r.scrollLeft = left;
+      else if (left + el.offsetWidth > r.scrollLeft + r.clientWidth) r.scrollLeft = left + el.offsetWidth - r.clientWidth;
+    },
+    step(dir) {
+      const tiles = [...this.$refs.row.querySelectorAll('.season-tile')];
+      const next = tiles[tiles.indexOf(document.activeElement) + dir];
+      if (!next) return;
+      next.focus({ preventScroll: true });
+      this.reveal(next, false);
+    },
+    init() {
+      const cur = this.$refs.row.querySelector('.season-tile[aria-current]');
+      if (cur) this.reveal(cur, true);
+      this.update();
+      new ResizeObserver(() => this.update()).observe(this.$refs.row);
+    },
+  }"
+>
 <div class="season-head">
   <div class="min-w-0">
     <h2 class="section-title">Season {{ season }}</h2>
@@ -27,6 +74,7 @@
       {% if season_total_runtime %}<span>{{ season_total_runtime }} total</span>{% endif %}
     </div>
   </div>
+  <div class="season-head-actions">
   {% for card in season_cards %}{% if card.number == season %}
     {% if title %}
       {% url 'title_mark_season_watched' title.pk card.number as mark_season_url %}
@@ -54,14 +102,14 @@
         <button type="button"
           hx-post="{% url 'title_unmark_season_watched' title.pk card.number %}"
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          hx-confirm="Season {{ card.number }} is complete. Remove every watched mark for it?"
+          hx-confirm="Season {{ card.number }} is complete. Remove every watched mark for it?" data-confirm-label="Unmark"
           class="season-pill is-complete" title="Season watched - click to unmark"
         >{% icon "check" "w-4 h-4" %}<span>Season watched</span></button>
       {% else %}
         <button type="button"
           hx-post="{{ mark_season_url }}"
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          hx-confirm="Mark every episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched?"
+          hx-confirm="Mark every episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched?" data-confirm-label="Mark watched" data-confirm-tone="neutral"
           class="season-pill"
         >{% icon "check" "w-4 h-4" %}<span>Mark season watched</span></button>
       {% endif %}
@@ -88,7 +136,7 @@
       <button type="button"
         hx-post="{{ mark_season_url }}"
         hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-        hx-confirm="Mark every episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched?"
+        hx-confirm="Mark every episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched?" data-confirm-label="Mark watched" data-confirm-tone="neutral"
         class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
       >
         <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "eye" "w-4 h-4" %}</span>
@@ -101,7 +149,7 @@
         <button type="button"
           hx-post="{{ mark_season_url }}" hx-vals='{"canon_only": "1"}'
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          hx-confirm="Mark every canon episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched, skipping filler/recap?"
+          hx-confirm="Mark every canon episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched, skipping filler/recap?" data-confirm-label="Mark canon watched" data-confirm-tone="neutral"
           class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
         >
           <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "eye" "w-4 h-4" %}</span>
@@ -112,13 +160,13 @@
         </button>
       {% endif %}
 
-      <div class="border-t border-line my-1.5"></div>
+      <div class="h-2" aria-hidden="true"></div>
 
       {% if show_completed %}
         <button type="button"
           hx-post="{% url 'title_unmark_all_seasons_watched' title.pk %}"
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          hx-confirm="Remove every watched mark for every season of “{{ episodes_title_name }}”? This can't be undone."
+          hx-confirm="Remove every watched mark for every season of “{{ episodes_title_name }}”? This can't be undone." data-confirm-label="Unmark"
           class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
         >
           <span class="w-7 h-7 rounded-md bg-error/15 flex items-center justify-center flex-none text-error">{% icon "trash-2" "w-4 h-4" %}</span>
@@ -131,7 +179,7 @@
         <button type="button"
           hx-post="{{ mark_all_url }}"
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          hx-confirm="Mark every episode of every season of “{{ episodes_title_name }}” as watched? This can take a moment for shows with many seasons."
+          hx-confirm="Mark every episode of every season of “{{ episodes_title_name }}” as watched? This can take a moment for shows with many seasons." data-confirm-label="Mark watched" data-confirm-tone="neutral"
           class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
         >
           <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "check" "w-4 h-4" %}</span>
@@ -144,7 +192,7 @@
           <button type="button"
             hx-post="{{ mark_all_url }}" hx-vals='{"canon_only": "1"}'
             hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-            hx-confirm="Mark every canon episode of every season of “{{ episodes_title_name }}” as watched, skipping filler/recap? This can take a moment for shows with many seasons."
+            hx-confirm="Mark every canon episode of every season of “{{ episodes_title_name }}” as watched, skipping filler/recap? This can take a moment for shows with many seasons." data-confirm-label="Mark canon watched" data-confirm-tone="neutral"
             class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
           >
             <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "check" "w-4 h-4" %}</span>
@@ -157,12 +205,12 @@
       {% endif %}
 
       {% if title %}
-        <div class="border-t border-line my-1.5"></div>
+        <div class="h-2" aria-hidden="true"></div>
         <button type="button"
           {% if card.watched_count %}
             hx-post="{% url 'title_unmark_season_watched' title.pk card.number %}"
             hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-            hx-confirm="Remove every watched mark for Season {{ card.number }} of “{{ episodes_title_name }}”? This can't be undone."
+            hx-confirm="Remove every watched mark for Season {{ card.number }} of “{{ episodes_title_name }}”? This can't be undone." data-confirm-label="Unmark"
           {% else %}disabled{% endif %}
           class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-default"
         >
@@ -177,37 +225,50 @@
       {% endif %}
     </div>
   {% endif %}{% endfor %}
+  {% if season_cards|length > 1 %}
+    <div class="season-arrows" x-show="!fits" x-cloak>
+      <button type="button" class="season-arrow" @click="page(-1)" :disabled="atStart" aria-label="Earlier seasons">{% icon "chevron-left" "w-5 h-5" %}</button>
+      <button type="button" class="season-arrow" @click="page(1)" :disabled="atEnd" aria-label="Later seasons">{% icon "chevron-right" "w-5 h-5" %}</button>
+    </div>
+  {% endif %}
+  </div>
 </div>
 
-<div class="season-tiles scroll-row">
+<div class="season-tiles" x-ref="row" @scroll.passive="update()" @keydown.right.prevent="step(1)" @keydown.left.prevent="step(-1)" role="group" aria-label="Seasons">
   {% for card in season_cards %}
+    {% firstof card.poster_url show_poster_url as tile_poster %}
     <button
       type="button"
       hx-get="{% if title %}{% url 'title_episodes' title.pk %}{% else %}{% url 'title_preview_episodes' preview_media_type preview_tmdb_id %}{% endif %}?season={{ card.number }}"
       hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
       {% if card.number == season %}aria-current="true"{% endif %}
       class="season-tile{% if card.state == 'announced' %} is-announced{% endif %}"
-      aria-label="Season {{ card.number }}"{% if card.air_date %} title="Season {{ card.number }}, first aired {{ card.air_date|date:"M j, Y" }}"{% endif %}
+      {% if card.air_date %}title="Season {{ card.number }}, first aired {{ card.air_date|date:"M j, Y" }}"{% endif %}
     >
-      <span class="season-tile-art {% if not card.poster_url %}{{ title.pk|default:preview_tmdb_id|add:card.number|gradient_class }}{% endif %}">
-        {% if card.poster_url %}<img src="{{ card.poster_url|poster_size:"w342" }}" alt="" loading="lazy">{% endif %}
-        <span class="season-tile-num" aria-hidden="true">{{ card.number }}</span>
+      <span class="season-tile-art {% if not tile_poster %}{{ title.pk|default:preview_tmdb_id|add:card.number|gradient_class }}{% endif %}">
+        {% if tile_poster %}<img src="{{ tile_poster|tmdb_size:"w185" }}" srcset="{{ tile_poster|tmdb_size:"w185" }} 185w, {{ tile_poster|tmdb_size:"w342" }} 342w" sizes="8rem" alt="" loading="lazy" decoding="async" width="128" height="192">{% endif %}
         {% if card.state == "completed" %}
-          <span class="season-tile-badge is-done" title="Season complete">{% icon "check" "w-3 h-3" %}</span>
+          <span class="season-tile-badge is-done">{% icon "check" "w-3.5 h-3.5" %}<span class="sr-only">, watched</span></span>
         {% elif card.state == "in_progress" %}
-          <span class="season-tile-badge is-watching" title="Watching">{% icon "play" "w-2.5 h-2.5" %}</span>
+          <span class="season-tile-badge is-watching">{% icon "play" "w-3 h-3" %}<span class="sr-only">, watching</span></span>
+          <span class="season-tile-progress" aria-hidden="true"><span style="width: {{ card.percent }}%"></span></span>
         {% endif %}
       </span>
       <span class="season-tile-text">
         <span class="season-tile-name">Season {{ card.number }}</span>
         {% if card.state == "announced" %}
           <span>Announced</span>
-          {% if card.air_date %}<span>{{ card.air_date|date:"Y" }}</span>{% endif %}
+          {% if card.air_date %}<span title="{{ card.air_date|date:"M j, Y" }}">{{ card.air_date|date:"Y" }}</span>{% endif %}
         {% else %}
-          <span>{{ card.watched_count }} of {{ card.total_episodes }}</span>
-          <span>{% if card.airing %}Now airing{% elif card.air_date %}{{ card.air_date|date:"Y" }}{% endif %}{% with rating=season_ratings|get_item:card.number %}{% if rating %}{% if card.airing or card.air_date %}, {% endif %}&#9733; {{ rating|floatformat:1 }}{% endif %}{% endwith %}</span>
+          <span>{% if card.watched_count %}{{ card.watched_count|thousands }} of {% endif %}{{ card.total_episodes|thousands }} episode{{ card.total_episodes|pluralize }}</span>
+          {% with rating=season_ratings|get_item:card.number %}
+            {% if card.airing or card.air_date or rating %}
+              <span class="season-tile-meta">{% if card.airing %}<span>Now airing</span>{% elif card.air_date %}<span title="{{ card.air_date|date:"M j, Y" }}">{{ card.air_date|date:"Y" }}</span>{% endif %}{% if rating %}<span class="season-tile-score">{% icon "star-fill" "w-3.5 h-3.5" %}<span class="sr-only">rated </span>{{ rating|floatformat:1 }}</span>{% endif %}</span>
+            {% endif %}
+          {% endwith %}
         {% endif %}
       </span>
     </button>
   {% endfor %}
+</div>
 </div>

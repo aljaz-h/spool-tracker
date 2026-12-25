@@ -254,7 +254,7 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
             for (let mask = 0; mask < (1 << tiles.length); mask++) {
               const grid = document.createElement('div'); grid.className = 'dash-grid';
               tiles.forEach(([name, cls], i) => { if (mask & (1 << i)) { const t = document.createElement('section');
-                t.className = ("dash-tile " + cls).trim(); t.dataset.name = name; if (name === "rechome") t.dataset.dashPair = "keep"; if (name === "athome") t.dataset.dashPair = "keep"; if (name === "athome" || name === "onthisday") t.dataset.dashSide = "end"; t.textContent = name; grid.appendChild(t); } });
+                t.className = ("dash-tile " + cls).trim(); t.dataset.name = name; if (name === "rechome") t.dataset.dashPair = "keep"; if (name === "athome") t.dataset.dashPair = "keep"; if (name === "athome") t.dataset.dashSide = "end"; if (name === "onthisday") t.dataset.dashSide = "start"; t.textContent = name; grid.appendChild(t); } });
               document.querySelector('#main').appendChild(grid);
               window.spoolPackDash(grid);
               const rows = {};
@@ -280,9 +280,9 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
               const a = rows[+[...grid.children].find(t => t.dataset.name === 'athome')?.style.getPropertyValue('--dr')];
               if (names.includes('athome') && names.includes('start') && !names.includes('rechome')
                   && !(a && a.length === 2 && a[0].name === 'start' && a[1].name === 'athome')) problems.push([names.join(','), 'athome']);
-              // On this day sits on the right of whatever it pairs with.
+              // On this day sits on the left of whatever it pairs with.
               const o = rows[+[...grid.children].find(t => t.dataset.name === 'onthisday')?.style.getPropertyValue('--dr')];
-              if (o && o.length === 2 && o[1].name !== 'onthisday') problems.push([names.join(','), 'onthisday']);
+              if (o && o.length === 2 && o[0].name !== 'onthisday') problems.push([names.join(','), 'onthisday']);
               if (names.includes('athome') && names.includes('rechome')
                   && !(a && a.length === 2 && a[0].name === 'rechome' && a[1].name === 'athome')) problems.push([names.join(','), 'rechome']);
               grid.remove();

@@ -186,6 +186,74 @@
           {% include "tracker/ui/pill_select.html" with key="Sort" options=sort_options current="" id="kit-sort-menu" %}
           {% include "tracker/ui/pill_select.html" with key="Year" options=year_options current=year_options.0.value id="kit-year-menu" %}
         </div>
+        {# Mockup 49, "Dropdowns, pickers and dialogs": one look everywhere, nothing uses the browser's own menu. static/js/ui-controls.js; a real select stays in the form. Arrow keys, Home, End, typing a few letters, Enter, Escape and Tab; a sheet from the bottom on phones. #}
+        <p class="ui-help mt-5 mb-3">One look everywhere. Nothing uses the browser&rsquo;s own menu.</p>
+        <div class="kit-dd-grid">
+          <div>
+            <p class="ui-label">Sort</p>
+            <select data-dd="pill" data-dd-label="Sort" aria-label="Sort" name="kit_pill">
+              {% for v, l in kit_list_sorts %}<option value="{{ v }}"{% if forloop.first %} selected{% endif %}>{{ l }}</option>{% endfor %}
+            </select>
+          </div>
+          <div>
+            <p class="ui-label">With people</p>
+            <select data-dd="pill" data-dd-label="Who" aria-label="Who" name="kit_who">
+              <option value="" data-icon="users" selected>Everyone</option>
+              {% for p in kit_people %}<option value="{{ p.pk }}"{% if p.avatar_image %} data-img="{{ p.avatar_image.url }}"{% else %} data-initial="{{ p.display_name|first|upper }}" data-tone="{{ p.avatar_tone }}"{% endif %}>{{ p.display_name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div>
+            <p class="ui-label">With numbers</p>
+            <select data-dd="pill" data-dd-label="Genre" aria-label="Genre" name="kit_type">
+              <option value="">Any genre</option>
+              {% for name, n in kit_genres %}<option value="{{ name }}" data-count="{{ n }}"{% if not n %} disabled{% elif forloop.first %} selected{% endif %}>{{ name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div>
+            <p class="ui-label">Long lists get a search</p>
+            <select data-dd="pill" data-dd-label="Time zone" id="kit-tz" aria-label="Time zone" name="kit_tz">
+              <optgroup label="Suggested"><option value="" data-count="{{ server_time_zone_city }}" selected>Server default</option></optgroup>
+              {% for region, zones in timezone_groups %}<optgroup label="{{ region }}">{% for tz, city in zones %}<option value="{{ tz }}">{{ city }}</option>{% endfor %}</optgroup>{% endfor %}
+            </select>
+          </div>
+        </div>
+        <p class="ui-label mt-6">In a form</p>
+        <div class="grid gap-3 max-w-xs">
+          <div><label for="kit-first" class="ui-label">First page</label>
+            <select data-dd id="kit-first" name="kit_first" class="s-select !w-full">{% for v, l in landing_pages %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
+          <div><label for="kit-lang" class="ui-label">Preferred language</label>
+            <select data-dd id="kit-lang" name="kit_lang" class="s-select !w-full"><option value="">Any language</option>{% for code, name in languages %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select></div>
+          <div><label for="kit-off" class="ui-label">Not available</label>
+            <select data-dd id="kit-off" name="kit_off" class="s-select !w-full" disabled><option value="">Add a key first</option></select></div>
+        </div>
+        <p class="ui-label mt-6">Closed, focused with the keyboard, not available</p>
+        <div class="flex flex-wrap items-center gap-3">
+          <select data-dd="pill" data-dd-label="Sort" aria-label="Sort, closed" name="kit_s1"><option>Name</option></select>
+          <select data-dd="pill" data-dd-label="Sort" aria-label="Sort, focused" name="kit_s2" data-dd-demo="focus"><option>Name</option></select>
+          <select data-dd="pill" data-dd-label="Sort" aria-label="Sort, not available" name="kit_s3" disabled><option>Name</option></select>
+        </div>
+      {% endpanel %}
+
+      {% panel title="Date and time" %}
+        <p class="ui-help mb-3">Type by hand or pick. The real fields keep Y-m-d and 24-hour HH:MM; the time list steps by 30 minutes, any minute can be typed. Weeks start on Monday; days after today are not available here, like when you log a watch.</p>
+        <div class="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
+          <div><label for="kit-date" class="ui-label block">Date</label><input type="text" data-picker="date" id="kit-date" name="kit_date" value="{% now 'Y-m-d' %}" max="{% now 'Y-m-d' %}" class="!w-full"></div>
+          <div><label for="kit-time" class="ui-label block">Time</label><input type="text" data-picker="time" id="kit-time" name="kit_time" value="21:30"></div>
+        </div>
+        <div class="mt-3"><label for="kit-when" class="ui-label block">Watched at</label><input type="text" data-picker="datetime" id="kit-when" name="kit_when" value="{% now 'Y-m-d' %}T21:15"></div>
+      {% endpanel %}
+
+      {% panel title="Asking before something is deleted" %}
+        <p class="ui-help mb-3">Starts on Cancel. The button says what happens. On a phone it comes up from the bottom, the action on top.</p>
+        {% if kit_list %}
+          <form method="get" action="" data-confirm="Delete &quot;{{ kit_list.name }}&quot;? The list and its order are gone for good. The titles stay in your history and on other lists." data-confirm-label="Delete list" onsubmit="return false">
+            <button type="submit" class="btn btn-soft rounded-full">Delete list…</button>
+          </form>
+        {% else %}
+          <form method="get" action="" data-confirm="Delete this list? The list and its order are gone for good. The titles stay in your history and on other lists." data-confirm-label="Delete list" onsubmit="return false">
+            <button type="submit" class="btn btn-soft rounded-full">Delete list…</button>
+          </form>
+        {% endif %}
       {% endpanel %}
 
       {% panel title="Menu" %}

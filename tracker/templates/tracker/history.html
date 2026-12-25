@@ -1,13 +1,13 @@
 {% extends "tracker/base.html" %}
 {% load icons %}
-{% block title %}History | Spool{% endblock %}
+{% block title %}{% if vh %}{{ vh.title|capfirst }}{% else %}History{% endif %} | Spool{% endblock %}
 {% block content %}
 
   {# Mockup 11: the Activity switch on the left, the page's one amber action on the right. #}
   <div class="act-head">
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
       {% if is_own_history or not profile %}{% include "tracker/partials/activity_subnav.html" with current="history" %}{% else %}{% include "tracker/partials/activity_subnav.html" with current="history" member=profile %}{% endif %}
-      <h1 class="{% if is_own_history or not profile %}sr-only{% else %}act-head-title{% endif %}">{% if is_own_history or not profile %}History{% else %}{{ profile.display_name }}&rsquo;s history{% endif %}</h1>
+      {% if not vh %}<h1 class="sr-only">History</h1>{% endif %}
     </div>
     {% if is_own_history %}
       {% comment %}
@@ -18,6 +18,8 @@
       <a href="{% url 'search' %}" class="pf-pill is-primary" onclick="if (document.getElementById('sq-root')) { event.preventDefault(); window.dispatchEvent(new CustomEvent('spool:search')); }">{% icon "plus" "w-4 h-4" %}Log a play</a>
     {% endif %}
   </div>
+
+  {% if vh %}{% include "tracker/partials/viewing_header.html" %}{% endif %}
 
   {% if profile %}
     {% if is_own_history %}{% url 'stats_heatmap' as heat_url %}{% else %}{% url 'member_stats_heatmap' profile.pk as heat_url %}{% endif %}
@@ -51,7 +53,7 @@
           hx-post="{% url 'history_bulk_delete' %}?{{ base_query }}&page={{ page_obj.number }}"
           hx-include="[name='event_ids']:checked"
           hx-target="#history-content"
-          hx-confirm="Remove the selected items from your watch history? This can't be undone."
+          hx-confirm="Remove the selected items from your watch history? This can't be undone." data-confirm-label="Remove from history"
           @htmx:after-request.camel="if ($event.detail.successful) { selecting = false; selectedCount = 0 }"
           class="btn btn-error rounded-full min-h-11"
         >Delete selected</button>

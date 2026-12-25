@@ -97,7 +97,7 @@
             <input type="hidden" name="mode" value="preview">
             <button type="submit" class="s-btn">Preview</button>
           </form>
-          <form method="post" action="{% url 'run_merge_duplicates' %}" onsubmit="return confirm('Merge every duplicate title found? This deletes the duplicate rows and moves their watch history, ratings, and lists onto the original - not reversible.');">
+          <form method="post" action="{% url 'run_merge_duplicates' %}" data-confirm="Merge every duplicate title found? This deletes the duplicate rows and moves their watch history, ratings, and lists onto the original - not reversible." data-confirm-label="Merge duplicates">
             {% csrf_token %}
             <input type="hidden" name="mode" value="commit">
             {% if merge_previewed %}

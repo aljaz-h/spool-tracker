@@ -1,7 +1,10 @@
 {% extends "tracker/base.html" %}
 {% load ui icons badges_ui activity_ui %}
-{% block title %}Badges | Spool{% endblock %}
+{% block title %}{% if vh %}{{ vh.title|capfirst }}{% else %}Badges{% endif %} | Spool{% endblock %}
 {% block content %}
+{% if vh %}
+{% include "tracker/partials/viewing_header.html" %}
+{% else %}
 <a href="{% url 'stats' %}" class="bdg-back">{% icon "chevron-left" "ico-sm w-4 h-4" %}Stats</a>
 <div class="page-head bdg-head">
   <div class="min-w-0">
@@ -12,7 +15,7 @@
     <form method="get" class="flex-none">
       <label class="lst-sort">
         <span class="text-ink-dim">Viewing</span>
-        <select name="profile" onchange="this.form.submit()" aria-label="Whose badges">
+        <select data-dd name="profile" onchange="this.form.submit()" aria-label="Whose badges">
           {% for p in household %}<option value="{{ p.pk }}"{% if p.pk == target.pk %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}
         </select>
         {% icon "chevron-down" "ico-sm w-4 h-4" %}
@@ -20,6 +23,7 @@
     </form>
   {% endif %}
 </div>
+{% endif %}
 
 {% if hidden %}
   {% ui_empty_state hidden_title "They turned badges off in Settings, so their level and tiers aren't shown." icon="lock" size="page" %}
@@ -100,7 +104,7 @@
     {% ui_tabs filters "segmented" "Filter badges" %}
     <label class="lst-sort">
       <span class="text-ink-dim">Sort</span>
-      <select aria-label="Sort badges" onchange="window.location.href = this.value">
+      <select data-dd aria-label="Sort badges" onchange="window.location.href = this.value">
         {% for s in sorts %}<option value="{{ s.url }}"{% if s.active %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
       </select>
       {% icon "chevron-down" "ico-sm w-4 h-4" %}

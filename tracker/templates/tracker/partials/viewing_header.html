@@ -1,0 +1,28 @@
+{% load tracker_extras icons %}
+{# context: vh (tracker.viewing.header()). The header tile on someone else's Stats, History or Badges (mockup 45): avatar, "Maja’s stats", what they watched last and when they joined, the "Viewing" menu (only people whose page you may open; the URL's #section is kept) and the way back to your own page. #}
+<div class="vh-tile">
+  {% include "tracker/partials/avatar.html" with profile=vh.profile size="vh-avatar" text="text-[2rem]" %}
+  <div class="min-w-0 flex-1">
+    <h1 class="vh-title">{{ vh.title }}</h1>
+    <p class="vh-sub">{% if vh.last_title %}Watched <a href="{% url 'title_detail' vh.last_title.pk %}" class="vh-link">{{ vh.last_title.name }}</a> {{ vh.last_ago }}. {% endif %}Member since {{ vh.profile.created_at|date:"F Y" }}.</p>
+  </div>
+  <div class="vh-actions">
+    <div class="relative" x-data="{ open: false }" @keydown.escape.window="if (open) { open = false; $refs.btn.focus() }" @click.outside="open = false">
+      <button type="button" x-ref="btn" class="btn btn-soft vh-menu-btn" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-controls="vh-menu">
+        <span class="text-ink-dim">Viewing</span><span class="font-semibold">{{ vh.profile.display_name }}</span>{% icon "chevron-down" "w-4 h-4" %}
+      </button>
+      <ul id="vh-menu" x-show="open" x-cloak x-transition.opacity class="vh-menu menu-surface">
+        {% for o in vh.options %}
+          <li>
+            <a href="{{ o.url }}" class="vh-menu-item" onclick="this.href = this.href.split('#')[0] + location.hash"{% if o.current %} aria-current="page"{% endif %}>
+              {% include "tracker/partials/avatar.html" with profile=o.profile size="w-7 h-7" text="text-[12px]" %}
+              <span class="truncate">{% if forloop.first %}You{% else %}{{ o.profile.display_name }}{% endif %}</span>
+              {% if o.current %}<span class="ml-auto text-primary">{% icon "check" "w-4 h-4" %}</span>{% endif %}
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+    <a href="{{ vh.back_url }}" class="btn btn-primary vh-back" onclick="this.href = this.href.split('#')[0] + location.hash">{% icon "chevron-left" "w-4 h-4" %}{{ vh.back_label }}</a>
+  </div>
+</div>
