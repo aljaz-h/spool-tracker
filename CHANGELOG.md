@@ -31,7 +31,7 @@ migration/env step or breaking an existing workflow.
 - **Faster pages:** Home is about twice as fast for someone with many shows in progress; the Household feed and the title page load faster too.
 
 ### Fixed
-- **Keys and passwords no longer appear in logs**, error reports or saved error messages; they show as `[hidden]`. Server logs and Sentry reports written by older versions may still contain them.
+- **Keys and passwords no longer appear in logs** (web, worker and scheduler, failed tasks included), error reports or saved error messages; they show as `[hidden]`. Server logs and Sentry reports written by older versions may still contain them.
 - **Next episode:** seasons that haven't aired yet are no longer offered, and anime filler is skipped correctly from season 2 on. Stored next episodes correct themselves; `python manage.py fix_next_episodes` lists them and `--apply` fixes them.
 - **My schedule on a rewatch:** the same block was planned again on every Home load. Fixed, and the copies this made are removed the next time the plan is rebuilt. Blocks you added by hand are never touched.
 - **Badges earned through a backfill** (for example after the title-data commands) are now awarded on the nightly run, without a pop-up or feed post for plays that are long past.

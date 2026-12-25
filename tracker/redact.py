@@ -46,10 +46,18 @@ _PATTERNS = [
     (re.compile(r"(?i)(https?://[^/\s\"'<>]+/(?:api/)?webhooks?/)[^\s\"'<>]+"), rf"\1{HIDDEN}"),
     (re.compile(r"(?i)(https?://hooks\.slack\.com/)[^\s\"'<>]+"), rf"\1{HIDDEN}"),
     # user:password@ in any URL
-    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@\"'<>]+):[^/\s@\"'<>]+@"), rf"\1:{HIDDEN}@"),
+    # (the user may be empty: redis://:password@host)
+    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@\"'<>]*):[^/\s@\"'<>]+@"), rf"\1:{HIDDEN}@"),
     # notification and service URLs (discord://, tgram://, slack://, ntfys://, ...):
-    # all of it after the scheme can be a token
-    (re.compile(r"(?i)\b((?!https?://|wss?://|file://)[a-z][a-z0-9+.-]{1,15}://)[^\s\"'<>]+"), rf"\1{HIDDEN}"),
+    # all of it after the scheme can be a token. Database and broker
+    # addresses keep their host (their password is hidden just above).
+    (
+        re.compile(
+            r"(?i)\b((?!https?://|wss?://|file://|rediss?://|postgres(?:ql)?://|amqps?://|mysql://|sqlite://)"
+            r"[a-z][a-z0-9+.-]{1,15}://)[^\s\"'<>]+"
+        ),
+        rf"\1{HIDDEN}",
+    ),
 ]
 
 # Settings names whose values are secrets (spool/settings.py).
@@ -83,6 +91,10 @@ def _known_secrets():
     try:
         from django.conf import settings
 
+        # Never load the settings from here: a record made while they are
+        # still being imported would build them from the half-run module.
+        if not settings.configured:
+            return sorted(values, key=len, reverse=True)
         for name in _SETTING_NAMES:
             value = getattr(settings, name, "")
             if isinstance(value, str) and len(value) >= 8:
@@ -110,38 +122,88 @@ def redact(text):
     return text
 
 
-class RedactSecretsFilter(logging.Filter):
-    """Logging filter for every handler: the message (with its arguments
-    filled in) and the traceback are redacted before any handler formats
-    them. Attached in spool/settings.py LOGGING."""
+_formatter = logging.Formatter()
 
-    _formatter = logging.Formatter()
+
+def redact_record(record):
+    """A log record with its message (arguments filled in), traceback and
+    stack redacted in place. The traceback is formatted here so every
+    handler uses this cleaned copy."""
+    try:
+        message = record.getMessage()
+    except Exception:
+        return record
+    record.msg, record.args = redact(message), None
+    if record.exc_info and not record.exc_text:
+        try:
+            record.exc_text = _formatter.formatException(record.exc_info)
+        except Exception:
+            pass
+    if record.exc_text:
+        record.exc_text = redact(record.exc_text)
+    if record.stack_info:
+        record.stack_info = redact(record.stack_info)
+    return record
+
+
+class RedactSecretsFilter(logging.Filter):
+    """Logging filter for the configured handlers (spool/settings.py
+    LOGGING). install_record_redaction() already cleans every record as it
+    is made; this stays for handlers set up before it ran."""
 
     def filter(self, record):
-        try:
-            message = record.getMessage()
-        except Exception:
-            return True
-        record.msg, record.args = redact(message), None
-        if record.exc_info and not record.exc_text:
-            record.exc_text = self._formatter.formatException(record.exc_info)
-        if record.exc_text:
-            record.exc_text = redact(record.exc_text)
-        if record.stack_info:
-            record.stack_info = redact(record.stack_info)
+        redact_record(record)
         return True
 
 
+_base_record_factory = None
+
+
+def install_record_redaction():
+    """Cleans every log record of this process as it is made, whichever
+    handler writes it: the web server's, and the worker's and scheduler's
+    own (Celery adds handlers of its own for task loggers and routes
+    print() output through logging). Called from spool/settings.py, so
+    every process gets it. Safe to call twice."""
+    global _base_record_factory
+    if _base_record_factory is not None:
+        return
+    _base_record_factory = logging.getLogRecordFactory()
+
+    def factory(*args, **kwargs):
+        return redact_record(_base_record_factory(*args, **kwargs))
+
+    logging.setLogRecordFactory(factory)
+
+
+# Names whose values are hidden whole in Sentry events (request data,
+# headers, cookies, a frame's local variables, extra data), at any depth.
+_SECRET_NAME = re.compile(
+    r"(?i)(token|secret|passw|pwd|api[_-]?key|apikey|authori[sz]ation|cookie|credential|private[_-]?key|"
+    r"signature|session[_-]?id|csrf|client[_-]?id|webhook|dsn|vapid)"
+    r"|^(key|sig|code|auth|pin|otp)$"
+)
+
+
+def is_secret_name(name):
+    return isinstance(name, str) and bool(_SECRET_NAME.search(name.strip("'\" ")))
+
+
 def scrub_event(value):
-    """A Sentry event (or any nested dict/list), with every string redacted."""
+    """A Sentry event (or any nested dict/list): every value stored under a
+    secret-looking name is hidden whole, header lists given as [name, value]
+    pairs too, and every other string is redacted."""
     if isinstance(value, str):
         return redact(value)
     if isinstance(value, dict):
-        return {k: scrub_event(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [scrub_event(v) for v in value]
-    if isinstance(value, tuple):
-        return tuple(scrub_event(v) for v in value)
+        return {k: (HIDDEN if is_secret_name(k) and v not in (None, "") else scrub_event(v)) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        items = [
+            [v[0], HIDDEN] if isinstance(v, (list, tuple)) and len(v) == 2 and is_secret_name(v[0]) and v[1] not in (None, "")
+            else scrub_event(v)
+            for v in value
+        ]
+        return tuple(items) if isinstance(value, tuple) else items
     return value
 
 

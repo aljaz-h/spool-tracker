@@ -46449,3 +46449,103 @@ class AnifillerBundleMemoTests(TestCase):
             anifiller.get_episode_types(5)
             anifiller.get_episode_types(5)
             self.assertEqual(get.call_count, 3)
+
+
+class SecretsHiddenEverywhereTests(TestCase):
+    """0.208.0, second pass: every log record of every process is cleaned as
+    it is made, so a handler Celery adds itself (task loggers, print()
+    output it routes to logging) never writes a key either; Sentry events
+    hide whole every value stored under a secret-looking name."""
+
+    KEY = "FAKEKEY-unit-3e9a1c77b2"
+
+    def _plain_handler(self, name):
+        import logging
+
+        buffer = io.StringIO()
+        handler = logging.StreamHandler(buffer)  # no filter, as Celery's own
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+        logger = logging.getLogger(name)
+        old = (logger.handlers[:], logger.propagate, logger.level)
+        logger.handlers, logger.propagate = [handler], False
+        logger.setLevel(logging.INFO)
+
+        def restore():
+            logger.handlers, logger.propagate = old[0], old[1]
+            logger.setLevel(old[2])
+
+        self.addCleanup(restore)
+        return logger, buffer
+
+    def test_a_handler_without_the_filter_gets_clean_records(self):
+        logger, buffer = self._plain_handler("celery.task.secret_test")
+        url = f"https://api.example.test/3/tv/1?api_key={self.KEY}&page=1"
+        logger.info("GET %s headers=%s", url, {"Authorization": f"Bearer {self.KEY}", "X-Api-Key": self.KEY})
+        try:
+            raise RuntimeError(f"401 Client Error: Unauthorized for url: {url}")
+        except RuntimeError:
+            logger.exception("Task failed, token=%s", self.KEY)
+        logger.warning("stack", stack_info=True)
+        out = buffer.getvalue()
+        self.assertNotIn(self.KEY, out)
+        self.assertIn("[hidden]", out)
+        self.assertIn("Traceback", out)
+        self.assertIn("RuntimeError: 401 Client Error", out)
+        self.assertEqual(out.count("GET https://api.example.test/3/tv/1"), 1)
+
+    def test_print_output_routed_to_logging_is_clean(self):
+        import logging
+
+        from celery.utils.log import LoggingProxy
+
+        logger, buffer = self._plain_handler("celery.redirected.secret_test")
+        proxy = LoggingProxy(logger, loglevel=logging.WARNING)
+        print(f"calling https://x.test/?apikey={self.KEY} client_secret={self.KEY}", file=proxy)
+        out = buffer.getvalue()
+        self.assertIn("calling https://x.test/", out)
+        self.assertNotIn(self.KEY, out)
+
+    def test_database_and_broker_addresses_keep_their_host_but_not_their_password(self):
+        from tracker.redact import redact
+
+        self.assertEqual(redact("Connected to redis://redis:6379/0"), "Connected to redis://redis:6379/0")
+        self.assertEqual(redact("redis://:s3cret-pw@redis:6379/0"), "redis://:[hidden]@redis:6379/0")
+        self.assertEqual(redact("postgres://spool:s3cret-pw@db:5432/spool"), "postgres://spool:[hidden]@db:5432/spool")
+        self.assertEqual(redact("discord://1234/tok-5678"), "discord://[hidden]")
+
+    def test_the_worker_and_scheduler_keep_the_settings_logging(self):
+        from spool.celery import app
+
+        self.assertFalse(app.conf.worker_hijack_root_logger)
+
+    def test_sentry_hides_values_under_secret_names_at_any_depth(self):
+        from tracker.redact import HIDDEN, scrub_event
+
+        event = {
+            "request": {
+                "headers": {"Authorization": "Bearer abc", "X-Api-Key": "zz9", "Accept": "application/json"},
+                "cookies": {"sessionid": "s1", "csrftoken": "c1"},
+                "data": {"user": {"password": "p1", "name": "Ana"}, "code": "oauth-code"},
+                "query_string": f"page=2&api_key={self.KEY}",
+            },
+            "exception": {"values": [{"type": "HTTPError", "stacktrace": {"frames": [
+                {"function": "sync", "vars": {"access_token": "'tok-123'", "refresh_token": "'r-1'", "title": "'Dune'"}},
+            ]}}]},
+            "extra": {"headers": [["Authorization", "Bearer q"], ["Accept", "x"]], "nested": [{"client_secret": {"a": 1}}]},
+            "level": "error",
+        }
+        out = scrub_event(event)
+        req = out["request"]
+        self.assertEqual(req["headers"]["Authorization"], HIDDEN)
+        self.assertEqual(req["headers"]["X-Api-Key"], HIDDEN)
+        self.assertEqual(req["headers"]["Accept"], "application/json")
+        self.assertEqual(req["cookies"], HIDDEN)
+        self.assertEqual(req["data"]["user"], {"password": HIDDEN, "name": "Ana"})
+        self.assertEqual(req["data"]["code"], HIDDEN)
+        self.assertNotIn(self.KEY, req["query_string"])
+        frame_vars = out["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"]
+        self.assertEqual(frame_vars, {"access_token": HIDDEN, "refresh_token": HIDDEN, "title": "'Dune'"})
+        self.assertEqual(out["extra"]["headers"], [["Authorization", HIDDEN], ["Accept", "x"]])
+        self.assertEqual(out["extra"]["nested"], [{"client_secret": HIDDEN}])
+        self.assertEqual(out["level"], "error")
+        self.assertEqual(out["exception"]["values"][0]["type"], "HTTPError")

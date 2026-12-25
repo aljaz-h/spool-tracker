@@ -243,6 +243,9 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+# Keep the logging set up below (LOGGING) in the worker and the scheduler:
+# by default Celery swaps the root handlers for its own at start-up.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 # Without these, a request-path .apply_async() call (e.g. the OAuth
 # callback kicking off an immediate sync) hangs for a very long time if
 # Redis is briefly unreachable — broker_connection_retry defaults to
@@ -438,6 +441,13 @@ SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=False)
 # instead (already captured by Docker's own log driver) regardless of
 # DEBUG, without ever putting a traceback in front of an end user - that
 # risk stays exactly DEBUG's job, untouched by this.
+# Every log record of every process (web, worker, scheduler, commands) is
+# cleaned of keys and tokens as it is made, so handlers Celery adds itself
+# (task loggers, print() output it routes to logging) are covered too.
+from tracker.redact import install_record_redaction  # noqa: E402
+
+install_record_redaction()
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
