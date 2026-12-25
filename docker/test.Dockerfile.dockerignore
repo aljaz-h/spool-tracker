@@ -1,0 +1,22 @@
+# Used by docker/test.Dockerfile only (BuildKit reads <Dockerfile>.dockerignore).
+# Same as .dockerignore: no local data, keys or personal files in the test image.
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.sqlite3
+db.sqlite3
+staticfiles/
+static/dist/
+node_modules/
+media/
+.env
+.env.*
+!.env.example
+.git/
+*.log
+pw.db
+trakt-export-*.zip
+.claude/
+# Screenshot tool: saved sign-in and pictures (scripts/screenshots.py), never committed
+.screenshots/

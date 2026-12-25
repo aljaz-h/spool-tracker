@@ -1,3 +1,5 @@
+import os
+
 from .settings import *  # noqa: F401,F403
 from .settings import DATABASES
 
@@ -63,3 +65,15 @@ def _block_network():
 
 
 _block_network()
+
+# No Redis runs during tests. With the real broker address every job a view
+# queues waited out _dispatch_sync_task_safely's 2 s timeout; an in-memory
+# broker takes the job at once (no worker runs it). Tests that check what
+# happens when the queue is down make it fail themselves, with a short timeout.
+CELERY_BROKER_URL = "memory://"
+CELERY_RESULT_BACKEND = "cache+memory://"
+# Celery reads these two from the environment before Django's settings, and
+# django-environ copies a local .env (with the real Redis address) into the
+# environment, so they are set there too, for this test process only.
+os.environ["CELERY_BROKER_URL"] = CELERY_BROKER_URL
+os.environ["CELERY_RESULT_BACKEND"] = CELERY_RESULT_BACKEND

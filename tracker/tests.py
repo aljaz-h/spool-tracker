@@ -10150,6 +10150,61 @@ class SaveSyncScheduleViewTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
 
+class DispatchSafelyTests(TestCase):
+    """The queue-down paths of views._dispatch_sync_task_safely and
+    _dispatch_release_sync_safely, tested for real: a queue that refuses a
+    job, or hangs, never breaks or holds up the page. Tests use a short
+    timeout, so the hang check waits 0.05 s instead of 2 s."""
+
+    def _task(self, side_effect):
+        task = MagicMock()
+        task.name = "tracker.tasks.example"
+        task.apply_async.side_effect = side_effect
+        return task
+
+    def test_a_refused_job_is_logged_and_the_page_goes_on(self):
+        task = self._task(OSError("no broker"))
+        with self.assertLogs("tracker.views", "ERROR") as logs:
+            views._dispatch_sync_task_safely(task, [7], timeout=1)
+        task.apply_async.assert_called_once_with(args=[7], retry=False)
+        self.assertIn("Background dispatch of tracker.tasks.example failed", logs.output[0])
+
+    def test_a_hanging_queue_is_given_up_after_the_timeout(self):
+        import threading
+        import time
+
+        release = threading.Event()
+        task = self._task(lambda **kwargs: release.wait(5))
+        start = time.monotonic()
+        try:
+            with self.assertLogs("tracker.views", "WARNING") as logs:
+                views._dispatch_sync_task_safely(task, [7], timeout=0.05)
+        finally:
+            release.set()
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertIn("did not complete within 0.05s", logs.output[0])
+
+    def test_release_sync_refused_or_hanging_is_logged_and_never_waits_long(self):
+        import threading
+        import time
+
+        with patch("tracker.tasks.sync_release_schedules.apply_async", side_effect=OSError("no broker")):
+            with self.assertLogs("tracker.views", "ERROR") as logs:
+                views._dispatch_release_sync_safely(timeout=1)
+        self.assertIn("Background dispatch of sync_release_schedules failed", logs.output[0])
+
+        release = threading.Event()
+        start = time.monotonic()
+        with patch("tracker.tasks.sync_release_schedules.apply_async", side_effect=lambda **kw: release.wait(5)):
+            try:
+                with self.assertLogs("tracker.views", "WARNING") as logs:
+                    views._dispatch_release_sync_safely(timeout=0.05)
+            finally:
+                release.set()
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertIn("did not complete within 0.05s", logs.output[0])
+
+
 @SERVER_KEYS_SET
 class TriggerManualSyncViewTests(TestCase):
     """Settings & Import's "Sync now" button - dispatches the same task a
@@ -31179,7 +31234,9 @@ class WebDAVAddressCheckTests(TestCase):
                 pass
 
         server = HTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        # Polls every 0.01 s so shutdown() below returns at once (the default
+        # 0.5 s poll made this test wait half a second for nothing).
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         try:
             port = server.server_address[1]
@@ -41624,6 +41681,11 @@ class WetrakrPushOptionViewTests(WetrakrPushBase):
 class WetrakrPushOptionTaskTests(WetrakrPushBase):
     def setUp(self):
         super().setUp()
+        # The real 1.1 s pause between writes; these tests check what is sent
+        # and logged, not the pacing (WetrakrPushRunTests checks that).
+        pause = patch("tracker.wetrakr_push.SECONDS_BETWEEN_WRITES", 0)
+        pause.start()
+        self.addCleanup(pause.stop)
         self.account = ExternalAccount.objects.create(
             profile=self.profile, provider="wetrakr", sync_direction="push", push_confirmed_at=timezone.now(),
             push_options=["rewatches"], push_options_confirmed=["rewatches"],
