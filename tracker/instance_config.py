@@ -74,6 +74,65 @@ def get_fanart_api_key():
     return cfg.get_fanart_api_key() or settings.FANART_API_KEY
 
 
+def key_is_set(service):
+    """True when the server has the key a scheduled job for this service
+    needs. Jobs for a service without one skip quietly - no failed log, no
+    notification - and simply work again on their next run once the owner
+    sets it (Request G: "It's not a failure").
+
+    trakt/simkl/wetrakr/mal: the OAuth app's client id (every request, or
+    the token refresh, sends it). tmdb/mdblist/fanart: the API key.
+    gdrive/dropbox: the backup OAuth app's client id. Anything else (Nuvio,
+    AniList, Kitsu, the server folder, WebDAV) needs no server key."""
+    getters = {
+        "trakt": get_trakt_credentials,
+        "simkl": get_simkl_credentials,
+        "wetrakr": get_wetrakr_credentials,
+        "mal": get_mal_credentials,
+    }
+    if service in getters:
+        return bool((getters[service]()[0] or "").strip())
+    if service == "tmdb":
+        return bool((get_tmdb_api_key() or "").strip())
+    if service == "mdblist":
+        return bool((get_mdblist_api_key() or "").strip())
+    if service == "fanart":
+        return bool((get_fanart_api_key() or "").strip())
+    if service in ("gdrive", "dropbox"):
+        return bool((get_backup_credentials(service)[0] or "").strip())
+    return True
+
+
+def account_can_sync(account, now=None):
+    """True when this member's connection can sync right now. Without the
+    server key most services can't (Trakt, Simkl and WeTrakr send the app's
+    client id with every request, TMDB its API key, and Google Drive and
+    Dropbox backups refresh their login on every run). MyAnimeList is the
+    exception: its API takes the member's own saved login alone and needs
+    the server key only to refresh an expired login - so a MyAnimeList
+    connection keeps syncing until that login runs out."""
+    if key_is_set(account.provider):
+        return True
+    if account.provider == "mal":
+        from django.utils import timezone
+
+        expires = account.token_expires_at
+        return expires is None or expires > (now or timezone.now())
+    return False
+
+
+def pair_can_sync(profile_id, provider):
+    """account_can_sync for a (profile, service) pair from the logs."""
+    if key_is_set(provider):
+        return True
+    if provider != "mal":
+        return False
+    from .models import ExternalAccount
+
+    account = ExternalAccount.objects.filter(profile_id=profile_id, provider=provider).first()
+    return account is not None and account_can_sync(account)
+
+
 def get_spool_wrapped_config():
     """(spool_wrapped_url, sso_shared_secret) for the admin dashboard's
     "Manage Wrapped" button (views.manage_wrapped) - no .env fallback like
@@ -99,3 +158,29 @@ def get_backup_credentials(kind):
             cfg.get_dropbox_app_secret() or settings.DROPBOX_APP_SECRET,
         )
     raise ValueError(f"unknown backup provider: {kind!r}")
+
+
+def _remembering(getter, pick=None):
+    """Wraps a getter so the secrets it returns are hidden in logs and
+    stored error messages from then on (tracker/redact.py). pick chooses
+    the secret part of what it returns."""
+    import functools
+
+    from .redact import remember
+
+    @functools.wraps(getter)
+    def wrapper(*args, **kwargs):
+        value = getter(*args, **kwargs)
+        remember(pick(value) if pick else value)
+        return value
+
+    return wrapper
+
+
+for _name in (
+    "get_trakt_credentials", "get_simkl_credentials", "get_wetrakr_credentials", "get_mal_credentials",
+    "get_tmdb_api_key", "get_mdblist_api_key", "get_fanart_api_key", "get_backup_credentials",
+):
+    globals()[_name] = _remembering(globals()[_name])
+# (url, shared secret): the url isn't a secret.
+get_spool_wrapped_config = _remembering(get_spool_wrapped_config, pick=lambda value: value[1])

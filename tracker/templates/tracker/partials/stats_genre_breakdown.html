@@ -8,52 +8,64 @@ keeps the URL bookmarkable without a real navigation.
 {% endcomment %}
 <section class="dash-tile st-genres" id="genre-breakdown-card">
   <div class="dash-tile-head">
-    <h3 class="dash-tile-title">Your top genres</h3>
+    <h3 class="dash-tile-title">Genres</h3>
     <div class="seg seg-sm" aria-label="Count genres by">
       <a
-        href="?genre_type={{ genre_type }}&amp;genre_metric=items"
-        hx-get="{{ genre_breakdown_base_url }}?genre_type={{ genre_type }}&amp;genre_metric=items"
-        hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type={{ genre_type }}&amp;genre_metric=items"
+        href="?genre_type={{ genre_type }}&amp;genre_metric=items{{ period_query }}"
+        hx-get="{{ genre_breakdown_base_url }}?genre_type={{ genre_type }}&amp;genre_metric=items{{ period_query }}"
+        hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type={{ genre_type }}&amp;genre_metric=items{{ period_query }}"
         class="seg-item {% if genre_metric == "items" %}is-active{% endif %}" {% if genre_metric == "items" %}aria-current="true"{% endif %}
       >By plays</a>
       <a
-        href="?genre_type={{ genre_type }}&amp;genre_metric=duration"
-        hx-get="{{ genre_breakdown_base_url }}?genre_type={{ genre_type }}&amp;genre_metric=duration"
-        hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type={{ genre_type }}&amp;genre_metric=duration"
+        href="?genre_type={{ genre_type }}&amp;genre_metric=duration{{ period_query }}"
+        hx-get="{{ genre_breakdown_base_url }}?genre_type={{ genre_type }}&amp;genre_metric=duration{{ period_query }}"
+        hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type={{ genre_type }}&amp;genre_metric=duration{{ period_query }}"
         class="seg-item {% if genre_metric == "duration" %}is-active{% endif %}" {% if genre_metric == "duration" %}aria-current="true"{% endif %}
       >By time</a>
     </div>
   </div>
 
   <div class="st-genre-types" role="group" aria-label="Media type">
-
     <a
-      href="?genre_type=movie&amp;genre_metric={{ genre_metric }}"
-      hx-get="{{ genre_breakdown_base_url }}?genre_type=movie&amp;genre_metric={{ genre_metric }}"
-      hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type=movie&amp;genre_metric={{ genre_metric }}"
+      href="?genre_type=all&amp;genre_metric={{ genre_metric }}{{ period_query }}"
+      hx-get="{{ genre_breakdown_base_url }}?genre_type=all&amp;genre_metric={{ genre_metric }}{{ period_query }}"
+      hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type=all&amp;genre_metric={{ genre_metric }}{{ period_query }}"
+      class="st-genre-type {% if genre_type == "all" %}is-active{% endif %}" {% if genre_type == "all" %}aria-current="true"{% endif %}
+    >All</a>
+    <a
+      href="?genre_type=movie&amp;genre_metric={{ genre_metric }}{{ period_query }}"
+      hx-get="{{ genre_breakdown_base_url }}?genre_type=movie&amp;genre_metric={{ genre_metric }}{{ period_query }}"
+      hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type=movie&amp;genre_metric={{ genre_metric }}{{ period_query }}"
       class="st-genre-type {% if genre_type == "movie" %}is-active{% endif %}" {% if genre_type == "movie" %}aria-current="true"{% endif %}
     ><span class="st-dot st-dot-movie"></span>Movies</a>
     <a
-      href="?genre_type=tv&amp;genre_metric={{ genre_metric }}"
-      hx-get="{{ genre_breakdown_base_url }}?genre_type=tv&amp;genre_metric={{ genre_metric }}"
-      hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type=tv&amp;genre_metric={{ genre_metric }}"
+      href="?genre_type=tv&amp;genre_metric={{ genre_metric }}{{ period_query }}"
+      hx-get="{{ genre_breakdown_base_url }}?genre_type=tv&amp;genre_metric={{ genre_metric }}{{ period_query }}"
+      hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type=tv&amp;genre_metric={{ genre_metric }}{{ period_query }}"
       class="st-genre-type {% if genre_type == "tv" %}is-active{% endif %}" {% if genre_type == "tv" %}aria-current="true"{% endif %}
     ><span class="st-dot st-dot-tv"></span>TV shows</a>
     <a
-      href="?genre_type=anime&amp;genre_metric={{ genre_metric }}"
-      hx-get="{{ genre_breakdown_base_url }}?genre_type=anime&amp;genre_metric={{ genre_metric }}"
-      hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type=anime&amp;genre_metric={{ genre_metric }}"
+      href="?genre_type=anime&amp;genre_metric={{ genre_metric }}{{ period_query }}"
+      hx-get="{{ genre_breakdown_base_url }}?genre_type=anime&amp;genre_metric={{ genre_metric }}{{ period_query }}"
+      hx-target="#genre-breakdown-card" hx-swap="outerHTML" hx-push-url="?genre_type=anime&amp;genre_metric={{ genre_metric }}{{ period_query }}"
       class="st-genre-type {% if genre_type == "anime" %}is-active{% endif %}" {% if genre_type == "anime" %}aria-current="true"{% endif %}
     ><span class="st-dot st-dot-anime"></span>Anime</a>
   </div>
 
   {% if genre_breakdown %}
     {% with top=genre_breakdown.0 %}
+      {% if genre_type == "all" %}
+        <div class="st-genre-key" aria-hidden="true"><span><span class="st-dot st-dot-movie"></span>Movies</span><span><span class="st-dot st-dot-tv"></span>Episodes</span></div>
+      {% endif %}
       <ol class="st-genre-rows st-type-{{ genre_type }}">
         {% for g in genre_breakdown|slice:":8" %}
           <li>
             <span class="st-genre-name">{{ g.name }}</span>
+            {% if genre_type == "all" %}
+              <span role="img" tabindex="0" aria-label="{{ g.name }}, {{ g.display }}: {{ g.split }}" class="st-track is-thick st-track-split spool-tooltip" data-tooltip="{{ g.split }}"><span style="width: {% widthratio g.pct top.pct 100 %}%"><span class="st-split-mov" style="flex-grow: {{ g.movie_pct }}"></span><span class="st-split-ep" style="flex-grow: {{ g.episode_pct }}"></span></span></span>
+            {% else %}
             <span role="img" tabindex="0" aria-label="{{ g.name }}, {{ g.display }}" class="st-track is-thick spool-tooltip" data-tooltip="{{ g.name }}, {{ g.display }}"><span style="width: {% widthratio g.pct top.pct 100 %}%"></span></span>
+            {% endif %}
             <span class="st-genre-value tabular-nums">{{ g.display }}</span>
             <b class="st-genre-pct tabular-nums">{{ g.pct }}%</b>
           </li>

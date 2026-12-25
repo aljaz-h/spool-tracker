@@ -269,6 +269,10 @@ def day_header(d):
         return "Today"
     if d == today - timezone.timedelta(days=1):
         return "Yesterday"
+    if today - timezone.timedelta(days=6) <= d < today:
+        # Mockup 11 (Q28): earlier this week is just the weekday; the date
+        # stands beside the tile on the timeline.
+        return d.strftime("%A")
     # Not %-d (platform-specific, breaks on Windows) — build the "no
     # leading zero" day number by hand instead.
     return f"{d.strftime('%A, %b')} {d.day}, {d.year}"
@@ -290,6 +294,9 @@ def notif_day_label(d):
         return "Tomorrow"
     if delta == -1:
         return "Yesterday"
+    if 1 < delta < 7:
+        # Mockup 03's Coming up: a day in the next week is its weekday.
+        return d.strftime("%A")
     return f"{d.strftime('%b')} {d.day}"
 
 
@@ -576,3 +583,21 @@ def mark_query(text, query):
         last = m.end()
     out.append(escape(text[last:]))
     return mark_safe("".join(out))
+
+
+@register.filter
+def thousands(value):
+    """12345 -> "12,345"; anything that is not a whole number is left as it is."""
+    try:
+        return f"{int(value):,}"
+    except (TypeError, ValueError):
+        return value
+
+
+@register.filter
+def initials(value):
+    """ "Ines Holm" -> "IH": the first letters of the first and last word."""
+    words = [w for w in str(value or "").split() if w[:1].isalnum()]
+    if not words:
+        return ""
+    return (words[0][0] + (words[-1][0] if len(words) > 1 else "")).upper()

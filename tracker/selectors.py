@@ -5,10 +5,11 @@ the template")."""
 import contextvars
 import logging
 import operator
+import re
 import zoneinfo
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import reduce
 
 from django.conf import settings
@@ -19,6 +20,7 @@ from django.template.defaultfilters import time as django_time_filter
 from django.utils import timezone
 
 from . import completion, household, instance_config, search_text, sittings
+from .redact import redact as redact_secrets
 from .integrations import tmdb
 from .models import (
     DataLog,
@@ -66,19 +68,65 @@ def _cache_get_or_set(key, ttl, compute):
     without the extra machinery of tracking in-flight refreshes."""
     from django.core.cache import cache
 
+    # Stats keys carry the title-metadata generation beside the value, so
+    # new genres, countries or cast on a title (attach_genres,
+    # attach_reports_metadata) show at once instead of after the TTL.
+    gen = title_meta_generation() if key.startswith("stats:") else None
     try:
         cached = cache.get(key)
     except Exception:
         logger.warning("Stats cache read failed for %s, continuing without cache", key, exc_info=True)
         cached = None
-    if cached is not None:
-        return cached
+    if gen is None:
+        if cached is not None:
+            return cached
+    elif isinstance(cached, _StatsEntry) and cached.gen == gen:
+        return cached.value
     value = compute()
     try:
-        cache.set(key, value, ttl)
+        cache.set(key, value if gen is None else _StatsEntry(gen, value), ttl)
     except Exception:
         logger.warning("Stats cache write failed for %s, continuing without cache", key, exc_info=True)
     return value
+
+
+class _StatsEntry(tuple):
+    """(generation, value) for a stats cache key; see _cache_get_or_set."""
+
+    def __new__(cls, gen, value):
+        return super().__new__(cls, (gen, value))
+
+    def __getnewargs__(self):
+        return (self[0], self[1])
+
+    gen = property(lambda self: self[0])
+    value = property(lambda self: self[1])
+
+
+TITLE_META_GEN_KEY = "stats:title_meta_gen"
+
+
+def title_meta_generation():
+    """A value that changes whenever stored title metadata changes. 0 when
+    the cache can't be read, which only means no early refresh."""
+    from django.core.cache import cache
+
+    try:
+        return cache.get(TITLE_META_GEN_KEY) or 0
+    except Exception:
+        return 0
+
+
+def bump_title_meta_generation():
+    """Called by models.attach_genres / attach_reports_metadata."""
+    import time
+
+    from django.core.cache import cache
+
+    try:
+        cache.set(TITLE_META_GEN_KEY, time.time_ns(), None)
+    except Exception:
+        logger.warning("Could not bump the title metadata generation", exc_info=True)
 
 
 def invalidate_profile_stats_cache(profile_id):
@@ -121,9 +169,12 @@ def invalidate_profile_stats_cache(profile_id):
         f"stats:up_next:v2:{profile_id}:4",
         f"stats:extras:v2:{profile_id}:{today}",
     ] + [
-        f"stats:genre:{profile_id}:{mt}:{metric}"
-        for mt in (MediaType.MOVIE, MediaType.TV, MediaType.ANIME)
+        f"stats:extras:v4:{profile_id}:{period}:{today}" for period in ("30d", "year", "all")
+    ] + [
+        f"stats:genre:{profile_id}:{mt}:{metric}{suffix}"
+        for mt in (MediaType.MOVIE, MediaType.TV, MediaType.ANIME, None)
         for metric in ("items", "duration")
+        for suffix in ("", ":30d", ":year")
     ]
     try:
         cache.delete_many(keys)
@@ -275,6 +326,16 @@ def streaks(profile):
 
 
 def continue_watching(profile, media_types=None, limit=8, title_id=None):
+    """See _continue_watching. Each TMDB season outline, and the AniFiller
+    bundle, is read from the cache once per call (a show's next-episode walk
+    and its row share them)."""
+    from .integrations import anifiller
+
+    with tmdb.season_outlines_memo(), anifiller.bundle_memo():
+        return _continue_watching(profile, media_types=media_types, limit=limit, title_id=title_id)
+
+
+def _continue_watching(profile, media_types=None, limit=8, title_id=None):
     """title_id scopes this to just one title's own Watching-card state
     (views._watching_card_oob's own use, refreshing one poster card after
     a watch/unwatch action) instead of recomputing every in-progress
@@ -328,6 +389,22 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
             }
             for future, title_id in future_to_title_id.items():
                 show_details_cache[title_id] = future.result()
+        # The next-episode walk below reads season lists one at a time;
+        # fetch the ones it will need from the cache in one round trip
+        # (an anime's every season, for its absolute numbers, else the
+        # seasons from the stored episode's on).
+        wanted = []
+        for p in non_movie_progresses:
+            tmdb_id = tmdb_id_by_title_id.get(p.title_id)
+            details = show_details_cache.get(p.title_id) or {}
+            if not tmdb_id:
+                continue
+            first = 1 if p.title.media_type == MediaType.ANIME or not p.current_episode else p.current_episode.season
+            for s in details.get("seasons") or []:
+                number = s.get("season_number")
+                if number and number >= first:
+                    wanted.append((tmdb_id, number))
+        tmdb.prefetch_season_outlines(wanted)
     watched_episodes_by_title = {}
     if non_movie_title_ids:
         watched_episodes_by_title = dict(
@@ -478,12 +555,19 @@ def continue_watching(profile, media_types=None, limit=8, title_id=None):
                 )
                 if resolved is None:
                     # Nothing aired is left (or no answer yet): the last
-                    # episode watched, as before, else the stored one.
+                    # episode watched, as before, else the stored one. A
+                    # stored episode that isn't it (one not aired yet) is
+                    # cleared back to it.
                     anchor, _done = completion.watch_anchor(title_plays)
-                    resolved = next(
+                    last = next(
                         (e for e in _walk_data()["episodes"].get(title.id, []) if (e.season, e.episode) == anchor),
                         None,
-                    ) or ep
+                    )
+                    if changed and last is not None:
+                        WatchProgress.objects.filter(pk=progress.pk).update(
+                            current_episode=last, position_seconds=0, duration_seconds=None
+                        )
+                    resolved = last or ep
                 elif changed:
                     # A player's position belonged to the old episode.
                     WatchProgress.objects.filter(pk=progress.pk).update(
@@ -668,8 +752,8 @@ def up_next(profile, limit=3):
     row), so joining through it can multiply-match the same
     ReleaseSchedule row once per watch event without it.
 
-    Multiple episodes of the same title releasing on the same calendar
-    day (a full-season drop) are collapsed into a single card with a
+    Each show is listed once, on its next release day. Multiple episodes
+    of the same title releasing on that day (a full-season drop) are collapsed into a single card with a
     "xN" count and an episode-range caption, instead of one card per
     episode eating the whole limit - fetches limit * _FETCH_MULTIPLIER
     raw rows before grouping so a same-day batch doesn't starve later
@@ -689,11 +773,16 @@ def up_next(profile, limit=3):
         )
         groups = []
         group_index = {}
+        shown = set()
         for rs in qs:
             key = (rs.title_id, timezone.localtime(rs.release_date).date())
             if key in group_index:
                 groups[group_index[key]]["episodes"].append(rs.episode)
+            elif rs.title_id in shown:
+                # Each show once: its next release day only (0.208.0).
+                continue
             else:
+                shown.add(rs.title_id)
                 group_index[key] = len(groups)
                 groups.append(
                     {
@@ -1010,6 +1099,78 @@ def recommended_for_you(profile, media_type, limit=12, sample_size=6, api_key=No
     return for_you(profile, media_type, limit=limit, api_key=api_key)
 
 
+def seen_tmdb_keys(profile):
+    """{("movie"|"tv", tmdb id as str), ...} of every title this profile has
+    watched (any play), finished or dropped - what a recommendation must
+    never offer again. Anime counts as "tv", the way TMDB lists it."""
+    keys = set()
+    rows = Title.objects.filter(
+        Q(watch_events__profile=profile)
+        | Q(watch_progress__profile=profile, watch_progress__status__in=[
+            WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED])
+    ).values_list("media_type", "external_ids").distinct()
+    for media_type, external_ids in rows:
+        tmdb_id = (external_ids or {}).get("tmdb")
+        if tmdb_id:
+            keys.add(("movie" if media_type == MediaType.MOVIE else "tv", str(tmdb_id)))
+    return keys
+
+
+def _tmdb_kind(item):
+    return "movie" if item.get("media_type") == "movie" else "tv"
+
+
+def drop_seen(results, seen):
+    """results (TMDB-shaped dicts) without anything in seen (seen_tmdb_keys)."""
+    return [r for r in results if (_tmdb_kind(r), str(r.get("tmdb_id"))) not in seen]
+
+
+def because_you_finished(profile, limit=12, anchors=3):
+    """The Dashboard's "Because you finished X" tile (mockup 01): TMDB's
+    recommendations for the title this profile finished last (a show marked
+    completed, or a movie watched), without anything already watched,
+    finished or dropped. When that leaves the row short it is filled from
+    the next titles finished before it. {"anchor": Title, "results": [...]}
+    or None when nothing was finished or nothing is left to offer."""
+    finished = []
+    for progress in (
+        WatchProgress.objects.filter(profile=profile, status=WatchProgress.Status.COMPLETED)
+        .exclude(title__media_type=MediaType.MOVIE)
+        .select_related("title")
+        .order_by("-last_activity_at")[:anchors * 3]
+    ):
+        finished.append((progress.last_activity_at, progress.title))
+    for event in (
+        WatchEvent.objects.filter(profile=profile, title__media_type=MediaType.MOVIE)
+        .select_related("title")
+        .order_by("-watched_at")[:anchors * 3]
+    ):
+        finished.append((event.watched_at, event.title))
+    finished.sort(key=lambda pair: pair[0], reverse=True)
+    titles, picked = [], set()
+    for _at, title in finished:
+        if title.pk not in picked and title.external_ids.get("tmdb"):
+            picked.add(title.pk)
+            titles.append(title)
+    titles = titles[:anchors]
+    if not titles:
+        return None
+    seen = seen_tmdb_keys(profile)
+    results, offered = [], set()
+    for title in titles:
+        kind = "movie" if title.media_type == MediaType.MOVIE else "tv"
+        for item in drop_seen(tmdb.get_similar(kind, title.external_ids["tmdb"], limit=20) or [], seen):
+            key = (_tmdb_kind(item), str(item.get("tmdb_id")))
+            if key not in offered:
+                offered.add(key)
+                results.append(item)
+        if len(results) >= limit:
+            break
+    if not results:
+        return None
+    return {"anchor": titles[0], "results": results[:limit]}
+
+
 def recommended_for_you_batch(profile, media_types, limit=12, sample_size=6, api_key=None):
     """views.dashboard's three Recommended rows (Movie/TV/Anime), same
     per-type result shape and priority as calling recommended_for_you()
@@ -1198,7 +1359,7 @@ def _episode_still_and_name(title, ep, season_cache):
     tmdb_id = title.external_ids.get("tmdb") if title.external_ids else None
     cache_key = (tmdb_id, ep.season)
     if tmdb_id and cache_key not in season_cache:
-        season_cache[cache_key] = tmdb.get_season_details(tmdb_id, ep.season)
+        season_cache[cache_key] = tmdb.get_season_outline(tmdb_id, ep.season)
     season_data = season_cache.get(cache_key) or {}
     still_url = tmdb_name = None
     for ep_data in season_data.get("episodes") or []:
@@ -1337,6 +1498,21 @@ def library_history(profile, media_types, limit=50):
     )
 
 
+def own_title_ids(profile, title_ids):
+    """Q13: which of these titles are the profile's own - watched, with any
+    progress, or on one of its own lists - as opposed to only on someone
+    else's shared list. Three small IN queries."""
+    title_ids = set(title_ids)
+    if not title_ids:
+        return set()
+    own = set(WatchEvent.objects.filter(profile=profile, title_id__in=title_ids).values_list("title_id", flat=True).distinct())
+    own |= set(WatchProgress.objects.filter(profile=profile, title_id__in=title_ids).values_list("title_id", flat=True))
+    own |= set(
+        WatchListItem.objects.filter(watchlist__profile=profile, title_id__in=title_ids).values_list("title_id", flat=True)
+    )
+    return own
+
+
 def calendar_releases(profile, media_type=None, source="all", start=None, end=None):
     """Releases for titles this profile is watching or has on any visible
     watchlist (own + shared, same visibility rule as everywhere else lists
@@ -1435,8 +1611,14 @@ def sync_failure_streaks():
     for log in recent:
         by_pair.setdefault((log.profile_id, log.provider), []).append(log)
 
+    from . import instance_config
+
     streaks = []
     for (profile_id, provider), logs in by_pair.items():
+        # A service with no key on the server now skips quietly; its old
+        # failures are history, not a live problem.
+        if not instance_config.pair_can_sync(profile_id, provider):
+            continue
         streak = []
         for log in logs:
             if log.status != SyncLog.Status.FAILED:
@@ -1525,7 +1707,7 @@ def _log_entries(
             "detail": "",
             "imported_titles": log.imported_titles,
             "imported_titles_more": max(0, (log.item_count or 0) - len(log.imported_titles)),
-            "error_message": log.error_message,
+            "error_message": redact_secrets(log.error_message),
             "timestamp": log.started_at,
             "duration_seconds": log.duration_seconds,
             "category": "syncs",
@@ -1540,10 +1722,10 @@ def _log_entries(
             "action": log.get_action_display(),
             "status": log.status,
             "item_count": log.item_count,
-            "detail": log.detail,
+            "detail": redact_secrets(log.detail),
             "imported_titles": log.imported_titles,
             "imported_titles_more": max(0, (log.item_count or 0) - len(log.imported_titles)),
-            "error_message": log.error_message,
+            "error_message": redact_secrets(log.error_message),
             "timestamp": log.created_at,
             "duration_seconds": (log.finished_at - log.created_at).total_seconds() if log.finished_at else None,
             "category": _data_log_category(log.action),
@@ -1616,6 +1798,31 @@ def _group_title(category, entries, day):
     return first["action"]
 
 
+# Services with one server key and no per-person sign-in: a refused request
+# there can only be the key (mockup 41's "check the MDBList key" hint).
+_KEY_ONLY_SERVICES = {"mdblist": "MDBList"}
+
+
+def _same_failure_hint(entries):
+    """"All 3 failed the same way, so check the MDBList key." - only when every
+    failed entry in the group has the same detail once its title is taken
+    off, and that detail says the service refused the key (the "unauthorized"
+    MDBList status). Anything else (a timeout, a rate limit, mixed errors)
+    gets no hint, so it never guesses."""
+    failed = [e for e in entries if e["status"] == "failed"]
+    if len(failed) < 2:
+        return ""
+    providers = {e.get("provider") or "" for e in failed}
+    if len(providers) != 1 or next(iter(providers)) not in _KEY_ONLY_SERVICES:
+        return ""
+    causes = {(e.get("detail") or "").split(" for ", 1)[0] for e in failed}
+    if len(causes) != 1 or not next(iter(causes)).startswith("unauthorized"):
+        return ""
+    words = {2: "Both", 3: "All three"}
+    lead = words.get(len(failed), f"All {len(failed)}")
+    return f"{lead} failed the same way, so check the {_KEY_ONLY_SERVICES[next(iter(providers))]} key."
+
+
 def _finish_group(group, now):
     """Counts, status pill, squares and the one-line note for a group."""
     entries = group["entries"]
@@ -1660,6 +1867,7 @@ def _finish_group(group, now):
     group["note"] = ", ".join(note)
     group["problem"] = bool(counts["failed"] or counts["not_run"])
     group["open"] = bool(counts["failed"] or counts["not_run"] or counts["running"])
+    group["hint"] = _same_failure_hint(entries)
     # One square per job, in the order they ran (a "not run" job has no time,
     # so it goes at the end, where its slot in the schedule is).
     schedule = sorted(entries, key=lambda e: (e["timestamp"] is None, e["timestamp"] or now))
@@ -1821,6 +2029,15 @@ def combined_log_groups(
         groups = [g for g in groups if g["category"] == category]
     groups.sort(key=lambda g: (g["day"], g["latest"]), reverse=not oldest_first)
     problems = [g for g in sorted(groups, key=lambda g: g["latest"], reverse=True) if g["problem"]]
+    # Failures from a service whose key has since been removed are history:
+    # its jobs now skip quietly, so they shouldn't keep "Needs attention" lit.
+    from . import instance_config
+
+    can_sync = {}
+    for g in problems:
+        if g["category"] != "nightly" and g["pair"][1] and g["pair"] not in can_sync:
+            can_sync[g["pair"]] = instance_config.pair_can_sync(*g["pair"])
+    problems = [g for g in problems if g["category"] == "nightly" or not g["pair"][1] or can_sync[g["pair"]]]
     if dismissed_at:
         problems = [g for g in problems if _latest_problem_at(g) > dismissed_at]
     sentenced = [g for g in problems if not (g["category"] == "syncs" and g["pair"] in covered_syncs)]
@@ -1906,6 +2123,34 @@ def visible_lists(profile):
         .prefetch_related("items__title")
         .distinct()
     )
+
+
+def natural_name_key(name):
+    """'List 2' before 'List 10': runs of digits compare as numbers (Q23)."""
+    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", (name or "").casefold())]
+
+
+def list_order_key(profile):
+    """My order (mockup 09): your own Watchlist first, then your lists, then the
+    household's shared ones, each by natural name."""
+    pid = getattr(profile, "pk", None)
+    return lambda wl: (
+        not (wl.is_watchlist and wl.profile_id == pid),
+        wl.profile_id != pid,
+        natural_name_key(wl.name),
+    )
+
+
+def addable_lists(profile):
+    """Lists this profile can add a title to: its own, and shared lists it was made an
+    editor of (WatchList.can_edit, the same rule add_to_list checks). Q22."""
+    if profile is None:
+        return []
+    lists = (
+        WatchList.objects.filter(Q(profile=profile) | Q(is_shared=True, editors=profile))
+        .select_related("profile").distinct()
+    )
+    return sorted(lists, key=list_order_key(profile))
 
 
 def featured_lists():
@@ -2363,16 +2608,66 @@ def format_duration_compact(total_minutes):
     return f"{int(total_minutes)}m"
 
 
-def genre_breakdown(profile, media_type, metric="items"):
+def genre_breakdown(profile, media_type, metric="items", period="all"):
     """Per-genre breakdown for Stats' "Your top genres" panel (styled
     after Simkl's own genre chart) - by title/event count ("items") or
     total watch time ("duration"). Sorted descending, each genre's own
     share of the type's total as a rounded percentage - shares can be a
     point or two off summing to exactly 100, same rounding trade-off
-    every other percentage breakdown in this app already makes."""
+    every other percentage breakdown in this app already makes.
+
+    period ("30d", "year", "all"; stats_page.PERIODS) counts only the plays
+    from its first local day on. A period's cached copy remembers that day,
+    so tomorrow's page never reads yesterday's window.
+
+    media_type None is every type at once (mockup 12's default): each row
+    also carries its movies and episodes apart (movies / episodes,
+    movie_pct of the row) for the split bar."""
+    from .stats_page import period_start
+
+    start = period_start(period, timezone.localdate())
 
     def _compute():
-        qs = WatchEvent.objects.filter(profile=profile, title__media_type=media_type, title__genres__isnull=False)
+        qs = WatchEvent.objects.filter(profile=profile, title__genres__isnull=False)
+        if media_type is not None:
+            qs = qs.filter(title__media_type=media_type)
+        if start is not None:
+            first = timezone.make_aware(datetime.combine(start, time.min))
+            qs = qs.filter(watched_at__gte=first)
+            if period == "year":
+                qs = qs.filter(watched_at__lt=timezone.make_aware(datetime.combine(date(start.year + 1, 1, 1), time.min)))
+            else:
+                qs = qs.filter(watched_at__lt=timezone.make_aware(datetime.combine(timezone.localdate() + timedelta(days=1), time.min)))
+        if media_type is None:
+            value = Sum(Coalesce("episode__runtime_minutes", "title__runtime_minutes", 0)) if metric == "duration" else Count("id")
+            by_genre = {}
+            from django.db.models import BooleanField, ExpressionWrapper, Q
+
+            grouped = (
+                qs.annotate(is_movie=ExpressionWrapper(Q(episode__isnull=True), output_field=BooleanField()))
+                .values_list("title__genres__name", "is_movie")
+                .annotate(value=value)
+                .order_by()
+            )
+            for name, is_movie, v in grouped:
+                row = by_genre.setdefault(name, {"name": name, "movies": 0, "episodes": 0})
+                row["movies" if is_movie else "episodes"] += v or 0
+            rows = [r for r in by_genre.values() if r["movies"] + r["episodes"]]
+            for r in rows:
+                r["value"] = r["movies"] + r["episodes"]
+            rows.sort(key=lambda r: (-r["value"], r["name"]))
+            total = sum(r["value"] for r in rows)
+            for r in rows:
+                r["pct"] = round(r["value"] / total * 100) if total else 0
+                r["movie_pct"] = round(r["movies"] * 100 / r["value"])
+                r["episode_pct"] = 100 - r["movie_pct"]
+                if metric == "duration":
+                    r["display"] = format_duration_compact(r["value"])
+                    r["split"] = f"{format_duration_compact(r['movies'])} of movies, {format_duration_compact(r['episodes'])} of episodes"
+                else:
+                    r["display"] = f"{r['value']:,} play{'s' if r['value'] != 1 else ''}"
+                    r["split"] = f"{r['movies']:,} movie{'s' if r['movies'] != 1 else ''}, {r['episodes']:,} episode{'s' if r['episodes'] != 1 else ''}"
+            return rows
         if metric == "duration":
             qs = (
                 qs.values("title__genres__name")
@@ -2390,7 +2685,24 @@ def genre_breakdown(profile, media_type, metric="items"):
             r["display"] = format_duration_compact(r["value"]) if metric == "duration" else f"{r['value']} {unit[0] if r['value'] == 1 else unit[1]}"
         return rows
 
-    return _cache_get_or_set(f"stats:genre:{profile.id}:{media_type}:{metric}", STATS_PAGE_TTL, _compute)
+    if start is None:
+        return _cache_get_or_set(f"stats:genre:{profile.id}:{media_type}:{metric}", STATS_PAGE_TTL, _compute)
+    cached = _cache_get_or_set(
+        f"stats:genre:{profile.id}:{media_type}:{metric}:{period}", STATS_PAGE_TTL, lambda: (start.isoformat(), _compute())
+    )
+    if cached[0] != start.isoformat():
+        from django.core.cache import cache
+
+        cached = (start.isoformat(), _compute())
+        try:
+            cache.set(
+                f"stats:genre:{profile.id}:{media_type}:{metric}:{period}",
+                _StatsEntry(title_meta_generation(), cached),
+                STATS_PAGE_TTL,
+            )
+        except Exception:
+            logger.warning("Genre cache write failed for profile %s", profile.id, exc_info=True)
+    return cached[1]
 
 
 def top_genres(profile, limit=3):
@@ -2670,7 +2982,60 @@ def peak_hours(profile):
     return _cache_get_or_set(f"stats:peak_hours:{profile.id}", STATS_PAGE_TTL, _compute)
 
 
-def activity_feed(limit=30):
+def _feed_list_item_filter():
+    """Who may see a list-add in the household feed - see activity_feed."""
+    return (
+        Q(added_by__isnull=True, watchlist__profile__share_activity=True)
+        | Q(added_by=F("watchlist__profile"), added_by__share_activity=True)
+        | (
+            ~Q(added_by=F("watchlist__profile"))
+            & Q(added_by__share_activity=True, watchlist__profile__share_activity=True, watchlist__is_shared=True)
+        )
+    )
+
+
+def _feed_list_item_owner_filter(profile_id):
+    return Q(added_by_id=profile_id) | Q(added_by__isnull=True, watchlist__profile_id=profile_id)
+
+
+# The Activity page's Show menu (mockup 14): which kinds of row the feed holds.
+FEED_SHOW = {
+    "everything": None,
+    "watched": {"watched", "rated"},
+    "rated": {"rated"},
+    "lists": {"added_to_list"},
+    "badges": {"badge_tier", "level_up"},
+}
+
+
+def activity_days(profile_id=None, kinds=None):
+    """Every local day with something in the household feed, newest first - what
+    the Activity page pages over, so a busy day never pushes older days out (Q3).
+    profile_id: only that member's days."""
+    from django.db.models.functions import TruncDate
+
+    from . import badges  # local: badges imports this module
+
+    tz = timezone.get_current_timezone()
+    events = WatchEvent.objects.filter(profile__share_activity=True)
+    adds = WatchListItem.objects.filter(_feed_list_item_filter())
+    if profile_id is not None:
+        events = events.filter(profile_id=profile_id)
+        adds = adds.filter(_feed_list_item_owner_filter(profile_id))
+    if kinds is not None and "watched" not in kinds:
+        events = events.filter(user_rating__isnull=False) if "rated" in kinds else events.none()
+    days = set()
+    if kinds is None or kinds & {"watched", "rated"}:
+        days |= set(events.annotate(d=TruncDate("watched_at", tzinfo=tz)).values_list("d", flat=True).distinct().order_by())
+    if kinds is None or "added_to_list" in kinds:
+        days |= set(adds.annotate(d=TruncDate("added_at", tzinfo=tz)).values_list("d", flat=True).distinct().order_by())
+    if kinds is None or kinds & {"badge_tier", "level_up"}:
+        days |= {timezone.localtime(i["timestamp"], tz).date() for i in badges.feed_items(limit=500, profile_id=profile_id)}
+    days.discard(None)
+    return sorted(days, reverse=True)
+
+
+def activity_feed(limit=30, profile_id=None, since=None, until=None, kinds=None):
     """What your household has been watching — merges two real, directly-
     derivable action types (watched/rated, added-to-list) across every
     profile. Only meaningful with >1 profile, which is exactly when the
@@ -2679,13 +3044,39 @@ def activity_feed(limit=30):
     not just muted, actually absent from the merged feed. Every episode
     watch/rate (grouped or standalone) carries completed_season/
     completed_series - see episode_totals_for_group's own docstring."""
+    items, _capped = _feed_raw_items(limit, profile_id, since, until, kinds)
+    return _finish_feed(items, limit)
+
+
+def _feed_raw_items(limit, profile_id=None, since=None, until=None, kinds=None):
+    """activity_feed's rows before grouping, newest first, and whether any
+    source returned `limit` rows (so older ones may have been cut)."""
     items = []
+    capped = False
+    n_events = n_adds = 0
+    events = WatchEvent.objects.filter(profile__share_activity=True)
+    adds = WatchListItem.objects.filter(_feed_list_item_filter())
+    if profile_id is not None:
+        # The member filter runs in the query, before any cut (Q3).
+        events = events.filter(profile_id=profile_id)
+        adds = adds.filter(_feed_list_item_owner_filter(profile_id))
+    if since is not None:
+        events, adds = events.filter(watched_at__gte=since), adds.filter(added_at__gte=since)
+    if until is not None:
+        events, adds = events.filter(watched_at__lt=until), adds.filter(added_at__lt=until)
+    if kinds is not None:
+        # The Show menu (mockup 14) narrows in the query too.
+        if "watched" not in kinds:
+            events = events.filter(user_rating__isnull=False) if "rated" in kinds else events.none()
+        if "added_to_list" not in kinds:
+            adds = adds.none()
     for event in (
-        WatchEvent.objects.filter(profile__share_activity=True)
+        events
         .select_related("profile", "title", "episode")
         .defer(*_FEED_DEFERRED)
         .order_by("-watched_at")[:limit]
     ):
+        n_events += 1
         items.append(
             {
                 "profile": event.profile,
@@ -2703,17 +3094,11 @@ def activity_feed(limit=30):
     # too and still has the list shared. Everything else (the creator's own
     # additions, items from before editors existed) belongs to the creator as before.
     for wli in (
-        WatchListItem.objects.filter(
-            Q(added_by__isnull=True, watchlist__profile__share_activity=True)
-            | Q(added_by=F("watchlist__profile"), added_by__share_activity=True)
-            | (
-                ~Q(added_by=F("watchlist__profile"))
-                & Q(added_by__share_activity=True, watchlist__profile__share_activity=True, watchlist__is_shared=True)
-            )
-        )
+        adds
         .select_related("watchlist__profile", "added_by", "title")
         .order_by("-added_at")[:limit]
     ):
+        n_adds += 1
         items.append(
             {
                 "profile": wli.added_by or wli.watchlist.profile,
@@ -2725,8 +3110,18 @@ def activity_feed(limit=30):
         )
     from . import badges  # local: badges imports this module
 
-    items.extend(badges.feed_items(limit))
+    if kinds is None or kinds & {"badge_tier", "level_up"}:
+        badge_items = badges.feed_items(limit, profile_id=profile_id, since=since, until=until)
+        capped = capped or len(badge_items) >= limit
+        items.extend(badge_items)
+    capped = capped or n_events >= limit or n_adds >= limit
     items.sort(key=lambda i: i["timestamp"], reverse=True)
+    return items, capped
+
+
+def _finish_feed(items, limit):
+    """Group consecutive watches in the newest `limit` rows and mark season/
+    series finales (the second half of activity_feed)."""
     grouped = _group_consecutive_watches(items[:limit])
     # A single (ungrouped) episode watch/rate never goes through
     # _build_group, so unlike watched_group it never got a completed_
@@ -2742,6 +3137,34 @@ def activity_feed(limit=30):
                 item["title"], (item["episode"].season, item["episode"].episode)
             )
     return grouped
+
+
+def activity_feed_for_days(days, day_start, limit_per_day, profile_id=None, kinds=None):
+    """The Household page's feed for a page of days (newest first): one fetch
+    for the whole window, split by local day, each day cut to limit_per_day
+    and grouped on its own - the same result as activity_feed() per day, with
+    a fraction of the queries. When a source hits the window's cap (a very
+    busy stretch), it falls back to one activity_feed() per day so no day can
+    be crowded out (Q3)."""
+    days = list(days)
+    if not days:
+        return []
+    since, until = day_start(min(days)), day_start(max(days) + timedelta(days=1))
+    items, capped = _feed_raw_items(limit_per_day * len(days), profile_id, since, until, kinds)
+    feed = []
+    if capped:
+        for day in days:
+            feed.extend(activity_feed(
+                limit=limit_per_day, profile_id=profile_id,
+                since=day_start(day), until=day_start(day + timedelta(days=1)), kinds=kinds,
+            ))
+        return feed
+    by_day = {}
+    for item in items:
+        by_day.setdefault(timezone.localtime(item["timestamp"]).date(), []).append(item)
+    for day in days:
+        feed.extend(_finish_feed(by_day.get(day, []), limit_per_day))
+    return feed
 
 
 def _group_key(item):
@@ -3235,9 +3658,9 @@ def title_local_context(profile, title):
         .values_list("user_rating", flat=True)
         .first()
     )
-    my_lists = list(WatchList.objects.filter(profile=profile).order_by("name"))
+    my_lists = addable_lists(profile)
     in_list_ids = set(
-        WatchListItem.objects.filter(watchlist__profile=profile, title=title).values_list("watchlist_id", flat=True)
+        WatchListItem.objects.filter(watchlist__in=[wl.pk for wl in my_lists], title=title).values_list("watchlist_id", flat=True)
     )
     watch_count = title_watch_count(profile, title)
     return {
@@ -3528,12 +3951,33 @@ def discover_action_context(profile, items):
         )
         discover_list_membership[key] = list_membership_by_title.get(title.pk, set()) if title else set()
 
+    # "15 of 20 episodes" under a show you're partway through (mockups 05
+    # and 06): distinct episodes seen against the episodes known locally
+    # (specials left out). Two grouped queries, only for those shows.
+    progress_ids = {matched_title_by_key[k].pk for k, v in discover_in_progress.items() if v}
+    discover_progress = {}
+    if progress_ids:
+        totals = dict(
+            Episode.objects.filter(title_id__in=progress_ids, season__gt=0)
+            .values("title_id").annotate(n=Count("id")).values_list("title_id", "n")
+        )
+        seen = dict(
+            WatchEvent.objects.filter(profile=profile, title_id__in=progress_ids, episode__season__gt=0)
+            .values("title_id").annotate(n=Count("episode_id", distinct=True)).values_list("title_id", "n")
+        )
+        for key, flag in discover_in_progress.items():
+            pk = matched_title_by_key[key].pk if flag else None
+            if pk and totals.get(pk):
+                done = min(seen.get(pk, 0), totals[pk])
+                discover_progress[key] = {"seen": done, "total": totals[pk], "pct": round(done * 100 / totals[pk])}
+
     return {
         "discover_title_by_key": matched_title_by_key,
         "discover_watched": discover_watched,
         "discover_watch_count": discover_watch_count,
         "discover_in_progress": discover_in_progress,
         "discover_list_membership": discover_list_membership,
+        "discover_progress": discover_progress,
     }
 
 
@@ -3895,11 +4339,18 @@ def sync_failure_banners(profile):
 
     if profile is None:
         return []
-    accounts = list(ExternalAccount.objects.filter(profile=profile).values_list("provider", "connected_at"))
+    accounts = list(ExternalAccount.objects.filter(profile=profile).only("provider", "connected_at", "token_expires_at"))
     names = dict(ExternalAccount.Provider.choices)
     finished = [SyncLog.Status.SUCCESS, SyncLog.Status.FAILED]
+    from . import instance_config
+
     banners = []
-    for provider, connected_at in accounts:
+    for account in accounts:
+        provider, connected_at = account.provider, account.connected_at
+        # A connection that can't sync without the server key skips quietly,
+        # so old failures don't make a "sync stopped" banner.
+        if not instance_config.account_can_sync(account):
+            continue
         runs = list(
             SyncLog.objects.filter(profile=profile, provider=provider, status__in=finished, started_at__gte=connected_at)
             .order_by("-started_at", "-id")

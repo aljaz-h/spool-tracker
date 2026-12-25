@@ -26,6 +26,12 @@
   }
 
   /* ---- Day heatmap (History top tile, Stats "Every day of") ---------- */
+  /* Mockup 11: the month header between the year and Hide heatmap. */
+  .heat-month-head {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
   .heat-head {
     display: flex;
     flex-wrap: wrap;
@@ -110,10 +116,21 @@
     font-size: 0.875rem;
     color: var(--color-ink-dim);
   }
-  .heat-months span {
+  .heat-months span, .heat-month {
     text-align: center;
     white-space: nowrap;
   }
+  .heat-month {
+    justify-self: center;
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.75rem;
+    padding: 0 0.5rem;
+    border-radius: 9999px;
+    color: var(--color-ink-dim);
+  }
+  .heat-month:hover { color: var(--color-base-content); background: var(--color-base-300); }
+  .heat-month.is-current { color: var(--color-base-content); background: var(--color-base-300); font-weight: 600; }
   .heat-legend {
     display: flex;
     align-items: center;
@@ -508,6 +525,15 @@
 
 /* ---- Household activity (mockup 14) ---------------------------------- */
 @layer components {
+  /* Mockup 14: members on the left, Show on the right. */
+  .hh-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0 0.75rem;
+  }
+  .hh-show { margin-bottom: 1.25rem; }
   .hh-members {
     flex-wrap: wrap;
     margin-bottom: 1.25rem;
@@ -945,6 +971,7 @@
     width: 100%;
     flex: 1;
     min-height: 8.5rem;
+    margin-top: 1.75rem; /* room for "You" over a full-height bar */
   }
   .bdg-levels-bar {
     position: relative;
@@ -967,7 +994,11 @@
     width: 100%;
     background: var(--color-primary);
   }
+  /* Above the current level's bar, outside its column's height, so that bar keeps its step. */
   .bdg-you {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
     margin-bottom: 0.375rem;
     padding: 0.125rem 0.5rem;
     border-radius: 9999px;
@@ -991,6 +1022,17 @@
   }
   .is-current .bdg-levels-num,
   .is-current .bdg-levels-name { color: var(--color-primary); }
+  /* Mockup 13: every level name in full on a wide screen (a long one may use a
+     little of its neighbours' gap; the names are centred under their bars). */
+  @media (min-width: 1024px) {
+    .bdg-levels-list { gap: 0.25rem; }
+    .bdg-levels-name {
+      max-width: none;
+      overflow: visible;
+      font-size: 0.6875rem;
+      letter-spacing: -0.01em;
+    }
+  }
   .bdg-stats {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1171,6 +1213,7 @@
     .st-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .st-row-3 { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr) minmax(0, 1fr); }
     .st-row-1-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr); }
+    .st-row-3.st-row-even { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
   @media (min-width: 768px) and (max-width: 1023px) {
     .st-row-2, .st-row-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1192,13 +1235,20 @@
   .st-avg-small { margin-top: 0.5rem; font-size: 0.8125rem; }
   .st-months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0.5rem; height: 11.5rem; align-items: end; }
   .st-months li { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
-  .st-months-n { font-size: 0.75rem; color: var(--color-ink-dim); margin-bottom: 0.25rem; min-height: 1rem; }
-  .st-months-bar { display: flex; flex-direction: column; width: 100%; max-width: 2.25rem; min-height: 2px; gap: 3px; }
+  .st-months-track { position: relative; flex: 1 1 auto; width: 100%; margin-top: 1.25rem; }
+  .st-months-n { position: absolute; inset-inline: 0; padding-bottom: 0.25rem; text-align: center; font-size: 0.75rem; line-height: 1rem; color: var(--color-ink-dim); }
+  .st-months-bar { position: absolute; bottom: 0; inset-inline: 0; margin-inline: auto; display: flex; flex-direction: column; width: 100%; max-width: 2.25rem; min-height: 2px; gap: 3px; }
   .st-months-eps { background: var(--color-tv); border-radius: 6px 6px 0 0; min-height: 0; flex-basis: 0; }
   .st-months-mov { background: var(--color-movie); border-radius: 0 0 6px 6px; min-height: 0; flex-basis: 0; }
   .st-months-eps:only-child, .st-months-mov:only-child { border-radius: 6px; }
-  .st-months-label { font-size: 0.75rem; color: var(--color-ink-dim); margin-top: 0.5rem; }
+  .st-months-label { font-size: 0.75rem; line-height: 1rem; min-height: 1rem; color: var(--color-ink-dim); margin-top: 0.5rem; }
   .st-months .is-future .st-months-label { opacity: 0.55; }
+  /* 30 days (a bar a day) or many years: no number over each bar (it is in the bar's tooltip), narrower gaps,
+     and the few labels may run wider than their bar. */
+  .st-months.is-dense { gap: 0.25rem; }
+  .st-months.is-dense .st-months-n { display: none; }
+  .st-months.is-dense .st-months-track { margin-top: 0; }
+  .st-months.is-dense .st-months-label { white-space: nowrap; overflow: visible; }
 
   /* Level tile. */
   .dash-tile.st-level { justify-content: space-between; gap: 1rem; }
@@ -1227,6 +1277,19 @@
   .st-track { display: block; height: 4px; border-radius: 9999px; background: var(--color-track); overflow: hidden; }
   .st-track > span { display: block; height: 100%; border-radius: 9999px; background: var(--color-primary); }
   .st-track.is-thick { height: 6px; }
+  .tile-progress { margin-top: 0.375rem; }
+  .shelf-card-when {
+    position: absolute;
+    top: 0.75rem;
+    left: 0.75rem;
+    z-index: 2;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #fff;
+    background: rgb(var(--scrim-rgb) / 0.7);
+  }
   .st-note { margin-top: 1rem; font-size: 0.8125rem; color: var(--color-ink-dim); }
   .st-note b { color: var(--color-base-content); font-weight: 600; }
 
@@ -1250,6 +1313,10 @@
   .st-legend { display: flex; flex-direction: column; gap: 0.125rem; }
   .st-legend button { display: flex; align-items: center; gap: 0.625rem; min-height: 2.25rem; padding: 0 0.5rem; border-radius: 0.625rem; font-size: 0.875rem; color: var(--color-ink-dim); }
   .st-legend button b { color: var(--color-base-content); font-weight: 600; }
+  .st-legend-hours { min-width: 3.25rem; text-align: right; color: var(--color-ink-dim); }
+  .st-wk-pane { flex: 1 1 auto; display: flex; flex-direction: column; }
+  .st-top-progress { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.5rem; max-width: 16rem; }
+  .st-top-progress .st-track { flex: 1 1 auto; }
   .st-legend button:hover, .st-legend button.is-active { background: var(--color-base-300); color: var(--color-base-content); }
 
   /* Bar charts (hour, weekday, last 7 days, ratings, decades). */
@@ -1325,6 +1392,14 @@
   .st-type-movie .st-track > span { background: var(--color-movie); }
   .st-type-tv .st-track > span { background: var(--color-tv); }
   .st-type-anime .st-track > span { background: #8a8d96; }
+  /* All types: one bar per genre, movies amber then episodes grey. */
+  .st-type-all .st-track-split { height: 10px; }
+  .st-type-all .st-track-split > span { display: flex; background: transparent; gap: 2px; }
+  .st-track-split .st-split-mov { background: var(--color-movie); border-radius: 9999px; min-width: 0; }
+  .st-track-split .st-split-ep { background: var(--color-tv); border-radius: 9999px; min-width: 0; }
+  .st-track-split .st-split-mov[style*="flex-grow: 0"], .st-track-split .st-split-ep[style*="flex-grow: 0"] { display: none; }
+  .st-genre-key { display: flex; gap: 1rem; margin: -0.5rem 0 0.875rem; font-size: 0.75rem; color: var(--color-ink-dim); }
+  .st-genre-key > span { display: inline-flex; align-items: center; gap: 0.375rem; }
   .st-genre-more { margin-top: 1rem; font-size: 0.8125rem; color: var(--color-ink-dim); }
   .seg-sm { padding: 0.1875rem; }
   .seg-sm .seg-item { height: 2rem; padding: 0 0.875rem; font-size: 0.8125rem; }
@@ -1343,6 +1418,24 @@
   .st-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
   .st-ring > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 600; }
   .dash-tile.st-compare { display: block; }
+  /* Compare in brief: name | figure | name, the higher figure bold. */
+  .st-cmp-brief { display: flex; flex-direction: column; }
+  .st-cmp-head, .st-cmp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 1rem; }
+  .st-cmp-head { padding-bottom: 0.75rem; font-weight: 600; }
+  .st-cmp-row { padding: 0.625rem 0; border-top: 1px solid var(--color-line); }
+  .st-cmp-a { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+  .st-cmp-b { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; min-width: 0; text-align: right; }
+  .st-cmp-row .st-cmp-a, .st-cmp-row .st-cmp-b { font-size: 1.125rem; color: var(--color-ink-dim); }
+  .st-cmp-row .is-win { color: var(--color-base-content); font-weight: 700; }
+  .st-cmp-label { font-size: 0.8125rem; color: var(--color-ink-dim); text-align: center; min-width: 7rem; }
+  .st-cmp-v { flex: none; min-width: 4.5rem; }
+  .st-cmp-b .st-cmp-v { text-align: right; }
+  .st-cmp-bar { flex: 1 1 auto; display: flex; height: 6px; border-radius: 9999px; background: var(--color-track); overflow: hidden; }
+  .st-cmp-bar > span { display: block; height: 100%; border-radius: 9999px; }
+  .st-cmp-bar.is-a { justify-content: flex-end; }
+  .st-cmp-bar.is-a > span { background: var(--color-compare-a); }
+  .st-cmp-bar.is-b > span { background: var(--color-compare-b); }
+  @media (max-width: 639px) { .st-cmp-bar { display: none; } .st-cmp-label { min-width: 0; } }
 
   /* Pinned badges row. */
   .st-badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 1rem; }
@@ -2109,6 +2202,311 @@
   .set-schedule .text-\[12px\] {
     font-size: 0.8125rem;
   }
+
+  /* Settings > My schedule's own layout (settings/schedule.html). */
+  .set-head-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .set-sched .set-schedule > .s-section-title {
+    margin-bottom: 1rem;
+  }
+  .set-sch-field + .set-sch-field,
+  .set-sch-field + .set-sch-pair,
+  .set-sch-pair + .set-sch-field,
+  .set-sch-pair + .s-help + .set-sch-field {
+    margin-top: 1.25rem;
+  }
+  .set-sch-pair {
+    display: grid;
+    gap: 1.25rem;
+    margin-top: 1.25rem;
+  }
+  @media (min-width: 640px) {
+    .set-sch-pair {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .set-focus {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    padding: 0.625rem 0.75rem;
+    border-radius: 1rem;
+    background: var(--color-base-100);
+  }
+  .set-focus-art {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 3.5rem;
+    overflow: hidden;
+    border-radius: 0.375rem;
+    background: var(--color-base-300);
+    color: var(--color-ink-dim);
+  }
+  .set-focus-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .set-focus-name {
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .set-focus-help {
+    margin-top: 0.125rem;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--color-ink-dim);
+  }
+  .set-focus-pick {
+    margin-top: 0.5rem;
+    padding: 0.5rem;
+    border-radius: 1rem;
+    background: var(--color-base-100);
+  }
+  .set-focus-list {
+    max-height: 18rem;
+    margin-top: 0.5rem;
+    overflow-y: auto;
+  }
+  .set-focus-opt {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.75rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.75rem;
+    text-align: left;
+    font-size: 0.875rem;
+  }
+  .set-focus-opt:hover,
+  .set-focus-opt[aria-pressed="true"] {
+    background: var(--color-base-300);
+  }
+  .set-focus-opt:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
+  .set-focus-opt-art {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 2.5rem;
+    overflow: hidden;
+    border-radius: 0.25rem;
+    background: var(--color-base-300);
+    color: var(--color-ink-dim);
+  }
+  .set-focus-opt-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .set-sch-save {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    padding: 0.25rem 0;
+  }
+  [data-settings] .set-sch-save .s-btn {
+    min-width: 4.5rem;
+    justify-content: center;
+  }
+  .set-sch-days {
+    margin-top: 0.75rem;
+  }
+  .set-sch-day {
+    padding: 0.75rem 0;
+  }
+  .set-sch-day + .set-sch-day {
+    border-top: 1px solid var(--color-line);
+  }
+  .set-sch-date {
+    margin-bottom: 0.25rem;
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+  }
+  .set-sch-slot {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 3.5rem;
+    padding: 0.25rem 0;
+    border-radius: 0.5rem;
+  }
+  .set-sch-slot:hover .set-sch-name {
+    text-decoration: underline;
+  }
+  .set-sch-time {
+    flex: none;
+    width: 4.25rem;
+    white-space: nowrap;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-ink-dim);
+  }
+  .set-sch-art {
+    flex: none;
+    width: 2.25rem;
+    height: 3.25rem;
+    overflow: hidden;
+    border-radius: 0.375rem;
+    background: var(--color-base-300);
+  }
+  .set-sch-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .set-sch-name {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .set-sch-label {
+    display: block;
+    font-size: 0.8125rem;
+    color: var(--color-ink-dim);
+  }
+  /* Settings > Maintenance: "3 titles missing" beside a job's Run (mockup 40). */
+  .set-mcount {
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+    white-space: nowrap;
+  }
+  .set-mcount:empty {
+    display: none;
+  }
+  /* Settings > Logs (mockup 41): Show / Who pickers and short rows in a run. */
+  .set-logs-pick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .set-logs-pick-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+  }
+  .set-lrows {
+    display: flex;
+    flex-direction: column;
+  }
+  .set-lrow {
+    display: grid;
+    grid-template-columns: 0.5rem minmax(0, 14rem) minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 1rem;
+    row-gap: 0.25rem;
+    min-height: 2.75rem;
+    padding: 0.375rem 0.25rem;
+    font-size: 0.9375rem;
+  }
+  .set-lrow + .set-lrow {
+    border-top: 1px solid var(--color-line);
+  }
+  .set-lrow-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 9999px;
+    background: var(--color-ink-faint);
+  }
+  .set-lrow[data-status="success"] .set-lrow-dot {
+    background: var(--color-success);
+  }
+  .set-lrow[data-status="failed"] .set-lrow-dot {
+    background: var(--color-error);
+  }
+  .set-lrow[data-status="not_run"] .set-lrow-dot {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--color-ink-faint);
+  }
+  .set-lrow-name {
+    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .set-lrow-who {
+    font-weight: 400;
+    color: var(--color-ink-dim);
+  }
+  .set-lrow-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-ink-dim);
+  }
+  .set-lrow-time {
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+  }
+  .set-lrow-more {
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .set-lrow-more:hover {
+    color: var(--color-base-content);
+  }
+  .set-lrow-full {
+    grid-column: 2 / -1;
+    padding-bottom: 0.5rem;
+  }
+  /* Logs' "Needs attention" banner: on a phone its buttons go under the text
+     instead of squeezing it to one word a line. */
+  @media (max-width: 40rem) {
+    .set-attention-actions {
+      margin-left: auto;
+    }
+  }
+  .set-lrow-hint {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+    padding: 0.75rem 0.75rem 0.75rem 1rem;
+    border-radius: 1rem;
+    background: var(--color-base-300);
+    font-size: 0.9375rem;
+    color: var(--color-ink-dim);
+  }
+  @media (max-width: 40rem) {
+    .set-lrow {
+      grid-template-columns: 0.5rem minmax(0, 1fr) auto;
+    }
+    .set-lrow-text {
+      grid-column: 2 / -1;
+      grid-row: 2;
+    }
+    .set-lrow-more {
+      grid-column: 3;
+      grid-row: 3;
+      min-height: 2.25rem;
+    }
+  }
 }
 
 @layer components {
@@ -2448,7 +2846,20 @@
     gap: 0.75rem;
     margin-bottom: 1.25rem;
   }
+  /* On a phone the three tabs are wider than the screen: the row scrolls
+     sideways inside its pill instead of being cut off at the edge. */
+  .set-logs-bar > .seg {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .set-logs-bar > .seg::-webkit-scrollbar {
+    display: none;
+  }
   .set-logs-bar .seg-item {
+    flex: none;
+    white-space: nowrap;
     font-size: 0.9375rem;
   }
   .set-logs-bar .seg-item.is-active {
@@ -2712,6 +3123,25 @@
     margin-left: 0.5rem;
     vertical-align: middle;
   }
+  /* Mockup 03: the episode under a new-episode row, and the done state of Mark watched. */
+  .ntf-sub {
+    margin-top: 0.125rem;
+    font-size: 0.9375rem;
+    color: var(--color-ink-dim);
+  }
+  .ntf-done {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.875rem;
+    color: var(--color-success);
+  }
+  .ntf-soon-ep {
+    display: block;
+    margin-top: 0.125rem;
+    font-size: 0.8125rem;
+    color: var(--color-ink-dim);
+  }
   .ntf-when {
     margin-top: 0.25rem;
     font-size: 0.875rem;
@@ -2838,7 +3268,7 @@
     content: "";
     position: absolute;
     inset: 0;
-    background: rgb(var(--scrim-rgb, 17 17 18) / 0.7);
+    background: rgb(var(--scrim-rgb, 17 17 18) / 0.76); /* Q25: bright backdrops stay readable */
   }
   .auth-main {
     position: relative;
@@ -3100,7 +3530,7 @@
     content: "";
     position: absolute;
     inset: 0;
-    background: rgb(var(--scrim-rgb, 17 17 18) / 0.66);
+    background: rgb(var(--scrim-rgb, 17 17 18) / 0.72); /* Q25 */
   }
   .err-hero-inner {
     max-width: 40rem;
@@ -3875,6 +4305,18 @@
     line-height: 1.3;
     color: var(--color-base-content);
   }
+  /* Home tiles (mockup 01): "Genre, Year" under the title, starting where
+     the title starts (no type dot in front). */
+  .media-sub {
+    display: block;
+    margin-top: 0.125rem;
+    font-size: 0.8125rem;
+    line-height: 1.3;
+    color: var(--color-ink-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
   /* Rows: compact list items separated by hairlines. */
   /* Rows group by spacing; a hover wash marks the row, not a hairline. */
@@ -4567,6 +5009,22 @@ svg.ph {
     flex-wrap: nowrap;
     overflow: hidden;
     white-space: nowrap;
+  }
+  /* Q24: a cut caption ends in "..." (one inline line, not a flex row). */
+  .media-card .meta.meta-cut {
+    display: block;
+    text-overflow: ellipsis;
+  }
+  /* Mockup 10: how far into a started show you are, along the poster's foot. */
+  .poster-progress {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    z-index: 5;
+    height: 3px;
+    width: var(--p, 0%);
+    background: var(--color-primary);
+    pointer-events: none;
   }
   /* Hover/focus action bar, overlaid on the bottom of the artwork. It is
      a sibling of the overflow-hidden art box (not a child) so the
@@ -6135,6 +6593,28 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
     left: 0;
     right: 0;
     background: color-mix(in oklab, var(--color-base-content) 4%, transparent);
+  }
+  /* Out (mockup 08): the hours outside a day's free window, a quiet hatch
+     with its label next to the free time (below it, or above when before). */
+  .sch-out {
+    position: absolute;
+    left: 0;
+    right: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-start;
+    padding: 0.375rem 0.5rem;
+    background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in oklab, var(--color-base-content) 3%, transparent) 6px 12px);
+    pointer-events: none;
+  }
+  .sch-out.is-before { align-items: flex-end; }
+  .sch-out > span {
+    font-size: 0.75rem;
+    color: var(--color-ink-faint);
+  }
+  .sch-day-count {
+    font-size: 0.6875rem;
+    color: var(--color-ink-dim);
   }
   .sch-now {
     position: absolute;
@@ -9955,6 +10435,11 @@ html[data-theme] {
     font-weight: 650;
     line-height: 1.25;
   }
+  .badge-card-sub {
+    margin-top: -0.375rem;
+    font-size: 0.75rem;
+    color: var(--color-ink-dim);
+  }
 
   .tier-mark {
     display: inline-flex;
@@ -10555,6 +11040,40 @@ body:has([data-hero-mark]) #main {
 .dash-tonight .sch-tonight-row > .flex-col {
   flex-direction: row;
 }
+/* Home's Tonight rows (mockup 01) end in the avatars of who's watching. The
+   done / swap buttons stay: with a mouse they fade in over the avatars on
+   hover or keyboard focus (still in the tab order); on touch screens they
+   are always shown. Unlayered, like the rule above, to beat .flex. */
+@media (hover: hover) {
+  .dash-tonight .sch-tonight-row:has(.sch-watchers) {
+    position: relative;
+  }
+  .dash-tonight .sch-tonight-row:has(.sch-watchers) > .flex-col {
+    position: absolute;
+    right: 0.25rem;
+    top: 50%;
+    translate: 0 -50%;
+    padding-left: 0.5rem;
+    border-radius: 0.75rem;
+    background: var(--color-base-200);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+  .dash-tonight .sch-tonight-row:nth-child(1 of .sch-tonight-row:not(.is-done)):has(.sch-watchers) > .flex-col {
+    background: var(--color-base-300);
+  }
+  .dash-tonight .sch-tonight-row:has(.sch-watchers):hover > .flex-col,
+  .dash-tonight .sch-tonight-row:has(.sch-watchers):focus-within > .flex-col {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  .dash-tonight .sch-tonight-row:has(.sch-watchers) > .flex-col {
+    transition: none;
+  }
+}
 @layer components {
   .dash-hero {
     position: relative;
@@ -10846,6 +11365,49 @@ body:has([data-hero-mark]) #main {
   .dash-tonight .sch-tonight-poster {
     width: 2rem;
   }
+  /* Mockup 01: a wide still per row, the avatars of who's watching on the
+     right, "Free until 23:00" in the corner instead of the free line and
+     bar (both stay on the Calendar's schedule). */
+  .dash-tonight .sch-free-line,
+  .dash-tonight .sch-bar {
+    display: none;
+  }
+  .dash-tonight-corner {
+    color: var(--color-ink-dim);
+    white-space: nowrap;
+  }
+  .dash-tonight-corner:empty {
+    display: none;
+  }
+  .sch-tonight-still {
+    position: relative;
+    flex: none;
+    width: 3rem;
+    aspect-ratio: 16 / 9;
+    border-radius: 0.375rem;
+    overflow: hidden;
+    background: var(--color-base-200);
+  }
+  .sch-tonight-still img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .sch-watchers {
+    display: flex;
+    flex: none;
+  }
+  .sch-watchers > * {
+    box-shadow: 0 0 0 2px var(--color-base-200);
+  }
+  .sch-watchers > * + * {
+    margin-left: -0.5rem;
+  }
+  .dash-tonight .sch-tonight-row:nth-child(1 of .sch-tonight-row:not(.is-done)) .sch-watchers > * {
+    box-shadow: 0 0 0 2px var(--color-base-300);
+  }
   .dash-tonight .sch-tonight-row .sch-act {
     width: 2.25rem;
     height: 2.25rem;
@@ -10867,6 +11429,36 @@ body:has([data-hero-mark]) #main {
     flex-direction: column;
     gap: 1.25rem;
     margin-top: 1.25rem;
+  }
+  /* Home tiles (mockup 01): a 4-column grid, each row a narrow tile (one
+     column) and a wide one (three), placed by the packing script in
+     dashboard.html (--dr row, --dc first column, --ds span); a tile on its
+     own takes the row. Without the script they flow in order. One column
+     below 64rem. */
+  .dash-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+    margin-top: 1.25rem;
+  }
+  .dash-grid > .dash-tile {
+    min-width: 0;
+  }
+  @media (min-width: 64rem) {
+    .dash-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-auto-flow: row dense;
+    }
+    .dash-grid > * {
+      grid-row: var(--dr, auto);
+      grid-column: var(--dc, auto) / span var(--ds, 4);
+    }
+    .dash-grid > .dash-narrow {
+      grid-column: var(--dc, auto) / span var(--ds, 1);
+    }
+    .dash-grid > .dash-wide {
+      grid-column: var(--dc, auto) / span var(--ds, 3);
+    }
   }
   .dash-pair {
     display: flex;
@@ -10934,11 +11526,42 @@ body:has([data-hero-mark]) #main {
       column-gap: 1.125rem;
     }
   }
+  /* Poster rows on Home (mockup 01): six posters at 1440, each 145 px wide
+     with 18 px between, as in the mockup. On wider screens a row takes one
+     more poster each time they all stay at least 145 px (n posters need
+     163n - 18 px of the tile). Phones keep the scrolling row. Placed after .dash-tile .media-row,
+     which has the same specificity. */
+  @media (min-width: 64rem) {
+    .dash-grid > * {
+      container: dashtile / inline-size;
+    }
+    .dash-grid .media-row {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      column-gap: 1.125rem;
+    }
+  }
+  @media (min-width: 1600px) {
+    @container dashtile (min-width: 1123px) { .dash-grid .media-row { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
+    @container dashtile (min-width: 1286px) { .dash-grid .media-row { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+    @container dashtile (min-width: 1449px) { .dash-grid .media-row { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
+    @container dashtile (min-width: 1612px) { .dash-grid .media-row { grid-template-columns: repeat(10, minmax(0, 1fr)); } }
+    @container dashtile (min-width: 1775px) { .dash-grid .media-row { grid-template-columns: repeat(11, minmax(0, 1fr)); } }
+    @container dashtile (min-width: 1938px) { .dash-grid .media-row { grid-template-columns: repeat(12, minmax(0, 1fr)); } }
+  }
   .dash-list {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
     margin-inline: -0.5rem;
+  }
+  /* A list beside a taller tile spreads its rows over the tile (Up next),
+     instead of leaving a strip of empty space at the bottom; a short list
+     stays at the top. */
+  .dash-list-fill {
+    flex: 1 1 auto;
+  }
+  .dash-list-fill:has(> :nth-child(4)) {
+    justify-content: space-between;
   }
   .dash-list-row {
     display: flex;
@@ -10959,6 +11582,26 @@ body:has([data-hero-mark]) #main {
     border-radius: 0.5rem;
     overflow: hidden;
     background: var(--color-base-300);
+  }
+  /* Home (mockup 01): Up next rows at the mockup's size, 40 px posters and
+     rows 76 px apart, so four of them are about as tall as a poster row
+     beside them. Recently watched shows two lines of cards, so it is about
+     as tall as the list it sits beside (the second line is real history;
+     the History link leads to the rest). */
+  @media (min-width: 64rem) {
+    .dash-grid .dash-list {
+      gap: 0;
+    }
+    .dash-grid .dash-list-thumb {
+      width: 2.5rem;
+    }
+    .dash-grid .landscape-row {
+      grid-template-rows: auto auto;
+      margin-top: -1rem;
+    }
+    .dash-grid .landscape-row > * {
+      margin-top: 1rem;
+    }
   }
   .dash-list-thumb img {
     position: absolute;
@@ -11004,6 +11647,12 @@ body:has([data-hero-mark]) #main {
     font-size: 0.875rem;
     color: var(--color-ink-dim);
   }
+  /* The change vs last month rides on the hours label (mockup 01 has no line for it). */
+  .dash-figure-delta {
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-ink-faint);
+  }
   .dash-split {
     display: flex;
     gap: 0.25rem;
@@ -11035,7 +11684,7 @@ body:has([data-hero-mark]) #main {
     grid-auto-columns: minmax(0, 1fr);
     align-items: end;
     gap: 0.625rem;
-    height: 8.5rem;
+    height: 7.25rem;
     margin-top: 1.5rem;
   }
   .dash-week {
@@ -11049,11 +11698,33 @@ body:has([data-hero-mark]) #main {
     color: var(--color-ink-dim);
     font-variant-numeric: tabular-nums;
   }
-  .dash-week-bar {
+  /* The bar sits on a track of its own (the room left under the value
+     label's headroom), so its height is exactly its share of the busiest
+     week; the value label rides on top of the bar. */
+  .dash-week-track {
+    position: relative;
+    flex: 1 1 auto;
     width: 100%;
+    margin-top: 1.375rem;
+  }
+  .dash-week-bar {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
     min-height: 0.25rem;
     border-radius: 0.375rem;
     background: var(--color-base-300);
+  }
+  .dash-week-bar.is-zero {
+    min-height: 0;
+  }
+  .dash-week-hours {
+    position: absolute;
+    inset-inline: 0;
+    margin-bottom: 0.25rem;
+    text-align: center;
+    line-height: 1.1;
+    white-space: nowrap;
   }
   .dash-week.is-peak .dash-week-bar {
     background: var(--color-primary);
@@ -11398,6 +12069,9 @@ html.sq-lock {
     color: var(--color-primary);
   }
   .sq-toast {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
     position: absolute;
     left: 50%;
     bottom: 4.5rem;
@@ -11410,6 +12084,11 @@ html.sq-lock {
     white-space: nowrap;
     box-shadow: 0 0.5rem 1.5rem rgb(var(--scrim-rgb) / 0.5);
   }
+  .sq-toast-link {
+    color: var(--color-primary);
+    font-weight: 700;
+  }
+  .sq-toast-link:hover { text-decoration: underline; }
 }
 
 /* --------------------------------------------------------------------------
@@ -11582,28 +12261,25 @@ html.sq-lock {
   line-height: 1.02;
   letter-spacing: -0.025em;
 }
+/* Details (mockup 07): two columns of facts, each label over its value. */
 .tl-facts .hero-fact {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.625rem 0;
-  border-top: 1px solid var(--color-line);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  min-width: 0;
   font-size: 0.9375rem;
   font-weight: 500;
   white-space: normal;
-  text-align: right;
+  overflow-wrap: anywhere;
 }
-.tl-facts .hero-fact:first-child {
-  border-top: 0;
-  padding-top: 0;
-}
+.tl-facts .hero-fact.is-wide { grid-column: 1 / -1; }
 .tl-facts .hero-label {
-  flex: none;
-  font-size: 0.9375rem;
+  font-size: 0.8125rem;
   font-weight: 400;
-  text-align: left;
+  color: var(--color-ink-dim);
 }
+.tl-air-day { margin-left: 0.25rem; }
 .tl-credit {
   margin-top: 0.75rem;
   font-weight: 400;
@@ -11893,7 +12569,8 @@ html.sq-lock {
   .tl-panel .section-title {
     font-size: 1.0625rem;
   }
-  .tl-stack > #tl-overview-note:empty {
+  .tl-stack > #tl-cast-tile:not(:has(*)) { display: none; }
+  .tl-stack > #tl-overview-note:not(:has(*)) {
     display: none;
   }
   .dash-tile-note {
@@ -12000,6 +12677,11 @@ html.sq-lock {
     display: flex;
     flex-direction: column;
   }
+  div.tl-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem 1.5rem;
+  }
   .tl-providers {
     display: flex;
     flex-direction: column;
@@ -12011,6 +12693,41 @@ html.sq-lock {
     gap: 0.875rem;
     font-size: 0.9375rem;
   }
+  /* Cast under the episodes (mockup 07). */
+  .tl-cast-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem 1.25rem; }
+  @media (max-width: 1023px) { .tl-cast-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .tl-cast-chip { display: flex; align-items: center; gap: 0.75rem; min-width: 0; font-size: 0.9375rem; border-radius: 0.75rem; }
+  a.tl-cast-chip:hover .block:first-child { color: var(--color-white); }
+  .tl-cast-face { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; border-radius: 9999px; overflow: hidden; background: var(--color-base-300); color: var(--color-ink-dim); font-size: 0.8125rem; font-weight: 600; }
+  .tl-cast-face img { width: 100%; height: 100%; object-fit: cover; }
+  /* Keyword chips in Details (mockup 17). */
+  .tl-keywords:not(:has(li)) { display: none; }
+  .tl-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--color-line); }
+  /* Household in the side column (mockup 07). */
+  .tl-hh { display: flex; flex-direction: column; gap: 0.875rem; }
+  .tl-hh li { display: flex; align-items: center; gap: 0.75rem; min-width: 0; font-size: 0.9375rem; }
+  .tl-hh-bar { flex: none; width: 4.5rem; height: 4px; border-radius: 9999px; background: var(--color-track); overflow: hidden; }
+  .tl-hh-bar > span { display: block; height: 100%; border-radius: 9999px; background: var(--color-primary); }
+  .tl-hh-bar > span.is-done { background: var(--color-success); }
+  /* Your rating, 1 to 10 (mockup 07). */
+  .tl-rate-now { font-size: 1.25rem; font-weight: 700; }
+  .tl-rate-row { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 0.3125rem; margin-bottom: 1.25rem; }
+  .tl-rate-n {
+    min-height: 2.25rem; border-radius: 0.5rem; font-size: 0.875rem; font-weight: 600;
+    background: var(--color-base-300); color: var(--color-ink-dim);
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .tl-rate-n.is-on { background: color-mix(in oklab, var(--color-primary) 22%, transparent); color: var(--color-primary); }
+  .tl-rate-n[aria-pressed="true"] { background: var(--color-primary); color: var(--color-primary-content); }
+  .tl-rate-n:hover { background: var(--color-primary); color: var(--color-primary-content); }
+  .tl-rate-n:focus-visible { outline: 2px solid var(--color-base-content); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .tl-rate-n { transition: none; } }
+  a.tl-provider.is-link {
+    margin: -0.375rem -0.5rem;
+    padding: 0.375rem 0.5rem;
+    border-radius: 0.75rem;
+  }
+  a.tl-provider.is-link:hover { background: var(--color-base-300); }
   .tl-provider-logo {
     flex: none;
     width: 2.5rem;
@@ -12042,6 +12759,75 @@ html.sq-lock {
     color: var(--color-ink-dim);
   }
 
+  /* Episode page: "All N" opens the episode's whole cast in place (mockup 20). */
+  .ep-people-all {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    gap: 1.25rem 1rem;
+  }
+  .ep-people-show {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-top: 1rem;
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+  }
+  .ep-people-show:hover { color: var(--color-base-content); }
+
+  /* Where to watch: a movie's cinema / streaming dates above the services. */
+  .tl-release-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-bottom: 0.875rem;
+  }
+  .tl-release-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  /* Age ratings summary strip (mockup 19): here, original, most countries. */
+  .tl-age-sum {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: 0.75rem 1.75rem;
+    margin-bottom: 0.5rem;
+  }
+  .tl-age-fact {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.375rem;
+    min-width: 0;
+  }
+  .tl-age-fact.is-wide { grid-column: span 2; }
+  .tl-age-fact .tl-age-sub { grid-column: auto; }
+  .tl-age-k {
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+  }
+  .tl-age-bar {
+    display: flex;
+    gap: 2px;
+    width: 100%;
+    height: 0.5rem;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .tl-age-bar > span { min-width: 4px; background: color-mix(in oklab, var(--color-primary) 30%, transparent); }
+  .tl-age-bar > span:first-child { background: var(--color-primary); }
+  .tl-age-bar > span:nth-child(2) { background: color-mix(in oklab, var(--color-primary) 60%, transparent); }
+  .tl-age-from {
+    margin-bottom: 0.25rem;
+    font-size: 0.8125rem;
+    color: var(--color-ink-dim);
+  }
+  @media (max-width: 639px) {
+    .tl-age-fact.is-wide { grid-column: 1 / -1; }
+  }
+
   /* More like this: one row of seven on desktop, a sideways row on phones. */
   .tl-similar {
     margin-top: 1.25rem;
@@ -12067,6 +12853,16 @@ html.sq-lock {
       grid-template-columns: repeat(7, minmax(0, 1fr));
       overflow: visible;
     }
+    .tl-similar.is-main .tl-similar-row {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+  }
+  /* The movie page's copy lives in the main column's stack, six across. */
+  .tl-similar.is-main {
+    margin-top: 0;
+  }
+  .tl-similar.is-main .tl-similar-row > :nth-child(n + 7) {
+    display: none;
   }
 }
 
@@ -12472,9 +13268,42 @@ html.sq-lock {
     background: var(--color-primary);
   }
   .pf-figures {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 2.5rem;
     margin-top: 1.25rem;
     padding-top: 1rem;
     border-top: 1px solid var(--color-line);
+  }
+  /* Grid, newest first: each decade's own Show all (mockup 21). */
+  .pf-decade-more {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: center;
+  }
+  /* Often works with (mockup 21): names from the library, initials for faces. */
+  .pf-often {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    gap: 0.75rem 1.5rem;
+  }
+  .pf-often-item {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+  .pf-often-item:hover .font-medium { color: var(--color-primary); }
+  .pf-often-face {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 999px;
+    background: var(--color-base-300);
+    font-weight: 600;
+    color: var(--color-ink-dim);
   }
   .pf-years {
     gap: 0.375rem;
@@ -12691,6 +13520,37 @@ html.sq-lock {
   background: var(--color-track);
   color: var(--color-base-content);
 }
+/* Q11, mockup 10: "Search this list" beside the type tabs. */
+.lst-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.75rem;
+  padding: 0 1rem;
+  border-radius: 999px;
+  background: var(--color-base-200);
+  color: var(--color-ink-dim);
+  width: 22rem;
+  max-width: 100%;
+}
+.lst-search:focus-within { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.lst-search input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--color-base-content);
+  font-size: 0.875rem;
+}
+.lst-more {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
 .lst-sort {
   position: relative;
   display: inline-flex;
@@ -12876,6 +13736,11 @@ html.sq-lock {
 .lst-stats > .dash-tile {
   display: block;
 }
+/* Mockup 10: label left, number right, one row each. */
+.lst-rows { margin-top: 0.875rem; font-size: 14px; }
+.lst-rows > div { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.3rem 0; }
+.lst-rows dt { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--color-ink-dim); min-width: 0; }
+.lst-rows dd { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 #list-items > .media-grid {
   padding: 1.375rem;
   border-radius: 1.5rem;

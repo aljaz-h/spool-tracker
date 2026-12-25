@@ -15,9 +15,40 @@ from urllib.parse import urlencode
 
 import requests
 
+from tracker import version
+
 AUTHORIZE_URL = "https://simkl.com/oauth/authorize"
 TOKEN_URL = "https://api.simkl.com/oauth/token"
 API_BASE = "https://api.simkl.com"
+APP_NAME = "spool"
+PROJECT_URL = "https://github.com/aljaz-h/spool-tracker"
+
+
+# Simkl's API conventions (api.simkl.org/conventions/headers, changelog
+# 2026-04-22): every request carries the client_id, app-name and
+# app-version URL parameters plus a descriptive User-Agent. They're added
+# here, in one place, so no request can leave them out. The client id in
+# a URL is hidden from logs and stored errors by tracker/redact.py
+# (client_id=...), like every other key; tokens only ever go in the
+# Authorization header, never in the URL.
+def app_params(client_id):
+    return {"client_id": client_id or "", "app-name": APP_NAME, "app-version": version.APP_VERSION}
+
+
+def user_agent():
+    return f"{APP_NAME}/{version.APP_VERSION} (+{PROJECT_URL})"
+
+
+def _request(method, url, client_id, params=None, headers=None, **kwargs):
+    """Every call to api.simkl.com goes through here (requests.get or
+    requests.post, so tests can patch either)."""
+    send = requests.post if method == "POST" else requests.get
+    return send(
+        url,
+        params={**(params or {}), **app_params(client_id)},
+        headers={**(headers or {}), "User-Agent": user_agent()},
+        **kwargs,
+    )
 
 
 def authorize_url(redirect_uri, state, client_id):
@@ -26,13 +57,17 @@ def authorize_url(redirect_uri, state, client_id):
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "state": state,
+        **app_params(client_id),
     }
     return f"{AUTHORIZE_URL}?{urlencode(params)}"
 
 
 def exchange_code(code, redirect_uri, client_id, client_secret):
-    resp = requests.post(
+    resp = _request(
+        "POST",
         TOKEN_URL,
+        client_id,
+        headers={"Content-Type": "application/json"},
         json={
             "code": code,
             "client_id": client_id,
@@ -52,8 +87,11 @@ def refresh_access_token(refresh_token, client_id, client_secret, redirect_uri):
     documented as long-lived/non-expiring, so this is unverified against
     a real 401, but costs nothing to have wired up the same way as Trakt
     in case that's ever wrong."""
-    resp = requests.post(
+    resp = _request(
+        "POST",
         TOKEN_URL,
+        client_id,
+        headers={"Content-Type": "application/json"},
         json={
             "refresh_token": refresh_token,
             "client_id": client_id,
@@ -82,12 +120,12 @@ def test_credentials(client_id):
     this endpoint tells a valid key apart from an invalid one, but it's
     the closest thing to a public, no-user-auth GET Simkl appears to
     offer. Raises requests.RequestException on failure."""
-    resp = requests.get(f"{API_BASE}/search/movie", params={"q": "test"}, headers={"simkl-api-key": client_id}, timeout=10)
+    resp = _request("GET", f"{API_BASE}/search/movie", client_id, params={"q": "test"}, headers={"simkl-api-key": client_id}, timeout=10)
     resp.raise_for_status()
 
 
 def fetch_history(access_token, client_id):
-    resp = requests.get(f"{API_BASE}/sync/activities", headers=_headers(access_token, client_id), timeout=15)
+    resp = _request("GET", f"{API_BASE}/sync/activities", client_id, headers=_headers(access_token, client_id), timeout=15)
     resp.raise_for_status()
     return resp.json()
 

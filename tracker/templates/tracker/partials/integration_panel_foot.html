@@ -1,12 +1,14 @@
-{# context: configured (bool), clear_slug, clear_confirm, test_slug (optional), test_tip. The foot of a Settings > Integrations panel (mockup 39): Clear (only once something is saved) on the left, Test and Save on the right. Every button submits the page's one save form (Clear and Test through formaction). #}
+{# context: configured (bool), clear_slug, clear_confirm, test_slug (optional), test_tip, help_url (optional). The foot of a Settings > Integrations panel (mockup 39): "Where do I find these?" and Clear (only once something is saved) on the left, Test and Save (amber while open) on the right. Every button submits the page's one save form (Clear and Test through formaction). #}
 <div class="set-int-foot">
-  <div>
+  <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+    {% if help_url %}<a href="{{ help_url }}" target="_blank" rel="noopener" class="s-link text-[0.875rem]">Where do I find these?</a>{% endif %}
     {% if configured and clear_slug %}
       <button type="submit" formaction="{% url 'clear_instance_config_field' clear_slug %}" onclick="return confirm('{{ clear_confirm|escapejs }}');" class="s-btn s-btn-danger">Clear</button>
     {% endif %}
   </div>
   <div class="flex items-center gap-2">
     {% if test_slug %}<button type="submit" formaction="{% url 'test_provider_credentials' test_slug %}" data-tooltip="{{ test_tip }}" class="s-btn spool-tooltip">Test</button>{% endif %}
-    <button type="submit" class="s-btn">Save</button>
+    {# Amber while its panel is open (the caller's x-data "open"): panels are folded at rest, so the page keeps one amber button at rest. #}
+    <button type="submit" class="s-btn" :class="{ 's-btn-primary': open }">Save</button>
   </div>
 </div>

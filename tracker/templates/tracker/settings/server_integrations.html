@@ -16,30 +16,30 @@
         <h3 id="si-titles-title" class="s-section-title">Titles and artwork</h3>
         <div class="mt-1">
           <div class="set-avail" x-data="{ open: false }">
-            {% include "tracker/partials/integration_card_head.html" with title="TMDB" icon="tmdb" icon_class="text-tmdb" description="Posters, details and release dates. Spool needs this one." configured=tmdb_configured keys_label="Add key" %}
+            {% include "tracker/partials/integration_card_head.html" with title="TMDB" icon="tmdb" icon_class="text-tmdb" description="Posters, details and release dates. Spool needs this one." configured=tmdb_configured status=integration_status.tmdb keys_label="Add key" %}
             <div x-show="open" x-cloak class="set-int-panel">
               <div class="set-int-fields">
                 {% include "tracker/partials/integration_field_row.html" with label="API key" name="tmdb_api_key" value=integration_field_values.tmdb_api_key configured=tmdb_configured secret=True show="showTmdb" help="" %}
               </div>
-              {% include "tracker/partials/integration_panel_foot.html" with configured=tmdb_configured clear_slug="tmdb" clear_confirm="Clear the stored TMDB API key? Spool will fall back to the server .env value, if any." test_slug="tmdb" test_tip="Makes a live request to TMDB using the value above (without saving it) - fully validates the key" %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=tmdb_configured clear_slug="tmdb" help_url=integration_help.tmdb clear_confirm="Clear the stored TMDB API key? Spool will fall back to the server .env value, if any." test_slug="tmdb" test_tip="Makes a live request to TMDB using the value above (without saving it) - fully validates the key" %}
             </div>
           </div>
           <div class="set-avail" x-data="{ open: false }">
-            {% include "tracker/partials/integration_card_head.html" with title="MDBList" icon="mdblist" icon_class="text-mdblist" description="IMDb, Rotten Tomatoes, Metacritic and Trakt scores on title pages. Free key at mdblist.com/api." configured=mdblist_configured keys_label="Add key" %}
+            {% include "tracker/partials/integration_card_head.html" with title="MDBList" icon="mdblist" icon_class="text-mdblist" description="IMDb, Rotten Tomatoes, Metacritic and Trakt scores on title pages. Free key." configured=mdblist_configured status=integration_status.mdblist keys_label="Add key" %}
             <div x-show="open" x-cloak class="set-int-panel">
               <div class="set-int-fields">
                 {% include "tracker/partials/integration_field_row.html" with label="API key" name="mdblist_api_key" value=integration_field_values.mdblist_api_key configured=mdblist_configured secret=True show="showMdblist" help="" %}
               </div>
-              {% include "tracker/partials/integration_panel_foot.html" with configured=mdblist_configured clear_slug="mdblist" clear_confirm="Clear the stored MDBList API key? This turns off supplementary ratings on title pages until a new key is set." test_slug="mdblist" test_tip="Makes a live request to MDBList using the value above (without saving it) - fully validates the key" %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=mdblist_configured clear_slug="mdblist" help_url=integration_help.mdblist clear_confirm="Clear the stored MDBList API key? This turns off supplementary ratings on title pages until a new key is set." test_slug="mdblist" test_tip="Makes a live request to MDBList using the value above (without saving it) - fully validates the key" %}
             </div>
           </div>
           <div class="set-avail" x-data="{ open: false }">
-            {% include "tracker/partials/integration_card_head.html" with title="Fanart.tv" icon="sparkles" icon_class="text-ink-dim" description="Title logos and better backdrops. Free personal key at fanart.tv/get-an-api-key." configured=fanart_configured keys_label="Add key" %}
+            {% include "tracker/partials/integration_card_head.html" with title="Fanart.tv" icon="sparkles" icon_class="text-ink-dim" description="Title logos and better backdrops. Free key." configured=fanart_configured status=integration_status.fanart keys_label="Add key" %}
             <div x-show="open" x-cloak class="set-int-panel">
               <div class="set-int-fields">
                 {% include "tracker/partials/integration_field_row.html" with label="API key" name="fanart_api_key" value=integration_field_values.fanart_api_key configured=fanart_configured secret=True show="showFanart" help="" %}
               </div>
-              {% include "tracker/partials/integration_panel_foot.html" with configured=fanart_configured clear_slug="fanart" clear_confirm="Clear the stored Fanart.tv API key? This turns off title logos/better backdrops until a new key is set." test_slug="fanart" test_tip="Makes a live request to Fanart.tv using the value above (without saving it) - fully validates the key" %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=fanart_configured clear_slug="fanart" help_url=integration_help.fanart clear_confirm="Clear the stored Fanart.tv API key? This turns off title logos/better backdrops until a new key is set." test_slug="fanart" test_tip="Makes a live request to Fanart.tv using the value above (without saving it) - fully validates the key" %}
             </div>
           </div>
         </div>
@@ -50,46 +50,50 @@
         <p class="s-section-desc">Set up once, then everyone at home can connect their own account</p>
         <div class="mt-1">
           <div class="set-avail" x-data="{ open: false }">
-            {% include "tracker/partials/integration_card_head.html" with title="Trakt" icon="trakt" icon_class="text-trakt" description="History, ratings and lists" configured=trakt_configured %}
+            {% include "tracker/partials/integration_card_head.html" with title="Trakt" icon="trakt" icon_class="text-trakt" description="History, ratings and lists" configured=trakt_configured status=integration_status.trakt %}
             <div x-show="open" x-cloak class="set-int-panel">
               <div class="set-int-fields">
                 {% include "tracker/partials/integration_field_row.html" with label="Client ID" name="trakt_client_id" value=integration_field_values.trakt_client_id configured=trakt_configured secret=False show="" help="" %}
                 {% include "tracker/partials/integration_field_row.html" with label="Client secret" name="trakt_client_secret" value=integration_field_values.trakt_client_secret configured=trakt_configured secret=True show="showTraktSecret" help="" %}
               </div>
-              {% include "tracker/partials/integration_panel_foot.html" with configured=trakt_configured clear_slug="trakt" clear_confirm="Clear the stored Trakt client ID and secret? Spool will fall back to the server .env values, if any." test_slug="trakt" test_tip="Makes a live request to Trakt using the values above (without saving them) - only confirms the client ID is live, since Trakt doesn't check the secret outside the OAuth flow" %}
+              {% include "tracker/partials/integration_redirect.html" with uri=oauth_redirect_uris.trakt service="Trakt" %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=trakt_configured clear_slug="trakt" help_url=integration_help.trakt clear_confirm="Clear the stored Trakt client ID and secret? Spool will fall back to the server .env values, if any." test_slug="trakt" test_tip="Makes a live request to Trakt using the values above (without saving them) - only confirms the client ID is live, since Trakt doesn't check the secret outside the OAuth flow" %}
             </div>
           </div>
           <div class="set-avail" x-data="{ open: false }">
-            {% include "tracker/partials/integration_card_head.html" with title="Simkl" icon="simkl" icon_class="text-simkl" description="History and anime progress" configured=simkl_configured %}
+            {% include "tracker/partials/integration_card_head.html" with title="Simkl" icon="simkl" icon_class="text-simkl" description="History and anime progress" configured=simkl_configured status=integration_status.simkl %}
             <div x-show="open" x-cloak class="set-int-panel">
               <div class="set-int-fields">
                 {% include "tracker/partials/integration_field_row.html" with label="Client ID" name="simkl_client_id" value=integration_field_values.simkl_client_id configured=simkl_configured secret=False show="" help="" %}
                 {% include "tracker/partials/integration_field_row.html" with label="Client secret" name="simkl_client_secret" value=integration_field_values.simkl_client_secret configured=simkl_configured secret=True show="showSimklSecret" help="" %}
               </div>
-              {% include "tracker/partials/integration_panel_foot.html" with configured=simkl_configured clear_slug="simkl" clear_confirm="Clear the stored Simkl client ID and secret? Spool will fall back to the server .env values, if any." test_slug="simkl" test_tip="Makes a live request to Simkl using the values above (without saving them) - best effort, Simkl's API beyond OAuth isn't fully documented" %}
+              {% include "tracker/partials/integration_redirect.html" with uri=oauth_redirect_uris.simkl service="Simkl" %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=simkl_configured clear_slug="simkl" help_url=integration_help.simkl clear_confirm="Clear the stored Simkl client ID and secret? Spool will fall back to the server .env values, if any." test_slug="simkl" test_tip="Makes a live request to Simkl using the values above (without saving them) - best effort, Simkl's API beyond OAuth isn't fully documented" %}
             </div>
           </div>
           <div class="set-avail" x-data="{ open: false }">
-            {% include "tracker/partials/integration_card_head.html" with title="WeTrakr" icon="wetrakr" icon_class="text-ink-dim" description="Watched history and ratings" configured=wetrakr_configured %}
+            {% include "tracker/partials/integration_card_head.html" with title="WeTrakr" icon="wetrakr" icon_class="text-ink-dim" description="Watched history and ratings" configured=wetrakr_configured status=integration_status.wetrakr %}
             <div x-show="open" x-cloak class="set-int-panel">
               <div class="set-int-fields">
                 {% include "tracker/partials/integration_field_row.html" with label="Client ID" name="wetrakr_client_id" value=integration_field_values.wetrakr_client_id configured=wetrakr_configured secret=False show="" help="" %}
                 {% include "tracker/partials/integration_field_row.html" with label="Client secret" name="wetrakr_client_secret" value=integration_field_values.wetrakr_client_secret configured=wetrakr_configured secret=True show="showWetrakrSecret" help="" %}
               </div>
               <div class="mt-4">
-                {% include "tracker/partials/integration_field_row.html" with label="Redirect address" name="wetrakr_redirect_uri" value=integration_field_values.wetrakr_redirect_uri|default:wetrakr_redirect_uri configured=False secret=False show="" placeholder="Optional. Blank uses Spool's own callback" help="Only if your WeTrakr app is locked to a different Redirect URI, such as urn:ietf:wg:oauth:2.0:oob. WeTrakr then shows a code after you approve, and you paste it into Connected apps." %}
+                {% include "tracker/partials/integration_field_row.html" with label="Different redirect address" name="wetrakr_redirect_uri" value=integration_field_values.wetrakr_redirect_uri|default:wetrakr_redirect_uri configured=False secret=False show="" placeholder="Optional. Blank uses Spool's own callback" help="Only if your WeTrakr app is locked to a different Redirect URI, such as urn:ietf:wg:oauth:2.0:oob. WeTrakr then shows a code after you approve, and you paste it into Connected apps." %}
               </div>
-              {% include "tracker/partials/integration_panel_foot.html" with configured=wetrakr_configured clear_slug="wetrakr" clear_confirm="Clear the stored WeTrakr client ID and secret? Spool will fall back to the server .env values, if any." test_slug="wetrakr" test_tip="Makes a live request to WeTrakr using the values above (without saving them) - only confirms the client ID is live, since WeTrakr doesn't check the secret outside the OAuth flow" %}
+              {% include "tracker/partials/integration_redirect.html" with uri=oauth_redirect_uris.wetrakr service="WeTrakr" %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=wetrakr_configured clear_slug="wetrakr" help_url=integration_help.wetrakr clear_confirm="Clear the stored WeTrakr client ID and secret? Spool will fall back to the server .env values, if any." test_slug="wetrakr" test_tip="Makes a live request to WeTrakr using the values above (without saving them) - only confirms the client ID is live, since WeTrakr doesn't check the secret outside the OAuth flow" %}
             </div>
           </div>
           <div class="set-avail" x-data="{ open: false }">
-            {% include "tracker/partials/integration_card_head.html" with title="MyAnimeList" icon="myanimelist" icon_class="text-mal" description="Anime list, progress and ratings" configured=mal_configured %}
+            {% include "tracker/partials/integration_card_head.html" with title="MyAnimeList" icon="myanimelist" icon_class="text-mal" description="Anime list, progress and ratings" configured=mal_configured status=integration_status.mal %}
             <div x-show="open" x-cloak class="set-int-panel">
               <div class="set-int-fields">
                 {% include "tracker/partials/integration_field_row.html" with label="Client ID" name="mal_client_id" value=integration_field_values.mal_client_id configured=mal_configured secret=False show="" help="" %}
                 {% include "tracker/partials/integration_field_row.html" with label="Client secret" name="mal_client_secret" value=integration_field_values.mal_client_secret configured=mal_configured secret=True show="showMalSecret" help="" %}
               </div>
-              {% include "tracker/partials/integration_panel_foot.html" with configured=mal_configured clear_slug="mal" clear_confirm="Clear the stored MyAnimeList client ID and secret? Spool will fall back to the server .env values, if any." test_slug="mal" test_tip="Makes a live request to MyAnimeList using the values above (without saving them) - only confirms the client ID is live, since MyAnimeList only checks the secret during the OAuth flow" %}
+              {% include "tracker/partials/integration_redirect.html" with uri=oauth_redirect_uris.mal service="MyAnimeList" %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=mal_configured clear_slug="mal" help_url=integration_help.mal clear_confirm="Clear the stored MyAnimeList client ID and secret? Spool will fall back to the server .env values, if any." test_slug="mal" test_tip="Makes a live request to MyAnimeList using the values above (without saving them) - only confirms the client ID is live, since MyAnimeList only checks the secret during the OAuth flow" %}
             </div>
           </div>
         </div>
@@ -100,25 +104,25 @@
         <p class="s-section-desc">Lets each person back up to their own account, under Import and backups</p>
         <div class="mt-1">
           <div class="set-avail" x-data="{ open: false }">
-            {% include "tracker/partials/integration_card_head.html" with title="Google Drive" icon="google-drive" icon_class="" description="Client ID and secret" configured=gdrive_backup_configured %}
+            {% include "tracker/partials/integration_card_head.html" with title="Google Drive" icon="google-drive" icon_class="" description="Client ID and secret" configured=gdrive_backup_configured status=integration_status.gdrive %}
             <div x-show="open" x-cloak class="set-int-panel">
               <div class="set-int-fields">
                 {% include "tracker/partials/integration_field_row.html" with label="Client ID" name="google_client_id" value=integration_field_values.google_client_id configured=gdrive_backup_configured secret=False show="" help="" %}
                 {% include "tracker/partials/integration_field_row.html" with label="Client secret" name="google_client_secret" value=integration_field_values.google_client_secret configured=gdrive_backup_configured secret=True show="showGoogleSecret" help="" %}
               </div>
               {% include "tracker/partials/integration_redirect.html" with uri=backup_redirect_uris.gdrive service="Google" %}
-              {% include "tracker/partials/integration_panel_foot.html" with configured=gdrive_backup_configured clear_slug="gdrive" clear_confirm="Clear the stored Google Drive app credentials? Profiles backing up to Google Drive will start failing until they are set again." test_slug="" %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=gdrive_backup_configured clear_slug="gdrive" help_url=integration_help.gdrive clear_confirm="Clear the stored Google Drive app credentials? Profiles backing up to Google Drive will start failing until they are set again." test_slug="" %}
             </div>
           </div>
           <div class="set-avail" x-data="{ open: false }">
-            {% include "tracker/partials/integration_card_head.html" with title="Dropbox" icon="dropbox" icon_class="" description="App key and secret" configured=dropbox_backup_configured %}
+            {% include "tracker/partials/integration_card_head.html" with title="Dropbox" icon="dropbox" icon_class="" description="App key and secret" configured=dropbox_backup_configured status=integration_status.dropbox %}
             <div x-show="open" x-cloak class="set-int-panel">
               <div class="set-int-fields">
                 {% include "tracker/partials/integration_field_row.html" with label="App key" name="dropbox_app_key" value=integration_field_values.dropbox_app_key configured=dropbox_backup_configured secret=False show="" help="" %}
                 {% include "tracker/partials/integration_field_row.html" with label="App secret" name="dropbox_app_secret" value=integration_field_values.dropbox_app_secret configured=dropbox_backup_configured secret=True show="showDropboxSecret" help="" %}
               </div>
               {% include "tracker/partials/integration_redirect.html" with uri=backup_redirect_uris.dropbox service="Dropbox" %}
-              {% include "tracker/partials/integration_panel_foot.html" with configured=dropbox_backup_configured clear_slug="dropbox" clear_confirm="Clear the stored Dropbox app credentials? Profiles backing up to Dropbox will start failing until they are set again." test_slug="" %}
+              {% include "tracker/partials/integration_panel_foot.html" with configured=dropbox_backup_configured clear_slug="dropbox" help_url=integration_help.dropbox clear_confirm="Clear the stored Dropbox app credentials? Profiles backing up to Dropbox will start failing until they are set again." test_slug="" %}
             </div>
           </div>
         </div>
@@ -161,12 +165,12 @@
             </div>
             <div class="set-int-foot">
               <a href="{% url 'manage_wrapped' %}" class="s-link text-[0.875rem]">Manage Wrapped</a>
-              <button type="submit" form="si-form" class="s-btn">Save</button>
+              <button type="submit" form="si-form" class="s-btn" :class="{ 's-btn-primary': open }">Save</button>
             </div>
           </div>
         </div>
 
-        <div class="set-avail" x-data="{ open: {{ service_api_keys|yesno:'true,false' }} }">
+        <div id="si-report-keys" class="set-avail" x-data="{ open: {{ service_api_keys|yesno:'true,false' }} || location.hash === '#si-report-keys' }" @open-report-keys.window="open = true; $nextTick(() => $el.scrollIntoView({ block: 'start' }))">
           <div class="set-item">
             <div class="set-item-text">
               <h4 class="set-item-title">Read-only report keys</h4>

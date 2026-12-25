@@ -7,7 +7,11 @@
     {% elif is_collections %}
       {% ui_empty_state "Nothing found" "Check that a TMDB API key is configured in Settings." icon="search" size="page" %}
     {% elif selected_genres or selected_providers or selected_decades or selected_runtime_bucket or request.GET.rating_from or request.GET.rating_to or selected_language or selected_certification or selected_status or selected_availability or selected_origin_country %}
+      {% if active_filter_names %}{% with body="Nothing matches "|add:active_filter_names|add:" together. Remove a filter above, or clear them all." %}
+      {% ui_empty_state "No matches with these filters" body icon="sliders" size="page" action_label="Clear filters" action_url="?filters_submitted=1" %}
+      {% endwith %}{% else %}
       {% ui_empty_state "No matches with these filters" "Remove a filter above, or clear them all." icon="sliders" size="page" action_label="Clear filters" action_url="?filters_submitted=1" %}
+      {% endif %}
     {% else %}
       {% ui_empty_state "Nothing found" "Check that a TMDB API key is configured in Settings." icon="search" size="page" %}
     {% endif %}
@@ -58,7 +62,7 @@
             MOVIE/TV label would just repeat what the page's own
             toggle/heading already says.
           {% endcomment %}
-          {% include "tracker/partials/discover_tile.html" with item=item type_key=type_key eager=forloop.counter|in_list:"1,2,3,4,5,6" %}
+          {% include "tracker/partials/discover_tile.html" with item=item type_key=type_key grid_meta=True eager=forloop.counter|in_list:"1,2,3,4,5,6" %}
         {% endif %}
       {% endfor %}
     </div>

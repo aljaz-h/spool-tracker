@@ -1,15 +1,189 @@
-{# Settings > My schedule (mockup 33). Included by settings.html. The schedule form (partials/schedule_settings.html, shared with the Calendar's Plan settings, restyled here by [data-settings] .set-schedule in phase7.css) and a tile that leads to the week it makes on the Calendar. #}
-{% load tracker_extras icons settings_ui %}
+{# Settings > My schedule (mockup 33). Included by settings.html. Its own layout of the schedule form (the Calendar's Plan settings and first-time setup keep partials/schedule_settings.html / schedule_fields.html): the on/off switch in the header, "What goes in" and "When you're free" tiles, Save under them, and "Your week with this" beside them with the blocks already planned (planner.upcoming - read only, showing it never replans). Every field posts with the same names as before to schedule_save, which reads a missing "enabled" as off, so the header switch sits inside the same form. #}
+{% load tracker_extras icons %}
+{% with settings=schedule_settings plan=schedule_settings.plan %}
 <div x-show="tab === 'schedule'" x-cloak data-set-section="schedule" data-set-part="schedule">
-  {% include "tracker/partials/settings_page_head.html" with title="My schedule" description="A plan for what to watch and when, fitted into the hours you're free. Only you can see it." %}
-  <div class="set-cols is-main-side">
-    <section class="s-card set-schedule" aria-label="My schedule settings">
-      {% include "tracker/partials/schedule_settings.html" with settings=schedule_settings variant="settings" %}
-    </section>
-    <aside class="set-tile" aria-labelledby="set-week-title">
-      <h3 id="set-week-title" class="set-tile-title">Your week with this</h3>
-      <p class="set-tile-desc">The plan lives on the Calendar page and as the Tonight card on Home. Saving replans anything that hasn't started.</p>
-      <a href="{% url 'calendar' %}?tab=schedule" class="s-btn w-full justify-center mt-5">Open in Calendar</a>
-    </aside>
-  </div>
+  <form
+    method="post" action="{% url 'schedule_save' %}" class="set-sched"
+    x-data="{ changed: false, mode: '{{ plan.mode }}' }" @input="changed = true" @change="changed = true"
+  >
+    {% csrf_token %}
+    <input type="hidden" name="from" value="settings">
+
+    <header class="s-page-head set-head">
+      <div class="min-w-0">
+        <h2 class="s-page-title">My schedule</h2>
+        <p class="s-page-desc">A plan for what to watch and when, fitted into the hours you're free. Only you can see it.</p>
+      </div>
+      <div class="set-head-switch">
+        <span aria-hidden="true">My schedule</span>
+        {% include "tracker/partials/s_toggle.html" with name="enabled" value="1" checked=plan.enabled label="My schedule" %}
+      </div>
+    </header>
+
+    <div class="set-cols is-main-side">
+      <div class="set-stack">
+        <section class="s-card set-schedule" aria-labelledby="set-sch-what">
+          <h3 id="set-sch-what" class="s-section-title">What goes in</h3>
+
+          <div class="set-sch-field">
+            <div class="sch-eyebrow">Pull from these lists</div>
+            <div class="flex flex-wrap gap-2">
+              {% for wl, selected, count in settings.list_choices %}
+                <label class="sch-pill cursor-pointer">
+                  <input type="checkbox" name="lists" value="{{ wl.id }}" class="hidden peer" {% if selected %}checked{% endif %}>
+                  <span class="sch-pill-face">{% if wl.is_shared and wl.profile_id != profile.id %}Shared: {% endif %}{{ wl.name }} <span class="sch-pill-count">{{ count }}</span></span>
+                </label>
+              {% empty %}
+                <span class="s-help !mt-0">No lists yet.</span>
+              {% endfor %}
+            </div>
+            <p class="s-help" x-show="mode === 'manual'" x-cloak>These are the titles you can pick from when adding to your schedule.</p>
+          </div>
+
+          <div class="set-sch-pair">
+            <div>
+              <div class="sch-eyebrow">Fill it</div>
+              <div class="seg w-full" role="radiogroup" aria-label="Fill it">
+                {% for value, label in settings.mode_choices %}
+                  <label class="seg-item flex-1 justify-center cursor-pointer min-h-11">
+                    <input type="radio" name="mode" value="{{ value }}" class="sr-only" x-model="mode" {% if plan.mode == value %}checked{% endif %}>{% if value == "auto" %}Automatically{% else %}By hand{% endif %}
+                  </label>
+                {% endfor %}
+              </div>
+            </div>
+            <div x-show="mode === 'auto'">
+              <div class="sch-eyebrow">Type</div>
+              <div class="seg w-full" role="radiogroup" aria-label="Type">
+                {% for value, label in settings.media_choices %}
+                  <label class="seg-item flex-1 justify-center cursor-pointer min-h-11">
+                    <input type="radio" name="media" value="{{ value }}" class="sr-only" {% if plan.media == value %}checked{% endif %}>{{ label }}
+                  </label>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+          <p class="s-help" x-show="mode === 'auto' && '{{ plan.mode }}' === 'manual'" x-cloak>Switching to automatic replans the slots that have not started.</p>
+
+          {% with focus=plan.focus_title %}
+          <div
+            class="set-sch-field" x-show="mode === 'auto'"
+            x-data="{ open: false, q: '', id: '{{ focus.pk|default:'' }}', name: '{{ focus.name|default:''|escapejs }}', poster: '{% if focus.poster_url %}{{ focus.poster_url|poster_size:'w92'|escapejs }}{% endif %}' }"
+            @keydown.escape="if (open) { open = false; $refs.choose.focus() }"
+          >
+            <div class="sch-eyebrow" id="set-sch-focus-label">Focus on one show</div>
+            <input type="hidden" name="focus_title" :value="id" value="{{ focus.pk|default:'' }}">
+            <div class="set-focus">
+              <span class="set-focus-art" aria-hidden="true">
+                <img x-show="poster" :src="poster" alt="" {% if not focus.poster_url %}x-cloak{% else %}src="{{ focus.poster_url|poster_size:'w92' }}"{% endif %}>
+                <span x-show="!poster" {% if focus.poster_url %}x-cloak{% endif %}>{% icon "tv" "w-5 h-5" %}</span>
+              </span>
+              <div class="min-w-0 flex-1">
+                <p class="set-focus-name" x-text="id ? name : 'Off, using my lists'">{% if focus %}{{ focus.name }}{% else %}Off, using my lists{% endif %}</p>
+                <p class="set-focus-help" x-text="id ? 'Only this show is spread over your free time, in episode order. Nothing else is planned.' : 'Pick a show to spread only that one over your free time, in order'">{% if focus %}Only this show is spread over your free time, in episode order. Nothing else is planned.{% else %}Pick a show to spread only that one over your free time, in order{% endif %}</p>
+              </div>
+              <button type="button" class="s-btn flex-none" x-ref="choose" @click="open = !open; if (open) $nextTick(() => $refs.q.focus())" :aria-expanded="open" aria-controls="set-focus-pick">Choose a show</button>
+            </div>
+            <div id="set-focus-pick" class="set-focus-pick" x-show="open" x-cloak @click.outside="open = false">
+              <input type="search" x-ref="q" x-model="q" class="s-field" placeholder="Search {{ settings.focus_choices|length }} shows" aria-label="Search shows" autocomplete="off" @keydown.enter.prevent>
+              <ul class="set-focus-list" aria-labelledby="set-sch-focus-label">
+                <li x-show="!q">
+                  <button type="button" class="set-focus-opt" :aria-pressed="id === ''" @click="id = ''; name = ''; poster = ''; open = false; changed = true; $refs.choose.focus()">
+                    <span class="set-focus-opt-art" aria-hidden="true">{% icon "list" "w-4 h-4" %}</span>Off, use my lists
+                  </button>
+                </li>
+                {% for t in settings.focus_choices %}
+                  <li x-show="!q || '{{ t.name|lower|escapejs }}'.includes(q.toLowerCase())">
+                    <button type="button" class="set-focus-opt" :aria-pressed="id === '{{ t.pk }}'" @click="id = '{{ t.pk }}'; name = '{{ t.name|escapejs }}'; poster = '{% if t.poster_url %}{{ t.poster_url|poster_size:'w92'|escapejs }}{% endif %}'; open = false; changed = true; $refs.choose.focus()">
+                      <span class="set-focus-opt-art" aria-hidden="true">{% if t.poster_url %}<img src="{{ t.poster_url|poster_size:'w92' }}" alt="" loading="lazy">{% else %}{% icon "tv" "w-4 h-4" %}{% endif %}</span>{{ t.name }}
+                    </button>
+                  </li>
+                {% empty %}
+                  <li class="s-help !mt-0 px-2">No shows on your lists yet.</li>
+                {% endfor %}
+              </ul>
+            </div>
+          </div>
+          {% endwith %}
+
+          <div class="set-sch-field" x-show="mode === 'auto'">
+            <div class="sch-eyebrow">Order</div>
+            <div class="seg w-full" role="radiogroup" aria-label="Order">
+              {% for value, label in settings.order_choices %}
+                <label class="seg-item flex-1 justify-center cursor-pointer min-h-11">
+                  <input type="radio" name="order" value="{{ value }}" class="sr-only" {% if plan.order == value %}checked{% endif %}>{{ label }}
+                </label>
+              {% endfor %}
+            </div>
+          </div>
+        </section>
+
+        <section class="s-card set-schedule" aria-labelledby="set-sch-free">
+          <h3 id="set-sch-free" class="s-section-title">When you're free</h3>
+          {# One row per day. The usual window stays as it is (hidden) and a day only keeps times of its own when they differ from it. #}
+          <input type="hidden" name="window_start" value="{{ plan.window_start|time:'H:i' }}">
+          <input type="hidden" name="window_end" value="{{ plan.window_end|time:'H:i' }}">
+          <div class="sch-free-days">
+            {% for row in settings.weekday_rows %}
+              <div class="sch-free-day" x-data="{ on: {{ row.free|yesno:'true,false' }}, s: '{{ row.eff_start }}', e: '{{ row.eff_end }}' }">
+                <label class="sch-free-toggle" :class="on ? 'is-on' : ''">
+                  <input type="checkbox" name="free_days" value="{{ row.index }}" class="sr-only" x-model="on" {% if row.free %}checked{% endif %}>
+                  <span>{{ row.name }}</span>
+                </label>
+                <div class="sch-free-times" x-show="on"{% if not row.free %} x-cloak{% endif %}>
+                  <input type="time" name="day_start_{{ row.index }}" value="{{ row.eff_start }}" x-model="s" class="sch-time" aria-label="{{ row.name }} from">
+                  <span class="text-ink-dim text-[13px]">to</span>
+                  <input type="time" name="day_end_{{ row.index }}" value="{{ row.eff_end }}" x-model="e" class="sch-time" aria-label="{{ row.name }} until">
+                  <span class="sch-free-note" x-show="s !== '{{ plan.window_start|time:'H:i' }}' || e !== '{{ plan.window_end|time:'H:i' }}'"{% if not row.own_time %} x-cloak{% endif %}>Own time</span>
+                </div>
+                <span class="sch-free-note" x-show="!on"{% if row.free %} x-cloak{% endif %}>Not planned</span>
+              </div>
+            {% endfor %}
+          </div>
+          <p class="s-help">A window has to end by midnight. Turn a day off to plan nothing on it.</p>
+        </section>
+
+        <div class="set-sch-save">
+          <p class="s-help !mt-0">
+            <span x-show="!changed">Saving replans anything that hasn't started</span>
+            <span x-show="changed" x-cloak>Not saved yet. Saving replans anything that hasn't started</span>
+          </p>
+          <button type="submit" class="s-btn s-btn-primary">Save</button>
+        </div>
+      </div>
+
+      <aside class="set-tile set-sch-week" aria-labelledby="set-week-title">
+        <h3 id="set-week-title" class="set-tile-title">Your week with this</h3>
+        {% if not plan.enabled %}
+          <p class="set-tile-desc">Turn on My schedule and save, and the blocks it plans show up here, on the Calendar and as the Tonight card on Home.</p>
+        {% elif schedule_upcoming %}
+          <p class="set-tile-desc">What's planned now. Saving replans what hasn't started.</p>
+          <div class="set-sch-days">
+            {% for day in schedule_upcoming %}
+              <div class="set-sch-day">
+                <p class="set-sch-date">{{ day.date|date:"D j" }}</p>
+                <ul>
+                  {% for s in day.slots %}
+                    <li>
+                      <a href="{% url 'title_detail' s.title.pk %}" class="set-sch-slot">
+                        <span class="set-sch-time">{{ s.start|date:schedule_time_format }}</span>
+                        <span class="set-sch-art" aria-hidden="true">{% if s.title.poster_url %}<img src="{{ s.title.poster_url|poster_size:'w92' }}" alt="" loading="lazy">{% endif %}</span>
+                        <span class="min-w-0">
+                          <span class="set-sch-name">{{ s.title.name }}</span>
+                          <span class="set-sch-label">{{ s.label }}</span>
+                        </span>
+                      </a>
+                    </li>
+                  {% endfor %}
+                </ul>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="set-tile-desc">Nothing is planned for the next days yet. The plan fills in when you open the Calendar or Home.</p>
+        {% endif %}
+        <a href="{% url 'calendar' %}?tab=schedule" class="s-btn w-full justify-center mt-5">Open in Calendar</a>
+      </aside>
+    </div>
+  </form>
 </div>
+{% endwith %}

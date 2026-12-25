@@ -161,7 +161,7 @@
                     <td class="py-2 pr-3">{{ candidate.rating|default:"—" }}</td>
                     <td class="py-2 pr-3">
                       {% if candidate.status == "failed" %}
-                        <span class="text-error font-medium" title="{{ candidate.error }}">Error</span>
+                        <span class="text-error font-medium" title="{{ candidate.error|redact }}">Error</span>
                       {% elif candidate.action == "noop_duplicate" %}
                         <span class="text-ink-dim font-medium" title="{{ candidate.warning }}">Duplicate</span>
                       {% elif candidate.conflict_type %}
@@ -210,7 +210,7 @@
         </form>
       </div>
     {% elif session.status == "completed" or session.status == "cancelled" or session.status == "expired" %}
-      <a href="{% url 'settings' %}" class="btn btn-primary">Back to Settings</a>
+      <a href="{% url 'settings' %}?tab=connected_apps" class="btn btn-primary">Back to Settings</a>
     {% endif %}
   {% elif session.status == "scanning" or session.status == "paused" %}
     <form method="post" action="{% url 'import_review_cancel' session.id %}">
@@ -218,7 +218,7 @@
       <button type="submit" class="btn btn-soft">Cancel</button>
     </form>
   {% elif session.status == "failed" %}
-    <a href="{% url 'settings' %}" class="btn btn-primary">Back to Settings</a>
+    <a href="{% url 'settings' %}?tab=connected_apps" class="btn btn-primary">Back to Settings</a>
   {% endif %}
 
 {% endblock %}

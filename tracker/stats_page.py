@@ -2,9 +2,14 @@
 own WatchEvents and the titles they point at. Real data only: a section with
 nothing to show returns an empty value and the template leaves it out.
 
-Two queries (the plays, then their titles) on a cache miss. Cached per profile
-and day; see stats_extras for how a changed rating still shows at once. Used
-only by stats.html via {% stats_extras %} (templatetags/activity_ui.py)."""
+Two queries (the plays, then their titles) on a cache miss, for every period.
+Cached per profile, period and day; see stats_extras for how a changed rating
+still shows at once. Used only by stats.html via {% stats_extras %}
+(templatetags/activity_ui.py).
+
+Periods (the switch left of Export, ?period=): "30d" is today and the 29 days
+before it, "year" is January 1 to today (the default), "all" has no start.
+Days are the profile's own local days (views.stats runs in its time zone)."""
 
 import logging
 from collections import Counter, defaultdict
@@ -14,7 +19,7 @@ from django.db.models import Count, Max, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from .models import MediaType, Title, WatchEvent
+from .models import Episode, MediaType, Title, WatchEvent, WatchProgress
 from .selectors import format_hm as _hm
 
 logger = logging.getLogger(__name__)
@@ -34,9 +39,37 @@ def _names(value):
     return out
 
 
-def stats_extras(profile):
+PERIODS = ("30d", "year", "all")
+DEFAULT_PERIOD = "year"
+
+
+def parse_period(value):
+    """?period= as one of PERIODS; anything else is the current year."""
+    return value if value in PERIODS else DEFAULT_PERIOD
+
+
+def period_start(period, today):
+    """The first local day a period counts, or None for all time."""
+    if period == "30d":
+        return today - timedelta(days=29)
+    if period == "year":
+        return today.replace(month=1, day=1)
+    return None
+
+
+def period_labels(period, today):
+    """How the page names a period: the switch, "Movies in 2026", "plays in the last 30 days"."""
+    return {
+        "30d": {"switch": "30 days", "in": "in the last 30 days", "of": "the last 30 days"},
+        "year": {"switch": str(today.year), "in": f"in {today.year}", "of": str(today.year)},
+        "all": {"switch": "All time", "in": "all time", "of": "all time"},
+    }[period]
+
+
+def stats_extras(profile, period=DEFAULT_PERIOD):
     if profile is None:
         return {}
+    period = parse_period(period)
     events = WatchEvent.objects.filter(profile=profile)
     today = timezone.localdate()
     # Cached per profile and day. The WatchEvent signal deletes the key
@@ -47,8 +80,10 @@ def stats_extras(profile):
     from django.core.cache import cache
 
     fp = events.aggregate(n=Count("pk"), last=Max("pk"), at=Max("watched_at"), r=Sum("user_rating"))
-    fp = (fp["n"], fp["last"], fp["at"].isoformat() if fp["at"] else None, fp["r"])
-    key = stats_extras_cache_key(profile.pk, today)
+    from .selectors import title_meta_generation
+
+    fp = (fp["n"], fp["last"], fp["at"].isoformat() if fp["at"] else None, fp["r"], title_meta_generation())
+    key = stats_extras_cache_key(profile.pk, today, period)
     try:
         cached = cache.get(key)
     except Exception:
@@ -56,7 +91,7 @@ def stats_extras(profile):
         cached = None
     if cached is not None and cached[0] == fp:
         return cached[1]
-    value = _compute(events, today)
+    value = _compute(events, today, period)
     try:
         cache.set(key, (fp, value), STATS_PAGE_TTL)
     except Exception:
@@ -64,23 +99,91 @@ def stats_extras(profile):
     return value
 
 
-def stats_extras_cache_key(profile_id, today):
-    # v2: 0.207.1 changed the chart values to "6h 48m"; an older entry must not be read.
-    return f"stats:extras:v2:{profile_id}:{today.isoformat()}"
+def stats_extras_cache_key(profile_id, today, period=DEFAULT_PERIOD):
+    # v4: 0.208.0 added the period, then period shows/streak/people detail; an older entry must not be read.
+    return f"stats:extras:v4:{profile_id}:{period}:{today.isoformat()}"
 
 
-def _compute(events, today):
+TIME_OF_DAY = (("Morning", 5, 12), ("Afternoon", 12, 17), ("Evening", 17, 21), ("Night", 21, 5))
+
+
+def _bars(win, period, today, start):
+    """The plays chart in the Spent tile: months of the year, days of the last
+    30 days, or years for all time. Each bar has its plays split movies /
+    episodes and a height against the busiest bar."""
+
+    def bar(label, ps, title, future=False):
+        return {
+            "label": label,
+            "title": title,
+            "movies": sum(1 for p in ps if p["is_movie"]),
+            "episodes": sum(1 for p in ps if not p["is_movie"]),
+            "plays": len(ps),
+            "future": future,
+        }
+
+    bars = []
+    by = defaultdict(list)
+    if period == "year":
+        for p in win:
+            by[p["day"].month].append(p)
+        for i, label in enumerate(MONTHS):
+            bars.append(bar(label, by[i + 1], label, future=i + 1 > today.month))
+    elif period == "30d":
+        for p in win:
+            by[p["day"]].append(p)
+        for i in range(30):
+            day = start + timedelta(days=i)
+            name = f"{MONTHS[day.month - 1]} {day.day}"
+            # A label every week, counted back from today, so today has one.
+            bars.append(bar(name if (29 - i) % 7 == 0 else "", by[day], name))
+    else:
+        for p in win:
+            by[p["day"].year].append(p)
+        years = list(range(min(by) if by else today.year, today.year + 1))
+        for y in years:
+            bars.append(bar(str(y) if len(years) <= 12 else f"\u2019{y % 100:02d}", by[y], str(y)))
+    top = max((b["plays"] for b in bars), default=0) or 1
+    for b in bars:
+        b["pct"] = round(b["plays"] * 100 / top)
+        b["movie_pct"] = round(b["movies"] * 100 / b["plays"]) if b["plays"] else 0
+    return bars
+
+
+def _longest_run(days):
+    """The most days in a row among a set of dates."""
+    best = run = 0
+    prev = None
+    for d in sorted(days):
+        run = run + 1 if prev is not None and (d - prev).days == 1 else 1
+        best = max(best, run)
+        prev = d
+    return best
+
+
+def _count_label(episodes, movies):
+    """ "38 episodes, 1 movie" for a person or studio row."""
+    bits = []
+    if episodes:
+        bits.append(f"{episodes:,} episode{'s' if episodes != 1 else ''}")
+    if movies:
+        bits.append(f"{movies:,} movie{'s' if movies != 1 else ''}")
+    return ", ".join(bits)
+
+
+def _compute(events, today, period=DEFAULT_PERIOD):
     rows = list(
         events.annotate(minutes=Coalesce("episode__runtime_minutes", "title__runtime_minutes", 0)).values_list(
-            "watched_at", "source", "title_id", "title__media_type", "episode_id", "user_rating", "minutes"
+            "watched_at", "source", "title_id", "title__media_type", "episode_id", "user_rating", "minutes", "profile_id"
         )
     )
+    profile_id = rows[0][-1] if rows else None
     year = today.year
     plays = []
     # The zone once, not timezone.localtime() per play: same result, but the
     # per-call lookup was a third of this page's time at 10k plays.
     tz = timezone.get_current_timezone()
-    for watched_at, source, title_id, media_type, episode_id, rating, minutes in rows:
+    for watched_at, source, title_id, media_type, episode_id, rating, minutes, _profile in rows:
         local = watched_at.astimezone(tz)
         plays.append(
             {
@@ -98,61 +201,91 @@ def _compute(events, today):
     if not plays:
         return {}
     plays.sort(key=lambda p: p["at"])
-    year_plays = [p for p in plays if p["day"].year == year]
+    period = parse_period(period)
+    start = period_start(period, today)
+    # The period's plays: its start to today. For the year a play dated later
+    # this year (a clock ahead) still counts, as it always did.
+    if start is None:
+        win = plays
+    elif period == "year":
+        win = [p for p in plays if p["day"].year == year]
+    else:
+        win = [p for p in plays if start <= p["day"] <= today]
+    # The first day the period's averages count from: its start, or the first play for all time.
+    span_start = start if start is not None else plays[0]["day"]
+    span_days = max((today - span_start).days + 1, 1)
 
-    # Spent watching this year, split movies / episodes, and the month bars.
-    movie_min = sum(p["minutes"] for p in year_plays if p["is_movie"])
-    ep_min = sum(p["minutes"] for p in year_plays if not p["is_movie"])
+    # Spent watching in the period, split movies / episodes, and its bars.
+    movie_min = sum(p["minutes"] for p in win if p["is_movie"])
+    ep_min = sum(p["minutes"] for p in win if not p["is_movie"])
     total_min = movie_min + ep_min
-    months = []
-    for i, label in enumerate(MONTHS):
-        mp = [p for p in year_plays if p["day"].month == i + 1]
-        months.append(
-            {
-                "label": label,
-                "movies": sum(1 for p in mp if p["is_movie"]),
-                "episodes": sum(1 for p in mp if not p["is_movie"]),
-                "plays": len(mp),
-                "future": i + 1 > today.month,
-            }
-        )
-    top_month = max((m["plays"] for m in months), default=0) or 1
-    for m in months:
-        m["pct"] = round(m["plays"] * 100 / top_month)
-        m["movie_pct"] = round(m["movies"] * 100 / m["plays"]) if m["plays"] else 0
-    days_so_far = (today - today.replace(month=1, day=1)).days + 1
+    bars = _bars(win, period, today, start)
+    # A month is a calendar month this year (as before); otherwise an average month of 30.44 days.
+    months_so_far = today.month if period == "year" else max(span_days / 30.4375, 1)
     spent = {
         "year": year,
+        "period": period,
         "days": int(total_min // (24 * 60)),
         "hours": int(total_min % (24 * 60) // 60),
         "movie_hours": _hm(movie_min),
         "episode_hours": _hm(ep_min),
         "movie_pct": round(movie_min * 100 / total_min) if total_min else 0,
         "episode_pct": 100 - round(movie_min * 100 / total_min) if total_min else 0,
-        "per_month": _hm(total_min / today.month),
-        "per_week": _hm(total_min * 7 / days_so_far),
-        "per_day": _hm(total_min / days_so_far),
-        "months": months,
-        "has_plays": bool(year_plays),
+        "per_month": _hm(total_min / months_so_far),
+        "per_week": _hm(total_min * 7 / span_days),
+        "per_day": _hm(total_min / span_days),
+        "months": bars,
+        "dense": len(bars) > 12,
+        "has_plays": bool(win),
     }
 
     # Headline tiles.
-    by_day = Counter(p["day"] for p in plays)
+    by_day = Counter(p["day"] for p in win)
     record_day, record_plays = max(by_day.items(), key=lambda kv: (kv[1], kv[0])) if by_day else (None, 0)
-    ep_by_day = Counter(p["day"] for p in year_plays if not p["is_movie"])
+    ep_by_day = Counter(p["day"] for p in win if not p["is_movie"])
     tiles = {
-        "movies_year": sum(1 for p in year_plays if p["is_movie"]),
+        "movies_year": sum(1 for p in win if p["is_movie"]),
         "movies_all": sum(1 for p in plays if p["is_movie"]),
-        "episodes_year": sum(1 for p in year_plays if not p["is_movie"]),
+        "episodes_year": sum(1 for p in win if not p["is_movie"]),
         "episodes_all": sum(1 for p in plays if not p["is_movie"]),
         "record_day": record_day,
         "record_plays": record_plays,
         "binges": sum(1 for n in ep_by_day.values() if n >= 4),
+        "longest_streak": _longest_run(by_day),
     }
 
-    # When: plays per hour (all time) and average hours per weekday.
+    # Shows completed in the period: a completed show whose last play falls in it.
+    if profile_id is not None:
+        done = set(
+            WatchProgress.objects.filter(
+                profile_id=profile_id, status=WatchProgress.Status.COMPLETED, title__media_type__in=[MediaType.TV, MediaType.ANIME]
+            ).values_list("title_id", flat=True)
+        )
+        last_play = {}
+        for p in plays:
+            if p["title"] in done:
+                last_play[p["title"]] = p["day"]
+        tiles["shows_completed"] = sum(1 for d in last_play.values() if (start is None or d >= start) and (period != "year" or d.year == year))
+
+    # Movies / TV / anime share of the period's plays (the By type donut).
+    types = Counter(p["type"] for p in win)
+
+    def share(t):
+        return round(types.get(t, 0) * 100 / len(win)) if win else 0
+
+    split = {"movie_pct": share(MediaType.MOVIE), "tv_pct": share(MediaType.TV), "anime_pct": share(MediaType.ANIME)}
+    type_min = Counter()
+    for p in win:
+        type_min[p["type"]] += p["minutes"]
+    split["movie_hours"] = f"{round(type_min[MediaType.MOVIE] / 60):,}h"
+    split["tv_hours"] = f"{round(type_min[MediaType.TV] / 60):,}h"
+    split["anime_hours"] = f"{round(type_min[MediaType.ANIME] / 60):,}h"
+    split["movie_end"] = split["movie_pct"]
+    split["tv_end"] = split["movie_pct"] + split["tv_pct"]
+
+    # When: plays per hour and average hours per weekday, in the period.
     hours = [0] * 24
-    for p in plays:
+    for p in win:
         hours[p["at"].hour] += 1
     top_hour = max(hours) or 1
     by_hour = [{"hour": h, "plays": n, "pct": round(n * 100 / top_hour), "label": f"{h:02d}" if h % 3 == 0 else ""} for h, n in enumerate(hours)]
@@ -165,13 +298,12 @@ def _compute(events, today):
         for b in by_hour:
             b["peak"] = b["hour"] == peak
     weekday_min = [0] * 7
-    for p in plays:
+    for p in win:
         weekday_min[p["day"].weekday()] += p["minutes"]
-    first = plays[0]["day"] if plays else today
-    span_days = (today - first).days + 1
+    # Each weekday's average is over that weekday's days in the period so far.
     weekday_counts = [0] * 7
     for i in range(span_days):
-        weekday_counts[(first + timedelta(days=i)).weekday()] += 1
+        weekday_counts[(span_start + timedelta(days=i)).weekday()] += 1
     avg = [weekday_min[i] / weekday_counts[i] if weekday_counts[i] else 0 for i in range(7)]
     top_avg = max(avg) or 1
     by_weekday = [
@@ -179,18 +311,32 @@ def _compute(events, today):
         for i in range(7)
     ]
 
+    # Part of the day: plays in each part (the same parts as selectors.peak_hours).
+    parts = Counter()
+    for p in win:
+        h = p["at"].hour
+        for label, s, e in TIME_OF_DAY:
+            if (s <= h < e) if s < e else (h >= s or h < e):
+                parts[label] += 1
+                break
+    top_part = max(parts.values(), default=0)
+    part_of_day = [
+        {"label": label, "range": f"{s:02d}:00 - {e:02d}:00", "count": parts[label], "pct": round(parts[label] * 100 / top_part) if top_part else 0}
+        for label, s, e in TIME_OF_DAY
+    ]
+
     # Titles: most watched, where the time went, ratings.
-    title_ids = {p["title"] for p in plays}
+    title_ids = {p["title"] for p in win}
     titles = Title.objects.in_bulk(title_ids)
     per_title = defaultdict(lambda: {"plays": 0, "minutes": 0, "episodes": set()})
-    for p in plays:
+    for p in win:
         t = per_title[p["title"]]
         t["plays"] += 1
         t["minutes"] += p["minutes"]
         if p["episode"]:
             t["episodes"].add(p["episode"])
     latest_rating = {}
-    for p in plays:
+    for p in win:
         if p["rating"]:
             latest_rating[p["title"]] = p["rating"]
 
@@ -228,44 +374,83 @@ def _compute(events, today):
 
     # Synced from: each play's source; a blank source is a play logged in Spool.
     labels = dict(WatchEvent.Source.choices)
-    src = Counter(p["source"] for p in plays)
+    src = Counter(p["source"] for p in win)
     synced = [
-        {"label": "Logged in Spool" if s == "" else labels.get(s, s.title()), "plays": n, "pct": round(n * 100 / len(plays))}
+        {"label": "Logged in Spool" if s == "" else labels.get(s, s.title()), "plays": n, "pct": round(n * 100 / len(win))}
         for s, n in src.most_common()
     ]
 
     # Countries, people and studios: only from the metadata the titles carry.
+    # Each person or studio counts its titles, and the episodes and movies
+    # watched of them in the period ("38 episodes, 1 movie"), ranked by those.
     countries = Counter()
     actors, directors, studios = Counter(), Counter(), Counter()
+    seen = {"actors": defaultdict(lambda: [0, 0]), "directors": defaultdict(lambda: [0, 0]), "studios": defaultdict(lambda: [0, 0])}
     for tid in per_title:
         t = titles.get(tid)
         if t is None:
             continue
+        n_eps = len(per_title[tid]["episodes"])
+        is_movie = t.media_type == MediaType.MOVIE
+
+        def tally(kind, counter, name):
+            counter[name] += 1
+            seen[kind][name][0] += n_eps
+            seen[kind][name][1] += 1 if is_movie else 0
+
         for c in [c.strip() for c in (t.country or "").split(",") if c.strip()]:
             countries[c] += 1
         for name in _names(t.cast)[:10]:
-            actors[name] += 1
+            tally("actors", actors, name)
         for name in _names(t.directors):
-            directors[name] += 1
-        for s in [t.studio, t.network]:
+            tally("directors", directors, name)
+        for s in {t.studio, t.network} - {""}:
             if s:
-                studios[s] += 1
+                tally("studios", studios, s)
     n_titles = len(per_title) or 1
     country_rows = [{"name": c, "titles": n, "pct": round(n * 100 / n_titles)} for c, n in countries.most_common(4)]
-    people = {
-        "actors": [{"name": n, "titles": c} for n, c in actors.most_common(5)],
-        "directors": [{"name": n, "titles": c} for n, c in directors.most_common(5)],
-        "studios": [{"name": n, "titles": c} for n, c in studios.most_common(5)],
-    }
+
+    def top_people(kind, counter, limit=10):
+        rows = [
+            {"name": n, "titles": c, "episodes": seen[kind][n][0], "movies": seen[kind][n][1], "label": _count_label(*seen[kind][n]) or f"{c} title{'s' if c != 1 else ''}"}
+            for n, c in counter.items()
+        ]
+        rows.sort(key=lambda r: (-(r["episodes"] + r["movies"]), -r["titles"], r["name"].lower()))
+        return rows[:limit]
+
+    people = {"actors": top_people("actors", actors), "directors": top_people("directors", directors), "studios": top_people("studios", studios)}
+
+    # Release years: the period's titles by decade of release, each title once.
+    decades = Counter(titles[tid].year // 10 * 10 for tid in per_title if tid in titles and titles[tid].year)
+    top_decade = max(decades.values(), default=0)
+    release_years = (
+        {"decades": [{"label": f"{d % 100:02d}s", "count": n, "pct": round(n * 100 / top_decade)} for d, n in sorted(decades.items())]}
+        if decades
+        else None
+    )
+
+    # The top show's progress, "56 of 60": its episodes ever watched of the
+    # ones it has, specials left out on both sides. One count query.
+    most_shows = ranked(False, 4)
+    if most_shows:
+        top = most_shows[0]["title"]
+        total = Episode.objects.filter(title=top, season__gt=0).count()
+        if total:
+            seen_eps = {p["episode"] for p in plays if p["title"] == top.pk and p["episode"]}
+            watched = Episode.objects.filter(pk__in=seen_eps, season__gt=0).count() if seen_eps else 0
+            most_shows[0]["progress"] = {"seen": min(watched, total), "total": total, "pct": round(min(watched, total) * 100 / total)}
 
     return {
         "spent": spent,
         "tiles": tiles,
+        "split": split,
+        "part_of_day": part_of_day,
+        "release_years": release_years,
         "by_hour": by_hour,
         "busiest": busiest,
         "by_weekday": by_weekday,
         "most_movies": ranked(True, 4),
-        "most_shows": ranked(False, 4),
+        "most_shows": most_shows,
         "time_went": time_went,
         "time_went_total": _hm(all_min),
         "ratings": rating_bars if rated else [],

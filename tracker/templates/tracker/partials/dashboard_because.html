@@ -1,0 +1,13 @@
+{% load tracker_extras %}
+{# context: because (selectors.because_you_finished(): anchor Title, results TMDB-shaped with genre_name), my_lists plus selectors.discover_action_context()'s keys. The Dashboard's "Because you finished X" tile (mockup 01); dashboard_because renders Recommended for you instead when there is nothing. #}
+<section class="dash-tile dash-wide" aria-labelledby="dash-because">
+  <div class="dash-tile-head">
+    <h2 id="dash-because" class="dash-tile-title">Because you finished {{ because.anchor.name }}</h2>
+    <a href="{% url 'title_detail' because.anchor.pk %}" class="dash-tile-link">More like this</a>
+  </div>
+  <div class="media-row">
+    {% for item in because.results %}
+      {% include "tracker/partials/discover_tile.html" with item=item home_meta=True %}
+    {% endfor %}
+  </div>
+</section>

@@ -24,9 +24,9 @@
         <a href="{% url 'settings' %}?tab=logs" @click.prevent="setTab('logs')" class="s-btn flex-none">See logs</a>
       </div>
       <dl class="set-facts">
-        <div><dt>Spool</dt><dd>v{{ app_version }}</dd></div>
+        <div><dt>Spool</dt><dd>{{ app_version }}</dd></div>
         <div><dt>Django</dt><dd>{{ django_version }}</dd></div>
-        <div><dt>Database</dt><dd>{{ db_engine }}</dd></div>
+        <div><dt>Database</dt><dd>{{ db_name }}</dd></div>
         <div><dt>Time zone</dt><dd>{{ time_zone }}</dd></div>
         <div><dt>Profiles</dt><dd>{{ profiles|length }}</dd></div>
         <div><dt>Debug mode</dt><dd>{{ debug|yesno:"On,Off" }}</dd></div>
@@ -36,7 +36,8 @@
     <section class="s-card" aria-labelledby="set-fill-title">
       <h3 id="set-fill-title" class="s-section-title">Fill in missing details</h3>
       <p class="s-section-desc">For anything imported before Spool looked these up. Safe to run again. Results show up under Logs.</p>
-      <div class="mt-1">
+      {# The counts load once this card is on screen (views.maintenance_counts), never with the Settings page itself. #}
+      <div class="mt-1" hx-get="{% url 'maintenance_counts' %}" hx-trigger="intersect once" hx-swap="none">
         <div class="set-item">
           <div class="set-item-text">
             <div class="set-item-title">Posters and TMDB links</div>
@@ -44,6 +45,7 @@
           </div>
           <form method="post" action="{% url 'run_maintenance_task' 'backfill_posters' %}" class="set-item-actions">
             {% csrf_token %}
+            <span id="set-mcount-posters" class="set-mcount"></span>
             <button type="submit" class="s-btn" aria-label="Run: posters and TMDB links">Run</button>
           </form>
         </div>
@@ -54,6 +56,7 @@
           </div>
           <form method="post" action="{% url 'run_maintenance_task' 'backfill_genres' %}" class="set-item-actions">
             {% csrf_token %}
+            <span id="set-mcount-genres" class="set-mcount"></span>
             <button type="submit" class="s-btn" aria-label="Run: genres">Run</button>
           </form>
         </div>
@@ -86,7 +89,7 @@
       <div class="set-item mt-1">
         <div class="set-item-text">
           <div class="set-item-title">Look first, then merge</div>
-          <div class="set-item-sub">The preview changes nothing. Merging can't be undone.</div>
+          <div class="set-item-sub" id="set-merge-hint">The preview changes nothing. Merging can't be undone.{% if not merge_previewed %} Merge opens once you've previewed.{% endif %}</div>
         </div>
         <div class="set-item-actions">
           <form method="post" action="{% url 'run_merge_duplicates' %}">
@@ -97,7 +100,11 @@
           <form method="post" action="{% url 'run_merge_duplicates' %}" onsubmit="return confirm('Merge every duplicate title found? This deletes the duplicate rows and moves their watch history, ratings, and lists onto the original - not reversible.');">
             {% csrf_token %}
             <input type="hidden" name="mode" value="commit">
-            <button type="submit" class="s-btn s-btn-danger">Merge</button>
+            {% if merge_previewed %}
+              <button type="submit" class="s-btn s-btn-danger">Merge</button>
+            {% else %}
+              <button type="submit" class="s-btn" disabled aria-describedby="set-merge-hint" title="Preview first">Merge</button>
+            {% endif %}
           </form>
         </div>
       </div>

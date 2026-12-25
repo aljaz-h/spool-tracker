@@ -1,0 +1,31 @@
+{% load tracker_extras %}
+{% comment %}
+  context: cast, pending, oob. The Episodes tab's Cast tile under the episodes (mockup 07): eight people, round photos,
+  "All N" opens the Cast and crew tab. Out-of-band like the other title_x_* blocks.
+{% endcomment %}
+<div id="tl-cast-tile" {% if oob %}hx-swap-oob="true"{% endif %}>
+{% if pending %}
+  <section class="dash-tile tl-cast-tile" x-show="!extrasFailed" role="status" aria-busy="true">
+    <span class="sr-only">Loading the cast</span>
+    <div class="skel skel-line w-20 !h-[14px] mb-4"></div>
+    <div class="tl-cast-grid" aria-hidden="true">{% for _ in "abcdefgh" %}<div class="flex items-center gap-3"><div class="skel w-11 h-11 rounded-full flex-none"></div><div class="skel skel-line w-24 !h-[13px]"></div></div>{% endfor %}</div>
+  </section>
+{% elif cast %}
+  <section class="dash-tile tl-cast-tile" aria-labelledby="tl-cast-tile-h">
+    <div class="dash-tile-head">
+      <h2 id="tl-cast-tile-h" class="dash-tile-title">Cast</h2>
+      <button type="button" class="dash-tile-link" @click="go('cast')">All {{ cast|length }}</button>
+    </div>
+    <ul class="tl-cast-grid">
+      {% for p in cast|slice:":8" %}
+        <li>
+          {% if p.tmdb_person_id %}<a href="{% url 'person_detail' p.tmdb_person_id %}" class="tl-cast-chip">{% else %}<span class="tl-cast-chip">{% endif %}
+            <span class="tl-cast-face" aria-hidden="true">{% if p.profile_url %}<img src="{{ p.profile_url }}" alt="" loading="lazy">{% else %}{{ p.name|initials }}{% endif %}</span>
+            <span class="min-w-0"><span class="block font-semibold truncate">{{ p.name }}</span>{% if p.character %}<span class="block text-[0.8125rem] text-ink-dim truncate">{{ p.character }}</span>{% endif %}</span>
+          {% if p.tmdb_person_id %}</a>{% else %}</span>{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endif %}
+</div>

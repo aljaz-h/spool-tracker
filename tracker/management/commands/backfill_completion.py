@@ -47,3 +47,7 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(f"Done: checked {movies_done} movies and {shows_done} shows/anime.")
         )
+        # Q4: title data changed under the history: award what is now earned.
+        from tracker import badges
+
+        badges.refresh_all()

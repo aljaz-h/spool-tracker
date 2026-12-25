@@ -243,6 +243,9 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+# Keep the logging set up below (LOGGING) in the worker and the scheduler:
+# by default Celery swaps the root handlers for its own at start-up.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 # Without these, a request-path .apply_async() call (e.g. the OAuth
 # callback kicking off an immediate sync) hangs for a very long time if
 # Redis is briefly unreachable — broker_connection_retry defaults to
@@ -328,6 +331,9 @@ TENRAI_THROTTLE_ENABLED = "test" not in sys.argv
 # in the request (badges.ensure_fresh_in_background). The test suite has no
 # broker, so there it rebuilds on the spot as it always did.
 BADGE_REBUILD_IN_BACKGROUND = "test" not in sys.argv
+# The sign-in/404 artwork warm-up (views._queue_auth_artwork_warm) also needs
+# a worker, so the test suite skips it.
+AUTH_ART_WARM_IN_BACKGROUND = "test" not in sys.argv
 # Same reasoning as TENRAI_THROTTLE_ENABLED above, for tvmaze.py's own
 # _throttle - a release_sync test that touches several TV titles in one
 # go has no real TVmaze API to protect either.
@@ -435,14 +441,27 @@ SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=False)
 # instead (already captured by Docker's own log driver) regardless of
 # DEBUG, without ever putting a traceback in front of an end user - that
 # risk stays exactly DEBUG's job, untouched by this.
+# Every log record of every process (web, worker, scheduler, commands) is
+# cleaned of keys and tokens as it is made, so handlers Celery adds itself
+# (task loggers, print() output it routes to logging) are covered too.
+from tracker.redact import install_record_redaction  # noqa: E402
+
+install_record_redaction()
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
         "simple": {"format": "[{asctime}] {levelname} {name}: {message}", "style": "{"},
     },
+    # Keys, tokens, passwords and webhook URLs never reach a log: a failed
+    # request's URL (api_key=...) is hidden in the message and the
+    # traceback alike (tracker/redact.py).
+    "filters": {
+        "redact_secrets": {"()": "tracker.redact.RedactSecretsFilter"},
+    },
     "handlers": {
-        "console": {"class": "logging.StreamHandler", "formatter": "simple"},
+        "console": {"class": "logging.StreamHandler", "formatter": "simple", "filters": ["redact_secrets"]},
     },
     "root": {
         "handlers": ["console"],
@@ -506,6 +525,8 @@ SENTRY_DSN = env("SENTRY_DSN", default="")
 if SENTRY_DSN:
     import sentry_sdk
 
+    from tracker.redact import sentry_before_send
+
     sentry_sdk.init(
         dsn=SENTRY_DSN,
         environment=env("SENTRY_ENVIRONMENT", default="production"),
@@ -523,4 +544,7 @@ if SENTRY_DSN:
         # include cookies/usernames/IPs unless an operator deliberately
         # wants that level of detail for debugging.
         send_default_pii=env.bool("SENTRY_SEND_DEFAULT_PII", default=False),
+        # Keys and tokens in error messages and request URLs never leave
+        # the server (tracker/redact.py).
+        before_send=sentry_before_send,
     )

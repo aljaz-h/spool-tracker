@@ -444,9 +444,38 @@ def fill(profile, plan, now=None):
     return created
 
 
+def remove_exact_duplicates(profile):
+    """Deletes the copies an old planner bug left (on a rewatch it planned the
+    same block again on every load): slots with the same title, start, end,
+    status and episodes as an older one. The oldest is kept. A block added
+    by hand is never a copy - adding one is refused while any block that
+    isn't moved overlaps it, so it is always the oldest of its kind - and
+    moved blocks are left alone. Returns how many were deleted."""
+    seen, copies = set(), []
+    slots = (
+        ScheduledSlot.objects.filter(
+            profile=profile, status__in=[ScheduledSlot.Status.PLANNED, ScheduledSlot.Status.DONE]
+        )
+        .prefetch_related("episodes")
+        .order_by("id")
+    )
+    for slot in slots:
+        key = (slot.title_id, slot.start, slot.end, slot.status, frozenset(e.id for e in slot.episodes.all()))
+        if key in seen:
+            copies.append(slot.id)
+        else:
+            seen.add(key)
+    if copies:
+        ScheduledSlot.objects.filter(pk__in=copies).delete()
+    return len(copies)
+
+
 def rebuild(profile, plan, now=None):
-    """Drops every planned slot that has not started and plans again."""
+    """Drops every planned slot that has not started and plans again (an
+    automatic plan, after its settings changed). Exact copies of a block
+    are removed first (remove_exact_duplicates)."""
     now = now or timezone.now()
+    remove_exact_duplicates(profile)
     ScheduledSlot.objects.filter(profile=profile, status=ScheduledSlot.Status.PLANNED, start__gt=now).delete()
     return fill(profile, plan, now)
 
@@ -482,11 +511,22 @@ def reconcile(profile, now=None, moved=None):
     if not slots:
         return 0
     title_ids = {s.title_id for s in slots}
-    watched_eps = set(
-        WatchEvent.objects.filter(profile=profile, title_id__in=title_ids, episode__isnull=False).values_list(
-            "title_id", "episode_id"
-        )
-    )
+    # An episode counts as watched the way the planner's own episode feed
+    # sees it (completion.watch_anchor): every play on a first run, only this
+    # run's plays on a rewatch. Counting every play ever marked a rewatch
+    # block done the moment it was made - the feed still offered those
+    # episodes, so every fill planned the same block again (the Home
+    # "Tonight" duplicates).
+    plays_by_title = {}
+    for title_id, episode_id, season, number, at in WatchEvent.objects.filter(
+        profile=profile, title_id__in=title_ids, episode__isnull=False
+    ).values_list("title_id", "episode_id", "episode__season", "episode__episode", "watched_at"):
+        plays_by_title.setdefault(title_id, []).append((season, number, at))
+    run_done = {
+        # Specials (season 0) aren't part of a run: any play of one counts.
+        title_id: completion.watch_anchor(plays)[1] | {(s, e) for s, e, _at in plays if not s}
+        for title_id, plays in plays_by_title.items()
+    }
     watched_movies = set(
         WatchEvent.objects.filter(profile=profile, title_id__in=title_ids, episode__isnull=True).values_list(
             "title_id", flat=True
@@ -496,7 +536,8 @@ def reconcile(profile, now=None, moved=None):
     for slot in slots:
         eps = list(slot.episodes.all())
         if eps:
-            left = [e for e in eps if (slot.title_id, e.id) not in watched_eps]
+            done_keys = run_done.get(slot.title_id, set())
+            left = [e for e in eps if (e.season, e.episode) not in done_keys]
             done = not left
         else:
             left, done = [], slot.title_id in watched_movies
@@ -667,6 +708,7 @@ def mark_slot_watched(profile, slot, now=None):
     else:
         WatchEvent.objects.create(profile=profile, title=title, watched_at=now)
         rewatches.recompute_is_rewatch(profile, title, None)
+        completion.finish_movie_progress(profile, title)
     completion.sync_watchlist_removal(profile, title)
     recommendations.mark_title_watched(profile, title)
     slot.status = ScheduledSlot.Status.DONE
@@ -747,6 +789,22 @@ def _planned_minutes(slots):
     return sum(_minutes(s.end - s.start) for s in slots if s.status != ScheduledSlot.Status.MOVED)
 
 
+def _drop_echoes(slots):
+    """Leaves out the "done" copies an old planner bug made: on a rewatch it
+    marked each new block done at once and planned the same block again, so
+    some plans hold several slots with the same title, start and episodes.
+    The newest one is kept; nothing is deleted."""
+    def key(slot):
+        return (slot.title_id, slot.start, frozenset(e.id for e in slot.episodes.all()))
+
+    newest = {}
+    for slot in slots:
+        k = key(slot)
+        if k not in newest or slot.id > newest[k].id:
+            newest[k] = slot
+    return [s for s in slots if s.status != ScheduledSlot.Status.DONE or newest[key(s)] is s]
+
+
 def week_context(profile, plan, start_day, days, now=None):
     """Everything the week/day timeline template draws, positions in
     pixels from the top of the shown hour range."""
@@ -755,10 +813,12 @@ def week_context(profile, plan, start_day, days, now=None):
     today = now.astimezone(tz).date()
     day_list = [start_day + timedelta(days=i) for i in range(days)]
     lo, hi = _at(day_list[0], datetime.time(0, 0), tz), _at(day_list[-1] + timedelta(days=1), datetime.time(0, 0), tz)
-    slots = list(
-        ScheduledSlot.objects.filter(profile=profile, start__gte=lo, start__lt=hi)
-        .select_related("title")
-        .prefetch_related("episodes")
+    slots = _drop_echoes(
+        list(
+            ScheduledSlot.objects.filter(profile=profile, start__gte=lo, start__lt=hi)
+            .select_related("title")
+            .prefetch_related("episodes")
+        )
     )
     stamps_cache = {}
 
@@ -828,6 +888,94 @@ def week_context(profile, plan, start_day, days, now=None):
     }
 
 
+def upcoming(profile, now=None, days=4, limit=12):
+    """The next planned blocks as they are stored - Settings > My schedule's
+    "Your week with this" (mockup 33). Only reads: showing it never plans,
+    fills or rebuilds (that stays with the Calendar and Home). Blocks that
+    are done or were moved on are left out.
+    [{"date", "slots": [{"title", "start", "label"}]}] for up to `days` days
+    with something planned, at most `limit` blocks."""
+    now = now or timezone.now()
+    tz = selectors.profile_zoneinfo(profile)
+    slots = (
+        ScheduledSlot.objects.filter(profile=profile, status=ScheduledSlot.Status.PLANNED, end__gt=now)
+        .select_related("title")
+        .prefetch_related("episodes")
+        .order_by("start", "id")[:limit]
+    )
+    groups = []
+    for slot in slots:
+        start = slot.start.astimezone(tz)
+        if not groups or groups[-1]["date"] != start.date():
+            if len(groups) == days:
+                break
+            groups.append({"date": start.date(), "slots": []})
+        eps = list(slot.episodes.all())
+        if eps:
+            label = _episode_label(slot.title, eps)
+        elif slot.title.media_type == MediaType.MOVIE:
+            label = "Movie"
+        else:
+            label = _duration_label(_minutes(slot.end - slot.start))
+        groups[-1]["slots"].append({"title": slot.title, "start": start, "label": label})
+    return groups
+
+
+def _attach_watchers(profile, slots, views, day_start, day_end):
+    """Each Tonight row's "who's watching" (mockup 01): the profile itself,
+    then every other member who has the same title planned at an overlapping
+    time that evening. Like the schedule guide, others only count while they
+    share their activity; nobody else's plans are guessed. One query."""
+    others = list(
+        ScheduledSlot.objects.filter(
+            start__gte=day_start - timedelta(days=1), start__lt=day_end,
+            title_id__in={s.title_id for s in slots}, profile__share_activity=True,
+        )
+        .exclude(profile=profile)
+        .exclude(status=ScheduledSlot.Status.MOVED)
+        .select_related("profile")
+        .order_by("profile__display_name", "profile_id")
+    )
+    for slot, view in zip(slots, views):
+        watchers, seen = [profile], {profile.pk}
+        for other in others:
+            if (
+                other.profile_id not in seen
+                and other.title_id == slot.title_id
+                and other.start < slot.end
+                and slot.start < other.end
+            ):
+                watchers.append(other.profile)
+                seen.add(other.profile_id)
+        view["watchers"] = watchers
+
+
+def episode_slot(profile, episode, now=None, days=7):
+    """The episode page's "Tonight at home" tile (mockup 20): this profile's
+    next planned slot that holds this episode and hasn't ended, within the
+    next week, with who else at home has the title planned then (only
+    members who share their activity, like the Tonight card). None when
+    nothing is planned. Two queries."""
+    if episode is None:
+        return None
+    now = now or timezone.now()
+    slot = (
+        ScheduledSlot.objects.filter(
+            profile=profile, episodes=episode, status=ScheduledSlot.Status.PLANNED,
+            end__gt=now, start__lt=now + timedelta(days=days),
+        )
+        .order_by("start")
+        .first()
+    )
+    if slot is None:
+        return None
+    view = {"start": timezone.localtime(slot.start), "end": timezone.localtime(slot.end)}
+    _attach_watchers(profile, [slot], [view], slot.start, slot.end)
+    view["others"] = [p for p in view["watchers"] if p.pk != profile.pk]
+    view["today"] = view["start"].date() == timezone.localtime(now).date()
+    return view
+
+
 def tonight_context(profile, plan, now=None):
     """The Tonight card: today's remaining blocks and what is open, or - when
     today has nothing left - the next day with a plan."""
@@ -839,16 +987,19 @@ def tonight_context(profile, plan, now=None):
         day = today + timedelta(days=offset)
         window = window_for(plan, day.weekday())
         day_start, day_end = _at(day, datetime.time(0, 0), tz), _at(day + timedelta(days=1), datetime.time(0, 0), tz)
-        slots = list(
-            ScheduledSlot.objects.filter(profile=profile, start__gte=day_start, start__lt=day_end)
-            .exclude(status=ScheduledSlot.Status.MOVED)
-            .select_related("title")
-            .prefetch_related("episodes")
+        slots = _drop_echoes(
+            list(
+                ScheduledSlot.objects.filter(profile=profile, start__gte=day_start, start__lt=day_end)
+                .exclude(status=ScheduledSlot.Status.MOVED)
+                .select_related("title")
+                .prefetch_related("episodes")
+            )
         )
         live = [s for s in slots if s.status == ScheduledSlot.Status.DONE or s.end > now]
         if not live:
             continue
         views = [_slot_view(s, now, tz, lambda slot: True) for s in live]
+        _attach_watchers(profile, live, views, day_start, day_end)
         planned = [v for v in views if v["status"] == ScheduledSlot.Status.PLANNED]
         left_after = None
         if window and planned:
@@ -980,6 +1131,22 @@ def remaining_minutes(profile, plan, now=None):
             total += left * (details.get("episode_runtime") or _default_episode_minutes(title))
             counted += 1
     return total, counted
+
+
+def evening_hours(plan):
+    """The average free time on a free day, in hours (one decimal), for the
+    Finish line's "at 3.5 hours an evening" (mockup 08); None with no free days."""
+    spans = []
+    for weekday in range(7):
+        window = window_for(plan, weekday)
+        if window:
+            start = window[0].hour * 60 + window[0].minute
+            end = window[1].hour * 60 + window[1].minute
+            if end > start:
+                spans.append(end - start)
+    if not spans:
+        return None
+    return round(sum(spans) / len(spans) / 60, 1)
 
 
 def finish_date(plan, minutes, now, tz):

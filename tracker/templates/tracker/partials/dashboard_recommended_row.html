@@ -4,7 +4,7 @@
   {% if row and row.results %}
     <div class="media-row">
       {% for item in row.results %}
-        {% include "tracker/partials/discover_tile.html" with item=item %}
+        {% include "tracker/partials/discover_tile.html" with item=item home_meta=True %}
       {% endfor %}
     </div>
   {% else %}

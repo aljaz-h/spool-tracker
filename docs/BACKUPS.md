@@ -70,7 +70,7 @@ The credentials go in **Settings → Integrations** (or in `.env` as
 
 **Google Drive**
 
-1. In Google Cloud Console, create a project, then separately go to **APIs &
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, then separately go to **APIs &
    Services → Library**, search **Google Drive API**, and click **Enable**.
    This is its own step, not something creating OAuth credentials does for
    you — skip it and the OAuth connect flow itself still succeeds, but every
@@ -102,7 +102,7 @@ Backups go into a **Spool Backups** folder in the account's Drive.
 Simpler than Google here - there's no separate "enable the API" step and no
 test-user allowlist blocking anyone from connecting.
 
-1. At dropbox.com/developers/apps, create an app with **Scoped access** and an
+1. At [dropbox.com/developers/apps](https://www.dropbox.com/developers/apps), create an app with **Scoped access** and an
    **App folder**.
 2. Under Permissions, enable `files.content.write`, `files.content.read`,
    `files.metadata.read` and `account_info.read`.

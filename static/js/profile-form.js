@@ -41,7 +41,9 @@
       _seq: 0,
 
       get initial() { return (this.name.trim().charAt(0) || '?').toUpperCase(); },
-      get ink() { return inkFor(this.color); },
+      /* Q32: the stored key is drawn in its muted tone. */
+      get tone() { return (cfg.tones || {})[this.color] || this.color; },
+      get ink() { return inkFor(this.tone); },
       get bioCount() { return this.bio.length; },
       get bioOver() { return this.bio.length > cfg.bioMax; },
       get hasPhoto() { return !!this.photoUrl; },

@@ -159,22 +159,24 @@ def _walk_after(title, anchor, skip, details, today):
         for number in seasons:
             if number < anchor[0]:
                 continue
-            data = tmdb.get_season_details(tmdb_id, number)
+            data = tmdb.get_season_outline(tmdb_id, number)
             if not data or not data.get("episodes"):
                 if misses is not None and len(misses) > before:
                     return UNKNOWN
                 continue
             found_any = True
-            # A season TMDB lists with no dates at all (an obscure show) is
-            # taken as aired; otherwise an episode with no date is still to
-            # be announced.
+            # An episode with no date is still to be announced, unless its
+            # whole season has no dates (an obscure show) and something shows
+            # it did air (see _aired_without_dates).
             dated = any(ep.get("air_date") for ep in data["episodes"])
             for ep in sorted(data["episodes"], key=lambda e: e.get("episode_number") or 0):
                 key = (number, ep.get("episode_number"))
                 if key[1] is None or key <= anchor or key in skip:
                     continue
                 aired = _parse_date(ep.get("air_date"))
-                if (aired is None and dated) or (aired is not None and aired > today):
+                if aired is None and (dated or not _aired_without_dates(details, key, today)):
+                    return None
+                if aired is not None and aired > today:
                     return None
                 return {"season": key[0], "episode": key[1], "name": ep.get("name") or "", "runtime": ep.get("runtime")}
         if found_any:
@@ -188,6 +190,28 @@ def _walk_after(title, anchor, skip, details, today):
             continue
         return {"season": ep.season, "episode": ep.episode, "name": ep.name, "runtime": ep.runtime_minutes}
     return None
+
+
+ENDED_STATUSES = {"Ended", "Canceled", "Cancelled"}
+
+
+def _aired_without_dates(details, key, today):
+    """True when an episode in a season TMDB lists with no dates at all has
+    still surely aired: the show has ended, a later season has aired, or
+    TMDB's last episode to air is at or past it. Otherwise it is taken as
+    not aired yet (IT: Welcome to Derry's season 2 is listed, undated,
+    before it is released)."""
+    details = details or {}
+    if details.get("status") in ENDED_STATUSES:
+        return True
+    last = details.get("last_episode_to_air")
+    if last and (last.get("season"), last.get("episode")) >= key:
+        return True
+    for season in details.get("seasons") or []:
+        number, aired = season.get("season_number"), _parse_date(season.get("air_date"))
+        if number and number > key[0] and aired is not None and aired <= today:
+            return True
+    return False
 
 
 def episode_row(title, key):
@@ -220,7 +244,10 @@ def resolve_current_episode(profile, title, progress=None, plays=None, details=N
     point at, and whether that differs from the stored one. The stored one
     stays when a player is partway through it, or when the answer is
     UNKNOWN (cache-only, not cached yet). None when nothing aired is left
-    after the last episode watched."""
+    after the last episode watched; changed is then True when the stored
+    episode isn't the last one watched (a stored episode that hasn't aired,
+    like an undated S2E1, is cleared: the row goes back to the last one
+    watched)."""
     plays = episode_plays(profile, title) if plays is None else plays
     anchor, done = watch_anchor(plays)
     stored = progress.current_episode if progress is not None and progress.current_episode_id else None
@@ -237,7 +264,7 @@ def resolve_current_episode(profile, title, progress=None, plays=None, details=N
     if key is UNKNOWN:
         return stored, False
     if key is None:
-        return None, False
+        return None, stored is not None and (stored.season, stored.episode) != anchor
     if stored is not None and (stored.season, stored.episode) == (key["season"], key["episode"]):
         return stored, False
     return episode_row(title, key), True
@@ -313,25 +340,62 @@ def _season_offsets(details):
     return offsets, running
 
 
+def season_first_episode(season_episodes):
+    """The number TMDB gives a season's first episode: 1 for a show that
+    starts every season again at 1, the running count for one that numbers
+    on across seasons (Naruto's season 2 starts at 53, One Piece's at 62).
+    1 when the list is missing or empty."""
+    numbers = [e.get("episode_number") for e in season_episodes or [] if e.get("episode_number")]
+    return min(numbers) if numbers else 1
+
+
+def absolute_episode_number(offset, first, episode_number):
+    """The show-wide number filler data uses for TMDB's (season, episode):
+    the episodes in the seasons before it (offset) plus its place in its own
+    season, whichever way TMDB numbers the season (first: see
+    season_first_episode)."""
+    return offset + episode_number - first + 1
+
+
+def _absolute_numbers(title, details):
+    """{(season, episode): absolute number} for every regular episode, with
+    the keys TMDB really uses. A season whose list TMDB doesn't return is
+    taken to start at 1. Season 1 always does, so it isn't fetched."""
+    offsets, _ = _season_offsets(details)
+    counts = {s["season_number"]: s.get("episode_count") or 0 for s in details["seasons"] if s.get("season_number")}
+    tmdb_id = _tmdb_id(title)
+    numbers = {}
+    for season, offset in offsets.items():
+        first = 1
+        if season > 1 and tmdb_id:
+            first = season_first_episode((tmdb.get_season_outline(tmdb_id, season) or {}).get("episodes"))
+        for place in range(1, counts[season] + 1):
+            numbers[(season, first + place - 1)] = offset + place
+    return numbers
+
+
+def _filler_and_numbers(title, details):
+    """(filler keys, {(season, episode): absolute number}); both empty when
+    there is nothing to go on (see filler_episode_keys)."""
+    if title.media_type != MediaType.ANIME or not details:
+        return set(), {}
+    _offsets, running = _season_offsets(details)
+    if not running or running != details.get("number_of_episodes"):
+        return set(), {}
+    filler = _filler_numbers(title)
+    if not filler:
+        return set(), {}
+    numbers = _absolute_numbers(title, details)
+    return {key for key, absolute in numbers.items() if absolute in filler}, numbers
+
+
 def filler_episode_keys(title, details):
     """{(season, episode), ...} of an anime's filler and recap episodes, or an
     empty set for anything else, for an anime with no filler data, or when the
-    seasons don't add up to TMDB's episode total (no guessing)."""
-    if title.media_type != MediaType.ANIME or not details:
-        return set()
-    offsets, running = _season_offsets(details)
-    if not running or running != details.get("number_of_episodes"):
-        return set()
-    filler = _filler_numbers(title)
-    if not filler:
-        return set()
-    counts = {s["season_number"]: s.get("episode_count") or 0 for s in details["seasons"] if s.get("season_number")}
-    return {
-        (season, number)
-        for season, offset in offsets.items()
-        for number in range(1, counts[season] + 1)
-        if offset + number in filler
-    }
+    seasons don't add up to TMDB's episode total (no guessing). The keys are
+    TMDB's own, for both ways TMDB numbers seasons (see
+    season_first_episode)."""
+    return _filler_and_numbers(title, details)[0]
 
 
 def canon_complete(profile, title, details, watched_keys=None):
@@ -340,12 +404,11 @@ def canon_complete(profile, title, details, watched_keys=None):
     Only ever True for an anime that has filler data (see filler_episode_keys).
     watched_keys, when given, is the already-loaded set of watched
     (season, episode) pairs, so no query is needed."""
-    filler_keys = filler_episode_keys(title, details)
+    filler_keys, numbers = _filler_and_numbers(title, details)
     if not filler_keys:
         return False
-    offsets, _ = _season_offsets(details)
     total = details["number_of_episodes"]
-    filler = {offsets[season] + number for season, number in filler_keys}
+    filler = {numbers[key] for key in filler_keys}
     canon = set(range(1, total + 1)) - filler
     if not canon:
         return False
@@ -355,7 +418,7 @@ def canon_complete(profile, title, details, watched_keys=None):
             .values_list("episode__season", "episode__episode")
             .distinct()
         )
-    watched = {offsets[season] + episode for season, episode in watched_keys if season in offsets}
+    watched = {numbers[key] for key in watched_keys if key in numbers}
     return canon <= watched
 
 
@@ -480,6 +543,16 @@ def resync_completed_profiles(title):
     ).values_list("profile_id", flat=True)
     for profile in Profile.objects.filter(id__in=completed_profile_ids):
         sync_show_completion(profile, title)
+
+
+def finish_movie_progress(profile, title):
+    """A movie marked watched in the app is no longer in progress: its
+    Continue watching row (and the Home hero, "161 min left") go away, the
+    same way a scrobble that reaches the end clears it. Shows settle through
+    sync_show_completion instead; a movie that was dropped or only planned is
+    left alone."""
+    if title.media_type == MediaType.MOVIE:
+        WatchProgress.objects.filter(profile=profile, title=title, status=WatchProgress.Status.WATCHING).delete()
 
 
 def sync_watchlist_removal(profile, title):

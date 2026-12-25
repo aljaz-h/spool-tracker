@@ -26,13 +26,18 @@
       <label class="seg-item cursor-pointer">
         <input type="radio" name="type" value="anime" class="sr-only" {% if type_filter == "anime" %}checked{% endif %}>Anime
       </label>
+      {% if type_filter == "shows" %}{# Only reached from Stats' "See all" under TV and anime. #}
+        <label class="seg-item cursor-pointer">
+          <input type="radio" name="type" value="shows" class="sr-only" checked>TV and anime
+        </label>
+      {% endif %}
     </div>
     {% comment %}
       Debounced-as-you-type instead of the form's own change-on-blur
-      default (matches what "search bar" usually means) - its own
-      hx-trigger overrides the form's for issuing the request, inheriting
-      hx-get/hx-target/hx-push-url from the form same as every other
-      field here. @change.stop keeps the native change event (still
+      default (matches what "search bar" usually means). It carries its
+      own hx-get (htmx 2 doesn't inherit a parent form's request onto a
+      field's own trigger) and swaps only the results, so the field keeps
+      its focus and caret while you type. @change.stop keeps the native change event (still
       fires on blur) from ALSO bubbling into the form's own
       hx-trigger="change" listener, which would otherwise double-fire
       the request.
@@ -43,12 +48,14 @@
         type="text" name="q" value="{{ query }}"
         placeholder="Search history"
         aria-label="Search history"
-        hx-trigger="input changed delay:400ms, search"
+        hx-get="{{ history_base_url }}" hx-target="#history-content" hx-push-url="true"
+        hx-include="closest form" hx-trigger="input changed delay:400ms, search"
         @change.stop=""
       >
     </label>
   </div>
   <input type="hidden" name="title" value="{{ title_filter.pk|default:"" }}">
+  <input type="hidden" name="month" value="{% if month_filter %}{{ month_filter|date:"Y-m" }}{% endif %}">
   <div class="flex gap-2.5 flex-wrap items-center">
     {% comment %}
       Who: the household profiles whose history you can open (your own,

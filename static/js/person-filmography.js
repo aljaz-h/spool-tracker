@@ -18,6 +18,10 @@
   const statusLine = root.querySelector('[data-pf-status]');
   const limits = { grid: +root.dataset.limitGrid || 18, list: +root.dataset.limitList || 15 };
 
+  // Grid, newest first (mockup 21): each decade shows this many, with its own Show all.
+  const perDecade = +root.dataset.limitDecade || 12;
+  const openDecades = new Set();
+
   const state = {
     tab: 'all', watch: 'all', type: 'all', sort: 'newest', expanded: false,
     view: root.dataset.view === 'list' ? 'list' : 'grid',
@@ -59,7 +63,33 @@
 
     const gridNodes = [];
     const visible = sortedGrid.slice(0, shown);
-    if (state.view === 'grid') {
+    const byDecadeMode = state.view === 'grid' && state.sort === 'newest';
+    if (byDecadeMode) {
+      const order = [];
+      const byDecade = {};
+      sortedGrid.forEach((el) => {
+        const d = el.dataset.decade;
+        if (!byDecade[d]) { byDecade[d] = []; order.push(d); }
+        byDecade[d].push(el);
+      });
+      order.forEach((d) => {
+        const items = byDecade[d];
+        const open = openDecades.has(d);
+        gridNodes.push(decadeHeading(d, items), ...(open ? items : items.slice(0, perDecade)));
+        if (items.length > perDecade) {
+          const wrap = document.createElement('div');
+          wrap.className = 'pf-decade-more';
+          const more = document.createElement('button');
+          more.type = 'button';
+          more.className = 'pf-pill';
+          more.dataset.pfDecadeMore = d;
+          more.setAttribute('aria-expanded', String(open));
+          more.textContent = open ? 'Show fewer' : `Show all ${items.length}`;
+          wrap.append(more);
+          gridNodes.push(wrap);
+        }
+      });
+    } else if (state.view === 'grid') {
       const byDecade = {};
       sortedGrid.forEach((el) => { (byDecade[el.dataset.decade] = byDecade[el.dataset.decade] || []).push(el); });
       let lastDecade = null;
@@ -81,7 +111,7 @@
     }
 
     emptyLine.hidden = total > 0;
-    moreWrap.hidden = total <= limit;
+    moreWrap.hidden = byDecadeMode || total <= limit;
     moreButton.textContent = state.expanded ? 'Show fewer credits' : `Show all ${total} credits`;
     statusLine.textContent = `${total} credit${total === 1 ? '' : 's'} shown`;
   }
@@ -111,6 +141,13 @@
     else if (button.dataset.pfType !== undefined) { state.type = button.dataset.pfType; state.expanded = false; setPressed('[data-pf-type]', 'pfType', state.type); refresh(); }
     else if (button.dataset.pfView !== undefined) setView(button.dataset.pfView);
     else if (button.hasAttribute('data-pf-more')) { state.expanded = !state.expanded; refresh(); }
+    else if (button.dataset.pfDecadeMore !== undefined) {
+      const d = button.dataset.pfDecadeMore;
+      if (openDecades.has(d)) openDecades.delete(d); else openDecades.add(d);
+      refresh();
+      const again = [...root.querySelectorAll('[data-pf-decade-more]')].find((b) => b.dataset.pfDecadeMore === d);
+      if (again) again.focus();
+    }
   });
   root.querySelector('[data-pf-sort]').addEventListener('change', (event) => {
     state.sort = event.target.value;

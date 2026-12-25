@@ -3,6 +3,6 @@
 <span class="menu-row-hint" id="nc-tv" hx-swap-oob="true">{% if nc.tv_watching %}{{ nc.tv_watching }} watching{% endif %}</span>
 <span class="menu-row-hint" id="nc-anime" hx-swap-oob="true">{% if nc.anime_watching %}{{ nc.anime_watching }} watching{% endif %}</span>
 <span class="menu-row-hint" id="nc-plays" hx-swap-oob="true">{% if nc.plays_today %}{{ nc.plays_today }} today{% endif %}</span>
-<span class="menu-row-hint" id="nc-hours" hx-swap-oob="true">{% if nc.hours_this_month %}{{ nc.hours_this_month }}h this month{% endif %}</span>
+<span class="menu-row-hint" id="nc-hours" hx-swap-oob="true">{% if nc.hours_this_month %}{{ nc.hours_this_month }}h<span class="sr-only"> this month</span>{% endif %}</span>
 <span class="menu-row-hint" id="nc-household" hx-swap-oob="true">{% if nc.household_today %}{{ nc.household_today }} today{% endif %}</span>
 <span class="menu-row-hint" id="nc-badges" hx-swap-oob="true">{% if nc.badges_earned %}{{ nc.badges_earned }}{% endif %}</span>

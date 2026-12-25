@@ -1,4 +1,10 @@
 {% load tracker_extras ui icons activity_ui %}
+{% if month_filter %}
+  <div class="mb-6">
+    <a href="?type={{ type_filter }}&period={{ period }}&sort={{ sort }}&q={{ query|urlencode }}{% if title_filter %}&title={{ title_filter.pk }}{% endif %}" hx-get="?type={{ type_filter }}&period={{ period }}&sort={{ sort }}&q={{ query|urlencode }}{% if title_filter %}&title={{ title_filter.pk }}{% endif %}" hx-target="#history-content" hx-push-url="true"
+       class="filter-chip cursor-pointer" aria-label="Clear month filter">Filtered to <b class="font-semibold">{{ month_filter|date:"F Y" }}</b> &times;</a>
+  </div>
+{% endif %}
 {% if title_filter %}
   <div class="mb-6">
     <a href="?type={{ type_filter }}&period={{ period }}&sort={{ sort }}&q={{ query|urlencode }}" hx-get="?type={{ type_filter }}&period={{ period }}&sort={{ sort }}&q={{ query|urlencode }}" hx-target="#history-content" hx-push-url="true"
@@ -8,7 +14,7 @@
 {% if not profile %}
   <p class="text-ink-faint text-sm">Your account isn't linked to a household profile yet.</p>
 {% elif not day_groups and not title_rows %}
-  {% if type_filter == "all" and period == "all" and not query and not title_filter %}
+  {% if type_filter == "all" and period == "all" and not query and not title_filter and not month_filter %}
     {# Mockup 27 "No plays yet": nothing logged at all. #}
     {% if is_own_history %}
       {% url 'settings' as settings_url %}
@@ -48,7 +54,7 @@
         </div>
         <div class="dash-tile hist-day-tile">
           <div class="dash-tile-head">
-            <h2 id="hist-day-{{ group.date|date:'Ymd' }}" class="dash-tile-title">{{ group.date|day_header }}</h2>
+            <h2 id="hist-day-{{ group.date|date:'Ymd' }}" class="dash-tile-title">{% with h=group.date|day_header %}{{ h }}{% if ", " not in h %}<span class="sr-only">, {{ group.date|date:"F j, Y" }}</span>{% endif %}{% endwith %}</h2>
             <span class="text-sm text-ink-dim tabular-nums">{{ group|day_summary }}</span>
           </div>
           <div class="hist-cards">

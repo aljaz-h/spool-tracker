@@ -88,7 +88,7 @@
                 {% if g.watched %}<span class="ep-cell-check" title="Watched">{% icon "check" "w-4 h-4" %}<span class="sr-only">Watched</span></span>{% endif %}
               </span>
               <span class="ep-cell-name">{{ g.number }}. {{ g.name }}</span>
-              <span class="ep-cell-sub{% if g.this %} is-this{% endif %}">{% if g.this %}This one{% elif g.watched %}Watched{% elif g.aired %}{{ g.aired|date:"M j" }}{% endif %}</span>
+              <span class="ep-cell-sub{% if g.this %} is-this{% endif %}">{% if g.this %}This one{% elif g.watched %}Watched{% elif g.aired %}{% if g.aired.year == today.year %}{{ g.aired|date:"M j" }}{% else %}{{ g.aired|date:"M j, Y" }}{% endif %}{% endif %}</span>
             </a>
           {% endfor %}
         </div>
@@ -114,21 +114,33 @@
     {% endif %}
 
     {% if people %}
-      <section class="dash-tile" aria-labelledby="ep-people-h">
+      <section class="dash-tile" aria-labelledby="ep-people-h" x-data="{ all: false }">
         <div class="dash-tile-head">
           <h2 id="ep-people-h" class="dash-tile-title">In this episode</h2>
-          <a class="dash-tile-link" href="{% url 'title_detail' title.pk %}#cast">All {{ people|length }}</a>
+          {% if people|length > 6 %}<button type="button" class="dash-tile-link" @click="all = !all" :aria-expanded="all.toString()" aria-controls="ep-people"><span x-show="!all">All {{ people|length }}</span><span x-show="all" x-cloak>Fewer</span></button>{% endif %}
         </div>
-        <div class="tl-people scroll-row">
+        <div id="ep-people" class="tl-people" :class="all ? 'ep-people-all' : 'scroll-row'">
           {% for person in people %}
             {% include "tracker/partials/title_person.html" with person=person role=person.role card=True %}
           {% endfor %}
         </div>
+        <a class="ep-people-show" href="{% url 'title_detail' title.pk %}#cast">The show's cast and crew{% icon "chevron-right" "w-4 h-4" %}</a>
       </section>
     {% endif %}
   </div>
 
   <aside class="tl-rail min-w-0">
+    {% if tonight_slot %}
+      {# Tonight at home (mockup 20): this episode's next planned slot. #}
+      <section class="dash-tile tl-card" aria-labelledby="ep-tonight-h">
+        <h2 id="ep-tonight-h" class="dash-tile-title">{% if tonight_slot.today %}Tonight at home{% else %}At home {{ tonight_slot.start|date:"l" }}{% endif %}</h2>
+        <div class="tl-release-row">
+          {% icon "calendar-days" "w-5 h-5 text-primary flex-none" %}
+          <span class="min-w-0"><span class="block">{{ tonight_slot.start|time:"H:i" }} to {{ tonight_slot.end|time:"H:i" }}</span><span class="block text-[0.8125rem] text-ink-dim">{% if tonight_slot.others %}With {% for p in tonight_slot.others %}{{ p.display_name }}{% if not forloop.last %}{% if forloop.revcounter == 2 %} and {% else %}, {% endif %}{% endif %}{% endfor %}, in{% else %}In{% endif %} your schedule</span></span>
+        </div>
+        <a href="{% url 'calendar' %}?tab=schedule" class="btn btn-soft min-h-11 w-full mt-4">Show my schedule</a>
+      </section>
+    {% endif %}
     {% if household %}
       <section class="dash-tile tl-card" aria-labelledby="ep-house-h">
         <h2 id="ep-house-h" class="dash-tile-title">Household</h2>
@@ -143,19 +155,7 @@
       </section>
     {% endif %}
 
-    {% if providers %}
-      <section class="dash-tile tl-card">
-        <h2 class="dash-tile-title">Where to watch</h2>
-        <div class="tl-providers">
-          {% for p in providers %}
-            <div class="tl-provider">
-              <div class="tl-provider-logo"{% if p.logo_url %} style="background-image:url('{{ p.logo_url|tmdb_size:'w92' }}')"{% endif %}></div>
-              <span>{{ p.name }}</span>
-            </div>
-          {% endfor %}
-        </div>
-      </section>
-    {% endif %}
+    {% include "tracker/partials/title_x_providers.html" with watch_providers=providers release_rows=None pending=False oob=False %}
 
     <section class="dash-tile tl-card" aria-labelledby="ep-details-h">
       <h2 id="ep-details-h" class="dash-tile-title">Details</h2>

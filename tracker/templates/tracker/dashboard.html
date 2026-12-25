@@ -15,85 +15,125 @@
 {% else %}
   {% comment %}
     Home (mockup 01). The hero is the first title in Continue watching; the
-    rest of Continue watching is one row under it. Then tiles in pairs, a
-    narrow one beside a wide one (app.css .dash-pair): when a tile has
-    nothing to show it is left out (or, for a tile that loads late, removes
-    itself) and its partner takes the full width. Nothing on this page
+    rest of Continue watching is one row under it. Then tiles in rows of a
+    narrow one beside a wide one (app.css .dash-grid, the script below it):
+    when a tile has nothing to show it is left out (or, for a tile that
+    loads late, removes itself) and the rows are made again. Nothing on this page
     waits on TMDB (views.dashboard).
   {% endcomment %}
   {% include "tracker/partials/dashboard_top.html" %}
 
-  <div class="dash-rows">
-    {# Tonight (My schedule, only when it's on) beside the Watchlist. #}
-    <div class="dash-pair">
-      {% if schedule_enabled %}
-        <section class="dash-tile dash-narrow" aria-labelledby="dash-tonight">
-          <div class="dash-tile-head">
-            <h2 id="dash-tonight" class="dash-tile-title">Tonight</h2>
-            <a href="{% url 'calendar' %}?tab=schedule" class="dash-tile-link">My schedule</a>
-          </div>
-          <div class="dash-tonight" hx-get="{% url 'schedule_tonight' %}" hx-trigger="load" hx-swap="innerHTML">
-            {% include "tracker/partials/skeleton_tonight.html" %}
-          </div>
-        </section>
-      {% endif %}
-      <section class="dash-tile dash-wide" aria-labelledby="dash-watchlist">
+  {# Mockup 01: rows of a narrow tile and a wide one, in this order. The script after the grid pairs tiles of different sizes so the fewest tiles are alone on a row; a tile with no partner takes the whole row. So without household recommendations At home sits bottom left with Start watching beside it. #}
+  <div class="dash-grid">
+    {% if schedule_enabled %}
+      <section class="dash-tile dash-narrow" aria-labelledby="dash-tonight">
         <div class="dash-tile-head">
-          <h2 id="dash-watchlist" class="dash-tile-title">Watchlist{% if watchlist_count %}<span class="dash-tile-count">{{ watchlist_count }}</span>{% endif %}</h2>
-          {% if watchlist_items %}
-            <span class="flex items-center gap-5">
-              <a href="{% url 'surprise_me' %}?next={{ request.path|urlencode }}" class="dash-tile-link inline-flex items-center gap-1.5">{% icon "sparkles" "w-4 h-4" %}Surprise me</a>
-              <a href="{% url 'lists' %}" class="dash-tile-link">See all</a>
-            </span>
-          {% endif %}
+          <h2 id="dash-tonight" class="dash-tile-title">Tonight</h2>
+          {# "Free until 23:00" - filled by the Tonight block below (schedule_tonight.html); "Show my schedule" sits at the tile's foot. #}
+          <span id="dash-tonight-corner" class="dash-tile-link dash-tonight-corner"></span>
         </div>
-        {% if watchlist_items %}
-          <div class="media-row">
-            {% for item in watchlist_items %}
-              {% include "tracker/partials/poster_card.html" with title=item.title show_ratings=True width_class="min-w-0" %}
-            {% endfor %}
-          </div>
-        {% else %}
-          <p class="text-ink-dim">Your watchlist is empty. Add something to see it here.</p>
-        {% endif %}
+        <div class="dash-tonight" hx-get="{% url 'schedule_tonight' %}" hx-trigger="load" hx-swap="innerHTML">
+          {% include "tracker/partials/skeleton_tonight.html" %}
+        </div>
       </section>
-    </div>
-
-    {# Trending this week (TMDB, loads late) beside Up next. #}
-    <div class="dash-pair">
-      {% url 'dashboard_trending' as trending_url %}
-      {% include "tracker/partials/lazy_block.html" with url=trending_url trigger="load" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Trending this week" label="what's trending" %}
-      {% include "tracker/partials/dashboard_up_next.html" %}
-    </div>
-
-    {# This month beside Recommended for you (Movies / TV / Anime, TMDB, loads late). #}
-    <div class="dash-pair">
-      {% include "tracker/partials/dashboard_monthly_stats.html" %}
-      {% include "tracker/partials/dashboard_recommended_tile.html" %}
-    </div>
-
-    {# Recommended at home (from people in the household) beside At home (their activity, loads late). #}
-    <div class="dash-pair">
-      {% include "tracker/partials/dashboard_recommendations.html" %}
-      {% if has_household %}
-        {% url 'dashboard_social_activity' as social_activity_url %}
-        {% include "tracker/partials/lazy_block.html" with url=social_activity_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" skeleton="tracker/partials/skeleton_tile_list.html" heading="At home" label="household activity" %}
+    {% endif %}
+    <section class="dash-tile dash-wide" aria-labelledby="dash-watchlist">
+      <div class="dash-tile-head">
+        <h2 id="dash-watchlist" class="dash-tile-title">Watchlist{% if watchlist_count %}<span class="dash-tile-count">{{ watchlist_count }}</span>{% endif %}</h2>
+        {% if watchlist_items %}
+          <span class="flex items-center gap-5">
+            <a href="{% url 'surprise_me' %}?next={{ request.path|urlencode }}" class="dash-tile-link inline-flex items-center gap-1.5">{% icon "sparkles" "w-4 h-4" %}Surprise me</a>
+            <a href="{% if watchlist_pk %}{% url 'list_detail' watchlist_pk %}{% else %}{% url 'lists' %}{% endif %}" class="dash-tile-link">See all</a>
+          </span>
+        {% endif %}
+      </div>
+      {% if watchlist_items %}
+        <div class="media-row">
+          {% for item in watchlist_items %}
+            {% include "tracker/partials/poster_card.html" with title=item.title show_ratings=True width_class="min-w-0" home_meta=True %}
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="text-ink-dim">Your watchlist is empty. Add something to see it here.</p>
       {% endif %}
-    </div>
-
-    {# Not in the mockup, kept: Recently watched beside On this day, Start watching, Featured lists. #}
-    <div class="dash-pair">
-      {% url 'dashboard_recently_watched' as recently_watched_url %}
-      {% include "tracker/partials/lazy_block.html" with url=recently_watched_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Recently watched" label="your recently watched" %}
-      {% url 'dashboard_on_this_day' as on_this_day_url %}
-      {% include "tracker/partials/lazy_block.html" with url=on_this_day_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" skeleton="tracker/partials/skeleton_tile_list.html" heading="On this day" label="On this day" %}
-    </div>
-    <div class="dash-pair">
-      {% url 'dashboard_start_watching' as start_watching_url %}
-      {% include "tracker/partials/lazy_block.html" with url=start_watching_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Start watching" label="Start watching" %}
-    </div>
+    </section>
+    {% url 'dashboard_trending' as trending_url %}
+    {% include "tracker/partials/lazy_block.html" with url=trending_url trigger="load" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Trending this week" label="what's trending" %}
+    {% include "tracker/partials/dashboard_up_next.html" %}
+    {% include "tracker/partials/dashboard_monthly_stats.html" %}
+    {# Because you finished X, or Recommended for you when there is nothing (TMDB, loads late). #}
+    {% url 'dashboard_because' as because_url %}
+    {% include "tracker/partials/lazy_block.html" with url=because_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Because you finished" label="recommendations" %}
+    {% include "tracker/partials/dashboard_recommendations.html" %}
+    {% if has_household %}
+      {% url 'dashboard_social_activity' as social_activity_url %}
+      {% include "tracker/partials/lazy_block.html" with url=social_activity_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" pair="keep" skeleton="tracker/partials/skeleton_tile_list.html" heading="At home" label="household activity" %}
+    {% endif %}
+    {% url 'dashboard_start_watching' as start_watching_url %}
+    {% include "tracker/partials/lazy_block.html" with url=start_watching_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Start watching" label="Start watching" %}
+    {# Not in the mockup, kept: Recently watched beside On this day, then Featured lists. #}
+    {% url 'dashboard_recently_watched' as recently_watched_url %}
+    {% include "tracker/partials/lazy_block.html" with url=recently_watched_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Recently watched" label="your recently watched" %}
+    {% url 'dashboard_on_this_day' as on_this_day_url %}
+    {% include "tracker/partials/lazy_block.html" with url=on_this_day_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" skeleton="tracker/partials/skeleton_tile_list.html" heading="On this day" label="On this day" %}
     {% include "tracker/partials/dashboard_featured_lists.html" %}
   </div>
+  <script>
+    // Home tiles (mockup 01): every row is a narrow tile and a wide one, in
+    // the order above. A tile pairs with the one right after it when they
+    // differ in size; one with no partner (its partner had nothing to show,
+    // or two of a size meet) takes the whole row. A block that loads late
+    // and comes back empty is gone from the grid, so the rows are worked
+    // out again whenever the grid changes. Only grid positions are set
+    // (no element moves, so htmx triggers and Alpine state stay); without
+    // this script the tiles still flow in order.
+    window.spoolPackDash = window.spoolPackDash || function (grid) {
+      var kind = function (el) {
+        return el.classList.contains("dash-narrow") ? "narrow" : el.classList.contains("dash-wide") ? "wide" : "full";
+      };
+      var span = { narrow: 1, wide: 3, full: 4 };
+      var tiles = Array.prototype.filter.call(grid.children, function (el) {
+        return el.nodeType === 1 && el.tagName !== "SCRIPT" && !el.hidden && el.getClientRects().length;
+      });
+      // Fewest tiles alone on a row, except that a tile with data-dash-pair="keep" always has the tile
+      // after it beside it: Recommended at home keeps At home, and At home keeps Start watching unless
+      // Recommended at home took it. When two ways are equally good, the earlier pair wins.
+      var fits = function (a, b) { var x = kind(a), y = b ? kind(b) : null; return x !== "full" && y && y !== "full" && x !== y; };
+      var keeps = [];
+      for (var k = 0; k < tiles.length; k++) {
+        keeps[k] = tiles[k].dataset.dashPair === "keep" && fits(tiles[k], tiles[k + 1]) && !keeps[k - 1];
+      }
+      var cost = [], pick = [], n = tiles.length;
+      cost[n] = 0; cost[n + 1] = 0;
+      for (var j = n - 1; j >= 0; j--) {
+        var alone = 1 + cost[j + 1];
+        var ok = fits(tiles[j], tiles[j + 1]) && !keeps[j + 1];
+        var pair = ok ? cost[j + 2] : Infinity;
+        if (keeps[j]) alone = Infinity;
+        pick[j] = pair <= alone; cost[j] = Math.min(pair, alone);
+      }
+      var row = 1;
+      for (var i = 0; i < n; i++) {
+        var a = tiles[i], ka = kind(a);
+        if (pick[i]) {
+          var b = tiles[i + 1], kb = kind(b);
+          a.style.setProperty("--dr", row); a.style.setProperty("--dc", 1); a.style.setProperty("--ds", span[ka]);
+          b.style.setProperty("--dr", row); b.style.setProperty("--dc", 1 + span[ka]); b.style.setProperty("--ds", span[kb]);
+          i++;
+        } else {
+          a.style.setProperty("--dr", row); a.style.setProperty("--dc", 1); a.style.setProperty("--ds", 4);
+        }
+        row++;
+      }
+      grid.dataset.packed = row - 1;
+    };
+    (function () {
+      var grid = document.currentScript && document.currentScript.previousElementSibling;
+      if (!grid || !grid.classList.contains("dash-grid")) return;
+      window.spoolPackDash(grid);
+      new MutationObserver(function () { window.spoolPackDash(grid); }).observe(grid, { childList: true });
+    })();
+  </script>
 {% endif %}
 
 {% endblock %}

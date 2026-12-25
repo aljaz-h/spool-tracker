@@ -42,13 +42,13 @@
       </span>
       <a :href="'{% url 'search' %}?q=' + encodeURIComponent(q.trim())" class="sq-all" x-show="q.trim().length > 1">See all results</a>
     </div>
-    <p class="sq-toast" role="status" x-show="toast" x-text="toast"></p>
+    <p class="sq-toast" role="status" x-show="toast"><span x-text="toast"></span><a x-show="toastLink" x-cloak :href="toastLink" class="sq-toast-link">Show it</a></p>
   </div>
 </div>
 <script>
   function spoolSearch() {
     return {
-      open: false, q: '', type: 'all', menu: false, menuName: '', menuRow: null, toast: '', seq: 0, lastFocus: null,
+      open: false, q: '', type: 'all', menu: false, menuName: '', menuRow: null, toast: '', toastLink: '', seq: 0, lastFocus: null,
       show() {
         if (this.open) return;
         this.lastFocus = document.activeElement;
@@ -81,11 +81,11 @@
           this.$refs.body.innerHTML = await resp.text();
         } catch (e) { /* keep the last rows */ }
       },
-      say(text) { this.toast = text; clearTimeout(this._t); this._t = setTimeout(() => { this.toast = ''; }, 3200); },
+      say(text, link) { this.toast = text; this.toastLink = link || ''; clearTimeout(this._t); this._t = setTimeout(() => { this.toast = ''; this.toastLink = ''; }, link ? 6000 : 3200); },
       csrf() { return document.cookie.match(/csrftoken=([^;]+)/)?.[1] || ''; },
-      async post(url, data) {
+      async post(url, data, extra) {
         const body = new URLSearchParams(data || {});
-        return fetch(url, { method: 'POST', body, headers: { 'X-CSRFToken': this.csrf() } });
+        return fetch(url, { method: 'POST', body, headers: { 'X-CSRFToken': this.csrf(), ...(extra || {}) } });
       },
       async watch(row) {
         if (!row.dataset.watch) { this.say('Open the title to mark an episode watched'); return; }
@@ -106,9 +106,14 @@
         const row = this.menuRow; if (!row) return;
         const url = row.dataset.listUrl.replace('/0/', '/' + button.dataset.listId + '/');
         const data = row.dataset.listTitleId ? { title_id: row.dataset.listTitleId } : {};
-        const resp = await this.post(url, data);
+        const resp = await this.post(url, data, { 'X-Spool-Overlay': '1' });
         this.menu = false;
-        this.say(resp.ok ? 'Added ' + row.dataset.name + ' to ' + button.textContent : 'Couldn\'t add it');
+        if (resp.ok && resp.headers.get('X-Spool-Already-On-List')) {
+          // Mockup 29: nothing changed - say so, and offer the list.
+          this.say(row.dataset.name + ' was already on ' + button.textContent, '/lists/' + button.dataset.listId + '/');
+        } else {
+          this.say(resp.ok ? 'Added ' + row.dataset.name + ' to ' + button.textContent : 'Couldn\'t add it');
+        }
         row.focus();
       },
       escape(e) {

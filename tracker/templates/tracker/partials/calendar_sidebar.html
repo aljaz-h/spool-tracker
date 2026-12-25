@@ -34,6 +34,12 @@
     {% ui_empty_state "Nothing coming up" "New episodes of shows you're watching will appear here." icon="calendar-days" size="page" action_label="Find a show" action_url=tv_url %}
   {% endif %}
 {% else %}
+  {% if agenda_only_shared %}
+    {# Q13: nothing of the viewer's own is coming up; what follows is only on others' shared lists. #}
+    {% url 'tv' category="trending" as tv_url %}
+    {% ui_empty_state "Nothing coming up" "New episodes of shows you're watching will appear here." icon="calendar-days" action_label="Find a show" action_url=tv_url %}
+    <h2 class="subhead mt-6 mb-2.5">On shared lists</h2>
+  {% endif %}
   {% for group in agenda_groups %}
     <div class="{% if not forloop.first %}mt-5{% endif %}">
       <div

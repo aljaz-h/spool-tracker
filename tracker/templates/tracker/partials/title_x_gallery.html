@@ -28,7 +28,7 @@
     {% endcomment %}
     {{ gallery_image_urls|json_script:"gallery-image-urls" }}
     <section>
-    <div class="section-head"><h2 class="section-title">Media</h2></div>
+    <div class="section-head"><h2 class="section-title">Media</h2>{% if gallery_items|length > 5 %}<span class="dash-tile-note">All {{ gallery_items|length }}</span>{% endif %}</div>
     <div
       class="relative"
       x-data="{

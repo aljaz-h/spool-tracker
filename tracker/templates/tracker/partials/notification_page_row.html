@@ -1,15 +1,15 @@
 {% load tracker_extras icons %}
 {% comment %}
   One row of the full notifications page (notifications.html, mockup 03).
-  context: n (Notification with .display_message, select_related title and
-  release_schedule); is_today (the row's day is today: "2 hours ago",
-  otherwise the clock time, as the day label above already says the date);
-  active_profile and changelog_url come from the context processor.
+  context: n (Notification with .display_message, .action and .episode_line -
+  views._attach_notification_actions); when ("ago" today: "2h ago", "clock"
+  yesterday, "day" further back: "Sun, Dec 20" - views._notification_week_buckets);
+  watchlist_pk; active_profile and changelog_url come from the context processor.
 
   data-cat feeds the page's category rail: releases, household, system.
   Kinds outside those three (watchlist time capsule, Wrapped ready) show
-  under All only. Dismiss is mark-as-read, a plain POST that comes back to
-  this page (see views.mark_notification_read's non-HTMX branch).
+  under All only. The tick marks an unread row read; Remove takes the row off
+  (views.remove_notification). Both are plain POSTs that come back to this page.
 {% endcomment %}
 <div
   data-ntf-item data-notification-row
@@ -41,10 +41,28 @@
       {% endif %}
       {% if not n.read %}<span class="unread-dot" aria-hidden="true"></span><span class="sr-only">Unread.</span>{% endif %}
     </p>
+    {% if n.episode_line and n.kind == "new_release" %}<p class="ntf-sub">{{ n.episode_line }} is out.</p>{% endif %}
     <p class="ntf-when">
-      {% if is_today %}{{ n.created_at|short_timesince }} ago{% elif active_profile.time_format == "24h" %}{{ n.created_at|time:"H:i" }}{% else %}{{ n.created_at|time:"g:i A" }}{% endif %}
+      {% if when == "ago" %}{{ n.created_at|short_timesince }} ago{% elif when == "day" %}{{ n.created_at|date:"D, M j" }}{% elif active_profile.time_format == "24h" %}{{ n.created_at|time:"H:i" }}{% else %}{{ n.created_at|time:"g:i A" }}{% endif %}
     </p>
   </div>
+  {% if n.action.kind == "mark_watched" %}
+    <div class="flex-none max-sm:hidden" x-data="{ done: false }">
+      <button type="button" class="btn btn-soft min-h-10" x-show="!done"
+        hx-post="{% url 'episode_mark_watched' n.title_id n.action.episode.season n.action.episode.episode %}" hx-vals='{"oob": "0"}' hx-swap="none"
+        @htmx:after-request="if ($event.detail.successful) done = true">Mark watched</button>
+      <span class="ntf-done" x-show="done" x-cloak>{% icon "check" "w-4 h-4" %}Watched</span>
+    </div>
+  {% elif n.action.kind == "start_season" %}
+    <a href="{% url 'episode_detail' n.title_id n.action.season 1 %}" class="btn btn-soft min-h-10 flex-none max-sm:hidden">Start season {{ n.action.season }}</a>
+  {% elif n.action.kind == "add_watchlist" and watchlist_pk %}
+    <form method="post" action="{% url 'add_to_list' watchlist_pk %}" class="flex-none max-sm:hidden">
+      {% csrf_token %}
+      <input type="hidden" name="title_id" value="{{ n.title_id }}">
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <button type="submit" class="btn btn-soft min-h-10">{% icon "plus" "w-4 h-4" %}Add to watchlist</button>
+    </form>
+  {% endif %}
   {% if n.kind == "system_update" and changelog_url %}
     <a href="{{ changelog_url }}" target="_blank" rel="noopener" class="btn btn-soft min-h-10 flex-none max-sm:hidden">What's new</a>
   {% endif %}
@@ -52,7 +70,12 @@
     <form method="post" action="{% url 'mark_notification_read' n.pk %}" class="flex-none">
       {% csrf_token %}
       <input type="hidden" name="next" value="{{ request.get_full_path }}">
-      <button type="submit" title="Dismiss" aria-label="Dismiss notification" class="ntf-dismiss">{% icon "x" "w-4 h-4" %}</button>
+      <button type="submit" title="Mark read" aria-label="Mark notification read" class="ntf-dismiss">{% icon "check" "w-4 h-4" %}</button>
     </form>
   {% endif %}
+  <form method="post" action="{% url 'remove_notification' n.pk %}" class="flex-none">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+    <button type="submit" title="Remove" aria-label="Remove notification" class="ntf-dismiss">{% icon "trash-2" "w-4 h-4" %}</button>
+  </form>
 </div>

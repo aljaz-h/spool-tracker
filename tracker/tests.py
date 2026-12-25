@@ -73,6 +73,16 @@ def _tiny_gif_bytes():
     )
 
 
+
+# Scheduled jobs for a service with no server key skip quietly (Request G).
+# Tests that exercise those jobs run with stand-in keys so they still reach
+# the code under test. Not real keys.
+SERVER_KEYS_SET = override_settings(
+    TRAKT_CLIENT_ID="test-trakt-id", SIMKL_CLIENT_ID="test-simkl-id", WETRAKR_CLIENT_ID="test-wetrakr-id",
+    MAL_CLIENT_ID="test-mal-id", MDBLIST_API_KEY="test-mdblist-key",
+    GOOGLE_CLIENT_ID="test-google-id", DROPBOX_APP_KEY="test-dropbox-key",
+)
+
 class CsvImportMappingTests(TestCase):
     def test_detects_trakt_style_headers(self):
         mapping = csv_import.detect_mapping(["Title", "Type", "Year", "WatchedAt".lower(), "watched_at", "Rating"])
@@ -872,6 +882,7 @@ class TraktUpsertListsTests(TestCase):
         self.assertEqual(added, 0)
 
 
+@SERVER_KEYS_SET
 class SyncTraktListsWiringTests(TestCase):
     def setUp(self):
         user = User.objects.create_user("listswiring", password="pass12345")
@@ -1570,6 +1581,8 @@ class EnsureWatchingOnEpisodeMarkTests(TestCase):
     @patch("tracker.completion.tmdb.get_tv_details")
     def test_marking_an_episode_advances_watching_row_to_the_next_episode(self, mock_details, mock_season):
         mock_details.return_value = {
+            # No dates at all: an ended show, so its episodes have aired.
+            "status": "Ended",
             "number_of_episodes": 3,
             "episode_run_time": 24,
             "seasons": [{"season_number": 1, "episode_count": 3}],
@@ -5931,19 +5944,19 @@ class ImportUploadKindTests(TestCase):
     def test_unrecognized_extension_is_rejected(self):
         upload = SimpleUploadedFile("history.txt", b"not a real export", content_type="text/plain")
         resp = self.client.post(reverse("import_csv"), {"csv_file": upload}, follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=data")
         self.assertContains(resp, "isn&#x27;t a .csv, .json, or .zip file")
 
     def test_invalid_json_is_rejected(self):
         upload = SimpleUploadedFile("history.json", b"{not valid json", content_type="application/json")
         resp = self.client.post(reverse("import_csv"), {"csv_file": upload}, follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=data")
         self.assertContains(resp, "doesn&#x27;t look like a valid JSON file")
 
     def test_invalid_zip_is_rejected(self):
         upload = SimpleUploadedFile("export.zip", b"not a real zip", content_type="application/zip")
         resp = self.client.post(reverse("import_csv"), {"csv_file": upload}, follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=data")
         self.assertContains(resp, "doesn&#x27;t look like a valid zip file")
 
     def _commit_and_run_worker(self):
@@ -6224,7 +6237,8 @@ class AdminDashboardVisibilityTests(TestCase):
     def test_server_card_shows_app_version(self):
         self.client.login(username="owner2", password="pass12345")
         resp = self.client.get(reverse("admin_dashboard"))
-        self.assertContains(resp, f"v{update_check.APP_VERSION}")
+        # Mockup 40 / Request G: "Spool 0.208.0", no "v".
+        self.assertContains(resp, f"<dt>Spool</dt><dd>{update_check.APP_VERSION}</dd>")
 
     def test_integration_inputs_block_implicit_enter_submission(self):
         # Regression: this form has several submit buttons with different
@@ -6650,6 +6664,7 @@ class BootstrapAdminFlagTests(TestCase):
         self.assertFalse(profile.must_change_credentials)
 
 
+@SERVER_KEYS_SET
 class SyncLogTests(TestCase):
     def setUp(self):
         user = User.objects.create_user("watcher", password="pass12345")
@@ -7634,6 +7649,7 @@ class SyncNuvioHistoryTaskTests(TestCase):
         mock_refresh.assert_not_called()
 
 
+@SERVER_KEYS_SET
 class SyncTokenRefreshTests(TestCase):
     def setUp(self):
         user = User.objects.create_user("refresher", password="pass12345")
@@ -7840,7 +7856,7 @@ class OAuthConnectImportReviewTests(TestCase):
         resp = self.client.get(reverse("trakt_callback"), {"code": "authcode", "state": "abc123"})
 
         self.assertFalse(ImportSession.objects.filter(profile=self.profile).exists())
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
         mock_dispatch.assert_called_once_with(tasks.sync_trakt_history, [self.profile.id])
 
     @patch("tracker.views._dispatch_sync_task_safely")
@@ -7869,7 +7885,7 @@ class OAuthConnectImportReviewTests(TestCase):
         resp = self.client.get(reverse("simkl_callback"), {"code": "authcode", "state": "abc123"})
 
         self.assertFalse(ImportSession.objects.filter(profile=self.profile).exists())
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
         mock_dispatch.assert_called_once_with(tasks.sync_simkl_history, [self.profile.id])
 
 
@@ -7983,7 +7999,7 @@ class WetrakrPkceOAuthFlowTests(TestCase):
     @patch("tracker.integrations.wetrakr.exchange_code")
     def test_pasting_a_code_without_starting_a_connection_is_refused(self, mock_exchange):
         resp = self.client.post(reverse("wetrakr_paste_code"), {"code": "abc"})
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
         mock_exchange.assert_not_called()
 
     @patch("tracker.integrations.wetrakr.exchange_code")
@@ -8921,6 +8937,7 @@ class ImportSessionWetrakrActiveAndCancelTests(TestCase):
         self.assertEqual(session.status, ImportSession.Status.CANCELLED)
 
 
+@SERVER_KEYS_SET
 class SyncWetrakrHistoryTaskTests(TestCase):
     """tasks.sync_wetrakr_history - routine incremental sync. On a quota
     pause, deliberately does NOT advance last_synced_at - the account's
@@ -9036,6 +9053,7 @@ class TransferTrackingWetrakrPausedStateTests(TestCase):
         self.assertNotEqual(DataLog.Status.PAUSED, DataLog.Status.WAITING)
 
 
+@SERVER_KEYS_SET
 class IncrementalSyncTests(TestCase):
     def setUp(self):
         user = User.objects.create_user("incremental", password="pass12345")
@@ -9087,6 +9105,7 @@ class IncrementalSyncTests(TestCase):
         self.assertIsNone(self.account.last_synced_at)
 
 
+@SERVER_KEYS_SET
 class SyncFailureStreaksTests(TestCase):
     def setUp(self):
         user = User.objects.create_user("streakowner", password="pass12345")
@@ -9350,6 +9369,7 @@ class CombinedLogsTests(TestCase):
         self.assertEqual(page.object_list[0]["action"], "Import")
 
 
+@SERVER_KEYS_SET
 class GroupedLogsTests(TestCase):
     """selectors.combined_log_groups() and the Logs tab's grouped view: one
     collapsible run per category per local day, nightly jobs checked against
@@ -9575,6 +9595,7 @@ class GroupedLogsTests(TestCase):
         self.assertNotIn("log_category=syncs", chips["nightly"]["url"])
 
 
+@SERVER_KEYS_SET
 class SyncLogViewTests(TestCase):
     def setUp(self):
         from django.utils import timezone
@@ -10110,6 +10131,7 @@ class SaveSyncScheduleViewTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
 
+@SERVER_KEYS_SET
 class TriggerManualSyncViewTests(TestCase):
     """Settings & Import's "Sync now" button - dispatches the same task a
     scheduled sync would, immediately, without touching the schedule
@@ -10196,7 +10218,7 @@ class NuvioConnectViewTests(TestCase):
         resp = self.client.post(
             reverse("nuvio_connect_submit"), {"email": "me@nuvio.tv", "password": "hunter2"}, follow=True
         )
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
         self.assertFalse(ImportSession.objects.filter(profile=self.profile).exists())
         mock_dispatch.assert_called_once_with(views.tasks.sync_nuvio_history, [self.profile.id])
 
@@ -10222,7 +10244,7 @@ class NuvioConnectViewTests(TestCase):
         resp = self.client.post(
             reverse("nuvio_connect_submit"), {"email": "me@nuvio.tv", "password": "wrong"}, follow=True
         )
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
         self.assertFalse(NuvioConnection.objects.exists())
         log = DataLog.objects.get(profile=self.profile)
         self.assertEqual(log.status, DataLog.Status.FAILED)
@@ -10252,7 +10274,7 @@ class NuvioConnectViewTests(TestCase):
 
     def test_select_profile_without_pending_state_redirects_to_settings(self):
         resp = self.client.get(reverse("nuvio_select_profile"), follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
 
 
 class NuvioProviderKeyedViewsTests(TestCase):
@@ -10690,7 +10712,7 @@ class AvatarComponentTests(TestCase):
 
     def test_a_light_colour_gets_dark_ink_not_white(self):
         html = self._render(avatar_color="#e8a63c")
-        self.assertIn("background:#e8a63c", html)
+        self.assertIn("background:#d8b06a", html)
         self.assertIn("color:#1a1305", html)
         self.assertIn(">Z<", html)
 
@@ -10703,7 +10725,7 @@ class AvatarComponentTests(TestCase):
         html = render_to_string(
             "tracker/partials/avatar.html", {"profile": Profile(display_name="Zed", avatar_color="#e8a63c"), "live": True, "size": "w-24 h-24"}
         )
-        for binding in ('x-show="photoUrl"', ':style="`background:${color};color:${ink}`"', 'x-text="initial"'):
+        for binding in ('x-show="photoUrl"', ':style="`background:${tone};color:${ink}`"', 'x-text="initial"'):
             self.assertIn(binding, html)
 
     def test_the_activity_feed_uses_it(self):
@@ -10714,7 +10736,7 @@ class AvatarComponentTests(TestCase):
         title = Title.objects.create(media_type=MediaType.MOVIE, name="Film", year=2020)
         WatchEvent.objects.create(profile=Profile.objects.get(user=user), title=title, watched_at=_tz.now())
         resp = self.client.get(reverse("activity"))
-        self.assertContains(resp, "background:#e8a63c;color:#1a1305;")
+        self.assertContains(resp, "background:#d8b06a;color:#1a1305;")
 
 
 class ProfilesTabShowsUsernamesTests(TestCase):
@@ -11243,7 +11265,7 @@ class TopbarAvatarBorderTests(TestCase):
         Profile.objects.create(user=user, display_name="BorderColorUser", avatar_color="#3fa9a0")
         self.client.login(username="bordercoloruser", password="pass12345")
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, "border-color:#3fa9a0")
+        self.assertContains(resp, "border-color:#8fb3a8")
 
     def test_border_color_still_applies_when_a_photo_is_set(self):
         user = User.objects.create_user("borderphotouser", password="pass12345")
@@ -11253,7 +11275,7 @@ class TopbarAvatarBorderTests(TestCase):
         )
         self.client.login(username="borderphotouser", password="pass12345")
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, "border-color:#8b85d6")
+        self.assertContains(resp, "border-color:#9aa3c0")
 
 
 class TopbarMobileLayoutTests(TestCase):
@@ -12013,14 +12035,15 @@ class StatsGenreBreakdownHtmxTests(TestCase):
 
     def test_returns_just_the_genre_breakdown_partial(self):
         resp = self.client.get(reverse("stats_genre_breakdown"), {"genre_type": "movie", "genre_metric": "items"})
-        self.assertContains(resp, "Your top genres")
+        self.assertContains(resp, '<h3 class="dash-tile-title">Genres</h3>', html=False)
         self.assertContains(resp, "Action")
         # Not the full page shell - no page title/other Stats chrome.
         self.assertNotContains(resp, "Lifetime watch analytics")
 
-    def test_defaults_to_movie_items_for_unrecognized_params(self):
+    def test_defaults_to_all_items_for_unrecognized_params(self):
+        # 0.208.0: the card opens on every type at once (mockup 12), movies / episodes split.
         resp = self.client.get(reverse("stats_genre_breakdown"), {"genre_type": "bogus", "genre_metric": "bogus"})
-        self.assertEqual(resp.context["genre_type"], "movie")
+        self.assertEqual(resp.context["genre_type"], "all")
         self.assertEqual(resp.context["genre_metric"], "items")
 
     def test_stats_page_loads_the_card_and_the_heatmap_after_first_paint(self):
@@ -12029,7 +12052,7 @@ class StatsGenreBreakdownHtmxTests(TestCase):
         self.assertContains(resp, f'hx-get="{reverse("stats_heatmap")}"')
         self.assertContains(resp, 'hx-trigger="intersect once, retry"')
         self.assertContains(resp, "Loading watch activity")
-        self.assertContains(resp, "Loading your top genres")
+        self.assertContains(resp, "Loading genres")
         self.assertNotContains(resp, 'id="heatmap-panel"')
         self.assertNotContains(resp, 'id="genre-breakdown-card"')
 
@@ -14956,6 +14979,9 @@ class TmdbDetailPageTests(TestCase):
         self.assertEqual([p["name"] for p in providers], ["Netflix", "Tubi"])  # de-duplicated
         self.assertEqual(providers[0]["logo_url"], "https://image.tmdb.org/t/p/w185/n.jpg")
         self.assertIsNone(providers[1]["logo_url"])
+        # 0.208.0 (mockup 07): how each is offered; no "link" in the data, no link.
+        self.assertEqual([p["kind"] for p in providers], ["With subscription", "Free"])
+        self.assertEqual(providers[0]["link"], "")
 
     @patch("tracker.integrations.tmdb._http_session.get")
     def test_get_watch_providers_returns_empty_for_missing_region(self, mock_get):
@@ -16800,6 +16826,10 @@ class DashboardRecommendedForYouTests(TestCase):
         old = Title.objects.create(media_type=MediaType.MOVIE, name="Old Movie", year=2001)
         WatchEvent.objects.create(profile=self.profile, title=old, watched_at=_tz.now() - timedelta(days=400))
         resp = self.client.get(reverse("dashboard"))
+        # 0.208.0: the tile loads late as "Because you finished X" (mockup 01);
+        # with nothing finished that TMDB knows, it is Recommended for you.
+        self.assertContains(resp, f'hx-get="{reverse("dashboard_because")}"')
+        resp = self.client.get(reverse("dashboard_because"))
         # One tile, one tab per kind, each loading its row late (?bare=1: the row without its own heading).
         for media_type in ("movie", "tv", "anime"):
             self.assertContains(resp, f'hx-get="{reverse("dashboard_recommended", args=[media_type])}?bare=1"')
@@ -17525,6 +17555,8 @@ class ContinueWatchingEpisodeDisplayTests(TestCase):
     @patch("tracker.integrations.tmdb.get_season_details")
     def test_watching_row_skips_an_already_watched_current_episode(self, mock_season, mock_details):
         mock_details.return_value = {
+            # No dates at all: an ended show, so its episodes have aired.
+            "status": "Ended",
             "number_of_episodes": 2,
             "episode_run_time": 25,
             "seasons": [{"season_number": 1, "episode_count": 2}],
@@ -18479,7 +18511,7 @@ class TitleDetailViewTests(TestCase):
         mock_details.return_value = self._details()
         self.client.get(reverse("title_extras", args=[self.title.pk]))
         mock_get_key.assert_called_once()
-        mock_credits.assert_called_once_with("movie", "42", api_key="the-resolved-key")
+        mock_credits.assert_called_once_with("movie", "42", limit=views.CAST_LIMIT, api_key="the-resolved-key")
         mock_similar.assert_called_once_with("movie", "42", api_key="the-resolved-key")
 
     @patch("tracker.integrations.tmdb.get_similar", return_value=[])
@@ -18625,7 +18657,7 @@ class TitleDetailViewTests(TestCase):
         never_watched = Title.objects.create(media_type=MediaType.MOVIE, name="Never Watched", year=2021)
         resp = self.client.get(reverse("title_detail", args=[never_watched.pk]))
         self.assertFalse(resp.context["is_watched"])
-        self.assertContains(resp, "<span>Track</span>")
+        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
         self.assertContains(resp, reverse("title_mark_watched", args=[never_watched.pk]))
         self.assertNotContains(resp, "Remove your watched mark for")
 
@@ -18700,7 +18732,7 @@ class TitleDetailViewTests(TestCase):
         )
         with patch("tracker.integrations.tmdb.get_full_details", return_value=None):
             resp = self.client.get(reverse("title_detail", args=[show.pk]))
-        self.assertContains(resp, "<span>Track</span>")
+        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
         self.assertNotContains(resp, reverse("title_mark_watched", args=[show.pk]))
         self.assertContains(resp, reverse("title_mark_all_seasons_watched", args=[show.pk]))
 
@@ -18801,7 +18833,8 @@ class TitleDetailViewTests(TestCase):
             "backdrop_url": None, "parts": self._collection_parts(),
         }
         resp = self.client.get(reverse("title_extras", args=[self.title.pk]))
-        self.assertContains(resp, '<h2 class="section-title">Collection</h2>')
+        # 0.208.0: the heading is the collection's own name (mockup 17), was "Collection".
+        self.assertContains(resp, '<h2 class="section-title">Iron Man Collection</h2>')
         self.assertContains(resp, "Iron Man 3")
         mock_collection.assert_called_once_with(131292)
 
@@ -18831,7 +18864,7 @@ class TitleDetailViewTests(TestCase):
         mock_details.return_value = self._details(collection_id=None)
         resp = self.client.get(reverse("title_extras", args=[self.title.pk]))
         self.assertEqual(resp.context["collection_parts"], [])
-        self.assertNotContains(resp, '<h2 class="section-title">Collection</h2>')
+        self.assertNotContains(resp, '<div id="tl-collection" class="section"')  # 0.208.0: the heading is now the collection's name; this checks the row itself
 
     @patch("tracker.integrations.tmdb.get_collection_details")
     @patch("tracker.integrations.tmdb.get_similar", return_value=[])
@@ -20860,6 +20893,7 @@ class FetchMdblistRatingsTaskTests(TestCase):
         mock_fetch.assert_called_once()
 
 
+@SERVER_KEYS_SET
 class QueueDueMdblistRefreshesTaskTests(TestCase):
     def setUp(self):
         self.title = Title.objects.create(
@@ -20909,7 +20943,7 @@ class MdblistPillsHelperTests(TestCase):
             [(p["label"], p["icon"], p["icon_class"], p["display"], p["unit"]) for p in pills],
             [
                 ("IMDb", "imdb", "text-imdb", "8.1", "/10"),
-                ("RT", "rt", "text-rt", "92", "%"),
+                ("Critics", "rt", "text-rt", "92", "%"),
                 ("Metacritic", "metacritic", "text-metacritic", "74", "/100"),
                 ("Trakt", "trakt", "text-trakt", "8.8", "/10"),
             ],
@@ -22518,7 +22552,7 @@ class TitleUnmarkAllSeasonsWatchedTests(TestCase):
         self._watch(1, 1)
         resp = self.client.post(reverse("title_unmark_all_seasons_watched", args=[self.title.pk]))
         self.assertContains(resp, f'id="tv-watched-wrap-{self.title.pk}"')
-        self.assertContains(resp, "<span>Track</span>")
+        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
 
 
 class TitleRewatchSeasonTests(TestCase):
@@ -22670,7 +22704,7 @@ class TitleTvWatchedButtonTests(TestCase):
     @patch("tracker.integrations.tmdb.get_full_details", return_value=None)
     def test_never_watched_shows_the_primary_mark_button(self, mock_details):
         resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
-        self.assertContains(resp, "<span>Track</span>")
+        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
         self.assertNotContains(resp, "atile atile-green")
 
     @patch("tracker.integrations.tmdb.get_full_details", return_value=None)
@@ -22683,7 +22717,7 @@ class TitleTvWatchedButtonTests(TestCase):
         self.assertContains(resp, "atile atile-primary")
         self.assertContains(resp, "Watching")
         self.assertNotContains(resp, "atile atile-green")
-        self.assertNotContains(resp, "<span>Track</span>")
+        self.assertNotContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
 
     @patch("tracker.integrations.tmdb.get_tv_details", return_value=None)
     @patch("tracker.integrations.tmdb.get_full_details")
@@ -22847,7 +22881,7 @@ class PreviewEpisodeBrowserTests(TestCase):
         mock_details.return_value = self._details()
         mock_season.return_value = self._season()
         resp = self.client.get(reverse("title_preview", args=["tv", 500]))
-        self.assertContains(resp, "<span>Track</span>")
+        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
         self.assertContains(resp, reverse("title_preview_mark_all_seasons_watched", args=["tv", 500]))
 
     @patch("tracker.integrations.tmdb.get_season_details")
@@ -22860,7 +22894,7 @@ class PreviewEpisodeBrowserTests(TestCase):
         mock_season.return_value = self._season()
         resp = self.client.get(reverse("title_preview", args=["tv", 500]))
         self.assertNotContains(resp, "<span>Trailer</span>")
-        self.assertContains(resp, "<span>Track</span>")
+        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
 
 
 class ReleaseDateForHelperTests(TestCase):
@@ -23392,7 +23426,7 @@ class WatchedButtonTemplateSelectionTests(TestCase):
             HTTP_HX_REQUEST="true",
             HTTP_HX_TARGET=f"watched-popover-detail-{self.title.pk}",
         )
-        self.assertContains(resp, "<span>Track</span>")
+        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
         self.assertNotContains(resp, f'id="watched-popover-{self.title.pk}"')
 
     def test_menu_action_from_a_poster_card_returns_the_grid_fragment(self):
@@ -23858,6 +23892,7 @@ class TitlePreviewViewTests(TestCase):
             for call in self.mock_dispatch.call_args_list:
                 self.assertNotEqual(call.args[0], tasks.fetch_preview_mdblist_ratings)
 
+    @SERVER_KEYS_SET
     def test_the_preview_ratings_task_stores_ratings_by_tmdb_id(self):
         result = {"status": "ok", "remaining": 900, "ratings": [{"source": "imdb", "value": 7.8, "score": 78}]}
         with patch("tracker.integrations.tmdb.get_full_details", return_value=self._details()),                 patch("tracker.integrations.mdblist.fetch_ratings", return_value=result):
@@ -23971,7 +24006,7 @@ class TitlePreviewViewTests(TestCase):
         watchlist = ensure_watchlist(self.profile)
         mock_details.return_value = self._details()
         resp = self.client.get(reverse("title_preview", args=["movie", 42]))
-        self.assertContains(resp, "<span>Track</span>")
+        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
         self.assertContains(resp, reverse("title_preview_mark_watched", args=["movie", 42]))
         self.assertContains(resp, "Watchlist")
         self.assertContains(resp, reverse("title_preview_add_to_list", args=["movie", 42, watchlist.pk]))
@@ -24019,7 +24054,7 @@ class TitlePreviewViewTests(TestCase):
             ],
         }
         resp = self.client.get(reverse("title_preview", args=["movie", 42]))
-        self.assertContains(resp, '<h2 class="section-title">Collection</h2>')
+        self.assertContains(resp, '<h2 class="section-title">Iron Man Collection</h2>')  # 0.208.0: was "Collection" (mockup 17)
         self.assertEqual([p["tmdb_id"] for p in resp.context["collection_parts"]], [42, 10138])
 
     @patch("tracker.integrations.tmdb.get_similar", return_value=[])
@@ -24029,7 +24064,7 @@ class TitlePreviewViewTests(TestCase):
         mock_details.return_value = self._details(collection_id=None)
         resp = self.client.get(reverse("title_preview", args=["movie", 42]))
         self.assertEqual(resp.context["collection_parts"], [])
-        self.assertNotContains(resp, '<h2 class="section-title">Collection</h2>')
+        self.assertNotContains(resp, '<div id="tl-collection" class="section"')  # 0.208.0: the heading is now the collection's name; this checks the row itself
 
     def test_redirects_to_real_detail_page_if_already_tracked(self):
         title = Title.objects.create(
@@ -26010,7 +26045,12 @@ class NotifDayLabelFilterTests(TestCase):
 
         from tracker.templatetags.tracker_extras import notif_day_label
 
+        # Mockup 03: a day in the coming week is its weekday; further out, month and day.
         d = timezone.localdate() + timedelta(days=5)
+        self.assertEqual(notif_day_label(d), d.strftime("%A"))
+        d = timezone.localdate() + timedelta(days=9)
+        self.assertEqual(notif_day_label(d), f"{d.strftime('%b')} {d.day}")
+        d = timezone.localdate() - timedelta(days=5)
         self.assertEqual(notif_day_label(d), f"{d.strftime('%b')} {d.day}")
 
 
@@ -26320,7 +26360,7 @@ class ListStatsTests(TestCase):
         movie, show = self._title("Strip movie", runtime=100), self._title("Strip show", MediaType.TV)
         self._watch_episodes(show, 5)
         resp = self.client.get(reverse("list_stats", args=[self.wl.id]), {"tiles": f"{movie.pk},{show.pk}"})
-        self.assertContains(resp, "Composition")
+        self.assertContains(resp, "What's in it")
         self.assertContains(resp, "Mixed")
         self.assertContains(resp, "Time to watch")
         self.assertContains(resp, "not aired yet, not counted")
@@ -26601,14 +26641,17 @@ class ListDetailPaginationTests(TestCase):
 
     def test_pager_is_shown_only_when_more_than_one_page(self):
         resp = self.client.get(reverse("list_detail", args=[self.watchlist.id]))
-        self.assertContains(resp, "Page 1 of 2")
+        # Mockup 10: "Showing 60 of 65" and Show more, in place of the numbered pager.
+        self.assertContains(resp, f"Showing {views.LIST_PAGE_SIZE} of {views.LIST_PAGE_SIZE + 5}")
+        self.assertContains(resp, ">Show more</a>")
 
     def test_a_small_list_shows_no_pager(self):
         small_list = WatchList.objects.create(profile=self.profile, name="Small")
         title = Title.objects.create(media_type=MediaType.MOVIE, name="Solo", year=2020)
         WatchListItem.objects.create(watchlist=small_list, title=title, position=0)
         resp = self.client.get(reverse("list_detail", args=[small_list.id]))
-        self.assertNotContains(resp, "Page 1 of")
+        self.assertNotContains(resp, "Show more")
+        self.assertNotContains(resp, 'id="list-more"')
 
 
 class AddToListPositionTests(TestCase):
@@ -28666,8 +28709,16 @@ class SaveAppearanceWrappedFieldsTests(TestCase):
         self.assertFalse(self.profile.wrapped_enabled)
 
     def test_unchecking_the_boxes_still_saves_via_the_hidden_marker(self):
+        # An unchecked box under a live "Make my recaps" saves as off...
         self.profile.wrapped_recaps_enabled = True
+        self.profile.wrapped_monthly = True
         self.profile.save()
+        self.client.post(reverse("save_appearance"), {"wrapped_settings_submitted": "1", "wrapped_recaps_enabled": "on"})
+        self.profile.refresh_from_db()
+        self.assertTrue(self.profile.wrapped_recaps_enabled)
+        self.assertFalse(self.profile.wrapped_monthly)
+        # ...and so does the main switch itself (the ones under it are then
+        # disabled and keep their values - WrappedSubSwitchesFollowTheMainSwitchTests).
         self.client.post(reverse("save_appearance"), {"wrapped_settings_submitted": "1"})
         self.profile.refresh_from_db()
         self.assertFalse(self.profile.wrapped_recaps_enabled)
@@ -28679,24 +28730,37 @@ class SaveAppearanceWrappedFieldsTests(TestCase):
         self.assertFalse(self.profile.wrapped_recaps_enabled)
         self.assertFalse(self.profile.wrapped_enabled)
 
-    def test_external_sharing_can_only_be_turned_off_from_settings(self):
+    def test_external_sharing_can_only_be_turned_on_once_a_report_key_exists(self):
         self.profile.wrapped_enabled = True
         self.profile.save()
         self.client.post(reverse("save_appearance"), {"wrapped_sharing_submitted": "1"})
         self.profile.refresh_from_db()
         self.assertFalse(self.profile.wrapped_enabled)
-        # A post asking to turn it on does nothing.
+        # Without a read-only report key, a post asking to turn it on does nothing.
         self.client.post(reverse("save_appearance"), {"wrapped_sharing_submitted": "1", "wrapped_enabled": "on"})
         self.profile.refresh_from_db()
         self.assertFalse(self.profile.wrapped_enabled)
+        # Once the owner has made one (Integrations > Outside Wrapped app), it can.
+        ServiceAPIKey.objects.create(name="spool-wrapped", key=ServiceAPIKey.generate_value())
+        self.client.post(reverse("save_appearance"), {"wrapped_sharing_submitted": "1", "wrapped_enabled": "on"})
+        self.profile.refresh_from_db()
+        self.assertTrue(self.profile.wrapped_enabled)
 
-    def test_the_sharing_card_only_shows_while_sharing_is_on(self):
+    def test_the_sharing_card_always_shows_and_says_why_it_cannot_be_turned_on(self):
+        # Mockup 37: the Sharing tile is always there; off says so in one line.
         resp = self.client.get(reverse("settings"))
-        self.assertNotContains(resp, "External Wrapped app")
+        self.assertContains(resp, "Share my history with an outside Wrapped app")
+        self.assertContains(resp, "Off. Nothing is shared outside Spool.")
+        self.assertContains(resp, "hasn't connected an outside Wrapped app")
+        self.assertRegex(resp.content.decode(), r'name="wrapped_enabled"[^>]*disabled')
+        ServiceAPIKey.objects.create(name="spool-wrapped", key=ServiceAPIKey.generate_value())
+        resp = self.client.get(reverse("settings"))
+        self.assertNotContains(resp, "hasn't connected an outside Wrapped app")
+        self.assertNotRegex(resp.content.decode(), r'name="wrapped_enabled"[^>]*disabled')
         self.profile.wrapped_enabled = True
         self.profile.save()
         resp = self.client.get(reverse("settings"))
-        self.assertContains(resp, "External Wrapped app")
+        self.assertRegex(resp.content.decode(), r'name="wrapped_enabled"[^>]*checked')
 
 
 class WatchProgressDropApiTests(TestCase):
@@ -29109,6 +29173,7 @@ class RunMergeDuplicatesViewTests(TestCase):
         self.assertContains(resp, "Disclosure Day")
 
     def test_commit_merges_and_logs_a_datalog_entry(self):
+        self.client.post(reverse("run_merge_duplicates"), {"mode": "preview"})  # Merge opens after a preview (mockup 40)
         self.client.post(reverse("run_merge_duplicates"), {"mode": "commit"})
         self.assertFalse(Title.objects.filter(pk=self.dupe.pk).exists())
         log = DataLog.objects.get(action=DataLog.Action.MERGE_DUPLICATES)
@@ -29117,6 +29182,7 @@ class RunMergeDuplicatesViewTests(TestCase):
 
     def test_commit_with_no_duplicates_still_logs_a_completed_run(self):
         self.dupe.delete()
+        self.client.post(reverse("run_merge_duplicates"), {"mode": "preview"})  # Merge opens after a preview (mockup 40)
         self.client.post(reverse("run_merge_duplicates"), {"mode": "commit"})
         log = DataLog.objects.get(action=DataLog.Action.MERGE_DUPLICATES)
         self.assertEqual(log.status, DataLog.Status.SUCCESS)
@@ -29612,6 +29678,7 @@ class BootstrapAlsoRegistersWetrakrResumeTaskTests(TestCase):
         self.assertTrue(PeriodicTask.objects.filter(name=scheduling.WETRAKR_RESUME_TASK_NAME).exists())
 
 
+@SERVER_KEYS_SET
 class ResumePausedWetrakrImportsTaskTests(TestCase):
     """tasks.resume_paused_wetrakr_imports - the 00:05 UTC sweep that
     re-dispatches scan_import_session for every WeTrakr session left
@@ -31244,14 +31311,14 @@ class ImportImdbUploadViewTests(TestCase):
     def test_non_csv_extension_is_rejected(self):
         upload = SimpleUploadedFile("ratings.txt", b"not a csv", content_type="text/plain")
         resp = self.client.post(reverse("import_imdb"), {"csv_file": upload}, follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=data")
         self.assertContains(resp, "isn&#x27;t a .csv file")
         self.assertFalse(ImportSession.objects.exists())
 
     def test_unrecognized_csv_is_rejected(self):
         upload = SimpleUploadedFile("mystery.csv", b"foo,bar\n1,2\n", content_type="text/csv")
         resp = self.client.post(reverse("import_imdb"), {"csv_file": upload}, follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=data")
         self.assertContains(resp, "doesn&#x27;t look like an IMDb ratings or watchlist export")
         self.assertFalse(ImportSession.objects.exists())
 
@@ -31321,7 +31388,7 @@ class ImportLetterboxdUploadViewTests(TestCase):
     def test_non_zip_extension_is_rejected(self):
         upload = SimpleUploadedFile("export.csv", b"not a zip", content_type="text/csv")
         resp = self.client.post(reverse("import_letterboxd"), {"csv_file": upload}, follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=data")
         self.assertContains(resp, "isn&#x27;t a .zip file")
         self.assertFalse(ImportSession.objects.exists())
 
@@ -31329,7 +31396,7 @@ class ImportLetterboxdUploadViewTests(TestCase):
         data = self._zip_bytes({"readme.txt": "hello"})
         upload = SimpleUploadedFile("export.zip", data, content_type="application/zip")
         resp = self.client.post(reverse("import_letterboxd"), {"csv_file": upload}, follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=data")
         self.assertContains(resp, "doesn&#x27;t look like a Letterboxd export")
         self.assertFalse(ImportSession.objects.exists())
 
@@ -31483,14 +31550,14 @@ class ImportTvtimeUploadViewTests(TestCase):
     def test_non_csv_extension_is_rejected(self):
         upload = SimpleUploadedFile("export.txt", b"not a csv", content_type="text/plain")
         resp = self.client.post(reverse("import_tvtime"), {"csv_file": upload}, follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=data")
         self.assertContains(resp, "isn&#x27;t a .csv file")
         self.assertFalse(ImportSession.objects.exists())
 
     def test_unrecognized_csv_is_rejected(self):
         upload = SimpleUploadedFile("mystery.csv", b"foo,bar\n1,2\n", content_type="text/csv")
         resp = self.client.post(reverse("import_tvtime"), {"csv_file": upload}, follow=True)
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=data")
         self.assertContains(resp, "doesn&#x27;t look like a TV Time Liberator export")
         self.assertFalse(ImportSession.objects.exists())
 
@@ -31717,7 +31784,7 @@ class TmdbOAuthConnectViewTests(TestCase):
     @override_settings(TMDB_API_KEY="")
     def test_errors_when_no_tmdb_api_key_is_configured(self):
         resp = self.client.get(reverse("tmdb_connect"))
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
 
     @patch("tracker.integrations.tmdb_account.create_request_token")
     def test_redirects_to_tmdb_authenticate_with_the_request_token_stashed(self, mock_create_token):
@@ -31732,7 +31799,7 @@ class TmdbOAuthConnectViewTests(TestCase):
         InstanceConfig.objects.update_or_create(pk=1, defaults={"encrypted_tmdb_api_key": crypto.encrypt("key")})
         mock_create_token.side_effect = requests.RequestException("boom")
         resp = self.client.get(reverse("tmdb_connect"))
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
 
 
 class TmdbOAuthCallbackViewTests(TestCase):
@@ -31748,7 +31815,7 @@ class TmdbOAuthCallbackViewTests(TestCase):
 
     def test_errors_when_no_request_token_is_in_session(self):
         resp = self.client.get(reverse("tmdb_callback"))
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
         log = DataLog.objects.get(profile=self.profile, action=DataLog.Action.TMDB_CONNECT)
         self.assertEqual(log.status, DataLog.Status.FAILED)
 
@@ -31789,7 +31856,7 @@ class TmdbOAuthCallbackViewTests(TestCase):
 
         resp = self.client.get(reverse("tmdb_callback"))
 
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
         self.assertFalse(ImportSession.objects.filter(profile=self.profile, source=ImportSession.Source.TMDB).exists())
         mock_dispatch.assert_called_once_with(tasks.sync_tmdb_lists, [self.profile.id])
 
@@ -31800,7 +31867,7 @@ class TmdbOAuthCallbackViewTests(TestCase):
         session["tmdb_oauth_request_token"] = "rt789"
         session.save()
         resp = self.client.get(reverse("tmdb_callback"))
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
         log = DataLog.objects.get(profile=self.profile, action=DataLog.Action.TMDB_CONNECT)
         self.assertEqual(log.status, DataLog.Status.FAILED)
 
@@ -32268,7 +32335,7 @@ class MyAnimeListPkceOAuthFlowTests(TestCase):
 
         resp = self.client.get(reverse("mal_callback"), {"code": "authcode", "state": "abc123"})
 
-        self.assertRedirects(resp, reverse("settings"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps")
         self.assertFalse(ImportSession.objects.filter(profile=self.profile, source=ImportSession.Source.MAL).exists())
         mock_dispatch.assert_called_once_with(tasks.sync_mal_history, [self.profile.id])
 
@@ -35385,7 +35452,7 @@ class SyncDirectionSetupPageTests(SyncDirectionFlowBase):
     def test_choosing_not_to_sync_scans_and_changes_nothing(self, mock_dispatch):
         account = self.account("trakt", "off")
         resp = self.client.post(reverse("sync_direction_setup", args=["trakt"]), {"sync_direction": "off"})
-        self.assertRedirects(resp, reverse("settings"), fetch_redirect_response=False)
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps", fetch_redirect_response=False)
         mock_dispatch.assert_not_called()
         self.assertFalse(ImportSession.objects.exists())
         self.assertFalse(self.beat(account).enabled)
@@ -35449,6 +35516,7 @@ class SaveSyncDirectionTests(SyncDirectionFlowBase):
         self.assertNotEqual(self.client.post(reverse("save_sync_direction", args=["trakt"]), {"sync_direction": "off"}).status_code, 200)
 
 
+@SERVER_KEYS_SET
 class SyncDirectionGatesTests(SyncDirectionFlowBase):
     def test_sync_now_and_review_import_are_refused_when_not_importing(self):
         self.account("trakt", "off")
@@ -35767,6 +35835,7 @@ class WetrakrPushRunTests(WetrakrPushBase):
         self.assertEqual((totals["sent"], len(bodies)), (100, 1))
 
 
+@SERVER_KEYS_SET
 class WetrakrPushTaskTests(WetrakrPushBase):
     def setUp(self):
         super().setUp()
@@ -36062,7 +36131,7 @@ class TitleTilesLayoutTests(TitleTilesBase):
         self.trailer = {"key": "abc", "name": "Official"}
         body = self.get(self.movie)
         # The Trailer tile arrives with the lazy blocks: its slot is where it will land, after the other three.
-        order = [body.index(x) for x in ("<span>Track</span>", "<span>Add to list</span>", "<span>Rate</span>", 'id="tl-trailer-tile"')]
+        order = [body.index(x) for x in ("<span>Mark watched</span>", "<span>Add to list</span>", "<span>Rate</span>", 'id="tl-trailer-tile"')]
         self.assertEqual(order, sorted(order))
         with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("movie")), patch(
             "tracker.views._media_gallery_context", return_value={"trailer": self.trailer, "gallery_items": [], "gallery_image_urls": []}
@@ -36074,7 +36143,7 @@ class TitleTilesLayoutTests(TitleTilesBase):
 class TitleStatusTileTests(TitleTilesBase):
     def test_not_tracked_is_neutral_everywhere(self):
         body = self.get(self.movie)
-        self.assertIn("<span>Track</span>", body)
+        self.assertIn("<span>Mark watched</span>", body)  # 0.208.0: was "Track"
         self.assertIn("<span>Add to list</span>", body)
         self.assertIn("<span>Rate</span>", body)
         self.assertNotIn("atile-green", body)
@@ -37258,6 +37327,10 @@ class AnimeCanonCompletionTests(TestCase):
             {"season_number": 1, "episode_count": 4}, {"season_number": 2, "episode_count": 2}]}
         # absolute 3 and 5 are filler, 4 a recap
         self.filler_map = {3: {"filler": True, "recap": False}, 4: {"filler": False, "recap": True}, 5: {"filler": True, "recap": False}}
+        # TMDB returns no season lists here, so every season starts at 1
+        patcher = patch("tracker.integrations.tmdb.get_season_details", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _watch(self, *pairs):
         for season, number in pairs:
@@ -37378,7 +37451,8 @@ class ContinueWatchingSkipsFillerTests(TestCase):
         user = User.objects.create_user("fillerskip", password="pass12345")
         self.profile = Profile.objects.create(user=user, display_name="FillerSkip")
         self.title = Title.objects.create(media_type="anime", name="Bleachy", year=2004, external_ids={"tmdb": "7", "mal": 269})
-        self.details = {"number_of_episodes": 6, "episode_run_time": 24, "seasons": [{"season_number": 1, "episode_count": 6}]}
+        # No dates at all: an ended show, so its episodes have aired.
+        self.details = {"status": "Ended", "number_of_episodes": 6, "episode_run_time": 24, "seasons": [{"season_number": 1, "episode_count": 6}]}
         # 3 and 4 are filler / recap
         self.filler = {3: {"filler": True, "recap": False}, 4: {"filler": False, "recap": True}}
         for target, value in (
@@ -37554,7 +37628,7 @@ class DiscoverPageLayoutTests(TestCase):
         self.assertIn(">Airing today</a>", html)
         self.assertIn(">Top rated</a>", html)
         html = self._get("anime", "airing")[0].content.decode()
-        self.assertIn(">Airing now</a>", html)
+        self.assertIn(">This season</a>", html)  # 0.208.0: was "Airing now" (mockup 06)
 
     def test_hero_shows_on_page_one_only_with_its_actions(self):
         html = self._get("movies", "trending", _part="hero")[0].content.decode()
@@ -37571,7 +37645,9 @@ class DiscoverPageLayoutTests(TestCase):
 
     def test_tile_meta_carries_the_type_label_and_dot(self):
         html = self._get("anime", "trending", _part="grid")[0].content.decode()
-        self.assertRegex(html, r'type-dot bg-anime"></span>Anime')
+        # 0.208.0 (mockups 04 to 06): "Genre, year" and the score; the page is one type, so no type label (was the dot and "Anime").
+        self.assertNotIn('type-dot bg-anime"></span>Anime', html)
+        self.assertRegex(html, r'<span class="media-sub">[^<]*<span title="TMDB score">')
 
     def test_sort_select_names_the_tabs_own_order_first(self):
         self.assertIn('<option value="" selected>Popularity</option>', self._get("movies", "popular")[0].content.decode())
@@ -39768,6 +39844,7 @@ class NuvioRetryTests(TestCase):
         sleep.assert_not_called()
 
 
+@SERVER_KEYS_SET
 class LogsAttentionDismissTests(TestCase):
     def setUp(self):
         user = User.objects.create_user("logsowner", password="pass12345", is_superuser=True)
@@ -42103,12 +42180,16 @@ class RedesignDiscoverShelfTests(TestCase):
 
     def test_the_movie_shelf_asks_tmdb_for_short_films(self):
         result = {"results": [{"name": "Short", "tmdb_id": 5, "poster_url": "https://image.tmdb.org/p.jpg", "genre_ids": [], "year": 2024}]}
+        details = {"release_date": "2024-03-01", "runtime": 88}
         with patch("tracker.integrations.tmdb.discover", return_value=result) as disc, \
-             patch("tracker.integrations.tmdb.genres", return_value=[]):
+             patch("tracker.integrations.tmdb.genres", return_value=[]), \
+             patch("tracker.integrations.tmdb.get_full_details", return_value=details):
             resp = self.client.get(reverse("discover_shelf", args=["movie"]))
-        self.assertEqual(disc.call_args.kwargs.get("runtime_to"), 89)
-        self.assertEqual(resp.context["heading"], "Under 90 minutes")
+        # 0.208.0 (mockup 04, Q16): "Under two hours" with each film's runtime, was "Under 90 minutes".
+        self.assertEqual(disc.call_args.kwargs.get("runtime_to"), 119)
+        self.assertEqual(resp.context["heading"], "Under two hours")
         self.assertEqual(len(resp.context["items"]), 1)
+        self.assertEqual(resp.context["items"][0]["sub"], "1h 28m")
 
     def test_an_unknown_shelf_is_404(self):
         self.assertEqual(self.client.get(reverse("discover_shelf", args=["podcast"])).status_code, 404)
@@ -42342,6 +42423,7 @@ class FinalRoundOfflinePageTests(TestCase):
         self.assertEqual(body.count("cache.put("), 1)
 
 
+@SERVER_KEYS_SET
 class FinalRoundSyncBannerTests(TestCase):
     """The "sync stopped" banner: shown after SYNC_FAILURES_BEFORE_ALERT
     failed runs in a row on a connected account, from SyncLog only."""
@@ -42526,7 +42608,8 @@ class OldVsNewSpeedFixTests(TestCase):
         user = User.objects.create_user("speedfix", password="pass12345")
         self.profile = Profile.objects.create(user=user, display_name="SpeedFix")
         for target, value in (
-            ("tracker.integrations.tmdb.get_tv_details", {"number_of_episodes": 3, "seasons": [{"season_number": 1, "episode_count": 3}]}),
+            # No dates at all: an ended show, so its episodes have aired.
+            ("tracker.integrations.tmdb.get_tv_details", {"status": "Ended", "number_of_episodes": 3, "seasons": [{"season_number": 1, "episode_count": 3}]}),
             ("tracker.integrations.tmdb.get_season_details", {"episodes": [{"episode_number": n, "runtime": 24} for n in range(1, 4)]}),
             ("tracker.completion.anifiller.get_episode_types", {}),
         ):
@@ -43230,3 +43313,3248 @@ class BadgeMedalTests(TestCase):
 
         self.assertEqual(badge_bar_color({"category": "tv", "tiers_done": 2}), badge_medals._mix(badge_medals.COLORS["tv"], 0.18))
         self.assertEqual(badge_bar_color({"category": "tv", "tiers_done": 0}), badge_medals.OFF_GLYPH)
+
+
+class FillerNumberingAcrossSeasonsTests(TestCase):
+    """0.207.2: TMDB numbers some anime on across seasons (Naruto's season 2
+    starts at 53, One Piece's at 62) and starts others again at 1 every
+    season (Bleach, Dragon Ball Z). Filler data counts the whole show, so
+    each season's episodes are counted from that season's own first number;
+    before, Naruto and One Piece filler from season 2 on was never skipped
+    or badged. The season shapes and filler numbers are TMDB's and Tenrai's
+    real ones for these shows; no play is ever created or changed."""
+
+    SHOWS = {
+        # name: (episodes per TMDB season, numbered on across seasons, filler)
+        "Naruto": ([52, 52, 54, 62], True, {26, 97, *range(101, 107), *range(136, 141), *range(143, 220)}),
+        "One Piece": ([61, 16, 14, 39, 13], True, {50, 51, *range(54, 61), 98, 99, 102, *range(131, 144)}),
+        "Bleach": ([366, 50], False, {33, 50, *range(64, 110), 355}),
+        "Dragon Ball Z": ([39, 35], False, {9, 10, *range(12, 17), *range(39, 44)}),
+    }
+
+    def setUp(self):
+        user = User.objects.create_user("fillernumbers", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="FillerNumbers")
+        self.lists = {}
+
+        def season(tmdb_id, number, *args, **kwargs):
+            return self.lists.get((str(tmdb_id), number))
+
+        for target, kwargs in (
+            ("tracker.integrations.tmdb.get_season_details", {"side_effect": season}),
+            ("tracker.completion.tenrai.resolve_mal_id", {"return_value": 20}),
+            ("tracker.completion.anifiller.get_episode_types", {"return_value": {}}),
+            ("tracker.completion._backfill_episode_runtimes", {"return_value": None}),
+        ):
+            patcher = patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _show(self, name):
+        counts, numbered_on, filler = self.SHOWS[name]
+        tmdb_id = str(100 + list(self.SHOWS).index(name))
+        title = Title.objects.create(media_type="anime", name=name, year=2000, external_ids={"tmdb": tmdb_id})
+        details = {"number_of_episodes": sum(counts), "episode_run_time": 24, "seasons": [
+            {"season_number": n, "episode_count": c} for n, c in enumerate(counts, start=1)]}
+        before = 0
+        for n, count in enumerate(counts, start=1):
+            first = before + 1 if numbered_on else 1
+            self.lists[(tmdb_id, n)] = {"episodes": [
+                {"episode_number": e, "name": f"Episode {e}", "runtime": 24, "still_url": None, "air_date": "2005-01-01"}
+                for e in range(first, first + count)]}
+            before += count
+        filler_map = {n: {"filler": True, "recap": False} for n in filler}
+        patcher = patch("tracker.completion.tenrai.get_episode_filler_map", return_value=filler_map)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return title, details
+
+    def _tmdb_keys(self, title):
+        return {(n, e["episode_number"]) for (tid, n), data in self.lists.items()
+                if tid == title.external_ids["tmdb"] for e in data["episodes"]}
+
+    def _watch(self, title, keys):
+        at = timezone.now() - timedelta(days=30)
+        for i, (season, number) in enumerate(keys):
+            ep, _ = Episode.objects.get_or_create(title=title, season=season, episode=number)
+            WatchEvent.objects.create(profile=self.profile, title=title, episode=ep, watched_at=at + timedelta(minutes=i))
+
+    def _next(self, title, details):
+        plays = completion.episode_plays(self.profile, title)
+        key = completion.next_episode_key(title, plays, details, completion.filler_episode_keys(title, details))
+        return key["season"], key["episode"]
+
+    def test_naruto_filler_uses_tmdbs_running_numbers(self):
+        title, details = self._show("Naruto")
+        keys = completion.filler_episode_keys(title, details)
+        self.assertLessEqual(keys, self._tmdb_keys(title))
+        self.assertIn((1, 26), keys)
+        self.assertIn((2, 97), keys)
+        self.assertEqual({k for k in keys if k[0] == 2}, {(2, 97), *((2, n) for n in range(101, 105))})
+        self.assertIn((3, 105), keys)
+        self.assertIn((3, 136), keys)
+        self.assertIn((4, 219), keys)
+        # the old season-relative keys: absolute 97 is not S2E45
+        self.assertNotIn((2, 45), keys)
+        self.assertNotIn((3, 32), keys)
+
+    def test_one_piece_filler_uses_tmdbs_running_numbers(self):
+        title, details = self._show("One Piece")
+        keys = completion.filler_episode_keys(title, details)
+        self.assertLessEqual(keys, self._tmdb_keys(title))
+        self.assertEqual({k for k in keys if k[0] == 1}, {(1, 50), (1, 51), *((1, n) for n in range(54, 61))})
+        self.assertFalse({k for k in keys if k[0] == 2})
+        self.assertFalse({k for k in keys if k[0] == 3})
+        self.assertEqual({k for k in keys if k[0] == 4}, {(4, 98), (4, 99), (4, 102)})
+        # TMDB's season 5 (131 to 143) is all filler
+        self.assertEqual({k for k in keys if k[0] == 5}, {(5, n) for n in range(131, 144)})
+
+    def test_bleach_restarts_every_season(self):
+        title, details = self._show("Bleach")
+        keys = completion.filler_episode_keys(title, details)
+        self.assertLessEqual(keys, self._tmdb_keys(title))
+        self.assertIn((1, 33), keys)
+        self.assertIn((1, 355), keys)
+        # the second season starts again at 1 and is past MAL's 366
+        self.assertFalse({k for k in keys if k[0] == 2})
+
+    def test_a_show_that_restarts_every_season_still_maps_by_the_seasons_before(self):
+        title, details = self._show("Dragon Ball Z")
+        keys = completion.filler_episode_keys(title, details)
+        self.assertLessEqual(keys, self._tmdb_keys(title))
+        # absolute 39 is S1E39; 40 to 43 are season 2's first four
+        self.assertIn((1, 39), keys)
+        self.assertEqual({k for k in keys if k[0] == 2}, {(2, 1), (2, 2), (2, 3), (2, 4)})
+        self.assertNotIn((2, 40), keys)
+
+    def test_next_episode_skips_filler_in_later_seasons(self):
+        naruto, naruto_details = self._show("Naruto")
+        self._watch(naruto, [(1, n) for n in range(1, 53)] + [(2, n) for n in range(53, 97)])
+        self.assertEqual(self._next(naruto, naruto_details), (2, 98))
+        self._watch(naruto, [(2, 98), (2, 99), (2, 100)])
+        self.assertEqual(self._next(naruto, naruto_details), (3, 107))
+
+        one_piece, one_piece_details = self._show("One Piece")
+        self._watch(one_piece, [(1, n) for n in range(1, 62)] + [(2, n) for n in range(62, 78)]
+                    + [(3, n) for n in range(78, 92)] + [(4, n) for n in range(92, 131)])
+        # all of season 5 is filler: nothing of it is offered
+        self.assertIsNone(completion.next_episode_key(
+            one_piece, completion.episode_plays(self.profile, one_piece), one_piece_details,
+            completion.filler_episode_keys(one_piece, one_piece_details)))
+
+        dbz, dbz_details = self._show("Dragon Ball Z")
+        self._watch(dbz, [(1, n) for n in range(1, 39)])
+        self.assertEqual(self._next(dbz, dbz_details), (2, 5))
+
+        bleach, bleach_details = self._show("Bleach")
+        self._watch(bleach, [(1, n) for n in range(1, 33)])
+        self.assertEqual(self._next(bleach, bleach_details), (1, 34))
+
+    def test_canon_complete_counts_running_numbers(self):
+        naruto, details = self._show("Naruto")
+        filler = completion.filler_episode_keys(naruto, details)
+        canon = sorted(self._tmdb_keys(naruto) - filler)
+        self._watch(naruto, canon[:-1])
+        self.assertFalse(completion.canon_complete(self.profile, naruto, details))
+        self._watch(naruto, canon[-1:])
+        self.assertTrue(completion.canon_complete(self.profile, naruto, details))
+
+    def test_episode_list_badges_filler_in_later_seasons(self):
+        for name, season, filler, canon in (
+            ("Naruto", 2, [97, 101], [53, 98, 45]),
+            ("One Piece", 5, [131, 143], []),
+            ("Dragon Ball Z", 2, [1, 4], [5, 6]),
+        ):
+            title, details = self._show(name)
+            episodes = [dict(e) for e in self.lists[(title.external_ids["tmdb"], season)]["episodes"]]
+            with patch("tracker.integrations.anifiller.get_episode_types", return_value={}):
+                views._apply_anime_filler_flags(title, episodes, season, details)
+            flags = {e["episode_number"]: bool(e.get("filler")) for e in episodes}
+            for n in filler:
+                self.assertTrue(flags[n], (name, season, n))
+            for n in canon:
+                self.assertFalse(flags.get(n, False), (name, season, n))
+
+    def test_fix_next_episodes_lists_the_naruto_row_and_changes_no_play(self):
+        from django.core.management import call_command
+
+        naruto, details = self._show("Naruto")
+        self._watch(naruto, [(1, n) for n in range(1, 53)] + [(2, n) for n in range(53, 97)])
+        stored, _ = Episode.objects.get_or_create(title=naruto, season=2, episode=97)
+        progress = WatchProgress.objects.create(profile=self.profile, title=naruto, current_episode=stored,
+                                                status=WatchProgress.Status.WATCHING)
+        plays = list(WatchEvent.objects.order_by("pk").values_list("pk", "episode_id", "watched_at"))
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value=details):
+            out = io.StringIO()
+            call_command("fix_next_episodes", stdout=out)
+            self.assertIn("Naruto | last watched S2E96", out.getvalue())
+            self.assertIn("S2E97 -> S2E98", out.getvalue())
+            self.assertIn("skips 1 filler episode", out.getvalue())
+            progress.refresh_from_db()
+            self.assertEqual(progress.current_episode_id, stored.id)
+            call_command("fix_next_episodes", "--apply", stdout=io.StringIO())
+            progress.refresh_from_db()
+            self.assertEqual((progress.current_episode.season, progress.current_episode.episode), (2, 98))
+        self.assertEqual(list(WatchEvent.objects.order_by("pk").values_list("pk", "episode_id", "watched_at")), plays)
+
+
+class UnairedUndatedSeasonTests(TestCase):
+    """0.208.0: a season TMDB lists with no dates at all counts as aired only
+    when something shows it did air (the show has ended, a later season has
+    aired, or TMDB's last episode to air is at or past it). IT: Welcome to
+    Derry's season 2 is listed, undated, before release: Spool offered S2E1.
+    Nothing unaired is offered anywhere, and a stored S2E1 is cleared."""
+
+    def setUp(self):
+        user = User.objects.create_user("undated", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Undated")
+        self.title = Title.objects.create(media_type="tv", name="IT: Welcome to Derry", year=2025, external_ids={"tmdb": "200875"})
+        # Season 1 aired (dated), season 2 listed with no dates: TMDB's shape before release.
+        self.lists = {
+            1: [{"episode_number": n, "name": f"Episode {n}", "runtime": 60, "still_url": None, "air_date": f"2025-10-{25 + n:02d}"}
+                for n in range(1, 6)],
+            2: [{"episode_number": n, "name": f"Episode {n}", "runtime": None, "still_url": None, "air_date": None}
+                for n in range(1, 4)],
+        }
+        self.details = {
+            "status": "Returning Series", "last_episode_to_air": {"season": 1, "episode": 5},
+            "number_of_episodes": 8, "episode_run_time": 60,
+            "seasons": [{"season_number": 1, "episode_count": 5, "air_date": "2025-10-26"},
+                        {"season_number": 2, "episode_count": 3, "air_date": None}],
+        }
+
+        def season(tmdb_id, number, *args, **kwargs):
+            eps = self.lists.get(number)
+            return {"episodes": [dict(e) for e in eps]} if eps else None
+
+        full = {"last_episode_to_air": {"season_number": 1}, "episode_runtime": 60, "number_of_seasons": 2,
+                "media_type": "tv", "name": self.title.name, "seasons": [(1, 5), (2, 3)]}
+        for target, kwargs in (
+            ("tracker.integrations.tmdb.get_tv_details", {"side_effect": lambda *a, **k: self.details}),
+            ("tracker.integrations.tmdb.get_season_details", {"side_effect": season}),
+            ("tracker.integrations.tmdb.get_full_details", {"return_value": full}),
+            ("tracker.completion._backfill_episode_runtimes", {"return_value": None}),
+        ):
+            patcher = patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _watch(self, keys):
+        at = timezone.now() - timedelta(days=30)
+        for i, (season, number) in enumerate(keys):
+            ep, _ = Episode.objects.get_or_create(title=self.title, season=season, episode=number)
+            WatchEvent.objects.create(profile=self.profile, title=self.title, episode=ep, watched_at=at + timedelta(minutes=i))
+
+    def _next(self):
+        key = completion.next_episode_key(self.title, completion.episode_plays(self.profile, self.title), self.details)
+        return None if key is None else (key["season"], key["episode"])
+
+    def _progress(self, season, episode):
+        ep, _ = Episode.objects.get_or_create(title=self.title, season=season, episode=episode)
+        return WatchProgress.objects.create(profile=self.profile, title=self.title, current_episode=ep,
+                                            status=WatchProgress.Status.WATCHING)
+
+    def test_an_unreleased_season_without_dates_is_not_next(self):
+        self._watch([(1, n) for n in range(1, 6)])
+        self.assertIsNone(self._next())
+        progress = self._progress(1, 5)
+        self.assertNotEqual(views._title_next_episode(self.profile, self.title), {"season": 2, "episode": 1})
+        item = selectors.continue_watching(self.profile)[0]
+        self.assertEqual((item["season"], item["episode_number"]), (1, 5))
+        self.assertEqual(selectors.ready_to_watch_queue(self.profile), (None, []))
+        progress.refresh_from_db()
+        self.assertEqual((progress.current_episode.season, progress.current_episode.episode), (1, 5))
+        # The schedule offers nothing of it either.
+        from tracker import planner
+
+        watched = {(1, n) for n in range(1, 6)}
+        self.assertEqual(list(planner.episode_feed(self.title, watched, timezone.localdate(), after=(1, 5))), [])
+
+    def test_the_undated_season_counts_once_something_shows_it_aired(self):
+        self._watch([(1, n) for n in range(1, 6)])
+        # TMDB's last episode to air reaches it
+        self.details["last_episode_to_air"] = {"season": 2, "episode": 1}
+        self.assertEqual(self._next(), (2, 1))
+        # ... but not the episode after it
+        self._watch([(2, 1)])
+        self.assertIsNone(self._next())
+        # a later season has aired
+        self.details["last_episode_to_air"] = {"season": 1, "episode": 5}
+        self.details["seasons"].append({"season_number": 3, "episode_count": 2, "air_date": "2026-01-10"})
+        self.assertEqual(self._next(), (2, 2))
+        # a later season announced for the future is no proof
+        self.details["seasons"][-1]["air_date"] = "2099-01-01"
+        self.assertIsNone(self._next())
+
+    def test_an_old_ended_show_without_any_dates_still_goes_on(self):
+        for eps in self.lists.values():
+            for ep in eps:
+                ep["air_date"] = None
+        self.details.update(status="Ended", last_episode_to_air=None)
+        for season in self.details["seasons"]:
+            season["air_date"] = None
+        self._watch([(1, 1), (1, 2)])
+        self.assertEqual(self._next(), (1, 3))
+        self._watch([(1, 3), (1, 4), (1, 5)])
+        self.assertEqual(self._next(), (2, 1))
+        # the same show still running, with nothing else to go on: not aired
+        self.details["status"] = "Returning Series"
+        self.assertIsNone(self._next())
+
+    def test_a_stored_unaired_s2e1_is_cleared(self):
+        from django.core.management import call_command
+
+        self._watch([(1, n) for n in range(1, 6)])
+        progress = self._progress(2, 1)
+        episode, changed = completion.resolve_current_episode(self.profile, self.title, progress, details=self.details)
+        self.assertEqual((episode, changed), (None, True))
+        plays = list(WatchEvent.objects.order_by("pk").values_list("pk", "episode_id", "watched_at"))
+
+        out = io.StringIO()
+        call_command("fix_next_episodes", stdout=out)
+        self.assertIn("IT: Welcome to Derry | last watched S1E5", out.getvalue())
+        self.assertIn("S2E1 -> S1E5 | stored episode has not aired yet", out.getvalue())
+        self.assertIn("1 row would be corrected", out.getvalue())
+        progress.refresh_from_db()
+        self.assertEqual((progress.current_episode.season, progress.current_episode.episode), (2, 1))
+
+        call_command("fix_next_episodes", "--apply", stdout=io.StringIO())
+        progress.refresh_from_db()
+        self.assertEqual((progress.current_episode.season, progress.current_episode.episode), (1, 5))
+        out = io.StringIO()
+        call_command("fix_next_episodes", "--apply", stdout=out)
+        self.assertIn("0 rows corrected.", out.getvalue())
+        self.assertEqual(list(WatchEvent.objects.order_by("pk").values_list("pk", "episode_id", "watched_at")), plays)
+
+    def test_the_dashboard_clears_a_stored_unaired_s2e1(self):
+        self._watch([(1, n) for n in range(1, 6)])
+        progress = self._progress(2, 1)
+        item = selectors.continue_watching(self.profile)[0]
+        self.assertEqual((item["season"], item["episode_number"]), (1, 5))
+        progress.refresh_from_db()
+        self.assertEqual((progress.current_episode.season, progress.current_episode.episode), (1, 5))
+        self.assertNotEqual(views._title_next_episode(self.profile, self.title), {"season": 2, "episode": 1})
+
+
+class NoSecretsInLogsTests(TestCase):
+    """0.208.0: a failed request never puts a key, token, password or
+    webhook URL in the log (message or traceback), in a stored error
+    message, or on the Logs page, for every integration that sends one.
+    Each request here fails with the full request URL (query string and
+    all) in the error, as requests' own raise_for_status() does; the
+    secrets are made up for the test and are neither in the settings nor
+    remembered, so the patterns alone have to hide them."""
+
+    SECRETS = {
+        "tmdb": "LEAK-tmdb-key-5f1c2a",
+        "tmdb_session": "LEAK-tmdb-session-77aa01",
+        "fanart": "LEAK-fanart-key-0b9e3d",
+        "mdblist": "LEAK-mdblist-key-c4d2e1",
+        "trakt_id": "LEAK-trakt-client-9d8e7f",
+        "trakt_secret": "LEAK-trakt-secret-1a2b3c",
+        "trakt_token": "LEAK-trakt-token-4d5e6f",
+        "simkl_id": "LEAK-simkl-client-aa11bb",
+        "simkl_token": "LEAK-simkl-token-cc22dd",
+        "mal_token": "LEAK-mal-token-ee33ff",
+        "mal_secret": "LEAK-mal-secret-0011aa",
+        "wetrakr_id": "LEAK-wetrakr-client-22bb33",
+        "wetrakr_token": "LEAK-wetrakr-token-44cc55",
+        "nuvio_password": "LEAK-nuvio-password-66dd77",
+        "discord": "LEAKdiscordWEBHOOKtoken88ee99",
+        "webdav": "LEAK-webdav-password-aabbcc",
+    }
+
+    def setUp(self):
+        from tracker import redact
+
+        redact.forget_known_secrets()
+        self.addCleanup(redact.forget_known_secrets)
+        user = User.objects.create_superuser("leakowner", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Leak")
+        self.client.force_login(user)
+        # The configured console handler (spool/settings.py LOGGING), with
+        # its filter, writing into a buffer for the test.
+        import logging
+
+        self.handler = logging.getHandlerByName("console")
+        self.assertIsNotNone(self.handler)
+        self.buffer = io.StringIO()
+        old = self.handler.setStream(self.buffer)
+        self.addCleanup(self.handler.setStream, old)
+
+    def _fail_with(self, status=401):
+        """Every request answers status, the way the real service does when a
+        key is wrong, with the full URL (key and all) in the error."""
+        def send(adapter, request, **kwargs):
+            resp = requests.models.Response()
+            resp.status_code = status
+            resp.reason = "Unauthorized" if status == 401 else "Not Found"
+            resp.url = request.url
+            resp.request = request
+            resp._content = f'{{"error": "bad request to {request.url}"}}'.encode()
+            resp.headers["Content-Type"] = "application/json"
+            return resp
+
+        return patch("requests.adapters.HTTPAdapter.send", send)
+
+    def _run(self, provider, call):
+        """Runs call() against failing requests, then does what the callers
+        do with a failure: log it with its traceback and store it on the
+        Logs page."""
+        import logging
+
+        with self._fail_with():
+            try:
+                call()
+            except Exception as exc:  # noqa: BLE001 - the failure is the point
+                logging.getLogger("tracker.tasks").exception("%s sync failed: %s", provider, exc)
+                DataLog.objects.create(profile=self.profile, action=DataLog.Action.IMPORT, provider=provider,
+                                       status=DataLog.Status.FAILED, error_message=str(exc)[:500])
+                SyncLog.objects.create(profile=self.profile, provider=provider, status="failed", error_message=str(exc))
+
+    def _assert_no_secret(self):
+        page = self.client.get(reverse("logs_table_partial")).content.decode()
+        stored = " ".join(DataLog.objects.values_list("error_message", flat=True)) + " ".join(
+            SyncLog.objects.values_list("error_message", flat=True))
+        log = self.buffer.getvalue()
+        for name, secret in self.SECRETS.items():
+            self.assertNotIn(secret, log, f"{name} in the log")
+            self.assertNotIn(secret, stored, f"{name} stored")
+            self.assertNotIn(secret, page, f"{name} on the Logs page")
+
+    def test_no_integration_leaks_a_secret_when_a_request_fails(self):
+        from tracker.integrations import nuvio, tmdb_account, wetrakr
+
+        s = self.SECRETS
+        with override_settings(TMDB_API_KEY=s["tmdb"], MDBLIST_API_KEY=s["mdblist"]), \
+             patch("tracker.integrations.tmdb._api_key", return_value=s["tmdb"]), \
+             patch("tracker.integrations.mdblist._api_key", return_value=s["mdblist"], create=True), \
+             patch("tracker.instance_config.get_mdblist_api_key", return_value=s["mdblist"]):
+            self._run("tmdb", lambda: tmdb.get_tv_details("1"))
+            self._run("tmdb", lambda: tmdb.search("Some show"))
+            self._run("mdblist", lambda: mdblist.fetch_ratings("movie", 1))
+            self._run("mdblist", lambda: mdblist.test_api_key(s["mdblist"]))
+        self._run("tmdb", lambda: tmdb_account.fetch_watchlist(s["tmdb"], s["tmdb_session"], 1))
+        self._run("fanart", lambda: fanart.get_movie_images(s["fanart"], 1))
+        self._run("trakt", lambda: trakt.exchange_code("code", "https://spool.example/cb", s["trakt_id"], s["trakt_secret"]))
+        self._run("trakt", lambda: trakt.fetch_history(s["trakt_token"], s["trakt_id"], max_pages=1))
+        self._run("simkl", lambda: simkl.fetch_history(s["simkl_token"], s["simkl_id"]))
+        self._run("simkl", lambda: simkl.test_credentials(s["simkl_id"]))
+        self._run("mal", lambda: myanimelist.refresh_access_token("refresh", "mal-client", s["mal_secret"], "https://spool.example/cb"))
+        self._run("mal", lambda: myanimelist.fetch_anime_list(s["mal_token"]))
+        self._run("wetrakr", lambda: wetrakr.get_plan_usage(s["wetrakr_token"], s["wetrakr_id"]))
+        self._run("nuvio", lambda: nuvio.sign_in("someone@example.com", s["nuvio_password"]))
+        # A webhook URL and a password in a URL, as an error message carries them.
+        import logging
+
+        webhook = f"https://discord.com/api/webhooks/123456/{s['discord']}"
+        logging.getLogger("tracker.push").warning("push to %s failed", webhook)
+        logging.getLogger("tracker.push").warning("push to discord://123456/%s failed", s["discord"])
+        logging.getLogger("tracker.backup_destinations").warning(
+            "backup to https://me:%s@dav.example.com/spool failed", s["webdav"])
+        self.assertTrue(self.buffer.getvalue())
+        self._assert_no_secret()
+
+    def test_entries_stored_before_are_hidden_when_shown(self):
+        s = self.SECRETS
+        row = DataLog.objects.create(profile=self.profile, action=DataLog.Action.IMPORT, provider="tmdb",
+                                     status=DataLog.Status.FAILED, error_message="x")
+        # Written as an older version stored it (no cleanup on save then).
+        DataLog.objects.filter(pk=row.pk).update(
+            error_message=f"401 Client Error: Unauthorized for url: https://api.themoviedb.org/3/tv/1?api_key={s['tmdb']}")
+        SyncLog.objects.create(profile=self.profile, provider="trakt", status="failed", error_message="x")
+        SyncLog.objects.update(error_message=f"Bearer {s['trakt_token']} rejected; client_secret={s['trakt_secret']}")
+        page = self.client.get(reverse("logs_table_partial")).content.decode()
+        self.assertIn("api_key=[hidden]", page)
+        for secret in (s["tmdb"], s["trakt_token"], s["trakt_secret"]):
+            self.assertNotIn(secret, page)
+        # ... and saving them again cleans them.
+        row.refresh_from_db()
+        row.save()
+        row.refresh_from_db()
+        self.assertNotIn(s["tmdb"], row.error_message)
+
+    def test_a_title_tmdb_removed_is_one_short_line(self):
+        with override_settings(TMDB_API_KEY=self.SECRETS["tmdb"]), \
+             patch("tracker.integrations.tmdb._api_key", return_value=self.SECRETS["tmdb"]), \
+             self._fail_with(status=404):
+            self.assertIsNone(tmdb.get_tv_details("999999999"))
+        lines = [line for line in self.buffer.getvalue().splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("tv/999999999", lines[0])
+        self.assertIn("404", lines[0])
+        self.assertNotIn("Traceback", self.buffer.getvalue())
+        self.assertNotIn(self.SECRETS["tmdb"], self.buffer.getvalue())
+
+    def test_tests_never_reach_the_network(self):
+        import socket
+
+        with self.assertRaises(OSError):
+            socket.getaddrinfo("api.themoviedb.org", 443)
+        from django.conf import settings
+
+        self.assertTrue(settings.TMDB_API_KEY.startswith("test-"))
+
+
+class HomeMockup01Tests(TestCase):
+    """0.208.0, Home (mockup 01): the tiles' order and sizes, Up next once per
+    show, Because you finished X (never anything watched, finished or
+    dropped; Recommended for you when there is nothing), "Genre, Year" under
+    posters, and Tonight with nothing planned."""
+
+    def setUp(self):
+        user = User.objects.create_user("home01", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Home")
+        self.client.force_login(user)
+        started = Title.objects.create(media_type=MediaType.MOVIE, name="Old Movie", year=2001)
+        WatchEvent.objects.create(profile=self.profile, title=started, watched_at=_tz.now() - timedelta(days=400))
+
+    def _tiles(self, html):
+        import re
+
+        grid = html[html.index('class="dash-grid"'):]
+        grid = grid[:grid.index("window.spoolPackDash")]
+        return re.findall(r'(?:hx-get="([^"]+)"|aria-labelledby="(dash-[a-z-]+|monthly-stats-heading)")', grid)
+
+    def test_tiles_come_in_the_mockups_order_with_their_sizes(self):
+        Profile.objects.create(user=User.objects.create_user("home01b", password="pass12345"), display_name="Other")
+        _SchedulePlan.objects.update_or_create(profile=self.profile, defaults={"enabled": True})
+        html = self.client.get(reverse("dashboard")).content.decode()
+        self.assertIn('class="dash-grid"', html)
+        self.assertNotIn('class="dash-pair', html)  # the old pair wrappers (data-dash-pair is the packing hint)
+        self.assertIn('data-dash-pair="keep"', html)
+        order = [a or b for a, b in self._tiles(html)]
+        want = [reverse("schedule_tonight"), "dash-watchlist", reverse("dashboard_trending"), "monthly-stats-heading",
+                reverse("dashboard_because"), reverse("dashboard_social_activity"), reverse("dashboard_start_watching"),
+                reverse("dashboard_recently_watched"), reverse("dashboard_on_this_day")]
+        self.assertEqual([o for o in order if o in want], want)
+        self.assertIn("window.spoolPackDash", html)
+
+    def test_up_next_and_at_home_show_four_rows_at_most(self):
+        # 0.208.0, mockup 01: four rows; the link in the corner leads to the rest.
+        for i in range(6):
+            show = Title.objects.create(media_type=MediaType.TV, name=f"Show {i}", year=2026)
+            WatchProgress.objects.create(profile=self.profile, title=show, status=WatchProgress.Status.WATCHING)
+            ep = Episode.objects.create(title=show, season=1, episode=1)
+            ReleaseSchedule.objects.create(title=show, episode=ep, release_type=ReleaseSchedule.ReleaseType.EPISODE,
+                                           release_date=_tz.now() + timedelta(days=1 + i))
+        html = self.client.get(reverse("dashboard")).content.decode()
+        block = html[html.index("dash-list dash-list-fill"):]
+        block = block[:block.index("</section>")]
+        self.assertEqual(block.count('class="dash-list-row"'), 4)
+        self.assertIn(reverse("calendar"), html)
+        other = Profile.objects.create(user=User.objects.create_user("home01four", password="pass12345"), display_name="Maja")
+        for i in range(6):
+            movie = Title.objects.create(media_type=MediaType.MOVIE, name=f"Their movie {i}", year=2020)
+            WatchEvent.objects.create(profile=other, title=movie, watched_at=_tz.now() - timedelta(hours=i + 1))
+        tile = self.client.get(reverse("dashboard_social_activity")).content.decode()
+        self.assertEqual(tile.count("Their movie "), 4)
+        self.assertIn("Their movie 0", tile)  # the newest four
+
+    def test_up_next_lists_each_show_once(self):
+        show = Title.objects.create(media_type=MediaType.TV, name="Weekly Show", year=2026)
+        WatchProgress.objects.create(profile=self.profile, title=show, status=WatchProgress.Status.WATCHING)
+        for week in range(3):
+            ep = Episode.objects.create(title=show, season=1, episode=week + 2)
+            ReleaseSchedule.objects.create(title=show, episode=ep, release_type=ReleaseSchedule.ReleaseType.EPISODE,
+                                           release_date=_tz.now() + timedelta(days=1 + 7 * week))
+        other = Title.objects.create(media_type=MediaType.TV, name="Other Show", year=2026)
+        WatchProgress.objects.create(profile=self.profile, title=other, status=WatchProgress.Status.WATCHING)
+        ep = Episode.objects.create(title=other, season=1, episode=1)
+        ReleaseSchedule.objects.create(title=other, episode=ep, release_type=ReleaseSchedule.ReleaseType.EPISODE,
+                                       release_date=_tz.now() + timedelta(days=3))
+        items = selectors.up_next(self.profile, limit=5)
+        self.assertEqual([i["title"].name for i in items], ["Weekly Show", "Other Show"])
+
+    def _finish(self, name, tmdb_id, days_ago, media_type=MediaType.TV, status=WatchProgress.Status.COMPLETED):
+        title = Title.objects.create(media_type=media_type, name=name, year=2020, external_ids={"tmdb": str(tmdb_id)})
+        if media_type == MediaType.MOVIE:
+            WatchEvent.objects.create(profile=self.profile, title=title, watched_at=_tz.now() - timedelta(days=days_ago))
+        else:
+            WatchProgress.objects.create(profile=self.profile, title=title, status=status,
+                                         last_activity_at=_tz.now() - timedelta(days=days_ago))
+        return title
+
+    @staticmethod
+    def _tmdb(tmdb_id, name, media_type="tv"):
+        return {"tmdb_id": tmdb_id, "media_type": media_type, "name": name, "year": "2023", "poster_url": None,
+                "genre_ids": [37], "vote_average": 7.0}
+
+    def test_because_you_finished_skips_what_was_watched_or_dropped_and_fills_the_row(self):
+        self._finish("Winter Count", 100, days_ago=1)
+        self._finish("Earlier Show", 200, days_ago=5)
+        self._finish("Dropped Show", 301, days_ago=50, status=WatchProgress.Status.DROPPED)
+        self._finish("Seen Movie", 302, days_ago=60, media_type=MediaType.MOVIE)
+        similar = {
+            "100": [self._tmdb(301, "Dropped Show"), self._tmdb(302, "Seen Movie", "movie"), self._tmdb(303, "Red Mesa"),
+                    self._tmdb(200, "Earlier Show")],
+            "200": [self._tmdb(303, "Red Mesa"), self._tmdb(304, "Cobalt Flats")],
+        }
+        with patch("tracker.integrations.tmdb.get_similar", side_effect=lambda kind, tmdb_id, limit=12, **k: similar.get(str(tmdb_id), [])):
+            result = selectors.because_you_finished(self.profile)
+        self.assertEqual(result["anchor"].name, "Winter Count")
+        self.assertEqual([r["name"] for r in result["results"]], ["Red Mesa", "Cobalt Flats"])
+
+        with patch("tracker.integrations.tmdb.get_similar", side_effect=lambda kind, tmdb_id, limit=12, **k: similar.get(str(tmdb_id), [])), \
+             patch("tracker.integrations.tmdb.genres", side_effect=lambda kind, **k: [{"id": 37, "name": "Western"}]):
+            html = self.client.get(reverse("dashboard_because")).content.decode()
+        self.assertIn("Because you finished Winter Count", html)
+        self.assertIn("More like this", html)
+        self.assertIn('<span class="media-sub">Western, 2023</span>', html)
+        self.assertNotIn("Dropped Show", html)
+        self.assertNotIn("Seen Movie", html)
+
+    def test_with_nothing_finished_it_is_recommended_for_you_without_seen_titles(self):
+        html = self.client.get(reverse("dashboard_because")).content.decode()
+        self.assertIn("Recommended for you", html)
+        seen = self._finish("Seen Movie", 302, days_ago=60, media_type=MediaType.MOVIE)
+        row = {"results": [self._tmdb(302, seen.name, "movie"), self._tmdb(303, "Red Mesa", "movie")]}
+        with patch("tracker.selectors.recommended_for_you_batch", return_value={"movie": row}):
+            html = self.client.get(reverse("dashboard_recommended", args=["movie"]) + "?bare=1").content.decode()
+        self.assertIn("Red Mesa", html)
+        self.assertNotIn("Seen Movie", html)
+
+    def test_posters_on_home_show_genre_and_year_without_a_dot_or_type(self):
+        genre = Genre.objects.create(name="Drama")
+        wl = ensure_watchlist(self.profile)
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Paper Lantern", year=2021)
+        movie.genres.add(genre)
+        WatchListItem.objects.create(watchlist=wl, title=movie)
+        html = self.client.get(reverse("dashboard")).content.decode()
+        tile = html[html.index('id="dash-watchlist"'):]
+        tile = tile[:tile.index("</section>")]
+        self.assertIn('<span class="media-sub">Drama, 2021</span>', tile)
+        self.assertNotIn("type-dot", tile)
+        self.assertNotIn("Movie,", tile)
+
+    def test_tonight_with_nothing_planned_says_so_and_offers_the_schedule(self):
+        _SchedulePlan.objects.update_or_create(profile=self.profile, defaults={"enabled": True})
+        with patch("tracker.planner.tonight_context", return_value=None):
+            html = self.client.get(reverse("schedule_tonight")).content.decode()
+        self.assertIn("Nothing planned tonight", html)
+        self.assertIn("Show my schedule", html)
+        self.assertIn(reverse("calendar") + "?tab=schedule", html)
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "stats-period"}})
+class StatsPeriodTests(TestCase):
+    """0.208.0, mockup 12: the "30 days / 2026 / All time" switch left of
+    Export. Default the current year, kept in ?period=, for members too; only
+    #stats-body reloads; each period cached on its own; days and hours in the
+    shown profile's own time zone."""
+
+    ZONE = "Pacific/Auckland"  # far from UTC, so a local midnight is a different UTC day
+    MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.user = User.objects.create_user("period", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Period", timezone=self.ZONE)
+        self.client.force_login(self.user)
+        self.zone = _ZoneInfo(self.ZONE)
+        self.today = _datetime.now(self.zone).date()
+        self.n = 0
+
+    def _play(self, day, hh, mm, media_type=MediaType.MOVIE, minutes=100, genre=None):
+        self.n += 1
+        title = Title.objects.create(media_type=media_type, name=f"Title {self.n}", year=1990 + self.n % 30, runtime_minutes=minutes)
+        if genre:
+            title.genres.add(genre)
+        at = _datetime(day.year, day.month, day.day, hh, mm, tzinfo=self.zone)
+        return WatchEvent.objects.create(profile=self.profile, title=title, watched_at=at)
+
+    def _extras(self, period):
+        from tracker import stats_page
+
+        with _tz.override(self.zone):
+            return stats_page.stats_extras(self.profile, period)
+
+    def _active(self, html):
+        import re
+
+        return re.findall(r'class="seg-item is-active" aria-current="true"[^>]*>([^<]+)</a>', html)
+
+    def test_the_switch_defaults_to_the_current_year_and_keeps_the_period_in_the_url(self):
+        self._play(self.today, 0, 1)
+        html = self.client.get(reverse("stats")).content.decode()
+        self.assertIn('aria-label="Period"', html)
+        self.assertEqual(self._active(html), [str(self.today.year)])
+        self.assertIn(f"Spent watching in {self.today.year}", html)
+        # Export comes right after the switch, as in the mockup.
+        self.assertLess(html.index('aria-label="Period"'), html.index(reverse("export_csv")))
+        for value, label, text in (
+            ("30d", "30 days", "Spent watching in the last 30 days"),
+            ("all", "All time", "Spent watching all time"),
+            ("nonsense", str(self.today.year), f"Spent watching in {self.today.year}"),
+        ):
+            html = self.client.get(reverse("stats"), {"period": value}).content.decode()
+            self.assertEqual(self._active(html), [label], value)
+            self.assertIn(text, html)
+        self.assertIn('href="?period=30d"', html)
+        self.assertIn('hx-target="#stats-body"', html)
+        self.assertIn('hx-push-url="true"', html)
+
+    def test_another_members_stats_take_the_period_too(self):
+        other = Profile.objects.create(user=User.objects.create_user("period2", password="pass12345"), display_name="Other")
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Theirs", year=2000, runtime_minutes=90)
+        WatchEvent.objects.create(profile=other, title=movie, watched_at=_tz.now() - timedelta(days=400))
+        url = reverse("member_stats", args=[other.pk])
+        html = self.client.get(url, {"period": "all"}).content.decode()
+        self.assertIn("Spent watching all time", html)
+        self.assertEqual(self._active(html), ["All time"])
+        self.assertIn('href="?period=30d"', html)  # relative: it stays on this member
+        self.assertIn(f'href="{url}"', html)  # the year is the plain URL
+        part = self.client.get(url, {"period": "30d"}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="stats-body")
+        self.assertIn("Spent watching in the last 30 days", part.content.decode())
+
+    def test_only_the_content_reloads_and_a_history_restore_gets_the_whole_page(self):
+        self._play(self.today, 0, 1)
+        part = self.client.get(reverse("stats"), {"period": "30d"}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="stats-body")
+        self.assertEqual(part.templates[0].name, "tracker/partials/stats_body.html")
+        self.assertNotIn("<html", part.content.decode())
+        self.assertNotIn('aria-label="Period"', part.content.decode())  # the switch stays put, so focus stays on it
+        self.assertIn("HX-Request", part["Vary"])
+        restore = self.client.get(
+            reverse("stats"), {"period": "30d"}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="stats-body", HTTP_HX_HISTORY_RESTORE_REQUEST="true"
+        )
+        self.assertIn("<html", restore.content.decode())
+        boosted = self.client.get(reverse("stats"), {"period": "30d"}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="main")
+        self.assertEqual(boosted.templates[0].name, "tracker/stats.html")
+        self.assertIn("HX-Request", self.client.get(reverse("stats"))["Vary"])
+
+    def test_the_last_30_days_start_at_local_midnight_29_days_ago(self):
+        start = self.today - timedelta(days=29)
+        self._play(start, 0, 5)  # counts: 00:05 local on the first day (the day before in UTC)
+        self._play(start - timedelta(days=1), 23, 55)  # doesn't: 23:55 the evening before
+        self._play(self.today, 0, 1)
+        sx = self._extras("30d")
+        self.assertEqual(sx["tiles"]["movies_year"], 2)
+        self.assertEqual(sx["tiles"]["movies_all"], 3)
+        bars = sx["spent"]["months"]
+        self.assertEqual(len(bars), 30)
+        self.assertEqual((bars[0]["plays"], bars[-1]["plays"]), (1, 1))
+        self.assertEqual(bars[-1]["label"], f"{self.MONTHS[self.today.month - 1]} {self.today.day}")
+        self.assertEqual(bars[0]["title"], f"{self.MONTHS[start.month - 1]} {start.day}")
+        self.assertEqual((sx["spent"]["days"], sx["spent"]["hours"]), (0, 3))  # 200 minutes
+        self.assertTrue(sx["spent"]["dense"])
+
+    def test_the_year_starts_on_local_january_1(self):
+        jan1 = self.today.replace(month=1, day=1)
+        self._play(jan1, 0, 30)  # counts: already January 1 here, still December 31 in UTC
+        self._play(jan1 - timedelta(days=1), 23, 30)  # doesn't: last year's New Year's Eve
+        sx = self._extras("year")
+        self.assertEqual(sx["tiles"]["movies_year"], 1)
+        self.assertEqual(sx["spent"]["months"][0]["plays"], 1)
+        self.assertEqual(len(sx["spent"]["months"]), 12)
+        everything = self._extras("all")
+        self.assertEqual(everything["tiles"]["movies_year"], 2)
+        self.assertEqual([b["label"] for b in everything["spent"]["months"]], [str(jan1.year - 1), str(jan1.year)])
+
+    def test_every_chart_follows_the_period(self):
+        e = self._play(self.today - timedelta(days=400), 9, 0, minutes=120)
+        e.user_rating = 3
+        e.save()
+        self._play(self.today, 21, 30, media_type=MediaType.TV, minutes=40)
+        sx = self._extras("30d")
+        self.assertEqual(sum(h["plays"] for h in sx["by_hour"]), 1)
+        self.assertEqual({p["label"]: p["count"] for p in sx["part_of_day"]}, {"Morning": 0, "Afternoon": 0, "Evening": 0, "Night": 1})
+        self.assertEqual(sx["split"]["tv_pct"], 100)
+        self.assertEqual(sx["most_movies"], [])
+        self.assertEqual(sx["ratings"], [])
+        self.assertEqual(sum(d["count"] for d in sx["release_years"]["decades"]), 1)
+        self.assertEqual(sum(s["plays"] for s in sx["synced"]), 1)
+        # Weekday averages count only the period's days: 40 minutes over that weekday's days in the 30.
+        same_weekday = sum(1 for i in range(30) if (self.today - timedelta(days=i)).weekday() == self.today.weekday())
+        wd = [d for d in sx["by_weekday"] if d["minutes"]]
+        self.assertEqual(len(wd), 1)
+        self.assertAlmostEqual(wd[0]["minutes"], 40 / same_weekday)
+        everything = self._extras("all")
+        self.assertEqual(sum(h["plays"] for h in everything["by_hour"]), 2)
+        self.assertEqual(everything["rated"], 1)
+        self.assertEqual(everything["split"]["movie_pct"], 50)
+
+    def test_the_genre_card_takes_the_period(self):
+        drama = Genre.objects.create(name="Drama")
+        self._play(self.today - timedelta(days=200), 12, 0, genre=drama)
+        self._play(self.today, 0, 30, genre=drama)
+        with _tz.override(self.zone):
+            self.assertEqual(selectors.genre_breakdown(self.profile, MediaType.MOVIE, "items", "30d")[0]["value"], 1)
+            self.assertEqual(selectors.genre_breakdown(self.profile, MediaType.MOVIE, "items", "all")[0]["value"], 2)
+        html = self.client.get(reverse("stats"), {"period": "30d"}).content.decode()
+        self.assertIn(f'{reverse("stats_genre_breakdown")}?genre_type=all&amp;genre_metric=items&amp;period=30d', html)
+        card = self.client.get(reverse("stats_genre_breakdown"), {"genre_type": "movie", "period": "30d"}).content.decode()
+        self.assertIn("1 movie", card)
+        self.assertIn("period=30d", card)  # its own toggles keep the period
+
+    def test_each_period_is_cached_on_its_own_in_the_same_number_of_queries(self):
+        from django.core.cache import cache
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from tracker import stats_page
+
+        for d in range(0, 500, 7):
+            self._play(self.today - timedelta(days=d), 20, 0)
+        cold = {}
+        for period in stats_page.PERIODS:
+            with CaptureQueriesContext(connection) as q:
+                self._extras(period)
+            cold[period] = len(q)
+        self.assertEqual(len(set(cold.values())), 1, cold)
+        for period in stats_page.PERIODS:
+            self.assertIsNotNone(cache.get(stats_page.stats_extras_cache_key(self.profile.pk, self.today, period)))
+            with CaptureQueriesContext(connection) as q:
+                self._extras(period)
+            self.assertLess(len(q), cold[period])  # the fingerprint only
+        self.assertNotEqual(self._extras("30d"), self._extras("all"))
+        # A new play clears all three (the signal runs in the profile's zone here, as in a request).
+        with _tz.override(self.zone):
+            self._play(self.today, 1, 0)
+        for period in stats_page.PERIODS:
+            self.assertIsNone(cache.get(stats_page.stats_extras_cache_key(self.profile.pk, self.today, period)))
+
+    def test_a_member_sees_the_owners_days_whatever_their_own_time_zone(self):
+        from tracker import stats_page
+
+        viewer = Profile.objects.create(
+            user=User.objects.create_user("period3", password="pass12345"), display_name="Viewer", timezone="America/Los_Angeles"
+        )
+        self._play(self.today - timedelta(days=29), 0, 5)
+        seen = []
+        real = stats_page.stats_extras
+
+        def spy(profile, period="year"):
+            value = real(profile, period)
+            if profile.pk == self.profile.pk:  # Compare in brief also reads the viewer's own figures
+                seen.append((str(_tz.get_current_timezone()), value["tiles"]["movies_year"]))
+            return value
+
+        self.client.force_login(viewer.user)
+        with patch("tracker.stats_page.stats_extras", spy):
+            self.client.get(reverse("member_stats", args=[self.profile.pk]), {"period": "30d"})
+        self.assertEqual(seen, [(self.ZONE, 1)])
+
+    def test_what_is_always_all_time_says_so(self):
+        Profile.objects.create(user=User.objects.create_user("period4", password="pass12345"), display_name="Housemate")
+        self._play(self.today, 0, 1)
+        html = self.client.get(reverse("stats"), {"period": "30d"}).content.decode()
+        self.assertIn("plays all time", html)  # the Movies tile's note
+        self.assertIn("Last 30 days", html)  # the Watch time tile keeps its own two columns
+        self.assertIn("with everyone at home", html)
+        self.assertIn("Compare the last 30 days", html)  # 0.208.0: Compare follows the period (mockup 12)
+        self.assertIn("Plays, the last 30 days", html)
+        self.assertIn("Movies in the last 30 days", html)
+
+    def test_no_template_has_a_comment_over_several_lines(self):
+        # {# ... #} ends on its own line in Django; one over several lines is shown on the page as text
+        # (it happened to this page's header in 0.208.0). Several lines take {% comment %}.
+        from pathlib import Path
+
+        bad = []
+        for path in (Path(django_settings.BASE_DIR) / "tracker" / "templates").rglob("*.html"):
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                rest = line
+                while "{#" in rest:
+                    rest = rest[rest.index("{#") + 2:]
+                    if "#}" not in rest:
+                        bad.append(f"{path.name}:{n}")
+                        break
+                    rest = rest[rest.index("#}") + 2:]
+        self.assertEqual(bad, [])
+        html = self.client.get(reverse("stats")).content.decode()
+        self.assertNotIn("{#", html)
+
+
+class JobsWithoutAKeySkipQuietlyTests(TestCase):
+    """Request G: a scheduled job for a service with no key on the server is
+    not a failure - no failed log, no notification - and works again once a
+    key is set. The test settings have no Trakt/MDBList/Google keys."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user("quietowner", password="pass12345", is_superuser=True)
+        self.profile = Profile.objects.create(user=self.owner, display_name="Quiet")
+        self.account = ExternalAccount.objects.create(
+            profile=self.profile, provider=ExternalAccount.Provider.TRAKT, encrypted_access_token=crypto.encrypt("tok"),
+            sync_direction="pull",
+        )
+
+    @patch("tracker.integrations.trakt.fetch_history")
+    def test_a_sync_without_a_key_writes_no_log_and_no_notification(self, mock_fetch):
+        for _ in range(4):
+            self.assertEqual(tasks.sync_trakt_history(self.profile.id), 0)
+        mock_fetch.assert_not_called()
+        self.assertFalse(SyncLog.objects.exists())
+        self.assertFalse(Notification.objects.exists())
+
+    @patch("tracker.integrations.trakt.upsert_history_items", return_value=0)
+    @patch("tracker.integrations.trakt.fetch_history", return_value=[])
+    def test_the_same_job_runs_again_once_a_key_is_set(self, mock_fetch, _upsert):
+        with override_settings(TRAKT_CLIENT_ID="test-trakt-id"):
+            tasks.sync_trakt_history(self.profile.id)
+        mock_fetch.assert_called_once()
+        self.assertEqual(SyncLog.objects.get().status, SyncLog.Status.SUCCESS)
+
+    @patch("tracker.views._dispatch_sync_task_safely")
+    def test_sync_now_says_the_key_is_missing_instead_of_starting(self, mock_dispatch):
+        self.client.login(username="quietowner", password="pass12345")
+        resp = self.client.post(reverse("trigger_manual_sync", args=["trakt"]), follow=True)
+        mock_dispatch.assert_not_called()
+        self.assertContains(resp, "Trakt has no key set on this server")
+
+    @patch("tracker.integrations.mdblist.fetch_ratings")
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_mdblist_without_a_key_logs_nothing_and_spends_no_quota(self, mock_details, mock_fetch):
+        title = Title.objects.create(media_type=MediaType.MOVIE, name="Quiet Film", year=2001, external_ids={"tmdb": "9"})
+        tasks.fetch_mdblist_ratings(title.pk)
+        mock_details.assert_not_called()
+        mock_fetch.assert_not_called()
+        self.assertFalse(DataLog.objects.filter(provider="mdblist").exists())
+        self.assertEqual(InstanceConfig.load().mdblist_quota_count, 0)
+        # A retry row, so the title page stops polling and the sweep tries later.
+        self.assertTrue(TitleRatingsCache.objects.filter(title=title, next_refresh_at__gt=_tz.now()).exists())
+
+    @patch("tracker.tasks.fetch_mdblist_ratings.delay")
+    def test_the_hourly_mdblist_sweep_queues_nothing_without_a_key(self, mock_delay):
+        title = Title.objects.create(media_type=MediaType.MOVIE, name="Due", year=2001, external_ids={"tmdb": "9"})
+        TitleRatingsCache.objects.create(title=title, next_refresh_at=_tz.now() - timedelta(hours=1))
+        self.assertEqual(tasks.queue_due_mdblist_refreshes(), 0)
+        mock_delay.assert_not_called()
+
+    @patch("tracker.tasks.run_scheduled_backup.delay")
+    def test_a_google_drive_backup_without_a_key_is_not_queued(self, mock_delay):
+        from tracker.models import BackupDestination
+
+        BackupDestination.objects.create(profile=self.profile, kind="gdrive")
+        self.assertEqual(tasks.run_due_backups(), 0)
+        mock_delay.assert_not_called()
+        with override_settings(GOOGLE_CLIENT_ID="test-google-id"):
+            self.assertEqual(tasks.run_due_backups(), 1)
+
+    def test_old_failures_of_a_service_without_a_key_raise_no_banner_or_streak(self):
+        ExternalAccount.objects.filter(pk=self.account.pk).update(connected_at=_tz.now() - timedelta(days=3))
+        for minutes in (10, 20, 30):
+            log = SyncLog.objects.create(profile=self.profile, provider="trakt", status=SyncLog.Status.FAILED, error_message="HTTP 401")
+            SyncLog.objects.filter(pk=log.pk).update(started_at=_tz.now() - timedelta(days=1) + timedelta(minutes=minutes))
+        self.assertEqual(selectors.sync_failure_banners(self.profile), [])
+        self.assertEqual(selectors.sync_failure_streaks(), [])
+        with override_settings(TRAKT_CLIENT_ID="test-trakt-id"):
+            # A key that is set but not working still fails loudly.
+            self.assertEqual(len(selectors.sync_failure_banners(self.profile)), 1)
+            self.assertEqual(len(selectors.sync_failure_streaks()), 1)
+
+
+class ScheduleUpcomingTests(TestCase):
+    """planner.upcoming - Settings > My schedule's "Your week with this": the
+    stored plan only (planned, not finished), grouped by day."""
+
+    def test_only_planned_future_blocks_grouped_by_day(self):
+        from tracker.models import ScheduledSlot
+
+        user = User.objects.create_user("weekuser", password="pass12345")
+        profile = Profile.objects.create(user=user, display_name="Week")
+        film = Title.objects.create(media_type=MediaType.MOVIE, name="Planned Film", year=2001)
+        now = _tz.now().replace(microsecond=0)
+        day = timedelta(days=1)
+        ScheduledSlot.objects.create(profile=profile, title=film, start=now + day, end=now + day + timedelta(hours=2))
+        ScheduledSlot.objects.create(profile=profile, title=film, start=now + 2 * day, end=now + 2 * day + timedelta(hours=2))
+        ScheduledSlot.objects.create(profile=profile, title=film, start=now + 3 * day, end=now + 3 * day + timedelta(hours=2), status=ScheduledSlot.Status.DONE)
+        ScheduledSlot.objects.create(profile=profile, title=film, start=now - 2 * day, end=now - 2 * day + timedelta(hours=2))
+        groups = _planner.upcoming(profile, now=now)
+        self.assertEqual(len(groups), 2)
+        self.assertEqual([len(g["slots"]) for g in groups], [1, 1])
+        self.assertEqual(groups[0]["slots"][0]["label"], "Movie")
+        self.assertEqual(groups[0]["slots"][0]["title"], film)
+        count = ScheduledSlot.objects.count()
+        self.client.login(username="weekuser", password="pass12345")
+        resp = self.client.get(reverse("settings"))
+        self.assertContains(resp, "Your week with this")
+        # Showing Settings never plans anything new.
+        self.assertEqual(ScheduledSlot.objects.count(), count)
+
+
+class SettingsProfilesLastActivityTests(TestCase):
+    """Settings > Profiles (mockup 38): what each member did last, only when
+    that member shares their activity."""
+
+    def setUp(self):
+        owner = User.objects.create_user("lastowner", password="pass12345", is_superuser=True)
+        self.owner = Profile.objects.create(user=owner, display_name="Owner")
+        self.film = Title.objects.create(media_type=MediaType.MOVIE, name="Shared Film", year=2001)
+        self.client.login(username="lastowner", password="pass12345")
+
+    def _member(self, name, share):
+        user = User.objects.create_user(name.lower(), password="pass12345")
+        member = Profile.objects.create(user=user, display_name=name, share_activity=share)
+        WatchEvent.objects.create(profile=member, title=self.film, watched_at=_tz.now() - timedelta(days=3))
+        return member
+
+    def _row(self, member):
+        html = self.client.get(reverse("settings")).content.decode()
+        start = html.index(f'data-profile-row="{member.pk}"')
+        return html[start:start + 1500]
+
+    def test_a_sharing_member_shows_when_they_last_watched(self):
+        member = self._member("Maja", share=True)
+        self.assertIn("Watched 3 days ago.", self._row(member))
+
+    def test_a_private_member_shows_nothing_even_to_an_owner(self):
+        member = self._member("Nik", share=False)
+        row = self._row(member)
+        self.assertNotIn("Watched", row)
+        self.assertNotIn("Watching", row)
+
+    def test_watching_now_comes_first(self):
+        member = self._member("Eva", share=True)
+        Profile.objects.filter(pk=member.pk).update(
+            is_watching=True, watching_title=self.film, watching_changed_at=_tz.now()
+        )
+        self.assertIn("Watching Shared Film now.", self._row(member))
+
+
+class IntegrationStatusTests(TestCase):
+    """Settings > Integrations (mockup 39): "Working" only from a recorded
+    success, "Key not working" only from a recorded key refusal, else "On";
+    the redirect address to register; the help link; the amber Save."""
+
+    def setUp(self):
+        user = User.objects.create_user("intowner", password="pass12345", is_superuser=True)
+        self.profile = Profile.objects.create(user=user, display_name="IntOwner")
+        self.client.login(username="intowner", password="pass12345")
+        self.title = Title.objects.create(media_type=MediaType.MOVIE, name="Rated", year=2001, external_ids={"tmdb": "5"})
+
+    def test_no_key_is_not_set_up(self):
+        self.assertEqual(views._integration_status("mdblist"), "not_set_up")
+        self.assertEqual(views._integration_status("trakt"), "not_set_up")
+
+    @SERVER_KEYS_SET
+    def test_mdblist_reads_the_last_recorded_request(self):
+        self.assertEqual(views._integration_status("mdblist"), "on")
+        TitleRatingsCache.objects.create(title=self.title, fetch_attempted=True, last_fetched_at=_tz.now() - timedelta(hours=2))
+        self.assertEqual(views._integration_status("mdblist"), "working")
+        DataLog.objects.create(
+            profile=self.profile, action=DataLog.Action.MDBLIST_REFRESH, provider="mdblist",
+            status=DataLog.Status.FAILED, detail="unauthorized fetching ratings for Rated",
+        )
+        self.assertEqual(views._integration_status("mdblist"), "key_not_working")
+        resp = self.client.get(reverse("settings"))
+        self.assertContains(resp, "Key not working")
+        self.assertContains(resp, "Fix key")
+
+    @SERVER_KEYS_SET
+    def test_a_network_error_is_not_called_a_bad_key(self):
+        DataLog.objects.create(
+            profile=self.profile, action=DataLog.Action.MDBLIST_REFRESH, provider="mdblist",
+            status=DataLog.Status.FAILED, detail="error fetching ratings for Rated",
+        )
+        self.assertEqual(views._integration_status("mdblist"), "on")
+
+    @SERVER_KEYS_SET
+    def test_an_account_service_is_working_only_after_a_successful_run(self):
+        SyncLog.objects.create(profile=self.profile, provider="trakt", status=SyncLog.Status.SUCCESS)
+        self.assertEqual(views._integration_status("trakt"), "working")
+        SyncLog.objects.create(profile=self.profile, provider="trakt", status=SyncLog.Status.FAILED, error_message="HTTP 401")
+        # One person's expired sign-in is not the server key.
+        self.assertEqual(views._integration_status("trakt"), "on")
+
+    @patch("tracker.integrations.mdblist.requests.get")
+    def test_mdblist_401_is_reported_as_unauthorized(self, mock_get):
+        from tracker.integrations import mdblist
+
+        mock_get.return_value = Mock(status_code=401, ok=False, headers={})
+        with override_settings(MDBLIST_API_KEY="test-mdblist-key"):
+            self.assertEqual(mdblist.fetch_ratings("movie", 5)["status"], "unauthorized")
+
+    def test_the_page_shows_redirect_addresses_help_links_and_an_amber_save(self):
+        html = self.client.get(reverse("settings")).content.decode()
+        self.assertIn("/import/trakt/callback/", html)
+        self.assertIn("/import/mal/callback/", html)
+        self.assertIn("Where do I find these?", html)
+        self.assertIn('href="https://myanimelist.net/apiconfig"', html)
+        self.assertIn(''':class="{ 's-btn-primary': open }">Save</button>''', html)
+
+
+class MaintenanceMockup40Tests(TestCase):
+    """Settings > Maintenance (mockup 40): Merge only after a preview (also on
+    the server), lazy owner-only counts, plain status text."""
+
+    def setUp(self):
+        user = User.objects.create_user("maintowner", password="pass12345", is_superuser=True)
+        self.owner = Profile.objects.create(user=user, display_name="MaintOwner")
+        self.client.login(username="maintowner", password="pass12345")
+        self.canonical = Title.objects.create(media_type=MediaType.MOVIE, name="Twice", year=2020, external_ids={"trakt": "5", "tmdb": "42"})
+        self.dupe = Title.objects.create(media_type=MediaType.MOVIE, name="Twice", year=2020, external_ids={"nuvio": "tmdb:42", "tmdb": "42"})
+
+    def test_merge_without_a_preview_is_refused(self):
+        resp = self.client.post(reverse("run_merge_duplicates"), {"mode": "commit"}, follow=True)
+        self.assertTrue(Title.objects.filter(pk=self.dupe.pk).exists())
+        self.assertFalse(DataLog.objects.filter(action=DataLog.Action.MERGE_DUPLICATES).exists())
+        self.assertContains(resp, "Preview the duplicates first")
+
+    def test_the_merge_button_is_disabled_until_previewed_and_once_merged(self):
+        html = self.client.get(reverse("settings")).content.decode()
+        self.assertIn('disabled aria-describedby="set-merge-hint"', html)
+        self.client.post(reverse("run_merge_duplicates"), {"mode": "preview"})
+        html = self.client.get(reverse("settings")).content.decode()
+        self.assertNotIn('disabled aria-describedby="set-merge-hint"', html)
+        self.client.post(reverse("run_merge_duplicates"), {"mode": "commit"})
+        self.assertFalse(Title.objects.filter(pk=self.dupe.pk).exists())
+        # One preview, one merge.
+        self.client.post(reverse("run_merge_duplicates"), {"mode": "commit"})
+        self.assertEqual(DataLog.objects.filter(action=DataLog.Action.MERGE_DUPLICATES).count(), 1)
+
+    def test_counts_follow_the_backfill_rules(self):
+        from tracker.models import Genre
+
+        Title.objects.filter(pk=self.canonical.pk).update(poster_url="https://image.example/p.jpg")
+        Title.objects.filter(pk=self.dupe.pk).update(poster_url="https://image.example/p.jpg")
+        Title.objects.create(media_type=MediaType.MOVIE, name="No Id", year=2020, poster_url="https://image.example/q.jpg")
+        resp = self.client.get(reverse("maintenance_counts"))
+        html = resp.content.decode()
+        self.assertIn("1 title missing", html)  # posters: the one without a TMDB id
+        self.assertIn("2 titles missing", html)  # genres: the two with an id and no genres
+        genre = Genre.objects.create(name="Drama")
+        self.canonical.genres.add(genre)
+        self.dupe.genres.add(genre)
+        self.assertIn("None missing", self.client.get(reverse("maintenance_counts")).content.decode())
+
+    def test_counts_are_owner_only_and_not_part_of_the_settings_page(self):
+        html = self.client.get(reverse("settings")).content.decode()
+        self.assertIn('hx-trigger="intersect once"', html)
+        self.assertNotIn("titles missing", html)
+        member = User.objects.create_user("maintmember", password="pass12345")
+        Profile.objects.create(user=member, display_name="MaintMember")
+        self.client.logout()
+        self.client.login(username="maintmember", password="pass12345")
+        self.assertEqual(self.client.get(reverse("maintenance_counts")).status_code, 404)
+
+    def test_status_text_is_plain(self):
+        html = self.client.get(reverse("settings")).content.decode()
+        self.assertIn("<dt>Database</dt><dd>SQLite</dd>", html)
+        self.assertNotIn("<dd>v", html)
+
+
+class LogsMockup41Tests(TestCase):
+    """Settings > Logs (mockup 41): short rows in a run, Show / Who pickers
+    that keep the other filters, and the same-error hint only when the
+    failures really are the same refused key."""
+
+    def setUp(self):
+        user = User.objects.create_user("logs41owner", password="pass12345", is_superuser=True)
+        self.owner = Profile.objects.create(user=user, display_name="Logs41")
+        self.client.login(username="logs41owner", password="pass12345")
+
+    def _mdblist_fail(self, detail):
+        DataLog.objects.create(
+            profile=self.owner, action=DataLog.Action.MDBLIST_REFRESH, provider="mdblist",
+            status=DataLog.Status.FAILED, detail=detail,
+        )
+
+    def test_the_hint_shows_when_every_failure_is_the_refused_key(self):
+        for name in ("Kingdom of Dust (2020)", "Copper Hill (2019)", "Paper Lantern (2021)"):
+            self._mdblist_fail(f"unauthorized fetching ratings for {name}")
+        html = self.client.get(reverse("settings") + "?tab=logs").content.decode()
+        self.assertIn("All three failed the same way, so check the MDBList key.", html)
+        self.assertIn("Check key", html)
+        self.assertIn('class="set-lrow"', html)
+
+    def test_no_hint_for_other_or_mixed_errors(self):
+        self._mdblist_fail("error fetching ratings for A (2020)")
+        self._mdblist_fail("error fetching ratings for B (2020)")
+        html = self.client.get(reverse("settings") + "?tab=logs").content.decode()
+        self.assertNotIn("failed the same way", html)
+        DataLog.objects.all().delete()
+        self._mdblist_fail("unauthorized fetching ratings for A (2020)")
+        self._mdblist_fail("rate_limited fetching ratings for B (2020)")
+        html = self.client.get(reverse("settings") + "?tab=logs").content.decode()
+        self.assertNotIn("failed the same way", html)
+
+    def test_show_and_who_keep_the_other_filters_and_the_sort(self):
+        url = reverse("settings") + "?tab=logs&log_status=failed&log_sort=oldest&log_provider=mdblist&log_category=hourly"
+        html = self.client.get(url).content.decode()
+        start = html.index('class="set-logs-pick"')
+        form = html[start:html.index("</form>", start)]
+        self.assertIn('name="log_status" value="failed"', form)
+        self.assertIn('name="log_sort" value="oldest"', form)
+        self.assertIn('name="log_provider" value="mdblist"', form)
+        self.assertIn('<option value="hourly" selected>', form)
+        self.assertIn(f'<option value="{self.owner.pk}"', form)
+
+    def test_the_flat_list_offers_who_but_not_show(self):
+        # The Flat list has no categories (switching to it clears one), so a
+        # Show picker there would change nothing.
+        html = self.client.get(reverse("settings") + "?tab=logs&log_view=flat").content.decode()
+        start = html.index('class="set-logs-pick"')
+        form = html[start:html.index("</form>", start)]
+        self.assertNotIn('name="log_category"', form)
+        self.assertIn('name="log_profile"', form)
+
+
+from tracker.models import ExportJob  # noqa: E402
+
+
+class CancelExportJobTests(TestCase):
+    """Settings > Import and backups (mockup 36): an export still being built
+    has Cancel; the worker never finishes a cancelled job."""
+
+    def setUp(self):
+        user = User.objects.create_user("cancelexp", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="CancelExp")
+        self.client.login(username="cancelexp", password="pass12345")
+        self.log = DataLog.objects.create(profile=self.profile, action=DataLog.Action.EXPORT, status=DataLog.Status.RUNNING)
+        self.job = ExportJob.objects.create(profile=self.profile, fmt="trakt", data_log=self.log)
+
+    def test_a_queued_export_shows_cancel_and_cancelling_stops_it(self):
+        html = self.client.get(reverse("settings") + "?tab=data").content.decode()
+        self.assertIn(reverse("cancel_export_job", args=[self.job.pk]), html)
+        self.client.post(reverse("cancel_export_job", args=[self.job.pk]))
+        self.job.refresh_from_db()
+        self.log.refresh_from_db()
+        self.assertEqual((self.job.status, self.job.error), (ExportJob.Status.FAILED, "Cancelled"))
+        self.assertEqual(self.log.status, DataLog.Status.CANCELLED)
+        with patch("tracker.exports.build_to_file") as build:
+            tasks.build_export(self.job.pk)
+        build.assert_not_called()
+        html = self.client.get(reverse("settings") + "?tab=data").content.decode()
+        self.assertNotIn(reverse("cancel_export_job", args=[self.job.pk]), html)
+
+    def test_a_file_finished_after_cancel_is_thrown_away(self):
+        ExportJob.objects.filter(pk=self.job.pk).update(status=ExportJob.Status.QUEUED)
+
+        def build(profile, fmt):
+            ExportJob.objects.filter(pk=self.job.pk).update(status=ExportJob.Status.FAILED, error="Cancelled")
+            return "x.zip", {"done": 1, "counted": 1}, None
+
+        with patch("tracker.exports.build_to_file", side_effect=build), patch("os.remove") as remove:
+            tasks.build_export(self.job.pk)
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status, ExportJob.Status.FAILED)
+        remove.assert_called_once()
+
+    def test_someone_elses_export_cannot_be_cancelled(self):
+        other = User.objects.create_user("otherexp", password="pass12345")
+        Profile.objects.create(user=other, display_name="OtherExp")
+        self.client.logout()
+        self.client.login(username="otherexp", password="pass12345")
+        self.assertEqual(self.client.post(reverse("cancel_export_job", args=[self.job.pk])).status_code, 404)
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status, ExportJob.Status.QUEUED)
+
+
+class RunNightlyJobTests(TestCase):
+    """Logs' "Run now" on a nightly job that didn't run (mockup 41)."""
+
+    def setUp(self):
+        user = User.objects.create_user("nightlyowner", password="pass12345", is_superuser=True)
+        self.owner = Profile.objects.create(user=user, display_name="NightlyOwner")
+        self.client.login(username="nightlyowner", password="pass12345")
+
+    @patch("tracker.views._dispatch_sync_task_safely")
+    def test_owner_queues_the_scheduled_task(self, dispatch):
+        self.client.post(reverse("run_nightly_job", args=[DataLog.Action.UPDATE_CHECK]))
+        dispatch.assert_called_once_with(tasks.check_for_new_version, [])
+
+    @patch("tracker.views._dispatch_sync_task_safely")
+    def test_unknown_jobs_and_members_get_404(self, dispatch):
+        self.assertEqual(self.client.post(reverse("run_nightly_job", args=["export"])).status_code, 404)
+        member = User.objects.create_user("nightlymember", password="pass12345")
+        Profile.objects.create(user=member, display_name="NightlyMember")
+        self.client.logout()
+        self.client.login(username="nightlymember", password="pass12345")
+        self.assertEqual(self.client.post(reverse("run_nightly_job", args=[DataLog.Action.UPDATE_CHECK])).status_code, 404)
+        dispatch.assert_not_called()
+
+    def test_a_missed_job_shows_run_now(self):
+        import datetime as dt
+
+        yesterday = _tz.localdate() - timedelta(days=1)
+        at = _tz.make_aware(dt.datetime.combine(yesterday, dt.time(3, 0)))
+        log = DataLog.objects.create(profile=self.owner, action=DataLog.Action.RELEASE_SYNC, status=DataLog.Status.SUCCESS)
+        DataLog.objects.filter(pk=log.pk).update(created_at=at)
+        # Release Sync also ran tonight, so after 05:30 (when today's night is
+        # checked too) it still isn't missed - the test no longer depends on
+        # the time of day it runs.
+        tonight = min(_tz.now(), _tz.make_aware(dt.datetime.combine(_tz.localdate(), dt.time(3, 0))))
+        log = DataLog.objects.create(profile=self.owner, action=DataLog.Action.RELEASE_SYNC, status=DataLog.Status.SUCCESS)
+        DataLog.objects.filter(pk=log.pk).update(created_at=tonight)
+        html = self.client.get(reverse("settings") + "?tab=logs").content.decode()
+        self.assertIn(reverse("run_nightly_job", args=[DataLog.Action.UPDATE_CHECK]), html)
+        self.assertNotIn(reverse("run_nightly_job", args=[DataLog.Action.RELEASE_SYNC]), html)
+
+
+class SettingsScheduleRoundTripTests(TestCase):
+    """Settings > My schedule (mockup 33) was rebuilt as its own form: saving
+    it unchanged must keep every setting (no lost settings)."""
+
+    def setUp(self):
+        user = User.objects.create_user("roundtrip", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="RoundTrip")
+        self.client.login(username="roundtrip", password="pass12345")
+        self.lists = [WatchList.objects.create(profile=self.profile, name=f"List {i}") for i in range(3)]
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Focus Show", year=2020)
+        WatchListItem.objects.create(watchlist=self.lists[0], title=self.show)  # so it can be the focus
+
+    def _snapshot(self):
+        plan = _planner.get_plan(self.profile)
+        plan.refresh_from_db()
+        return {
+            "enabled": plan.enabled, "mode": plan.mode, "media": plan.media, "order": plan.order,
+            "focus": plan.focus_title_id, "free_days": sorted(plan.free_days), "day_windows": plan.day_windows,
+            "window": (plan.window_start, plan.window_end), "lists": sorted(plan.source_lists.values_list("pk", flat=True)),
+        }
+
+    def _form_fields(self, html):
+        from html.parser import HTMLParser
+
+        start = html.index('<input type="hidden" name="from" value="settings">')
+        form = html[html.rfind("<form", 0, start):html.index("</form>", start)]
+        fields = []
+
+        class P(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                if tag != "input" or not a.get("name"):
+                    return
+                if a.get("type") in ("checkbox", "radio") and "checked" not in a:
+                    return
+                fields.append((a["name"], a.get("value") or ""))
+
+        P().feed(form)
+        return fields
+
+    def test_saving_the_page_unchanged_keeps_every_setting(self):
+        self.client.post(reverse("schedule_save"), {
+            "from": "settings", "enabled": "1", "lists": [self.lists[0].pk, self.lists[2].pk],
+            "mode": "manual", "media": "movie", "order": "shuffle", "focus_title": self.show.pk,
+            "window_start": "19:00", "window_end": "22:30", "free_days": ["0", "4"],
+            "day_start_0": "18:15", "day_end_0": "21:45", "day_start_4": "20:00", "day_end_4": "23:30",
+        })
+        before = self._snapshot()
+        self.assertEqual(before["mode"], "manual")  # the setup above really took
+        self.assertEqual((before["focus"], before["free_days"]), (self.show.pk, [0, 4]))
+        html = self.client.get(reverse("settings") + "?tab=schedule").content.decode()
+        data = {}
+        for name, value in self._form_fields(html):
+            data.setdefault(name, []).append(value)
+        # The page itself must send every setting: the view keeps the stored
+        # value for a missing field, which would hide a wrongly rendered one.
+        for key in ("enabled", "mode", "media", "order", "focus_title", "lists", "window_start", "window_end", "free_days", "day_start_0", "day_end_0", "day_start_4", "day_end_4"):
+            self.assertIn(key, data)
+        self.assertEqual(data["mode"], ["manual"])
+        self.assertEqual(data["media"], ["movie"])
+        self.assertEqual(data["order"], ["shuffle"])
+        self.assertEqual(data["focus_title"], [str(self.show.pk)])
+        self.assertEqual(sorted(data["free_days"]), ["0", "4"])
+        self.assertEqual((data["day_start_0"], data["day_end_4"]), (["18:15"], ["23:30"]))
+        self.client.post(reverse("schedule_save"), data)
+        self.assertEqual(self._snapshot(), before)
+
+
+class MalSyncsWithoutAServerKeyTests(TestCase):
+    """The skip-quietly rule only stops a sync that really can't work.
+    MyAnimeList takes the member's saved login alone (the server key is only
+    needed to renew it), so a valid login keeps syncing without a key. Every
+    other synced service sends the server key with each request, and its
+    backups renew their login on every run, so those still skip. The test
+    settings have no keys."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("malnokey", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="MalNoKey")
+        self.account = ExternalAccount.objects.create(
+            profile=self.profile, provider=ExternalAccount.Provider.MAL, encrypted_access_token=crypto.encrypt("tok"),
+            sync_direction="pull", token_expires_at=_tz.now() + timedelta(days=20),
+        )
+
+    def test_which_connections_can_sync_without_a_server_key(self):
+        self.assertTrue(instance_config.account_can_sync(self.account))
+        self.account.token_expires_at = _tz.now() - timedelta(minutes=1)
+        self.assertFalse(instance_config.account_can_sync(self.account))
+        with override_settings(TMDB_API_KEY=""):
+            for provider in ("trakt", "simkl", "wetrakr", "tmdb"):
+                self.assertFalse(instance_config.account_can_sync(ExternalAccount(provider=provider)), provider)
+        for provider in ("anilist", "kitsu", "nuvio"):
+            self.assertTrue(instance_config.account_can_sync(ExternalAccount(provider=provider)), provider)
+
+    @patch("tracker.integrations.myanimelist.fetch_anime_list", return_value=[])
+    def test_a_valid_login_keeps_syncing_without_a_key(self, mock_fetch):
+        tasks.sync_mal_history(self.profile.id)
+        mock_fetch.assert_called_once_with("tok")
+        self.assertEqual(SyncLog.objects.get().status, SyncLog.Status.SUCCESS)
+
+    @patch("tracker.integrations.myanimelist.fetch_anime_list")
+    def test_an_expired_login_without_a_key_skips_quietly(self, mock_fetch):
+        self.account.token_expires_at = _tz.now() - timedelta(minutes=1)
+        self.account.save()
+        self.assertEqual(tasks.sync_mal_history(self.profile.id), 0)
+        mock_fetch.assert_not_called()
+        self.assertFalse(SyncLog.objects.exists())
+        self.assertFalse(Notification.objects.exists())
+
+    @patch("tracker.integrations.myanimelist.refresh_access_token")
+    @patch("tracker.integrations.myanimelist.fetch_anime_list")
+    def test_a_refused_login_without_a_key_is_not_renewed_with_an_empty_key(self, mock_fetch, mock_refresh):
+        resp = requests.Response()
+        resp.status_code = 401
+        mock_fetch.side_effect = requests.HTTPError(response=resp)
+        with self.assertRaises(requests.HTTPError):
+            tasks.sync_mal_history(self.profile.id)
+        mock_refresh.assert_not_called()
+        self.assertEqual(SyncLog.objects.get().status, SyncLog.Status.FAILED)
+
+    def test_its_failures_still_show_while_it_can_sync(self):
+        for _ in range(3):
+            SyncLog.objects.create(profile=self.profile, provider="mal", status=SyncLog.Status.FAILED, error_message="boom")
+        self.assertTrue(any(s["provider"] == "mal" for s in selectors.sync_failure_streaks()))
+        self.account.token_expires_at = _tz.now() - timedelta(minutes=1)
+        self.account.save()
+        self.assertFalse(any(s["provider"] == "mal" for s in selectors.sync_failure_streaks()))
+
+    @patch("tracker.views._dispatch_sync_task_safely")
+    def test_sync_now_starts_a_valid_login_without_a_key(self, mock_dispatch):
+        self.client.login(username="malnokey", password="pass12345")
+        self.client.post(reverse("trigger_manual_sync", args=["mal"]))
+        mock_dispatch.assert_called_once()
+
+
+class SharingReportKeyLinkTests(TestCase):
+    """Settings > Advanced: with no read-only report key, the owner is told
+    why sharing can't be turned on and gets a link that opens the report
+    keys on Integrations."""
+
+    def setUp(self):
+        user = User.objects.create_user("shareowner", password="pass12345", is_superuser=True)
+        self.profile = Profile.objects.create(user=user, display_name="ShareOwner")
+        self.client.login(username="shareowner", password="pass12345")
+
+    def test_no_key_says_so_and_links_to_make_one(self):
+        html = self.client.get(reverse("settings")).content.decode()
+        self.assertIn("There's no read-only report key yet, so it can't be turned on.", html)
+        self.assertIn('?tab=server_integrations#si-report-keys"', html)
+        self.assertIn('id="si-report-keys"', html)
+        ServiceAPIKey.objects.create(name="spool-wrapped", key=ServiceAPIKey.generate_value())
+        html = self.client.get(reverse("settings")).content.decode()
+        self.assertNotIn("There's no read-only report key yet", html)
+
+
+class WrappedSubSwitchesFollowTheMainSwitchTests(TestCase):
+    """Settings > Wrapped: with "Make my recaps" off, the Every month / Every
+    year / Year in Review switches are shown disabled (so the page doesn't
+    send them) and their saved values are kept for when it's back on."""
+
+    def setUp(self):
+        user = User.objects.create_user("wrsubs", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="WrSubs")
+        self.client.login(username="wrsubs", password="pass12345")
+
+    def _post(self, **fields):
+        data = {"wrapped_settings_submitted": "1", **{k: "on" for k, v in fields.items() if v}}
+        self.client.post(reverse("save_appearance"), data, HTTP_HX_REQUEST="true")
+        self.profile.refresh_from_db()
+
+    def _toggle(self, html, name):
+        return re.search(r'<input type="checkbox" role="switch" name="%s"[^>]*>' % name, html).group(0)
+
+    def test_turning_recaps_off_keeps_the_choices_under_it(self):
+        self._post(wrapped_recaps_enabled=True, wrapped_monthly=True, wrapped_yearly=False, wrapped_year_in_review=True)
+        self.assertEqual((self.profile.wrapped_monthly, self.profile.wrapped_yearly, self.profile.wrapped_year_in_review), (True, False, True))
+        # Off: the disabled switches aren't sent.
+        self._post(wrapped_recaps_enabled=False)
+        self.assertFalse(self.profile.wrapped_recaps_enabled)
+        self.assertEqual((self.profile.wrapped_monthly, self.profile.wrapped_yearly, self.profile.wrapped_year_in_review), (True, False, True))
+        html = self.client.get(reverse("settings") + "?tab=wrapped").content.decode()
+        for name in ("wrapped_monthly", "wrapped_yearly", "wrapped_year_in_review"):
+            self.assertIn(" disabled", self._toggle(html, name))
+        self.assertIn(" checked", self._toggle(html, "wrapped_monthly"))
+        self.assertNotIn(" checked", self._toggle(html, "wrapped_yearly"))
+        self.assertNotIn(" disabled", self._toggle(html, "wrapped_recaps_enabled"))
+        # Back on: the switches are live again and save as sent.
+        self._post(wrapped_recaps_enabled=True, wrapped_monthly=True, wrapped_yearly=True, wrapped_year_in_review=False)
+        self.assertEqual((self.profile.wrapped_monthly, self.profile.wrapped_yearly, self.profile.wrapped_year_in_review), (True, True, False))
+        html = self.client.get(reverse("settings") + "?tab=wrapped").content.decode()
+        self.assertNotIn(" disabled", self._toggle(html, "wrapped_yearly"))
+
+
+class SimklAppIdentificationTests(TestCase):
+    """Simkl's conventions (api.simkl.org/conventions/headers, changelog
+    2026-04-22): every request carries client_id, app-name and app-version
+    in the URL and a descriptive User-Agent. tracker/integrations/simkl.py
+    adds them in one place; this checks every Simkl call, sign-in and the
+    key check included, and that keys and tokens stay out of logs."""
+
+    CLIENT_ID = "simkl-client-id-1234"
+    TOKEN = "simkl-user-token-5678"
+
+    def _ok(self):
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {}
+        return resp
+
+    def _assert_identified(self, call):
+        from tracker import version
+        from tracker.integrations import simkl
+
+        params, headers = call.kwargs["params"], call.kwargs["headers"]
+        self.assertEqual(params["client_id"], self.CLIENT_ID)
+        self.assertEqual(params["app-name"], "spool")
+        self.assertEqual(params["app-version"], version.APP_VERSION)
+        self.assertTrue(headers["User-Agent"].startswith(f"spool/{version.APP_VERSION} "))
+        self.assertEqual(headers["User-Agent"], simkl.user_agent())
+        # The user's token never goes in the URL (only the Authorization header).
+        self.assertNotIn(self.TOKEN, str(params) + call.args[0])
+
+    def test_every_request_sends_the_app_parameters_and_user_agent(self):
+        from tracker.integrations import simkl
+
+        with patch("tracker.integrations.simkl.requests.get", return_value=self._ok()) as mock_get, patch(
+            "tracker.integrations.simkl.requests.post", return_value=self._ok()
+        ) as mock_post:
+            simkl.exchange_code("code", "https://spool.example/cb", self.CLIENT_ID, "secret")
+            simkl.refresh_access_token("refresh", self.CLIENT_ID, "secret", "https://spool.example/cb")
+            simkl.test_credentials(self.CLIENT_ID)
+            simkl.fetch_history(self.TOKEN, self.CLIENT_ID)
+        self.assertEqual((mock_post.call_count, mock_get.call_count), (2, 2))
+        for call in mock_post.call_args_list + mock_get.call_args_list:
+            self._assert_identified(call)
+        self.assertEqual(mock_get.call_args_list[0].kwargs["params"]["q"], "test")  # its own parameter is kept
+        self.assertEqual(mock_get.call_args_list[1].kwargs["headers"]["Authorization"], f"Bearer {self.TOKEN}")
+
+    def test_the_sign_in_address_carries_them_too(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        from tracker import version
+        from tracker.integrations import simkl
+
+        query = parse_qs(urlsplit(simkl.authorize_url("https://spool.example/cb", "st", self.CLIENT_ID)).query)
+        self.assertEqual(query["client_id"], [self.CLIENT_ID])
+        self.assertEqual(query["app-name"], ["spool"])
+        self.assertEqual(query["app-version"], [version.APP_VERSION])
+        self.assertEqual(query["state"], ["st"])
+
+    def test_no_simkl_request_bypasses_the_shared_helper(self):
+        import inspect
+
+        from tracker.integrations import simkl
+
+        code = re.sub(r'"""[\s\S]*?"""|#[^\n]*', "", inspect.getsource(simkl))  # code only, no docstrings or comments
+        self.assertEqual(re.findall(r"requests\.\w+\(", code), [])  # nothing calls requests directly...
+        self.assertEqual(len(re.findall(r"requests\.(?:get|post)\b", code)), 2)  # ...only the helper picks get or post
+        source = code
+        self.assertIn("send = requests.post if method == \"POST\" else requests.get", source)
+
+    def test_a_failed_request_keeps_the_client_id_out_of_the_logged_error(self):
+        from tracker import redact
+
+        error = f"401 Client Error: Unauthorized for url: https://api.simkl.com/sync/activities?client_id={self.CLIENT_ID}&app-name=spool&app-version=0.208.0"
+        cleaned = redact.redact(error)
+        self.assertNotIn(self.CLIENT_ID, cleaned)
+        self.assertIn("app-name=spool", cleaned)
+
+
+class PlannerRewatchNoDuplicateTests(PlannerTestBase):
+    """Q1 (mockup 01 Tonight): on a rewatch, the first run's plays must not
+    mark a freshly planned block done - that made every Home load plan the
+    same block again."""
+
+    def test_a_rewatch_block_stays_planned_and_is_not_planned_twice(self):
+        show = self.add_show("Ghoul", 901, self.eps(6))
+        self.start_tmdb()
+        first_run = self.now - timedelta(days=200)
+        for n in range(1, 7):
+            self.watch(show, n, at=first_run + timedelta(hours=n))
+        # The rewatch: E1 and E2 again, so the planner goes on with E3.
+        self.watch(show, 1, at=self.now - timedelta(days=2))
+        self.watch(show, 2, at=self.now - timedelta(days=1))
+        _planner.fill(self.profile, self.plan, self.now)
+        planned = self.slots(title=show)
+        self.assertTrue(planned)
+        self.assertEqual(min(e.episode for e in planned[0].episodes.all()), 3)
+        for _ in range(3):
+            _planner.reconcile(self.profile, self.now)
+            _planner.fill(self.profile, self.plan, self.now)
+        self.assertFalse(self.slots(title=show, status="done"))
+        firsts = [min(e.episode for e in s.episodes.all()) for s in self.slots(title=show)]
+        self.assertEqual(len(firsts), len(set(firsts)), "the same episodes were planned twice")
+        # Playing the block's episodes in this run settles it as usual.
+        block = self.slots(title=show)[0]
+        for ep in block.episodes.all():
+            self.watch(show, ep.episode, at=self.now)
+        _planner.reconcile(self.profile, self.now)
+        block.refresh_from_db()
+        self.assertEqual(block.status, "done")
+
+    def test_copies_left_by_the_old_bug_are_not_shown_twice(self):
+        show = self.add_show("Echo", 902, self.eps(4))
+        ep, _ = Episode.objects.get_or_create(title=show, season=1, episode=1)
+        start = self.now + timedelta(hours=9)
+        copies = []
+        for status in ("done", "done", "planned"):
+            slot = _ScheduledSlot.objects.create(profile=self.profile, title=show, start=start, end=start + timedelta(minutes=45), status=status)
+            slot.episodes.set([ep])
+            copies.append(slot)
+        tonight = _planner.tonight_context(self.profile, self.plan, self.now)
+        self.assertEqual([v["id"] for v in tonight["slots"]], [copies[-1].id])
+        self.assertEqual(_ScheduledSlot.objects.filter(profile=self.profile).count(), 3)  # nothing deleted
+
+    def _slot(self, title, start, status, episodes, minutes=45):
+        slot = _ScheduledSlot.objects.create(
+            profile=self.profile, title=title, start=start, end=start + timedelta(minutes=minutes), status=status
+        )
+        slot.episodes.set(episodes)
+        return slot
+
+    def test_rebuilding_the_plan_removes_exact_copies_only(self):
+        """Request K: copies made before the fix are deleted when the plan is
+        rebuilt; the oldest of each is kept, anything that differs stays."""
+        show = self.add_show("Echo", 903, self.eps(4))
+        self.start_tmdb()
+        e1, _ = Episode.objects.get_or_create(title=show, season=1, episode=1)
+        e2, _ = Episode.objects.get_or_create(title=show, season=1, episode=2)
+        past = self.now - timedelta(days=1)
+        original = self._slot(show, past, "done", [e1])
+        copy_a = self._slot(show, past, "done", [e1])
+        copy_b = self._slot(show, past, "done", [e1])
+        other_eps = self._slot(show, past, "done", [e1, e2], minutes=45)
+        other_status = self._slot(show, past, "planned", [e1])
+        moved = self._slot(show, past - timedelta(days=1), "moved", [e2])
+        moved_twin = self._slot(show, past - timedelta(days=1), "moved", [e2])
+        _planner.rebuild(self.profile, self.plan, self.now)
+        left = set(_ScheduledSlot.objects.filter(profile=self.profile).values_list("id", flat=True))
+        self.assertIn(original.id, left)
+        self.assertNotIn(copy_a.id, left)
+        self.assertNotIn(copy_b.id, left)
+        for kept in (other_eps, other_status, moved, moved_twin):
+            self.assertIn(kept.id, left)
+        self.assertEqual(_planner.remove_exact_duplicates(self.profile), 0)
+
+    def test_a_block_added_by_hand_is_never_removed(self):
+        show = self.add_show("Handmade", 904, self.eps(4))
+        self.start_tmdb()
+        self.plan.mode = _planner.SchedulePlan.Mode.MANUAL
+        self.plan.save()
+        start = self.now + timedelta(hours=9)
+        hand, error = _planner.add_manual_slot(self.profile, self.plan, show.id, start, count=1, now=self.now)
+        self.assertIsNone(error)
+        _ScheduledSlot.objects.filter(pk=hand.pk).update(status="done")
+        # A later copy of it, as the old bug made.
+        self._slot(show, hand.start, "done", list(hand.episodes.all()), minutes=int((hand.end - hand.start).total_seconds() // 60))
+        self.plan.mode = _planner.SchedulePlan.Mode.AUTO
+        self.plan.save()
+        _planner.rebuild(self.profile, self.plan, self.now + timedelta(days=1))
+        self.assertTrue(_ScheduledSlot.objects.filter(pk=hand.pk).exists())
+        self.assertEqual(_ScheduledSlot.objects.filter(profile=self.profile, title=show, start=hand.start).count(), 1)
+
+
+class HeroMarkWatchedClearsMovieProgressTests(TestCase):
+    """Q2 (mockup 01 hero): Mark watched on a movie in progress logs the play
+    and the movie leaves Continue watching / the hero ("161 min left")."""
+
+    def setUp(self):
+        user = User.objects.create_user("heromovie", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="HeroMovie")
+        self.client.login(username="heromovie", password="pass12345")
+        self.movie = Title.objects.create(media_type=MediaType.MOVIE, name="Longfield", year=2014, runtime_minutes=169)
+        WatchProgress.objects.create(
+            profile=self.profile, title=self.movie, status=WatchProgress.Status.WATCHING, position_seconds=480
+        )
+
+    def test_marking_it_watched_takes_it_out_of_continue_watching(self):
+        self.assertTrue(selectors.continue_watching(self.profile))
+        self.client.post(reverse("title_mark_watched", args=[self.movie.pk]), HTTP_HX_REQUEST="true")
+        self.assertTrue(WatchEvent.objects.filter(profile=self.profile, title=self.movie).exists())
+        self.assertFalse(WatchProgress.objects.filter(profile=self.profile, title=self.movie, status=WatchProgress.Status.WATCHING).exists())
+        self.assertEqual(selectors.continue_watching(self.profile), [])
+
+    def test_a_dropped_movie_stays_dropped(self):
+        WatchProgress.objects.filter(profile=self.profile, title=self.movie).update(status=WatchProgress.Status.DROPPED)
+        self.client.post(reverse("title_mark_watched", args=[self.movie.pk]), HTTP_HX_REQUEST="true")
+        self.assertEqual(WatchProgress.objects.get(profile=self.profile, title=self.movie).status, WatchProgress.Status.DROPPED)
+
+
+class HomeTonightMockup01Tests(PlannerTestBase):
+    """Mockup 01 Tonight: who's watching each row (you, then members who share
+    their activity and have the same title planned at the same time), "Free
+    until" in the corner and Show my schedule at the foot."""
+
+    def _other(self, name, share):
+        user = User.objects.create_user(name, password="pass12345")
+        return Profile.objects.create(user=user, display_name=name.title(), share_activity=share)
+
+    def test_watchers_respect_sharing(self):
+        show = self.add_show("Kestrel", 911, self.eps(4))
+        start = self.now + timedelta(hours=10)
+        mine = _ScheduledSlot.objects.create(profile=self.profile, title=show, start=start, end=start + timedelta(minutes=90))
+        sharer, private = self._other("maja", True), self._other("eva", False)
+        for other in (sharer, private):
+            _ScheduledSlot.objects.create(profile=other, title=show, start=start + timedelta(minutes=10), end=start + timedelta(minutes=60))
+        tonight = _planner.tonight_context(self.profile, self.plan, self.now)
+        row = next(v for v in tonight["slots"] if v["id"] == mine.id)
+        self.assertEqual([p.pk for p in row["watchers"]], [self.profile.pk, sharer.pk])
+
+    def test_the_home_block_has_the_corner_and_the_schedule_button(self):
+        show = self.add_show("Halflight", 912, self.eps(4))
+        start = _dt.datetime.combine(self.now.date(), _dt.time(20, 0), tzinfo=self.tz)
+        _ScheduledSlot.objects.create(profile=self.profile, title=show, start=start, end=start + timedelta(minutes=45))
+        from django.template.loader import render_to_string
+
+        tonight = _planner.tonight_context(self.profile, self.plan, self.now)
+        html = render_to_string(
+            "tracker/partials/schedule_tonight.html",
+            {"plan": self.plan, "tonight": tonight, "target": "tonight", "time_format_str": "H:i"},
+        )
+        self.assertIn('id="dash-tonight-corner" hx-swap-oob="true"', html)
+        self.assertIn("Free until", html)
+        self.assertIn("Show my schedule", html)
+        self.assertIn("sch-watchers", html)
+
+
+class HomeSeeAllLinksTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user("seeall", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="SeeAll")
+        self.client.login(username="seeall", password="pass12345")
+        from tracker.watchlists import ensure_watchlist
+
+        self.watchlist = ensure_watchlist(self.profile)
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Salt Road", year=2026)
+        WatchListItem.objects.create(watchlist=self.watchlist, title=movie, position=0)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=_tz.now())
+
+    def test_watchlist_see_all_opens_the_watchlist(self):
+        html = self.client.get(reverse("dashboard")).content.decode()
+        self.assertIn(f'href="{reverse("list_detail", args=[self.watchlist.pk])}" class="dash-tile-link">See all', html)
+
+
+
+class StatsMockup12Tests(TestCase):
+    """0.208.0, mockup 12: the Stats page's year figures, genre split, Compare
+    in brief, latest badges, See all links and the month links."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.user = User.objects.create_user("stats12", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Stats Twelve", timezone="UTC")
+        self.client.force_login(self.user)
+        self.now = timezone.now()
+
+    def _show(self, name, episodes, watched, at=None, done=False, media_type=MediaType.TV):
+        title = Title.objects.create(media_type=media_type, name=name, year=2020)
+        eps = [Episode.objects.create(title=title, season=1, episode=i + 1, runtime_minutes=30) for i in range(episodes)]
+        for ep in eps[:watched]:
+            WatchEvent.objects.create(profile=self.profile, title=title, episode=ep, watched_at=at or self.now)
+        if done:
+            WatchProgress.objects.create(profile=self.profile, title=title, status=WatchProgress.Status.COMPLETED)
+        return title
+
+    def _extras(self, period="year"):
+        from tracker import stats_page
+
+        return stats_page.stats_extras(self.profile, period)
+
+    def test_shows_completed_counts_the_period_and_keeps_the_all_time_number(self):
+        self._show("Done now", 2, 2, done=True)
+        self._show("Done long ago", 2, 2, at=self.now - timedelta(days=800), done=True)
+        self._show("Still going", 3, 1)
+        self.assertEqual(self._extras("year")["tiles"]["shows_completed"], 1)
+        self.assertEqual(self._extras("all")["tiles"]["shows_completed"], 2)
+        html = self.client.get(reverse("stats")).content.decode()
+        self.assertIn(f"Shows completed in {self.now.year}", html)
+        self.assertIn("2 all time", html)
+
+    def test_the_top_show_has_its_progress_and_figures_have_separators(self):
+        self._show("Long one", 12, 9)
+        top = self._extras()["most_shows"][0]
+        self.assertEqual(top["progress"], {"seen": 9, "total": 12, "pct": 75})
+        html = self.client.get(reverse("stats")).content.decode()
+        self.assertIn("9 of 12", html)
+        from tracker.templatetags.tracker_extras import initials, thousands
+
+        self.assertEqual(thousands(9550), "9,550")
+        self.assertEqual(initials("Ines  Holm"), "IH")
+        self.assertEqual(initials("Prince"), "P")
+
+    def test_by_type_has_hours_and_the_longest_streak_is_in_the_period(self):
+        for days_ago in (0, 1, 2, 10):
+            movie = Title.objects.create(media_type=MediaType.MOVIE, name=f"M{days_ago}", year=2000, runtime_minutes=120)
+            WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.now - timedelta(days=days_ago))
+        sx = self._extras("all")
+        self.assertEqual(sx["split"]["movie_hours"], "8h")
+        self.assertEqual(sx["tiles"]["longest_streak"], 3)
+
+    def test_the_genre_card_splits_movies_and_episodes(self):
+        drama = Genre.objects.create(name="Drama")
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Film", year=2000, runtime_minutes=100)
+        movie.genres.add(drama)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.now)
+        show = self._show("Series", 3, 3)
+        show.genres.add(drama)
+        rows = selectors.genre_breakdown(self.profile, None, "items", "all")
+        self.assertEqual(rows[0]["name"], "Drama")
+        self.assertEqual((rows[0]["movies"], rows[0]["episodes"], rows[0]["value"]), (1, 3, 4))
+        self.assertEqual(rows[0]["movie_pct"] + rows[0]["episode_pct"], 100)
+        card = self.client.get(reverse("stats_genre_breakdown")).content.decode()
+        self.assertIn("1 movie, 3 episodes", card)
+        self.assertIn("st-track-split", card)
+        # The type tabs stay.
+        self.assertIn("genre_type=anime", card)
+
+    def test_new_title_metadata_shows_before_the_cache_runs_out(self):
+        from django.test import override_settings
+
+        with override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "stats12"}}):
+            from django.core.cache import cache
+
+            cache.clear()
+            movie = Title.objects.create(media_type=MediaType.MOVIE, name="Film", year=2000, runtime_minutes=100)
+            WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.now)
+            self.assertEqual(self._extras()["countries"], [])
+            self.assertEqual(selectors.genre_breakdown(self.profile, MediaType.MOVIE), [])
+            attach_reports_metadata(movie, {"country": "Norway"})
+            attach_genres(movie, ["Drama"])
+            self.assertEqual(self._extras()["countries"][0]["name"], "Norway")
+            self.assertEqual(selectors.genre_breakdown(self.profile, MediaType.MOVIE)[0]["name"], "Drama")
+
+    def test_compare_opens_in_brief_with_a_sharing_profile_only(self):
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Film", year=2000, runtime_minutes=100)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.now)
+        private = Profile.objects.create(user=User.objects.create_user("stats12b", password="pass12345"), display_name="Aaa Private", share_activity=False)
+        buddy = Profile.objects.create(user=User.objects.create_user("stats12c", password="pass12345"), display_name="Buddy")
+        WatchEvent.objects.create(profile=buddy, title=movie, watched_at=self.now)
+        WatchEvent.objects.create(profile=private, title=movie, watched_at=self.now)
+        resp = self.client.get(reverse("stats"))
+        brief = resp.context["compare_brief"]
+        self.assertEqual(brief["other"], buddy)  # never the private one, though it sorts first
+        self.assertEqual([r["label"] for r in brief["rows"]], ["Watch time", "Episodes", "Movies", "Longest streak", "Average rating"])
+        self.assertIsNone(resp.context["compare"])  # the full head-to-head waits for a pick
+        self.assertContains(resp, f"Compare {self.now.year}")
+        self.assertContains(resp, f"?compare={buddy.pk}&amp;genre_type=all&amp;genre_metric=items#st-household")
+        # A chosen but invalid id still compares with no one.
+        self.assertNotIn("compare_brief", self.client.get(reverse("stats"), {"compare": "abc"}).context)
+        private.share_activity = True
+        private.save()
+        self.assertEqual(self.client.get(reverse("stats"), {"compare": private.pk}).context["compare_brief"]["other"], private)
+
+    def test_latest_badges_come_newest_first_and_pins_stay(self):
+        from tracker import badges as _badges
+
+        keys = list(_badges.BADGE_BY_KEY)[:3]
+        ProfileBadgeTier.objects.create(profile=self.profile, badge_key=keys[0], tier=1, xp=1, earned_at=self.now - timedelta(days=5))
+        ProfileBadgeTier.objects.create(profile=self.profile, badge_key=keys[1], tier=1, xp=1, earned_at=self.now - timedelta(days=1))
+        ProfileBadgeTier.objects.create(profile=self.profile, badge_key=keys[1], tier=2, xp=1, earned_at=self.now)
+        ProfileBadgeTier.objects.create(profile=self.profile, badge_key=keys[2], tier=1, xp=1, earned_at=None)
+        cards = _badges.latest_cards(self.profile)
+        self.assertEqual([c["key"] for c in cards], [keys[1], keys[0], keys[2]])
+        self.assertEqual(cards[0]["tier_label"], "Tier 2")
+        self.profile.pinned_badges = [keys[0]]
+        self.profile.save()
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Film", year=2000, runtime_minutes=100)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.now)
+        html = self.client.get(reverse("stats")).content.decode()
+        self.assertIn("Latest badges", html)
+        self.assertIn(f"Tier 2, {_tz.localtime(self.now):%b} {_tz.localtime(self.now).day}", html)
+        self.assertIn(">Pinned</button>", html)
+
+    def test_see_all_links_and_history_filters(self):
+        self._show("Series", 2, 2)
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Film", year=2000, runtime_minutes=100)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.now - timedelta(days=40))
+        html = self.client.get(reverse("stats"), {"period": "all"}).content.decode()
+        self.assertIn(f'{reverse("history")}?type=movie&amp;sort=most_watched', html)
+        self.assertIn(f'{reverse("history")}?type=shows&amp;sort=most_watched', html)
+        shows = self.client.get(reverse("history"), {"type": "shows", "sort": "most_watched"})
+        self.assertEqual([r["title"].name for r in shows.context["title_rows"]], ["Series"])
+        this_month = _tz.localdate().strftime("%Y-%m")
+        month = self.client.get(reverse("history"), {"month": this_month})
+        self.assertContains(month, "Filtered to")
+        self.assertContains(month, f'name="month" value="{this_month}"')
+        self.assertContains(month, "Series")
+        self.assertNotContains(month, ">Film<")  # 40 days back: always an earlier month
+        heat = self.client.get(reverse("stats_heatmap")).content.decode()
+        self.assertIn(f'{reverse("history")}?month={this_month}', heat)
+        self.assertIn('aria-current="date"', heat)
+
+
+class TitlePageMockup07Tests(TitleDetailViewTests):
+    """0.208.0, mockup 07: Your rating 1 to 10, Details facts, Household in the
+    side column, linked providers, the Cast tile and Media tab, genre captions."""
+
+    def test_rating_buttons_post_the_same_whole_points_as_the_stars(self):
+        WatchEvent.objects.create(profile=self.profile, title=self.title, watched_at=timezone.now(), user_rating=7)
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=self._details()):
+            html = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        self.assertIn("Your rating", html)
+        for n in range(1, 11):
+            self.assertIn(f'name="rating" value="{n}" class="tl-rate-n', html)
+        self.assertIn('value="7" class="tl-rate-n is-on" aria-label="Rate 7 out of 10" aria-pressed="true"', html)
+        self.assertNotIn("ext-score is-you", html)  # shown once, in the row above
+        resp = self.client.post(reverse("title_rate", args=[self.title.pk]), {"rating": "9"})
+        self.assertRedirects(resp, reverse("title_detail", args=[self.title.pk]), fetch_redirect_response=False)
+        self.assertEqual(WatchEvent.objects.get(profile=self.profile, title=self.title).user_rating, 9)
+
+    def test_details_show_network_creators_episode_length_and_air_day(self):
+        show = Title.objects.create(media_type=MediaType.TV, name="Kestrel", year=2024, external_ids={"tmdb": "77", "tmdb_kind": "tv"})
+        next_day = timezone.localdate() + timedelta(days=3)
+        details = self._details(
+            media_type="tv", name="Kestrel", status="Returning Series", networks=["Longfield"], created_by=["Hanna Lind"],
+            number_of_seasons=2, number_of_episodes=20, episode_runtime=52, runtime=None,
+            next_episode_to_air={"air_date": next_day.isoformat(), "season_number": 2, "episode_number": 6},
+        )
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=details):
+            html = self.client.get(reverse("title_detail", args=[show.pk])).content.decode()
+        self.assertIn('<span class="hero-label">Network</span> Longfield', html)
+        self.assertIn('<span class="hero-label">Created by</span> Hanna Lind', html)
+        self.assertIn("2, 20 episodes, about 52 min each", html)
+        self.assertIn(f'<span class="tl-air-day">{next_day:%A}s</span>', html)
+        self.assertIsNone(views._air_day(self._details()))
+
+    def test_providers_link_to_the_offers_and_say_how(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string(
+            "tracker/partials/title_x_providers.html",
+            {"watch_providers": [{"name": "StreamCo", "logo_url": None, "kind": "With subscription", "link": "https://www.themoviedb.org/movie/42/watch"}], "pending": False},
+        )
+        self.assertIn('href="https://www.themoviedb.org/movie/42/watch"', html)
+        self.assertIn('rel="noopener noreferrer"', html)
+        self.assertIn("With subscription", html)
+
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[{"tmdb_id": 7, "media_type": "movie", "name": "Alike", "year": 2022, "genre_ids": [80]}])
+    @patch("tracker.integrations.tmdb.genres", return_value=[{"id": 80, "name": "Crime"}])
+    @patch("tracker.integrations.tmdb.get_credits")
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_extras_bring_the_cast_tile_media_tab_and_genre_captions(self, mock_details, mock_credits, _genres, _similar):
+        mock_details.return_value = self._details()
+        mock_credits.return_value = [{"name": f"Actor {i}", "character": f"Role {i}", "profile_url": None, "tmdb_person_id": i} for i in range(30)]
+        extras = self.client.get(reverse("title_extras", args=[self.title.pk])).content.decode()
+        self.assertNotIn('id="tl-cast-tile"', extras)  # 0.208.0: a movie's page has no slot for it (was sent and dropped)
+        show = Title.objects.create(media_type=MediaType.TV, name="Kestrel", year=2024, external_ids={"tmdb": "77", "tmdb_kind": "tv"})
+        mock_details.return_value = self._details(media_type="tv", name="Kestrel")
+        show_extras = self.client.get(reverse("title_extras", args=[show.pk])).content.decode()
+        self.assertIn('id="tl-cast-tile"', show_extras)
+        self.assertIn(">All 30</button>", show_extras)
+        mock_details.return_value = self._details()
+        self.assertIn("Actor 7", extras)
+        self.assertIn("Show all 30", extras)  # the Cast and crew tab shows 24, the rest on request
+        self.assertIn('id="tl-media-tab"', extras)
+        self.assertIn("Crime, 2022", extras)
+        page = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        self.assertIn("go('media')", page)
+        self.assertNotIn('id="tl-cast-tile"', page)  # a movie has no Episodes tab to put it under
+
+    def test_household_in_the_side_column_lists_only_who_shares(self):
+        buddy = Profile.objects.create(user=User.objects.create_user("hh07b", password="pass12345"), display_name="Buddy07")
+        hidden = Profile.objects.create(user=User.objects.create_user("hh07c", password="pass12345"), display_name="Hidden07", share_activity=False)
+        WatchEvent.objects.create(profile=buddy, title=self.title, watched_at=timezone.now(), user_rating=8)
+        WatchEvent.objects.create(profile=hidden, title=self.title, watched_at=timezone.now())
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=self._details()):
+            page = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        # The tile renders with the page (no request of its own after first paint).
+        tile = page.split('<section class="dash-tile tl-card" aria-label="Household">', 1)[1].split("</section>", 1)[0]
+        self.assertIn("Buddy07", tile)
+        self.assertNotIn("Hidden07", tile)
+        rail = self.client.get(reverse("title_household", args=[self.title.pk]), {"rail": "1"}).content.decode()
+        self.assertIn("Buddy07", rail)
+        self.assertIn("rated 8", rail)
+        self.assertNotIn("Hidden07", rail)
+        self.assertIn("go('activity')", rail)
+
+
+class MoviePageMockup17Tests(TitleDetailViewTests):
+    """0.208.0, mockups 17 to 19: Mark watched, the crew and keywords, the
+    collection's watched count and captions, release rows in Where to watch,
+    More like this in the main column, and the Age ratings summary."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("get_crew", "get_keywords"):
+            patcher = patch(f"tracker.integrations.tmdb.{name}", return_value=[])
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_hero_says_mark_watched(self):
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=self._details()):
+            html = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        self.assertIn("<span>Mark watched</span>", html)
+
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[])
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_extras_bring_crew_and_keyword_chips(self, mock_details, _credits, _similar):
+        mock_details.return_value = self._details()
+        with patch("tracker.integrations.tmdb.get_crew", return_value=[{"name": "Ann Writer", "job": "Screenplay", "profile_url": None, "tmdb_person_id": 5}]), \
+                patch("tracker.integrations.tmdb.get_keywords", return_value=[{"id": 1, "name": "space"}]):
+            extras = self.client.get(reverse("title_extras", args=[self.title.pk])).content.decode()
+        self.assertIn("Ann Writer", extras)
+        self.assertIn("Screenplay", extras)
+        self.assertIn('<li class="chip">Space</li>', extras)
+
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[])
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_collection_counts_watched_parts_and_captions_them(self, mock_details, _credits, _similar):
+        mock_details.return_value = self._details(collection_id=9)
+        older = Title.objects.create(media_type=MediaType.MOVIE, name="Before", year=2015, external_ids={"tmdb": "41", "tmdb_kind": "movie"})
+        WatchEvent.objects.create(profile=self.profile, title=older, watched_at=timezone.now())
+        parts = [
+            {"tmdb_id": 41, "media_type": "movie", "name": "Before", "year": "2015", "poster_url": None, "vote_average": 7},
+            {"tmdb_id": 42, "media_type": "movie", "name": "Fathom", "year": "2020", "poster_url": None, "vote_average": 7},
+            {"tmdb_id": 43, "media_type": "movie", "name": "After", "year": None, "poster_url": None, "vote_average": None},
+        ]
+        with patch("tracker.integrations.tmdb.get_collection_details", return_value={"name": "The Fathom films", "parts": parts}):
+            extras = self.client.get(reverse("title_extras", args=[self.title.pk])).content.decode()
+        self.assertIn('<h2 class="section-title">The Fathom films</h2>', extras)
+        self.assertIn("1 of 3 watched", extras)
+        self.assertIn('<span class="media-sub">2020, this one</span>', extras)
+        self.assertIn('<span class="media-sub">announced</span>', extras)
+        self.assertNotIn("collection_caption", parts[1])  # the cached parts stay untouched
+
+    def test_where_to_watch_lists_cinema_and_streaming_dates(self):
+        from django.template.loader import render_to_string
+
+        past = timezone.localdate() - timedelta(days=10)
+        future = timezone.localdate() + timedelta(days=20)
+        rows = views._release_rows(self._details(release_date=past.isoformat(), digital_release_date=future))
+        self.assertEqual([(r["label"], r["past"]) for r in rows], [("In cinemas", True), ("Streaming", False)])
+        html = render_to_string("tracker/partials/title_x_providers.html", {"watch_providers": [], "release_rows": rows, "pending": False})
+        self.assertIn("United States", html)
+        self.assertIn(f"Since {past:%b} {past.day}, {past.year}", html)
+        self.assertIn(f"From {future:%b} {future.day}, {future.year}", html)
+        self.assertEqual(views._release_rows(self._details(media_type="tv", release_date=past.isoformat())), [])
+        self.assertEqual(views._release_rows(self._details()), [])
+
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_more_like_this_sits_in_the_main_column_six_across_for_movies(self, mock_details, _credits):
+        mock_details.return_value = self._details()
+        similar = [{"tmdb_id": 100 + i, "media_type": "movie", "name": f"Alike {i}", "year": "2022", "genre_ids": []} for i in range(8)]
+        page = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        self.assertEqual(page.count('id="tl-similar"'), 1)
+        self.assertLess(page.index('id="tl-overview-note"'), page.index('id="tl-similar"'))
+        self.assertLess(page.index('id="tl-similar"'), page.index('id="tl-cast-panel"'))
+        with patch("tracker.integrations.tmdb.get_similar", return_value=similar):
+            extras = self.client.get(reverse("title_extras", args=[self.title.pk])).content.decode()
+        self.assertIn("tl-similar is-main", extras)
+        self.assertIn("Alike 5", extras)
+        self.assertNotIn("Alike 6", extras)
+
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[])
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_age_ratings_summary_names_here_original_and_most_countries(self, mock_details, _credits, _similar):
+        def row(code, name, rating):
+            return {"code": code, "name": name, "flag": "", "rating": rating, "release": "", "date": None, "note": "", "descriptors": []}
+
+        ratings = [row("US", "United States", "PG-13"), row("DE", "Germany", "12"), row("GB", "United Kingdom", "12A"), row("NL", "Netherlands", "12")]
+        mock_details.return_value = self._details(age_ratings=ratings, countries_display=[{"code": "GB", "name": "United Kingdom", "flag": ""}])
+        summary = views._age_summary(mock_details.return_value)
+        self.assertEqual(
+            (summary["here"]["rating"], summary["origin"]["rating"], summary["top"], summary["top_pct"], summary["countries"]),
+            ("PG-13", "12A", "12", 50, 4),
+        )
+        html = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        self.assertIn("Where you are", html)
+        self.assertIn("Most countries say 12", html)
+        self.assertIn("From 4 countries", html)
+        self.assertIsNone(views._age_summary(self._details()))
+
+
+class MoviePageMockup17TmdbTests(TestCase):
+    """get_crew and get_keywords (mockup 17's crew list and keyword chips)."""
+
+    def test_get_crew_merges_jobs_per_person_in_crew_order(self):
+        data = {"crew": [
+            {"id": 1, "name": "Ann", "job": "Producer"},
+            {"id": 2, "name": "Bo", "job": "Editor"},
+            {"id": 1, "name": "Ann", "job": "Screenplay"},
+            {"id": 3, "name": "Cy", "job": "Gaffer"},
+            {"id": 4, "name": "Di", "job": "Director"},
+        ]}
+        with patch("tracker.integrations.tmdb._list_request", return_value=data):
+            crew = tmdb.get_crew("movie", 42)
+        self.assertEqual([(c["name"], c["job"]) for c in crew], [("Ann", "Screenplay, Producer"), ("Bo", "Editor")])
+
+    def test_get_keywords_reads_both_shapes_and_survives_failure(self):
+        with patch("tracker.integrations.tmdb._list_request", return_value={"keywords": [{"id": 1, "name": "space"}]}):
+            self.assertEqual(tmdb.get_keywords("movie", 42), [{"id": 1, "name": "space"}])
+        with patch("tracker.integrations.tmdb._list_request", return_value={"results": [{"id": 2, "name": "heist"}]}):
+            self.assertEqual(tmdb.get_keywords("tv", 7), [{"id": 2, "name": "heist"}])
+        with patch("tracker.integrations.tmdb._list_request", side_effect=RuntimeError("down")):
+            self.assertEqual(tmdb.get_keywords("movie", 42), [])
+
+
+class EpisodePageMockup20Tests(RedesignEpisodePageTests):
+    """0.208.0, mockup 20: past dates carry their year, the household says who
+    is up next or behind, Tonight at home shows a planned slot with who else
+    is watching, "All N" opens the episode's own cast, Where to watch links."""
+
+    def _get(self, number=2, providers=(), season=None):
+        with patch("tracker.integrations.tmdb.get_full_details", return_value={"name": "Ep Show", "networks": []}), \
+             patch("tracker.integrations.tmdb.get_season_details", return_value=season or self._season()), \
+             patch("tracker.integrations.tmdb.get_credits", return_value=[{"name": f"Regular {i}", "character": "R", "profile_url": None, "tmdb_person_id": 100 + i} for i in range(7)]), \
+             patch("tracker.integrations.tmdb.get_watch_providers", return_value=list(providers)):
+            return self.client.get(reverse("episode_detail", args=[self.show.pk, 1, number])).content.decode()
+
+    def test_dates_from_another_year_show_the_year(self):
+        html = self._get(number=1)
+        self.assertIn("Jun 2, 2022", html)  # episode 2's cell, not "Jun 2"
+
+    def test_household_says_up_next_or_how_many_behind(self):
+        ahead = Profile.objects.create(user=User.objects.create_user("ep20a", password="pass12345"), display_name="Ahead20")
+        behind = Profile.objects.create(user=User.objects.create_user("ep20b", password="pass12345"), display_name="Behind20")
+        hidden = Profile.objects.create(user=User.objects.create_user("ep20c", password="pass12345"), display_name="Hidden20", share_activity=False)
+        e1 = Episode.objects.create(title=self.show, season=1, episode=1)
+        e2 = Episode.objects.create(title=self.show, season=1, episode=2)
+        for p in (ahead, behind, hidden, self.profile):
+            WatchProgress.objects.create(profile=p, title=self.show)
+        WatchEvent.objects.create(profile=ahead, title=self.show, episode=e1, watched_at=timezone.now())
+        WatchEvent.objects.create(profile=ahead, title=self.show, episode=e2, watched_at=timezone.now())
+        html = self._get(number=3)
+        self.assertRegex(html, r"Ahead20</span><span class=\"ep-house-note\">Up next")
+        self.assertRegex(html, r"Behind20</span><span class=\"ep-house-note\">2 episodes behind")
+        self.assertNotIn("Hidden20</span><span class=\"ep-house-note\">", html)  # the nav lists everyone; the Household tile only who shares
+
+    def test_tonight_at_home_shows_the_planned_slot_and_who_joins(self):
+        ep = Episode.objects.create(title=self.show, season=1, episode=2)
+        start = timezone.now() + timedelta(minutes=30)
+        mine = _ScheduledSlot.objects.create(profile=self.profile, title=self.show, start=start, end=start + timedelta(minutes=30))
+        mine.episodes.add(ep)
+        maja = Profile.objects.create(user=User.objects.create_user("ep20m", password="pass12345"), display_name="Maja20")
+        _ScheduledSlot.objects.create(profile=maja, title=self.show, start=start, end=start + timedelta(minutes=30))
+        html = self._get(number=2)
+        self.assertIn('id="ep-tonight-h"', html)
+        self.assertIn(f"{timezone.localtime(start):%H:%M} to", html)
+        self.assertIn("With Maja20, in your schedule", html)
+        self.assertNotIn('id="ep-tonight-h"', self._get(number=3))  # another episode isn't in the slot
+        mine.status = _ScheduledSlot.Status.DONE
+        mine.save()
+        self.assertNotIn('id="ep-tonight-h"', self._get(number=2))
+
+    def test_all_opens_the_episodes_own_cast_and_keeps_the_shows_cast_link(self):
+        html = self._get()
+        self.assertIn("All 8</span>", html)  # 7 regulars and 1 guest
+        self.assertIn('@click="all = !all"', html)
+        self.assertIn(f'{reverse("title_detail", args=[self.show.pk])}#cast', html)
+
+    def test_where_to_watch_uses_the_linked_provider_tile(self):
+        html = self._get(providers=[{"name": "StreamCo", "logo_url": None, "kind": "With subscription", "link": "https://www.themoviedb.org/tv/500/watch"}])
+        self.assertIn('href="https://www.themoviedb.org/tv/500/watch"', html)
+        self.assertIn("With subscription", html)
+
+
+class DiscoverMockup04Tests(TestCase):
+    """0.208.0, mockups 04 to 06: the hero's list picker, "Genre, year" and
+    episode progress on the grid, Under two hours with runtimes (only films
+    already out), Airing next with episode names, the next-season anime tab."""
+
+    def setUp(self):
+        user = User.objects.create_user("disc04", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Disc04")
+        self.client.login(username="disc04", password="pass12345")
+
+    def test_under_two_hours_leaves_out_unreleased_and_unknown_runtimes(self):
+        rows = [{"name": n, "tmdb_id": i, "poster_url": "https://image.tmdb.org/p.jpg", "genre_ids": [18], "year": 2024}
+                for i, n in enumerate(["Out", "Later", "NoRuntime", "Long"], start=1)]
+        future = (timezone.localdate() + timedelta(days=30)).isoformat()
+        by_id = {1: {"release_date": "2024-01-01", "runtime": 104}, 2: {"release_date": future, "runtime": 95},
+                 3: {"release_date": "2024-01-01", "runtime": None}, 4: {"release_date": "2024-01-01", "runtime": 131}}
+        with patch("tracker.integrations.tmdb.discover", return_value={"results": rows}), \
+             patch("tracker.integrations.tmdb.genres", return_value=[{"id": 18, "name": "Drama"}]), \
+             patch("tracker.integrations.tmdb.get_full_details", side_effect=lambda _t, i, **_k: by_id[i]):
+            resp = self.client.get(reverse("discover_shelf", args=["movie"]))
+        self.assertEqual([(i["name"], i["sub"]) for i in resp.context["items"]], [("Out", "Drama, 1h 44m")])
+        self.assertIn("runtime_bucket=under_120", resp.context["see_all"])
+
+    def test_the_hero_add_to_list_is_a_list_picker(self):
+        from django.template.loader import render_to_string
+
+        mine = WatchList.objects.create(profile=self.profile, name="Weekend04")
+        html = render_to_string("tracker/partials/discover_hero_lists.html", {"type_key": "movie", "h": {"tmdb_id": 77, "name": "Hero"}, "my_lists": [mine], "slide": 0})
+        self.assertIn(reverse("title_preview_add_to_list", args=["movie", 77, mine.pk]), html)
+        self.assertIn('hx-swap="none"', html)
+        self.assertIn("Weekend04", html)
+        html = render_to_string("tracker/partials/discover_hero_lists.html", {"type_key": "movie", "h": {"tmdb_id": 77, "name": "Hero"}, "my_lists": [], "slide": 0})
+        self.assertIn(reverse("title_preview", args=["movie", 77]), html)
+
+    def test_grid_tiles_say_genre_and_year_or_episode_progress(self):
+        show = Title.objects.create(media_type=MediaType.TV, name="Partway04", year=2020, external_ids={"tmdb": "904", "tmdb_kind": "tv"})
+        eps = [Episode.objects.create(title=show, season=1, episode=n) for n in range(1, 5)]
+        WatchEvent.objects.create(profile=self.profile, title=show, episode=eps[0], watched_at=timezone.now())
+        WatchProgress.objects.create(profile=self.profile, title=show, status=WatchProgress.Status.WATCHING)
+        items = [{"tmdb_id": 904, "media_type": "tv", "name": "Partway04", "year": "2020", "genre_ids": [], "genre_names": []},
+                 {"tmdb_id": 905, "media_type": "tv", "name": "Fresh04", "year": "2023", "genre_ids": [], "genre_names": ["Drama"]}]
+        ctx = selectors.discover_action_context(self.profile, items)
+        self.assertEqual(ctx["discover_progress"]["tv:904"], {"seen": 1, "total": 4, "pct": 25})
+        from django.template.loader import render_to_string
+
+        html = "".join(render_to_string("tracker/partials/discover_tile.html", {**ctx, "item": i, "grid_meta": True, "my_lists": [], "active_profile": self.profile}) for i in items)
+        self.assertIn("1 of 4 episodes", html)
+        self.assertIn('<span class="media-sub">Drama, 2023</span>', html)  # no score in this item
+
+    def test_next_anime_season_and_its_tab(self):
+        import datetime as _dt
+
+        self.assertEqual(tmdb.next_anime_season(_dt.date(2026, 12, 25)), ("Winter 2027", _dt.date(2027, 1, 1), _dt.date(2027, 3, 31)))
+        self.assertEqual(tmdb.next_anime_season(_dt.date(2026, 8, 1))[0], "Fall 2026")
+        with patch("tracker.integrations.tmdb._list_request", return_value={"results": [], "total_pages": 1}) as req:
+            tmdb.discover("tv", "next_season", genre_ids=[16])
+        params = req.call_args.args[1]
+        label, start, end = tmdb.next_anime_season()
+        self.assertEqual(params.get("first_air_date.gte"), start.isoformat())
+        self.assertEqual(params.get("first_air_date.lte"), end.isoformat())
+        with patch("tracker.integrations.tmdb.discover_by_decades", return_value={"results": [], "page": 1, "total_pages": 1}), \
+             patch("tracker.integrations.tmdb.hero_titles", return_value=[]):
+            html = self.client.get(reverse("anime", args=["next_season"])).content.decode()
+            self.assertIn(f">{label}</a>", html)
+            self.assertEqual(self.client.get(reverse("movies", args=["next_season"])).status_code, 404)
+
+
+class SearchMockup15Tests(TestCase):
+    """0.208.0, mockups 15 and 16: every tab's count from all the results
+    (Q19), the quick rows' next episode name and "8 of 10", the best match's
+    season bar, and the "Not in your library yet" note on More on TMDB."""
+
+    def setUp(self):
+        user = User.objects.create_user("srch15", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Srch15")
+        self.client.login(username="srch15", password="pass12345")
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Kestrel Point", year=2024, external_ids={"tmdb": "915", "tmdb_kind": "tv"})
+        self.eps = [Episode.objects.create(title=self.show, season=1, episode=n, name=f"Part {n}") for n in range(1, 5)]
+        for ep in self.eps[:3]:
+            WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=timezone.now())
+        WatchProgress.objects.create(profile=self.profile, title=self.show, status=WatchProgress.Status.WATCHING, current_episode=self.eps[3])
+        self.tmdb_rows = [{"tmdb_id": 3001, "media_type": "movie", "name": "Kestrel Film", "year": "2019", "genre_ids": [18], "poster_url": None, "vote_average": 7.1, "is_anime": False}]
+        self.people = [{"tmdb_id": 7, "name": "Kes Trel", "department": "Acting", "photo_url": None, "known_for": 3}]
+
+    def _search(self, **params):
+        with patch("tracker.integrations.tmdb.search", return_value={"results": [dict(r) for r in self.tmdb_rows]}), \
+             patch("tracker.integrations.tmdb.search_people", return_value=self.people), \
+             patch("tracker.integrations.tmdb.genres", return_value=[{"id": 18, "name": "Drama"}]), \
+             patch("tracker.integrations.tmdb.get_full_details", return_value=None):
+            return self.client.get(reverse("search"), {"q": "kestrel", **params})
+
+    def test_every_tab_counts_all_results_whichever_tab_is_open(self):
+        counts = {t: self._search(type=t).context["type_counts"] for t in ("all", "people", "movie")}
+        self.assertEqual(counts["all"], counts["people"])
+        self.assertEqual(counts["all"], counts["movie"])
+        self.assertEqual((counts["people"]["tv"], counts["people"]["movie"], counts["people"]["people"]), (1, 1, 1))
+        people_tab = self._search(type="people")
+        self.assertEqual(people_tab.context["library_results"], [])
+        self.assertEqual(people_tab.context["episodes"], [])
+        self.assertEqual(self._search(type="movie").context["people"], [])
+
+    def test_best_match_has_the_season_bar_and_tmdb_posters_say_genre_and_year(self):
+        resp = self._search()
+        self.assertEqual(resp.context["best"]["progress"], {"seen": 3, "total": 4, "pct": 75})
+        self.assertContains(resp, "3 of 4</span>")
+        self.assertContains(resp, "Not in your library yet")
+        self.assertContains(resp, '<span class="type-dot bg-movie"></span>Movie</span>')  # mixed types keep the label (mockup 16 too)
+
+    def test_quick_rows_name_the_next_episode_and_the_seasons_progress(self):
+        nxt = [{"season": 1, "episode_number": 4, "episode_name": "Part 4"}]
+        with patch("tracker.selectors.continue_watching", return_value=nxt), \
+             patch("tracker.integrations.tmdb.search", return_value={"results": []}):
+            resp = self.client.get(reverse("search_quick"), {"q": "kestrel"})
+        row = resp.context["library"][0]
+        self.assertIn("Up next: S1E4, Part 4", row["sub"])
+        self.assertEqual(row["aside"], "3 of 4")
+        self.assertContains(resp, '<span class="sr-only">Watched </span>3 of 4')
+
+
+class PersonMockup21Tests(PersonDetailViewTests):
+    """0.208.0, mockups 21 and 22: Share, Busiest years, "Year, role" under
+    each credit, per-decade Show all, and Often works with from the library."""
+
+    def _page(self, credits):
+        with patch("tracker.integrations.tmdb.get_person_details", return_value=self._person()), \
+             patch("tracker.integrations.tmdb.get_person_credits", return_value={"acting": credits, "directing": [], "writing": []}):
+            return self.client.get(reverse("person_detail", args=[500]))
+
+    def test_share_busiest_years_and_role_captions(self):
+        credits = [{**self._credit(1, "Old One", year="2012"), "character": "Mara"},
+                   {**self._credit(2, "Old Two", year="2015"), "character": "Ann"},
+                   {**self._credit(3, "New One", year="2021"), "character": "Vale"}]
+        resp = self._page(credits)
+        self.assertEqual(resp.context["busiest_decade"], "2010s")
+        self.assertContains(resp, "Busiest years")
+        self.assertContains(resp, '<span class="media-sub">2021, Vale</span>')
+        self.assertContains(resp, "navigator.share")
+
+    def test_often_works_with_counts_names_on_their_library_titles(self):
+        for tmdb_id, cast in ((1, ["Jordan Ellery Voss", "Ann Lee", "Bo Ray"]), (2, ["Ann Lee", "Bo Ray"]), (3, ["Ann Lee", "Cy Day"])):
+            Title.objects.create(media_type=MediaType.MOVIE, name=f"T{tmdb_id}", year=2020, cast=cast,
+                                 external_ids={"tmdb": str(tmdb_id), "tmdb_kind": "movie"})
+        credits = [self._credit(i, f"T{i}") for i in (1, 2, 3)]
+        resp = self._page(credits)
+        self.assertEqual(resp.context["often_with"], [{"name": "Ann Lee", "count": 3}, {"name": "Bo Ray", "count": 2}])
+        self.assertContains(resp, "Often works with")
+        self.assertContains(resp, "?q=Ann%20Lee&amp;type=people")
+        self.assertEqual(views._person_often_works_with("X", [None, None]), [])
+
+    def test_filmography_script_has_a_show_all_per_decade(self):
+        js = (django_settings.BASE_DIR / "static" / "js" / "person-filmography.js").read_text(encoding="utf-8")
+        self.assertIn("pfDecadeMore", js)
+        self.assertIn("Show all ${items.length}", js)
+
+
+class CalendarMockup08Tests(PlannerTestBase):
+    """0.208.0, mockup 08: 3 days and Day open on today (Q5), Add to schedule
+    focuses a real field (Q6), Out outside the free window (Q27), planned
+    counts in the day heads, and the Finish line's hours an evening."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.login(username="planuser", password="pass12345")
+
+    def test_the_day_switch_opens_week_on_monday_and_the_others_on_today(self):
+        today = timezone.localtime(timezone.now(), self.tz).date()
+        monday = today - timedelta(days=today.weekday())
+        body = self.client.get(reverse("schedule_pane"), {"days": "7"}).content.decode()
+        self.assertIn(f"?days=7&start={monday:%Y-%m-%d}", body)
+        self.assertIn(f"?days=3&start={today:%Y-%m-%d}", body)
+        self.assertIn(f"?days=1&start={today:%Y-%m-%d}", body)
+
+    def test_add_to_schedule_focuses_a_visible_field(self):
+        self.plan.mode = _SchedulePlan.Mode.MANUAL
+        self.plan.save()
+        body = self.client.get(reverse("schedule_pane")).content.decode()
+        self.assertIn("input:not([type=hidden]), select, textarea", body)
+
+    def test_out_blocks_and_planned_counts(self):
+        self.add_movie("Heat", 100)
+        body = self.client.get(reverse("schedule_pane"), {"days": "7"}).content.decode()
+        self.assertIn('class="sch-out is-before"', body)
+        self.assertIn("<span>Out</span>", body)
+        self.assertRegex(body, r'class="sch-day-count">\d+ planned<')
+
+    def test_evening_hours_average_the_free_days(self):
+        import datetime as _d
+
+        self.plan.free_days = [0, 1]
+        self.plan.window_start, self.plan.window_end = _d.time(19, 0), _d.time(22, 30)
+        self.plan.day_windows = {"1": ["20:00", "22:00"]}
+        self.plan.save()
+        self.assertEqual(_planner.evening_hours(self.plan), 2.8)  # (3.5 + 2) / 2 = 2.75
+        self.plan.free_days = []
+        self.assertIsNone(_planner.evening_hours(self.plan))
+
+
+class ListsMockup09And10Tests(TestCase):
+    """Request J, mockups 09 and 10: list order (Q23), the empty Watchlist (Q12), editable
+    lists in the title page's Add to list (Q22), Search this list and Show more (Q11), the
+    stats tiles' rows and Done by, and the progress line on a started show."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        user = User.objects.create_user("listsj", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="ListsJ")
+        other = User.objects.create_user("listsj2", password="pass12345")
+        self.other = Profile.objects.create(user=other, display_name="Other")
+        self.client.login(username="listsj", password="pass12345")
+        self.details = {"episode_runtime": 40, "number_of_episodes": 12, "status": "Returning Series",
+                        "seasons": [(1, 10), (2, 2)], "last_episode_to_air": {"season_number": 1, "episode_number": 10}}
+        for target, kwargs in (
+            ("tracker.integrations.tmdb.get_full_details", {"side_effect": lambda *a, **k: self.details}),
+            ("tracker.instance_config.get_tmdb_api_key", {"return_value": "key"}),
+        ):
+            patcher = patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _title(self, name, media_type=MediaType.MOVIE, runtime=100):
+        return Title.objects.create(
+            media_type=media_type, name=name, year=2020, runtime_minutes=runtime if media_type == MediaType.MOVIE else None,
+            external_ids={"tmdb": str(abs(hash(name)) % 10**6), "tmdb_kind": "movie" if media_type == MediaType.MOVIE else "tv"},
+        )
+
+    def test_my_order_is_watchlist_first_then_natural_name_order(self):
+        for name in ("List 10", "List 2", "alpha"):
+            WatchList.objects.create(profile=self.profile, name=name)
+        WatchList.objects.create(profile=self.other, name="Aaa shared", is_shared=True)
+        resp = self.client.get(reverse("lists"))
+        names = [wl.name for wl in resp.context["watchlists"]]
+        self.assertEqual(names, ["Watchlist", "alpha", "List 2", "List 10", "Aaa shared"])
+        self.assertContains(resp, "numeric: true")
+
+    def test_only_an_empty_watchlist_shows_its_card_and_no_lists_yet(self):
+        wl = WatchList.objects.get(profile=self.profile, is_watchlist=True)  # every profile gets one
+        resp = self.client.get(reverse("lists"))
+        self.assertContains(resp, f'data-lst="{wl.id}"')
+        self.assertContains(resp, "No lists yet")
+        WatchListItem.objects.create(watchlist=wl, title=self._title("Filled"), position=0)
+        resp = self.client.get(reverse("lists"))
+        self.assertNotContains(resp, "No lists yet")
+
+    def test_title_page_add_to_list_offers_lists_you_can_edit(self):
+        title = self._title("Editable")
+        editable = WatchList.objects.create(profile=self.other, name="Their editable", is_shared=True)
+        editable.editors.add(self.profile)
+        WatchList.objects.create(profile=self.other, name="Their read only", is_shared=True)
+        WatchList.objects.create(profile=self.other, name="Their private")
+        names = [wl.name for wl in selectors.addable_lists(self.profile)]
+        self.assertEqual(names, ["Watchlist", "Their editable"])
+        resp = self.client.post(
+            reverse("add_to_list", args=[editable.id]), {"title_id": title.pk},
+            HTTP_HX_REQUEST="true", HTTP_HX_TARGET=f"list-popover-detail-{title.pk}",
+        )
+        self.assertContains(resp, "Their editable")
+        self.assertContains(resp, "Other's list.")
+        self.assertContains(resp, "On 1 list")
+        self.assertTrue(WatchListItem.objects.filter(watchlist=editable, title=title).exists())
+
+    def test_search_this_list_narrows_by_name_and_turns_off_drag(self):
+        wl = WatchList.objects.create(profile=self.profile, name="Searchable")
+        for n, name in enumerate(("Pokémon Origins", "Heat", "Alien")):
+            WatchListItem.objects.create(watchlist=wl, title=self._title(name), position=n)
+        resp = self.client.get(reverse("list_detail", args=[wl.id]))
+        self.assertContains(resp, 'placeholder="Search this list"')
+        resp = self.client.get(reverse("list_detail", args=[wl.id]), {"q": "pokemon"}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="list-items")
+        self.assertEqual([i.title.name for i in resp.context["items"]], ["Pokémon Origins"])
+        self.assertFalse(resp.context["can_reorder"])
+        resp = self.client.get(reverse("list_detail", args=[wl.id]), {"q": "zzz"}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="list-items")
+        self.assertContains(resp, "No title on this list matches that search.")
+
+    def test_show_more_adds_the_next_page_under_the_first(self):
+        wl = WatchList.objects.create(profile=self.profile, name="Big")
+        for n in range(views.LIST_PAGE_SIZE + 3):
+            WatchListItem.objects.create(watchlist=wl, title=self._title(f"Big {n}"), position=n)
+        resp = self.client.get(reverse("list_detail", args=[wl.id]))
+        self.assertContains(resp, "&page=2&more=1")
+        self.assertContains(resp, 'hx-swap="beforeend"')
+        resp = self.client.get(reverse("list_detail", args=[wl.id]), {"page": 2, "more": 1}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="list-grid")
+        total = views.LIST_PAGE_SIZE + 3
+        self.assertContains(resp, f"Showing {total} of {total}")
+        self.assertNotContains(resp, "Prev")
+        self.assertNotContains(resp, "Show more")
+        resp = self.client.get(reverse("list_detail", args=[wl.id]), {"page": 2})
+        self.assertContains(resp, f"Showing {views.LIST_PAGE_SIZE + 1} to {total} of {total}")
+        self.assertContains(resp, "Prev")
+
+    @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "lists-j"}})
+    def test_stats_tiles_have_rows_and_a_done_by_date_and_tiles_a_progress_line(self):
+        from tracker.models import Episode
+
+        wl = WatchList.objects.create(profile=self.profile, name="Stats")
+        movie, show = self._title("Seen movie"), self._title("Started show", MediaType.TV)
+        for n, t in enumerate((movie, show)):
+            WatchListItem.objects.create(watchlist=wl, title=t, position=n)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now())
+        for number in range(1, 4):
+            episode = Episode.objects.create(title=show, season=1, episode=number)
+            WatchEvent.objects.create(profile=self.profile, title=show, episode=episode, watched_at=timezone.now())
+        resp = self.client.get(reverse("list_stats", args=[wl.id]), {"tiles": f"{movie.pk},{show.pk}"})
+        self.assertContains(resp, "What's in it")
+        self.assertContains(resp, "<div><dt>Titles watched</dt><dd>1 of 2</dd></div>")
+        self.assertContains(resp, "Done by")
+        self.assertContains(resp, '<dl class="lst-rows">')
+        self.assertContains(resp, f'<span id="pp-{show.pk}" class="poster-progress" style="--p: 30%" aria-hidden="true" hx-swap-oob="true">')
+        resp = self.client.get(reverse("list_detail", args=[wl.id]))
+        self.assertContains(resp, f'id="pp-{show.pk}" class="poster-progress" style="--p: 30%"')
+        self.assertContains(resp, "meta meta-cut")
+
+    def test_done_by_needs_a_pace(self):
+        from tracker import list_stats
+
+        self.assertIsNone(list_stats.done_by(self.profile, 600))
+        movie = self._title("Pace", runtime=90)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now())
+        today = _date(2026, 1, 1)
+        self.assertEqual(list_stats.done_by(self.profile, 90, today=today), today + timedelta(days=90))
+        self.assertIsNone(list_stats.done_by(self.profile, 90 * 365 * 11, today=today))
+
+
+class HistoryMockup11Tests(TestCase):
+    """Request J, mockup 11: search as you type (Q10), weekday headings this week (Q28),
+    and the heatmap's month header with its arrows."""
+
+    def setUp(self):
+        user = User.objects.create_user("histj", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="HistJ")
+        self.client.login(username="histj", password="pass12345")
+
+    def test_search_field_sends_its_own_request_and_swaps_only_the_results(self):
+        resp = self.client.get(reverse("history"))
+        html = resp.content.decode()
+        field = html[html.index('aria-label="Search history"'):]
+        field = field[:field.index(">")]
+        self.assertIn(f'hx-get="{reverse("history")}"', field)
+        self.assertIn('hx-target="#history-content"', field)
+        self.assertIn('hx-include="closest form"', field)
+        self.assertIn("input changed delay:400ms", field)
+
+    def test_day_headings_name_the_weekday_this_week(self):
+        from tracker.templatetags.tracker_extras import day_header
+
+        today = timezone.localdate()
+        self.assertEqual(day_header(today), "Today")
+        self.assertEqual(day_header(today - timedelta(days=1)), "Yesterday")
+        three = today - timedelta(days=3)
+        self.assertEqual(day_header(three), three.strftime("%A"))
+        old = today - timedelta(days=9)
+        self.assertEqual(day_header(old), f"{old.strftime('%A, %b')} {old.day}, {old.year}")
+
+    def test_history_heatmap_head_shows_the_month_with_plays_time_and_arrows(self):
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Heat movie", year=2020, runtime_minutes=125)
+        today = timezone.localdate()
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now())
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now())
+        resp = self.client.get(reverse("stats_heatmap"), {"variant": "history"})
+        self.assertContains(resp, today.strftime("%B"))
+        self.assertContains(resp, "2 plays, 4h 10m")
+        self.assertContains(resp, 'aria-label="Earlier month"')
+        self.assertNotContains(resp, 'aria-label="Later month"')
+        last_year = today.year - 1
+        resp = self.client.get(reverse("stats_heatmap"), {"variant": "history", "year": last_year, "month": f"{last_year}-03"})
+        self.assertContains(resp, ">March</div>")
+        self.assertContains(resp, "0 plays")
+        self.assertContains(resp, f'?month={last_year}-04" class="sch-nav" aria-label="Later month"')
+        self.assertContains(resp, f'?month={last_year}-02"')
+        resp = self.client.get(reverse("stats_heatmap"))
+        self.assertNotContains(resp, "heat-month-head")
+
+    def test_history_page_passes_its_month_filter_to_the_heatmap(self):
+        resp = self.client.get(reverse("history"), {"month": "2025-03"})
+        self.assertContains(resp, "variant=history&amp;month=2025-03&amp;year=2025")
+
+
+class HouseholdFeedWindowTests(TestCase):
+    """Request J, Q3: the household feed pages by day and filters by member in the
+    query, so a busy day can't push older days (or a member's plays) out."""
+
+    def setUp(self):
+        user = User.objects.create_user("feedj", password="pass12345")
+        self.busy = Profile.objects.create(user=user, display_name="Busy", share_activity=True)
+        other = User.objects.create_user("feedj2", password="pass12345")
+        self.quiet = Profile.objects.create(user=other, display_name="Quiet", share_activity=True)
+        self.client.login(username="feedj", password="pass12345")
+        # Noon today, local: the busy burst and the older days never straddle midnight.
+        now = timezone.localtime().replace(hour=12, minute=0, second=0, microsecond=0)
+        self.noon = now
+        movies = [Title(media_type=MediaType.MOVIE, name=f"Busy movie {n}", year=2020) for n in range(views.ACTIVITY_FEED_WINDOW + 20)]
+        Title.objects.bulk_create(movies)
+        WatchEvent.objects.bulk_create(
+            [WatchEvent(profile=self.busy, title=t, watched_at=now - timedelta(seconds=n)) for n, t in enumerate(Title.objects.filter(name__startswith="Busy movie"))]
+        )
+        self.old = Title.objects.create(media_type=MediaType.MOVIE, name="Quiet old movie", year=2001)
+        WatchEvent.objects.create(profile=self.quiet, title=self.old, watched_at=now - timedelta(days=3))
+
+    def test_a_busy_day_does_not_hide_an_older_day(self):
+        resp = self.client.get(reverse("activity"))
+        self.assertContains(resp, "Quiet old movie")
+        self.assertEqual(len(resp.context["feed_groups"]), 2)
+
+    def test_member_filter_runs_before_any_cut(self):
+        feed = selectors.activity_feed(limit=5, profile_id=self.quiet.pk)
+        self.assertEqual([i["title"].name for i in feed], ["Quiet old movie"])
+        resp = self.client.get(reverse("activity"), {"member": self.quiet.pk})
+        self.assertContains(resp, "Quiet old movie")
+        self.assertNotContains(resp, "Busy movie 1<")
+
+    def test_pages_count_days(self):
+        now = self.noon
+        for n in range(4, 9):
+            WatchEvent.objects.create(profile=self.quiet, title=self.old, watched_at=now - timedelta(days=n))
+        resp = self.client.get(reverse("activity"))
+        self.assertEqual(len(resp.context["feed_groups"]), views.ACTIVITY_DAYS_PER_PAGE)
+        self.assertContains(resp, "Page 1 of 2, 7 days")
+        resp = self.client.get(reverse("activity"), {"page": 2})
+        self.assertEqual(len(resp.context["feed_groups"]), 3)
+
+
+class HouseholdMockup14Tests(TestCase):
+    """Request J, mockup 14: the Show menu and Next up on the member cards."""
+
+    def setUp(self):
+        user = User.objects.create_user("hh14", password="pass12345")
+        self.me = Profile.objects.create(user=user, display_name="Me14", share_activity=True)
+        other = User.objects.create_user("hh14b", password="pass12345")
+        self.other = Profile.objects.create(user=other, display_name="Other14", share_activity=True)
+        self.client.login(username="hh14", password="pass12345")
+        self.movie = Title.objects.create(media_type=MediaType.MOVIE, name="Rated film", year=2020)
+        self.plain = Title.objects.create(media_type=MediaType.MOVIE, name="Plain film", year=2020)
+        WatchEvent.objects.create(profile=self.other, title=self.movie, watched_at=timezone.now(), user_rating=8)
+        WatchEvent.objects.create(profile=self.other, title=self.plain, watched_at=timezone.now())
+        wl = WatchList.objects.create(profile=self.other, name="Shared one", is_shared=True)
+        WatchListItem.objects.create(watchlist=wl, title=Title.objects.create(media_type=MediaType.MOVIE, name="Listed film", year=2020), position=0)
+
+    def _feed_names(self, resp):
+        return {item["title"].name for group in resp.context["feed_groups"] for item in group["items"] if item.get("title")}
+
+    def test_show_menu_narrows_the_feed(self):
+        resp = self.client.get(reverse("activity"))
+        self.assertContains(resp, 'name="show"')
+        self.assertEqual(self._feed_names(resp), {"Rated film", "Plain film", "Listed film"})
+        resp = self.client.get(reverse("activity"), {"show": "rated"})
+        self.assertEqual(self._feed_names(resp), {"Rated film"})
+        resp = self.client.get(reverse("activity"), {"show": "watched"})
+        self.assertEqual(self._feed_names(resp), {"Rated film", "Plain film"})
+        resp = self.client.get(reverse("activity"), {"show": "lists", "member": self.other.pk})
+        self.assertEqual(self._feed_names(resp), {"Listed film"})
+        self.assertContains(resp, f'<input type="hidden" name="member" value="{self.other.pk}">')
+        self.assertContains(resp, f"?show=lists&amp;member={self.me.pk}")
+        resp = self.client.get(reverse("activity"), {"show": "badges"})
+        self.assertEqual(self._feed_names(resp), set())
+
+    def test_member_card_says_next_up_for_a_show_in_progress(self):
+        from tracker.templatetags.activity_ui import household_now
+
+        show = Title.objects.create(media_type=MediaType.TV, name="Card show", year=2020)
+        from tracker.models import Episode
+
+        ep = Episode.objects.create(title=show, season=2, episode=5)
+        WatchEvent.objects.create(profile=self.me, title=show, episode=ep, watched_at=timezone.now())
+        with patch("tracker.selectors.continue_watching", return_value=[{"season": 2, "episode_number": 6, "percent": 40.4}]):
+            cards = household_now([self.me])
+        self.assertEqual(cards[0]["label"], "Next up, S2E6")
+        self.assertEqual(cards[0]["percent"], 40)
+        with patch("tracker.selectors.continue_watching", return_value=[]):
+            cards = household_now([self.me])
+        self.assertEqual(cards[0]["label"], "Last watched S2E5")
+
+
+class NotificationsMockup03Tests(TestCase):
+    """Request J, mockup 03: week groups (Q28), row actions and Remove (Q29), the
+    episode under Coming up."""
+
+    def setUp(self):
+        from tracker.models import Episode, Notification, ReleaseSchedule
+
+        self.N = Notification
+        user = User.objects.create_user("ntfj", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="NtfJ")
+        other = User.objects.create_user("ntfj2", password="pass12345")
+        self.other = Profile.objects.create(user=other, display_name="Sender")
+        self.client.login(username="ntfj", password="pass12345")
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Ntf show", year=2020)
+        now = timezone.now()
+        ep = Episode.objects.create(title=self.show, season=3, episode=8, name="The Ninth Gate")
+        prem = Episode.objects.create(title=self.show, season=4, episode=1, name="Opening")
+        soon = Episode.objects.create(title=self.show, season=4, episode=2, name="Second")
+        rs = lambda e, when: ReleaseSchedule.objects.create(title=self.show, episode=e, release_type="episode", release_date=when)
+        self.new_ep = Notification.objects.create(profile=self.profile, kind="new_release", title=self.show, release_schedule=rs(ep, now), message="Now available: Ntf show: S3E8")
+        self.premiere = Notification.objects.create(profile=self.profile, kind="new_release", title=self.show, release_schedule=rs(prem, now), message="Now available: Ntf show: S4E1")
+        self.rec_title = Title.objects.create(media_type=MediaType.MOVIE, name="Rec film", year=2020)
+        self.rec = Notification.objects.create(profile=self.profile, kind="recommendation_received", title=self.rec_title, message="Sender recommended: Rec film")
+        self.upcoming = Notification.objects.create(profile=self.profile, kind="upcoming_release", title=self.show, release_schedule=rs(soon, now + timedelta(days=3)), message="Ntf show: S4E2")
+        old = Notification.objects.create(profile=self.profile, kind="system_update", message="Spool 9 is available")
+        Notification.objects.filter(pk=old.pk).update(created_at=now - timedelta(days=4))
+        older = Notification.objects.create(profile=self.profile, kind="system_update", message="Spool 8 is available")
+        Notification.objects.filter(pk=older.pk).update(created_at=now - timedelta(days=9))
+
+    def test_week_groups(self):
+        resp = self.client.get(reverse("notifications_list"))
+        labels = [b["label"] for b in resp.context["feed_buckets"]]
+        self.assertEqual(labels, ["Today", "Earlier this week", "Last week"])
+        self.assertContains(resp, "<span>Earlier this week</span>")
+
+    def test_row_actions(self):
+        resp = self.client.get(reverse("notifications_list"))
+        self.assertContains(resp, reverse("episode_mark_watched", args=[self.show.pk, 3, 8]))
+        self.assertContains(resp, "S3E8, The Ninth Gate is out.")
+        self.assertContains(resp, f'href="{reverse("episode_detail", args=[self.show.pk, 4, 1])}"')
+        self.assertContains(resp, "Start season 4")
+        self.assertContains(resp, "Add to watchlist")
+        self.assertContains(resp, 'aria-label="Mark notification read"')
+        self.assertContains(resp, f'action="{reverse("remove_notification", args=[self.rec.pk])}"')
+        # Coming up: the title, then the episode
+        self.assertContains(resp, '<span class="ntf-soon-ep">S4E2, Second</span>')
+        # an episode already seen offers nothing
+        WatchEvent.objects.create(profile=self.profile, title=self.show, episode=self.new_ep.release_schedule.episode, watched_at=timezone.now())
+        resp = self.client.get(reverse("notifications_list"))
+        self.assertNotContains(resp, reverse("episode_mark_watched", args=[self.show.pk, 3, 8]))
+
+    def test_add_to_watchlist_comes_back_and_hides_the_button(self):
+        wl = WatchList.objects.get(profile=self.profile, is_watchlist=True)
+        resp = self.client.post(reverse("add_to_list", args=[wl.pk]), {"title_id": self.rec_title.pk, "next": reverse("notifications_list")})
+        self.assertRedirects(resp, reverse("notifications_list"), fetch_redirect_response=False)
+        resp = self.client.get(reverse("notifications_list"))
+        self.assertNotContains(resp, "Add to watchlist")
+
+    def test_remove_hides_the_row_but_keeps_it_for_the_release_job(self):
+        resp = self.client.post(reverse("remove_notification", args=[self.new_ep.pk]), {"next": reverse("notifications_list")})
+        self.assertEqual(resp.status_code, 302)
+        self.new_ep.refresh_from_db()
+        self.assertFalse(self.new_ep.in_app)
+        self.assertTrue(self.new_ep.read)
+        resp = self.client.get(reverse("notifications_list"))
+        self.assertNotContains(resp, "S3E8, The Ninth Gate")
+        # someone else's notification is untouched
+        theirs = self.N.objects.create(profile=self.other, kind="system_update", message="x")
+        self.client.post(reverse("remove_notification", args=[theirs.pk]))
+        theirs.refresh_from_db()
+        self.assertTrue(theirs.in_app)
+
+    def test_single_mark_read_still_works(self):
+        self.client.post(reverse("mark_notification_read", args=[self.rec.pk]), {"next": reverse("notifications_list")})
+        self.rec.refresh_from_db()
+        self.assertTrue(self.rec.read)
+        self.assertTrue(self.rec.in_app)
+
+
+class NotificationsPanelMockup02Tests(NotificationsMockup03Tests):
+    """Mockup 02: the bell panel's Coming up row says the episode, not "0 minutes ago"."""
+
+    def test_panel_upcoming_row_names_the_episode(self):
+        resp = self.client.get(reverse("notifications_panel"), HTTP_HX_REQUEST="true")
+        self.assertContains(resp, '<span class="epcode">S4E2</span>, Second')
+
+
+class BadgeRefreshAllTests(TestCase):
+    """Request J, Q4: a badge whose count passed its goal without a new watch (title
+    data backfilled) is awarded by the nightly job and by the backfill commands."""
+
+    def setUp(self):
+        user = User.objects.create_user("badgej", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="BadgeJ")
+
+    def test_refresh_all_awards_what_the_counts_already_reach(self):
+        from tracker import badges
+        from tracker.models import ProfileBadgeTier
+
+        for n in range(3):
+            movie = Title.objects.create(media_type=MediaType.MOVIE, name=f"Badge film {n}", year=2020, runtime_minutes=100)
+            WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now())
+        # As if a rebuild had just run before the history counted: fresh, not stale.
+        Profile.objects.filter(pk=self.profile.pk).update(badges_stale=False, badges_checked_at=timezone.now(), badge_level_seen=1)
+        self.profile.refresh_from_db()
+        self.assertFalse(badges.needs_rebuild(self.profile))
+        self.assertEqual(ProfileBadgeTier.objects.filter(profile=self.profile).count(), 0)
+        self.assertGreaterEqual(badges.refresh_all(), 1)
+        self.assertGreater(ProfileBadgeTier.objects.filter(profile=self.profile).count(), 0)
+
+    def _three_old_watches(self):
+        for n in range(3):
+            movie = Title.objects.create(media_type=MediaType.MOVIE, name=f"Old film {n}", year=2020, runtime_minutes=100)
+            WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now() - timedelta(days=400))
+
+    def test_late_award_sends_no_popup_feed_notification_or_push(self):
+        """Request K: what a backfill or the nightly job awards comes from old
+        plays: no unlock pop-up, no feed post, no level-up, no notification or push."""
+        from tracker import badges
+        from tracker.models import Notification, ProfileBadgeTier, ProfileLevelUp
+
+        self._three_old_watches()
+        Profile.objects.filter(pk=self.profile.pk).update(
+            badges_stale=False, badges_checked_at=timezone.now(), badge_level_seen=1,
+            badges_to_feed=True, show_badges=True, share_activity=True, badge_notifications=True,
+        )
+        with patch("tracker.push.send") as push:
+            badges.refresh_all()
+        tiers = ProfileBadgeTier.objects.filter(profile=self.profile)
+        self.assertGreater(tiers.count(), 0)
+        self.assertFalse(tiers.filter(notified=False).exists())
+        self.assertFalse(tiers.filter(earned_at__isnull=False).exists())
+        self.assertFalse(ProfileLevelUp.objects.filter(profile=self.profile).exists())
+        self.profile.refresh_from_db()
+        self.assertEqual(badges.pending_unlocks(self.profile), ([], []))
+        self.assertEqual(badges.feed_items(profile_id=self.profile.pk), [])
+        self.assertFalse(Notification.objects.filter(profile=self.profile).exists())
+        push.assert_not_called()
+        # The XP and level still count them.
+        self.assertGreater(self.profile.badge_xp, 0)
+
+    def test_profile_flagged_by_a_new_watch_still_gets_its_unlock(self):
+        from tracker import badges
+        from tracker.models import ProfileBadgeTier
+
+        self._three_old_watches()
+        # A watch just now flagged the profile; its rebuild hadn't run yet.
+        Profile.objects.filter(pk=self.profile.pk).update(badges_stale=True, badge_level_seen=1)
+        badges.refresh_all()
+        tiers = ProfileBadgeTier.objects.filter(profile=self.profile)
+        self.assertGreater(tiers.count(), 0)
+        self.assertTrue(tiers.filter(notified=False, earned_at__isnull=False).exists())
+
+    def test_nightly_notifications_job_refreshes_badges(self):
+        with patch("tracker.badges.refresh_all") as refresh:
+            tasks.generate_release_notifications()
+        refresh.assert_called_once()
+
+    def test_backfill_commands_refresh_badges(self):
+        import io
+
+        from django.core.management import call_command
+
+        Title.objects.create(media_type=MediaType.MOVIE, name="Needs data", year=2020, external_ids={"tmdb": "42", "tmdb_kind": "movie"})
+        with patch("tracker.badges.refresh_all") as refresh, patch("tracker.integrations.tmdb.get_full_details", return_value=None), patch("time.sleep"):
+            call_command("enrich_titles_reports_metadata", stdout=io.StringIO())
+        refresh.assert_called_once()
+
+
+class SearchOverlayAlreadyOnListTests(TestCase):
+    """Request J, mockup 29: adding a title that is already on the list says so."""
+
+    def setUp(self):
+        user = User.objects.create_user("sqj", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="SqJ")
+        self.client.login(username="sqj", password="pass12345")
+        self.wl = WatchList.objects.get(profile=self.profile, is_watchlist=True)
+        self.title = Title.objects.create(media_type=MediaType.MOVIE, name="Twice", year=2020)
+
+    def test_overlay_gets_204_and_the_flag_only_the_second_time(self):
+        url = reverse("add_to_list", args=[self.wl.pk])
+        first = self.client.post(url, {"title_id": self.title.pk}, HTTP_X_SPOOL_OVERLAY="1")
+        self.assertEqual(first.status_code, 204)
+        self.assertNotIn("X-Spool-Already-On-List", first)
+        second = self.client.post(url, {"title_id": self.title.pk}, HTTP_X_SPOOL_OVERLAY="1")
+        self.assertEqual(second.status_code, 204)
+        self.assertEqual(second["X-Spool-Already-On-List"], "1")
+        self.assertEqual(WatchListItem.objects.filter(watchlist=self.wl, title=self.title).count(), 1)
+
+    def test_other_callers_are_unchanged(self):
+        url = reverse("add_to_list", args=[self.wl.pk])
+        resp = self.client.post(url, {"title_id": self.title.pk})
+        self.assertEqual(resp.status_code, 302)
+
+    def test_overlay_has_the_show_it_link(self):
+        resp = self.client.get(reverse("dashboard"))
+        self.assertContains(resp, "X-Spool-Already-On-List")
+        self.assertContains(resp, ">Show it</a>")
+
+
+class DiscoverEmptyFiltersMockup27Tests(TestCase):
+    """Mockup 27: "No matches with these filters" names the active filters."""
+
+    setUp = DiscoverViewTests.setUp
+    get_grid = DiscoverViewTests.get_grid
+
+    @patch("tracker.integrations.tmdb.genres", return_value=[{"id": 27, "name": "Horror"}])
+    @patch("tracker.integrations.tmdb.discover")
+    def test_no_match_names_the_active_filters(self, mock_discover, mock_genres):
+        mock_discover.return_value = {"results": [], "page": 1, "total_pages": 1}
+        resp = self.get_grid("movies", "popular", {"genre": "27", "decade": "1970", "filters_submitted": "1"})
+        self.assertContains(resp, "No matches with these filters")
+        self.assertContains(resp, "Nothing matches Horror, 1970s together.")
+
+
+class SettingsDefaultTabQ8Tests(TestCase):
+    """Mockup 30 / Q8: a bare /settings/ opens Account and security, and the
+    actions that send you back name their own tab."""
+
+    def setUp(self):
+        user = User.objects.create_user("q8viewer", password="pass12345")
+        Profile.objects.create(user=user, display_name="Q8Viewer")
+        self.client.login(username="q8viewer", password="pass12345")
+
+    def test_bare_settings_opens_account_and_security(self):
+        resp = self.client.get(reverse("settings"))
+        self.assertEqual(resp.context["active_tab"], "account")
+        self.assertContains(resp, "settingsPage('account')")
+
+    def test_clearing_watch_history_returns_to_the_account_tab(self):
+        resp = self.client.post(reverse("clear_watch_history"), {})
+        self.assertTrue(resp["Location"].startswith(reverse("settings") + "?tab="))
+
+
+class AvatarToneQ32Tests(TestCase):
+    """Mockup 30 / Q32: avatars are drawn in muted colours; the stored key stays."""
+
+    def test_picker_keys_map_to_the_mockup_colours(self):
+        from tracker.models import AVATAR_TONES, PROFILE_AVATAR_COLORS, avatar_tone
+        self.assertEqual(set(AVATAR_TONES), {h for h, _ in PROFILE_AVATAR_COLORS})
+        self.assertEqual(avatar_tone("#e8a63c"), "#d8b06a")
+        # An older palette colour is softened, not left at full strength.
+        self.assertEqual(avatar_tone("#000000"), "#505050")
+
+    def test_avatar_renders_the_tone_and_saves_the_key(self):
+        user = User.objects.create_user("q32", password="pass12345")
+        profile = Profile.objects.create(user=user, display_name="Tone", avatar_color="#e8a63c")
+        self.client.login(username="q32", password="pass12345")
+        resp = self.client.get(reverse("settings"))
+        self.assertContains(resp, "background:#d8b06a")
+        self.assertContains(resp, 'value="#e8a63c"')
+        profile.refresh_from_db()
+        self.assertEqual(profile.avatar_color, "#e8a63c")
+
+
+class HouseholdSeesYouMockup30Tests(TestCase):
+    """Mockup 30: the preview's last play reads "Watched today, 07:48"."""
+
+    def test_watched_label_uses_the_day_and_the_profiles_clock(self):
+        user = User.objects.create_user("seesyou", password="pass12345")
+        profile = Profile.objects.create(user=user, display_name="Sees", time_format="24h")
+        # The preview shows in a household of more than one.
+        Profile.objects.create(user=User.objects.create_user("seesyou2", password="pass12345"), display_name="Other")
+        title = Title.objects.create(name="Clock Film", media_type="movie", year=2020)
+        when = timezone.localtime().replace(hour=7, minute=48, second=0, microsecond=0)
+        if when > timezone.localtime():
+            when -= timedelta(days=1)
+        WatchEvent.objects.create(profile=profile, title=title, watched_at=when)
+        self.client.login(username="seesyou", password="pass12345")
+        resp = self.client.get(reverse("settings"))
+        day = "today" if when.date() == timezone.localdate() else "yesterday"
+        self.assertContains(resp, f"Watched {day}, 07:48")
+
+
+class AuthArtworkFallbackQ25Tests(TestCase):
+    """Q25: with no trending artwork cached, a signed-in 404 falls back to the
+    household's own stored artwork; the public sign-in page never does."""
+
+    def setUp(self):
+        from tracker.models import TitleFanartCache
+
+        user = User.objects.create_user("q25", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Art")
+        title = Title.objects.create(name="Art Film", media_type="movie", year=2001)
+        TitleFanartCache.objects.create(title=title, backdrop_url="https://img.example/art.jpg", fetch_attempted=True)
+        WatchEvent.objects.create(profile=self.profile, title=title, watched_at=timezone.now())
+
+    @patch("tracker.integrations.tmdb.discover", return_value={"results": []})
+    def test_signed_in_404_uses_library_artwork(self, _discover):
+        self.client.login(username="q25", password="pass12345")
+        resp = self.client.get("/no-such-page-q25/")
+        self.assertEqual(resp.status_code, 404)
+        self.assertContains(resp, "https://img.example/art.jpg", status_code=404)
+
+    @patch("tracker.integrations.tmdb.discover", return_value={"results": []})
+    def test_sign_in_page_never_shows_library_artwork(self, _discover):
+        resp = self.client.get(reverse("login"))
+        self.assertNotContains(resp, "https://img.example/art.jpg")
+
+
+class CalendarNothingComingUpQ13Tests(TestCase):
+    """Q13: "Nothing coming up" is judged on the viewer's own titles; releases
+    that are only on someone else's shared list stay listed under it."""
+
+    def setUp(self):
+        user = User.objects.create_user("q13", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Q13")
+        other = Profile.objects.create(user=User.objects.create_user("q13b", password="pass12345"), display_name="Other")
+        self.shared = WatchList.objects.create(profile=other, name="Shared", is_shared=True)
+        self.client.login(username="q13", password="pass12345")
+
+    def _release(self, name):
+        title = Title.objects.create(media_type=MediaType.TV, name=name, year=2024)
+        ReleaseSchedule.objects.create(
+            title=title, release_type=ReleaseSchedule.ReleaseType.EPISODE,
+            release_date=timezone.now() + timedelta(days=2),
+        )
+        return title
+
+    def test_only_shared_list_releases_show_the_empty_state_and_the_releases(self):
+        WatchListItem.objects.create(watchlist=self.shared, title=self._release("Theirs Only"))
+        resp = self.client.get(reverse("calendar"), HTTP_HX_REQUEST="true")
+        self.assertTrue(resp.context["agenda_only_shared"])
+        self.assertContains(resp, "Nothing coming up")
+        self.assertContains(resp, "On shared lists")
+        self.assertContains(resp, "Theirs Only")
+
+    def test_an_own_release_hides_the_empty_state(self):
+        title = self._release("Mine Too")
+        WatchEvent.objects.create(profile=self.profile, title=title, watched_at=timezone.now() - timedelta(days=30))
+        resp = self.client.get(reverse("calendar"), HTTP_HX_REQUEST="true")
+        self.assertFalse(resp.context["agenda_only_shared"])
+        self.assertNotContains(resp, "Nothing coming up")
+
+
+class RecommendAlreadyWatchedQ14Tests(TestCase):
+    """Q14: the rule stays (nothing is sent), but a sender is told why when
+    the recipient shares their activity; a private recipient still reads "Sent"."""
+
+    def setUp(self):
+        self.sender = Profile.objects.create(user=User.objects.create_user("q14a", password="pass12345"), display_name="Sender")
+        self.title = Title.objects.create(name="Seen It", media_type="movie", year=2010)
+        self.client.login(username="q14a", password="pass12345")
+
+    def _recipient(self, username, share):
+        p = Profile.objects.create(user=User.objects.create_user(username, password="pass12345"), display_name=username, share_activity=share)
+        WatchEvent.objects.create(profile=p, title=self.title, watched_at=timezone.now())
+        return p
+
+    def test_sharing_recipient_who_watched_it_is_reported(self):
+        to = self._recipient("q14b", True)
+        resp = self.client.post(reverse("send_recommendation", args=[self.title.pk]), {"to_profile_id": to.pk})
+        self.assertEqual(resp["X-Spool-Recommend"], "already_watched")
+        self.assertFalse(Recommendation.objects.filter(to_profile=to).exists())
+
+    def test_private_recipient_still_reads_sent(self):
+        to = self._recipient("q14c", False)
+        resp = self.client.post(reverse("send_recommendation", args=[self.title.pk]), {"to_profile_id": to.pk})
+        self.assertEqual(resp["X-Spool-Recommend"], "sent")
+
+
+class ScoresOnlySourcesWithDataQ31Tests(TestCase):
+    """Q31: the Scores tile shows each source that has a value and nothing
+    for the ones that don't (checked with cached MDBList data)."""
+
+    def test_only_sources_with_values_render(self):
+        from django.template.loader import render_to_string
+
+        from tracker.models import TitleRatingsCache
+
+        user = User.objects.create_user("q31", password="pass12345")
+        profile = Profile.objects.create(user=user, display_name="Q31")
+        title = Title.objects.create(name="Scored", media_type="movie", year=2015)
+        TitleRatingsCache.objects.create(title=title, ratings=[
+            {"source": "imdb", "value": 7.9}, {"source": "tomatoes", "value": 88},
+            {"source": "trakt", "value": None}, {"source": "metacritic"},
+        ])
+        html = render_to_string("tracker/partials/title_rating_pills.html", {
+            "title": title, "profile": profile, "tmdb_pill": None,
+            "mdblist_ratings": views._mdblist_pills(TitleRatingsCache.objects.get(title=title).ratings),
+        })
+        self.assertIn(">IMDb<", html)
+        self.assertIn(">Critics<", html)
+        self.assertNotIn(">Trakt<", html)
+        self.assertNotIn(">Metacritic<", html)
+
+
+class ActivityFeedForDaysTests(TestCase):
+    """Household feed speed (0.208.0): one fetch for the page's days gives the
+    same rows as one activity_feed() per day, and a busy day can't crowd out
+    an older one."""
+
+    def setUp(self):
+        self.p = Profile.objects.create(user=User.objects.create_user("afd", password="pass12345"), display_name="AFD")
+        self.noon = timezone.localtime().replace(hour=12, minute=0, second=0, microsecond=0)
+        self.titles = [Title.objects.create(name=f"Film {i}", media_type="movie", year=2000 + i) for i in range(8)]
+
+    def _watch(self, i, days_ago, minutes=0):
+        WatchEvent.objects.create(profile=self.p, title=self.titles[i],
+                                  watched_at=self.noon - timedelta(days=days_ago, minutes=minutes))
+
+    @staticmethod
+    def _start(day):
+        return timezone.make_aware(_dt.datetime.combine(day, _dt.time.min))
+
+    def _keys(self, feed):
+        return [(item.get("kind"), item.get("timestamp")) for item in feed]
+
+    def _per_day(self, days, limit):
+        out = []
+        for day in days:
+            out.extend(selectors.activity_feed(limit=limit, since=self._start(day),
+                                               until=self._start(day + timedelta(days=1))))
+        return out
+
+    def test_matches_one_feed_per_day(self):
+        self._watch(0, 0); self._watch(1, 0, 90); self._watch(2, 1); self._watch(3, 3)
+        days = [self.noon.date() - timedelta(days=d) for d in range(4)]
+        self.assertEqual(self._keys(selectors.activity_feed_for_days(days, self._start, 500)),
+                         self._keys(self._per_day(days, 500)))
+
+    def test_a_busy_day_does_not_hide_an_older_one(self):
+        for i in range(6):
+            self._watch(i, 0, i * 10)
+        self._watch(6, 1)
+        days = [self.noon.date(), self.noon.date() - timedelta(days=1)]
+        feed = selectors.activity_feed_for_days(days, self._start, 2)
+        self.assertIn(self.titles[6].pk, {item["title"].pk for item in feed if item.get("title")})
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "season-outline"}})
+class SeasonOutlineTests(TestCase):
+    """Home speed (0.208.0): Continue watching reads a slim, separately
+    cached season outline instead of TMDB's full season answer each time."""
+
+    FULL = {"episodes": [{"episode_number": 1, "name": "Pilot", "still_url": "s.jpg", "air_date": "2020-01-01",
+                          "runtime": 50, "overview": "Long text", "guest_stars": [{"name": "X"}], "directors": []}]}
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_keeps_only_the_listed_fields_and_is_cached(self):
+        with patch("tracker.integrations.tmdb.get_season_details", return_value=self.FULL) as full:
+            first = tmdb.get_season_outline(77, 1)
+            second = tmdb.get_season_outline(77, 1)
+        self.assertEqual(first, {"episodes": [{"episode_number": 1, "name": "Pilot", "still_url": "s.jpg",
+                                               "air_date": "2020-01-01", "runtime": 50}]})
+        self.assertEqual(second, first)
+        full.assert_called_once()
+
+    def test_nothing_from_tmdb_is_not_cached(self):
+        with patch("tracker.integrations.tmdb.get_season_details", return_value=None) as full:
+            self.assertIsNone(tmdb.get_season_outline(77, 2))
+            self.assertIsNone(tmdb.get_season_outline(77, 2))
+        self.assertEqual(full.call_count, 2)
+
+    def test_memo_reads_each_outline_once(self):
+        from django.core.cache import cache
+        with patch("tracker.integrations.tmdb.get_season_details", return_value=self.FULL):
+            tmdb.get_season_outline(77, 3)
+        with tmdb.season_outlines_memo(), patch.object(cache, "get", wraps=cache.get) as get:
+            tmdb.get_season_outline(77, 3)
+            tmdb.get_season_outline(77, 3)
+        self.assertEqual(get.call_count, 1)
+
+    def test_prefetch_reads_cached_outlines_in_one_go(self):
+        from django.core.cache import cache
+        with patch("tracker.integrations.tmdb.get_season_details", return_value=self.FULL):
+            cached = tmdb.get_season_outline(77, 4)
+        other = {"episodes": [dict(self.FULL["episodes"][0], name="Other")]}
+        with tmdb.season_outlines_memo(), patch.object(cache, "get_many", wraps=cache.get_many) as get_many, \
+                patch("tracker.integrations.tmdb.get_season_details", return_value=other) as full:
+            tmdb.prefetch_season_outlines([(77, 4), ("77", 5)])
+            with patch.object(cache, "get", wraps=cache.get) as get:
+                self.assertEqual(tmdb.get_season_outline(77, 4), cached)
+                # Not cached: still asked for the usual way, same answer as without the prefetch.
+                self.assertEqual(tmdb.get_season_outline(77, 5)["episodes"][0]["name"], "Other")
+        get_many.assert_called_once()
+        self.assertEqual(get.call_count, 1)  # only season 5's own read
+        full.assert_called_once_with(77, 5)
+
+    def test_a_miss_is_recorded_on_every_read_inside_the_memo(self):
+        """A season that isn't cached is not kept as None: the walk must still
+        stop at it (UNKNOWN) after something else read it first."""
+        from tracker import completion
+
+        seasons = {1: {"episodes": [{"episode_number": n, "air_date": "2020-01-01"} for n in (1, 2)]},
+                   3: {"episodes": [{"episode_number": 1, "air_date": "2020-03-01"}]}}
+        with patch("tracker.integrations.tmdb.get_season_details", side_effect=lambda t, s: seasons.get(s)):
+            tmdb.get_season_outline("77", 1)
+            tmdb.get_season_outline("77", 3)
+        show = Title.objects.create(media_type=MediaType.TV, name="Gap", year=2020, external_ids={"tmdb": "77"})
+        details = {"seasons": [{"season_number": n} for n in (1, 2, 3)]}
+        with patch("tracker.integrations.tmdb._api_key", return_value="k"), \
+                tmdb.season_outlines_memo(), tmdb.cache_only() as misses:
+            self.assertIsNone(tmdb.get_season_outline("77", 2))
+            first = len(misses)
+            self.assertIsNone(tmdb.get_season_outline("77", 2))
+            self.assertGreater(len(misses), first)
+            found = completion._walk_after(show, (1, 2), set(), details, _date(2026, 12, 25))
+        self.assertIs(found, completion.UNKNOWN)
+
+    def test_prefetch_outside_the_memo_does_nothing(self):
+        from django.core.cache import cache
+        with patch.object(cache, "get_many") as get_many:
+            tmdb.prefetch_season_outlines([(77, 1)])
+        get_many.assert_not_called()
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "anifiller-memo"}})
+class AnifillerBundleMemoTests(TestCase):
+    """Home speed (0.208.0): the AniFiller bundle is read from the cache once
+    per Continue watching call, not once per anime."""
+
+    BUNDLE = [{"title": "Show", "mappings": {"mal_id": 5}, "episodes": [{"episode": 1, "type": "filler"}]}]
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        cache.set("anifiller:bundle", self.BUNDLE)
+
+    def test_bundle_read_once_inside_the_memo_and_each_time_outside(self):
+        from django.core.cache import cache
+        from tracker.integrations import anifiller
+        with patch.object(cache, "get", wraps=cache.get) as get:
+            with anifiller.bundle_memo():
+                self.assertEqual(anifiller.get_episode_types(5), {1: "filler"})
+                self.assertEqual(anifiller.get_episode_types(6), {})
+            self.assertEqual(get.call_count, 1)
+            anifiller.get_episode_types(5)
+            anifiller.get_episode_types(5)
+            self.assertEqual(get.call_count, 3)
+
+
+class SecretsHiddenEverywhereTests(TestCase):
+    """0.208.0, second pass: every log record of every process is cleaned as
+    it is made, so a handler Celery adds itself (task loggers, print()
+    output it routes to logging) never writes a key either; Sentry events
+    hide whole every value stored under a secret-looking name."""
+
+    KEY = "FAKEKEY-unit-3e9a1c77b2"
+
+    def _plain_handler(self, name):
+        import logging
+
+        buffer = io.StringIO()
+        handler = logging.StreamHandler(buffer)  # no filter, as Celery's own
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+        logger = logging.getLogger(name)
+        old = (logger.handlers[:], logger.propagate, logger.level)
+        logger.handlers, logger.propagate = [handler], False
+        logger.setLevel(logging.INFO)
+
+        def restore():
+            logger.handlers, logger.propagate = old[0], old[1]
+            logger.setLevel(old[2])
+
+        self.addCleanup(restore)
+        return logger, buffer
+
+    def test_a_handler_without_the_filter_gets_clean_records(self):
+        logger, buffer = self._plain_handler("celery.task.secret_test")
+        url = f"https://api.example.test/3/tv/1?api_key={self.KEY}&page=1"
+        logger.info("GET %s headers=%s", url, {"Authorization": f"Bearer {self.KEY}", "X-Api-Key": self.KEY})
+        try:
+            raise RuntimeError(f"401 Client Error: Unauthorized for url: {url}")
+        except RuntimeError:
+            logger.exception("Task failed, token=%s", self.KEY)
+        logger.warning("stack", stack_info=True)
+        out = buffer.getvalue()
+        self.assertNotIn(self.KEY, out)
+        self.assertIn("[hidden]", out)
+        self.assertIn("Traceback", out)
+        self.assertIn("RuntimeError: 401 Client Error", out)
+        self.assertEqual(out.count("GET https://api.example.test/3/tv/1"), 1)
+
+    def test_print_output_routed_to_logging_is_clean(self):
+        import logging
+
+        from celery.utils.log import LoggingProxy
+
+        logger, buffer = self._plain_handler("celery.redirected.secret_test")
+        proxy = LoggingProxy(logger, loglevel=logging.WARNING)
+        print(f"calling https://x.test/?apikey={self.KEY} client_secret={self.KEY}", file=proxy)
+        out = buffer.getvalue()
+        self.assertIn("calling https://x.test/", out)
+        self.assertNotIn(self.KEY, out)
+
+    def test_database_and_broker_addresses_keep_their_host_but_not_their_password(self):
+        from tracker.redact import redact
+
+        self.assertEqual(redact("Connected to redis://redis:6379/0"), "Connected to redis://redis:6379/0")
+        self.assertEqual(redact("redis://:s3cret-pw@redis:6379/0"), "redis://[hidden]@redis:6379/0")
+        self.assertEqual(redact("postgres://spool:s3cret-pw@db:5432/spool"), "postgres://[hidden]@db:5432/spool")
+        # A password with @ or / in it is hidden whole.
+        self.assertEqual(redact("postgres://spool:p@ss/w@rd@db:5432/spool"), "postgres://[hidden]@db:5432/spool")
+        self.assertEqual(redact("redis://:p@ss@redis:6379/0 then"), "redis://[hidden]@redis:6379/0 then")
+        self.assertEqual(redact("discord://1234/tok-5678"), "discord://[hidden]")
+
+    @override_settings(REDIS_URL="redis://:Br0ker-Passw0rd@redis:6379/0")
+    def test_the_configured_broker_password_is_hidden_anywhere(self):
+        from tracker.redact import redact
+
+        self.assertEqual(redact("auth failed with Br0ker-Passw0rd"), "auth failed with [hidden]")
+
+    def test_the_worker_and_scheduler_keep_the_settings_logging(self):
+        from spool.celery import app
+
+        self.assertFalse(app.conf.worker_hijack_root_logger)
+
+    def test_sentry_hides_values_under_secret_names_at_any_depth(self):
+        from tracker.redact import HIDDEN, scrub_event
+
+        event = {
+            "request": {
+                "headers": {"Authorization": "Bearer abc", "X-Api-Key": "zz9", "Accept": "application/json"},
+                "cookies": {"sessionid": "s1", "csrftoken": "c1"},
+                "data": {"user": {"password": "p1", "name": "Ana"}, "code": "oauth-code"},
+                "query_string": f"page=2&api_key={self.KEY}",
+            },
+            "exception": {"values": [{"type": "HTTPError", "stacktrace": {"frames": [
+                {"function": "sync", "vars": {"access_token": "'tok-123'", "refresh_token": "'r-1'", "title": "'Dune'"}},
+            ]}}]},
+            "extra": {"headers": [["Authorization", "Bearer q"], ["Accept", "x"]], "nested": [{"client_secret": {"a": 1}}]},
+            "level": "error",
+        }
+        out = scrub_event(event)
+        req = out["request"]
+        self.assertEqual(req["headers"]["Authorization"], HIDDEN)
+        self.assertEqual(req["headers"]["X-Api-Key"], HIDDEN)
+        self.assertEqual(req["headers"]["Accept"], "application/json")
+        self.assertEqual(req["cookies"], HIDDEN)
+        self.assertEqual(req["data"]["user"], {"password": HIDDEN, "name": "Ana"})
+        self.assertEqual(req["data"]["code"], HIDDEN)
+        self.assertNotIn(self.KEY, req["query_string"])
+        frame_vars = out["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"]
+        self.assertEqual(frame_vars, {"access_token": HIDDEN, "refresh_token": HIDDEN, "title": "'Dune'"})
+        self.assertEqual(out["extra"]["headers"], [["Authorization", HIDDEN], ["Accept", "x"]])
+        self.assertEqual(out["extra"]["nested"], [{"client_secret": HIDDEN}])
+        self.assertEqual(out["level"], "error")
+        self.assertEqual(out["exception"]["values"][0]["type"], "HTTPError")

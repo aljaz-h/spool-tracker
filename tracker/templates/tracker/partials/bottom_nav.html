@@ -73,7 +73,7 @@
     :class="bottomSheetOpen && 'is-active'"
   >
     {% if active_profile %}
-      <span class="w-[24px] h-[24px] rounded-full flex items-center justify-center text-[11px] font-bold border-[1.5px] {% if active_profile.avatar_image %}bg-cover bg-center{% endif %}" style="border-color:{{ active_profile.avatar_color }};{% if active_profile.avatar_image %}background-image:url('{{ active_profile.avatar_image.url }}'){% else %}background:{{ active_profile.avatar_color }};color:{{ active_profile.avatar_color|on_color }};{% endif %}">{% if not active_profile.avatar_image %}{{ active_profile.display_name|first|upper }}{% endif %}</span>
+      <span class="w-[24px] h-[24px] rounded-full flex items-center justify-center text-[11px] font-bold border-[1.5px] {% if active_profile.avatar_image %}bg-cover bg-center{% endif %}" style="border-color:{{ active_profile.avatar_tone }};{% if active_profile.avatar_image %}background-image:url('{{ active_profile.avatar_image.url }}'){% else %}background:{{ active_profile.avatar_tone }};color:{{ active_profile.avatar_tone|on_color }};{% endif %}">{% if not active_profile.avatar_image %}{{ active_profile.display_name|first|upper }}{% endif %}</span>
     {% else %}
       {% icon "user" "w-[22px] h-[22px]" %}
     {% endif %}

@@ -68,6 +68,20 @@ class TrackerConfig(AppConfig):
             dispatch_uid="watchevent_stats_cache_invalidate_delete",
         )
 
+        # Keys and tokens in stored error messages (a failed request's URL)
+        # are hidden before they are saved (tracker/redact.py).
+        from django.db.models.signals import pre_save
+
+        from . import models as tracker_models
+        from .redact import STORED_ERROR_FIELDS, redact_stored_fields
+
+        for model_name in STORED_ERROR_FIELDS:
+            pre_save.connect(
+                redact_stored_fields,
+                sender=getattr(tracker_models, model_name),
+                dispatch_uid=f"redact_secrets_{model_name}",
+            )
+
         from .models import Recommendation, WatchProgress
 
         for model in (WatchEvent, WatchProgress, Recommendation):

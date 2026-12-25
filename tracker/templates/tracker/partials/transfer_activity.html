@@ -26,13 +26,19 @@
 
       {% for j in export_jobs %}
         <div class="set-item">
-          <span class="set-ico {% if j.status == 'failed' %}text-error{% elif j.status == 'ready' %}text-success{% else %}text-ink-dim{% endif %}" aria-hidden="true">{% if j.status == 'ready' %}{% icon "circle-check" "w-6 h-6" %}{% elif j.status == 'failed' %}{% icon "triangle-alert" "w-5 h-5" %}{% else %}{% icon "refresh-cw" "w-5 h-5" %}{% endif %}</span>
+          <span class="set-ico {% if j.status == 'failed' and j.error != 'Cancelled' %}text-error{% elif j.status == 'ready' %}text-success{% else %}text-ink-dim{% endif %}" aria-hidden="true">{% if j.status == 'ready' %}{% icon "circle-check" "w-6 h-6" %}{% elif j.status == 'failed' and j.error == 'Cancelled' %}{% icon "x" "w-5 h-5" %}{% elif j.status == 'failed' %}{% icon "triangle-alert" "w-5 h-5" %}{% else %}{% icon "refresh-cw" "w-5 h-5" %}{% endif %}</span>
           <div class="set-item-text">
             <div class="set-item-title truncate">{{ j.label }}</div>
             {% if j.status == 'queued' or j.status == 'running' %}<div class="set-progress"><div class="set-progress-fill w-1/3 animate-pulse"></div></div>{% endif %}
-            <div class="set-item-sub truncate {% if j.status == 'failed' %}!text-error{% endif %}">{% if j.status == 'ready' %}{{ j.summary.done }} of {{ j.summary.counted }} kinds of data. {{ j.summary.left_out }}{% elif j.status == 'failed' %}Could not be built{% else %}Building{% endif %}, started {{ j.created_at|timesince }} ago</div>
+            <div class="set-item-sub truncate {% if j.status == 'failed' and j.error != 'Cancelled' %}!text-error{% endif %}">{% if j.status == 'ready' %}{{ j.summary.done }} of {{ j.summary.counted }} kinds of data. {{ j.summary.left_out }}{% elif j.status == 'failed' and j.error == 'Cancelled' %}Cancelled{% elif j.status == 'failed' %}Could not be built{% else %}Building{% endif %}, started {{ j.created_at|timesince }} ago</div>
           </div>
-          {% if j.status == 'ready' %}<a href="{% url 'export_job_download' j.id %}" class="s-btn flex-none">Download</a>{% endif %}
+          {% if j.status == 'ready' %}<a href="{% url 'export_job_download' j.id %}" class="s-btn flex-none">Download</a>
+          {% elif j.status == 'queued' or j.status == 'running' %}
+            <form method="post" action="{% url 'cancel_export_job' j.id %}" class="flex-none">
+              {% csrf_token %}
+              <button type="submit" class="s-btn" aria-label="Cancel the {{ j.label }}">Cancel</button>
+            </form>
+          {% endif %}
         </div>
       {% endfor %}
 

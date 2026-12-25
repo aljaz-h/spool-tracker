@@ -1,5 +1,5 @@
 {% load icons %}
-{# context: title, description, icon (svg name), icon_class (colour class for the mark), configured (bool), keys_label ("Add key" / "Add keys"). One service row of Settings > Integrations (mockup 39): the service, its status and Edit (or Add keys) which opens its fields below (the caller's x-data "open"). #}
+{# context: title, description, icon (svg name), icon_class (colour class for the mark), configured (bool), keys_label ("Add key" / "Add keys"), status (optional: "working" / "on" / "key_not_working" / "not_set_up", from views._integration_status - "Working" only when the last recorded request succeeded). One service row of Settings > Integrations (mockup 39): the service, its status and Edit (or Add keys) which opens its fields below (the caller's x-data "open"). #}
 <div class="set-item">
   <span class="set-logo {{ icon_class|default:"text-ink-dim" }}" aria-hidden="true">{% icon icon "w-5 h-5" %}</span>
   <div class="set-item-text">
@@ -7,9 +7,9 @@
     <p class="set-item-sub">{{ description }}</p>
   </div>
   <div class="set-item-actions">
-    {% if configured %}{% include "tracker/partials/status_badge.html" with kind="on" %}{% else %}{% include "tracker/partials/status_badge.html" with kind="not_set_up" %}{% endif %}
+    {% if status == "working" %}{% include "tracker/partials/status_badge.html" with kind="on" label="Working" %}{% elif status == "key_not_working" %}{% include "tracker/partials/status_badge.html" with kind="failed" label="Key not working" %}{% elif status == "on" %}{% include "tracker/partials/status_badge.html" with kind="on" %}{% elif status == "not_set_up" %}{% include "tracker/partials/status_badge.html" with kind="not_set_up" %}{% elif configured %}{% include "tracker/partials/status_badge.html" with kind="on" %}{% else %}{% include "tracker/partials/status_badge.html" with kind="not_set_up" %}{% endif %}
     <button type="button" class="s-btn" @click="open = !open" :aria-expanded="open.toString()">
-      <span x-show="!open">{% if configured %}Edit{% else %}{{ keys_label|default:"Add keys" }}{% endif %}</span><span x-show="open" x-cloak>Close</span>
+      <span x-show="!open">{% if status == "key_not_working" %}Fix key{% elif configured %}Edit{% else %}{{ keys_label|default:"Add keys" }}{% endif %}</span><span x-show="open" x-cloak>Close</span>
     </button>
   </div>
 </div>

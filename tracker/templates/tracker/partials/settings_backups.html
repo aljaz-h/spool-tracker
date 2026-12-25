@@ -1,4 +1,4 @@
-{% load icons %}
+{% load icons ui %}
 {# context: backup_rows (from views._backup_card_context), backup_frequencies, any_backup_enabled, profile. Settings > Import and backups' "Automatic backups" tile (mockup 36): one row per destination - each profile sets up its own; every run uploads the same file the Full backup download gives. Edit/Set up opens the destination's form under its row. #}
 <div>
     {% for row in backup_rows %}
@@ -27,7 +27,7 @@
               {% if d.kind == "webdav" %} <span class="break-all">{{ d.url|truncatechars:48 }}</span>{% endif %}
               {% if d.kind == "folder" %} <span>backups/{{ d.folder|default:"" }}</span>{% endif %}
             </div>
-            {% if d.last_error %}<div class="set-item-sub !text-error">Last attempt failed: {{ d.last_error }}</div>{% endif %}
+            {% if d.last_error %}<div class="set-item-sub !text-error">Last attempt failed: {{ d.last_error|redact }}</div>{% endif %}
           </div>
           <div class="set-item-actions">
             {% if d %}
@@ -36,7 +36,7 @@
                 {% csrf_token %}
                 <button type="submit" class="s-btn">Back up now</button>
               </form>
-              <button type="button" @click="open = !open" :aria-expanded="open" class="s-btn s-btn-ghost">Edit</button>
+              <button type="button" @click="open = !open" :aria-expanded="open" class="s-btn s-btn-ghost s-btn-icon" aria-label="Edit {{ row.label }} backups" title="Edit">{% icon "ellipsis" "w-5 h-5" %}</button>
             {% elif row.available %}
               <button type="button" @click="open = !open" :aria-expanded="open" class="s-btn">Set up</button>
             {% elif profile.is_owner %}

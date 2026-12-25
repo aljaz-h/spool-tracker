@@ -34,9 +34,34 @@ AVATAR_COLOR_CHOICES = [
 # profile that already has one of the other palette colours keeps it - it
 # shows as an extra swatch while it is the current one.
 PROFILE_AVATAR_COLORS = [
-    ("#e8a63c", "Amber"), ("#3fa9a0", "Teal"), ("#8b85d6", "Violet"), ("#c0473a", "Red"),
-    ("#5b8fd6", "Blue"), ("#d67ab1", "Pink"), ("#7fae5b", "Green"), ("#9a9fb0", "Grey"),
+    ("#e8a63c", "Sand"), ("#3fa9a0", "Sage"), ("#8b85d6", "Periwinkle"), ("#c0473a", "Rose"),
+    ("#d67ab1", "Lilac"), ("#5b8fd6", "Blue"), ("#7fae5b", "Olive"), ("#9a9fb0", "Copper"),
 ]
+
+# Mockup 30 / Q32: the muted colours an avatar shows. The stored value stays
+# one of the keys above (no data change); only what is drawn is softer. The
+# names in PROFILE_AVATAR_COLORS describe these shown colours.
+AVATAR_TONES = {
+    "#e8a63c": "#d8b06a", "#3fa9a0": "#8fb3a8", "#8b85d6": "#9aa3c0", "#c0473a": "#c39a9a",
+    "#d67ab1": "#a58fc4", "#5b8fd6": "#7fa8c9", "#7fae5b": "#a9b27a", "#9a9fb0": "#c48f6a",
+}
+
+
+def avatar_tone(hex_color):
+    """The colour an avatar is drawn in for a stored avatar_color: the muted
+    mockup colour for the picker's keys, and any other (older palette) colour
+    mixed 40% toward a light grey so it sits with them."""
+    value = str(hex_color or "").lower()
+    if value in AVATAR_TONES:
+        return AVATAR_TONES[value]
+    raw = value.lstrip("#")
+    if len(raw) != 6:
+        return value
+    try:
+        channels = [int(raw[i : i + 2], 16) for i in (0, 2, 4)]
+    except ValueError:
+        return value
+    return "#" + "".join(f"{round(c * 0.6 + 200 * 0.4):02x}" for c in channels)
 
 # Longest bio Settings takes. The column is wider (160) from before this
 # limit, so an older, longer bio is kept until it is edited.
@@ -92,6 +117,12 @@ class Profile(models.Model):
     # No server-side resizing yet - stored at whatever resolution was
     # uploaded, capped at MAX_AVATAR_IMAGE_SIZE (see views.my_profile).
     avatar_image = models.ImageField(upload_to="avatars/", blank=True, null=True)
+
+    @property
+    def avatar_tone(self):
+        """What the avatar_color is drawn as (see avatar_tone above)."""
+        return avatar_tone(self.avatar_color)
+
     # My Profile's optional one-line status, shown next to the display
     # name - purely decorative flavor text, nothing else reads it.
     bio = models.CharField(max_length=160, blank=True, default="")
@@ -469,6 +500,9 @@ def attach_genres(title, genre_names):
     for titles that predate this existing."""
     if genre_names:
         title.genres.set([Genre.objects.get_or_create(name=n)[0] for n in genre_names])
+        from .selectors import bump_title_meta_generation
+
+        bump_title_meta_generation()
 
 
 def attach_reports_metadata(title, metadata):
@@ -486,6 +520,9 @@ def attach_reports_metadata(title, metadata):
     title.directors = metadata.get("directors") or []
     title.writers = metadata.get("writers") or []
     title.save(update_fields=["country", "studio", "network", "cast", "cast_genders", "directors", "writers"])
+    from .selectors import bump_title_meta_generation
+
+    bump_title_meta_generation()
 
 
 def external_ids_q(ids):

@@ -37,7 +37,7 @@
       {% if d.members %}
         <div class="mt-3 flex flex-wrap gap-2">
           {% for m in d.members %}
-            <span class="fchip !cursor-default"><span class="fchip-dot" style="background: {{ m.profile.avatar_color }}" aria-hidden="true"></span>{{ m.profile.display_name }} <span class="font-mono text-[12.5px] text-ink-dim">Tier {{ m.tier }}</span></span>
+            <span class="fchip !cursor-default"><span class="fchip-dot" style="background: {{ m.profile.avatar_tone }}" aria-hidden="true"></span>{{ m.profile.display_name }} <span class="font-mono text-[12.5px] text-ink-dim">Tier {{ m.tier }}</span></span>
           {% endfor %}
         </div>
       {% endif %}

@@ -176,6 +176,9 @@ def _pane_context(request, profile, error=""):
         "prev_start": start - step,
         "next_start": start + step,
         "home_start": home,
+        # The Week / 3 days / Day switch: a week opens on its Monday, the others on today (Q5).
+        "week_start": today - timedelta(days=today.weekday()),
+        "today": today,
         "is_home": start == home,
         "time_format_str": _time_format_str(profile),
         "sync_sources": _sync_sources(profile),
@@ -373,4 +376,5 @@ def schedule_estimate(request):
     context = {"plan": plan}
     if plan.enabled:
         context["estimate"] = planner.estimate(profile, plan)
+        context["evening_hours"] = planner.evening_hours(plan)
     return render(request, "tracker/partials/schedule_estimate.html", context)

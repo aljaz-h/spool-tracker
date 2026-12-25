@@ -32,6 +32,20 @@ from tracker import search_text
 
 logger = logging.getLogger(__name__)
 
+
+def _log_failure(exc, message, *args):
+    """Logs a failed TMDB request. A 404 (a title TMDB has removed) is one
+    short line; anything else keeps its traceback. Never the URL: it carries
+    the api_key (the logging filter hides it too, tracker/redact.py)."""
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status == 404:
+        logger.warning(message + ": not found on TMDB (404)", *args)
+    elif status is not None:
+        logger.warning(message + ": HTTP %s", *args, status, exc_info=True)
+    else:
+        logger.warning(message + ": %s", *args, type(exc).__name__, exc_info=True)
+
 API_BASE = "https://api.themoviedb.org/3"
 IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 
@@ -77,8 +91,8 @@ def find_match(media_type, name, year):
         try:
             resp = requests.get(f"{API_BASE}/{path}", params=params, timeout=10)
             resp.raise_for_status()
-        except requests.RequestException:
-            logger.warning("TMDB search failed for %r (%s, %s)", name, media_type, year, exc_info=True)
+        except requests.RequestException as exc:
+            _log_failure(exc, "TMDB search failed for %r (%s, %s)", name, media_type, year)
             continue
         results = resp.json().get("results") or []
         if not results:
@@ -144,8 +158,8 @@ def find_by_imdb_id(imdb_id, media_type):
             timeout=10,
         )
         resp.raise_for_status()
-    except requests.RequestException:
-        logger.warning("TMDB find-by-imdb failed for %r (%s)", imdb_id, media_type, exc_info=True)
+    except requests.RequestException as exc:
+        _log_failure(exc, "TMDB find-by-imdb failed for %r (%s)", imdb_id, media_type)
         return None
     data = resp.json()
     for result_key, kind in _FIND_RESULT_KEYS.get(media_type, []):
@@ -242,7 +256,9 @@ def get_movie_details(tmdb_id):
 def get_tv_details(tmdb_id, api_key=None):
     """Returns {"number_of_episodes": int|None, "episode_run_time": int|None,
     "seasons": [{"season_number": int, "episode_count": int, "vote_average": float|None,
-    "poster_url": str|None, "air_date": "YYYY-MM-DD"|None}, ...]} or None on failure. episode_run_time is
+    "poster_url": str|None, "air_date": "YYYY-MM-DD"|None}, ...], "status": str|None (TMDB's
+    "Returning Series", "Ended", "Canceled"...), "last_episode_to_air": {"season", "episode"}|None}
+    or None on failure. episode_run_time is
     TMDB's show-level typical duration (first value of its episode_run_time
     array, when present) - not a precise per-episode figure, which would
     need one API call per episode and isn't worth it just for a watch-time
@@ -267,7 +283,14 @@ def get_tv_details(tmdb_id, api_key=None):
     if not data or data.get("id") is None:
         return None
     episode_run_times = data.get("episode_run_time") or []
+    last = data.get("last_episode_to_air") or {}
     return {
+        "status": data.get("status"),
+        "last_episode_to_air": (
+            {"season": last["season_number"], "episode": last["episode_number"]}
+            if last.get("season_number") is not None and last.get("episode_number") is not None
+            else None
+        ),
         "number_of_episodes": data.get("number_of_episodes"),
         "episode_run_time": episode_run_times[0] if episode_run_times else None,
         "seasons": [
@@ -485,8 +508,8 @@ def _list_request(path, params=None, api_key=None, ttl=None):
         try:
             resp = _http_session.get(f"{API_BASE}/{path}", params={"api_key": api_key, **params}, timeout=10)
             resp.raise_for_status()
-        except requests.RequestException:
-            logger.warning("TMDB list request failed for %s", path, exc_info=True)
+        except requests.RequestException as exc:
+            _log_failure(exc, "TMDB list request failed for %s", path)
             # Negative cache: during an outage every request would
             # otherwise retry (and wait out the timeout) on its own.
             if cache_ok:
@@ -824,6 +847,24 @@ def genres(media_type, api_key=None):
     return data.get("genres") or []
 
 
+_ANIME_SEASONS = ((1, "Winter"), (4, "Spring"), (7, "Summer"), (10, "Fall"))
+
+
+def next_anime_season(today=None):
+    """("Winter 2027", first day, last day): the anime season after the one
+    `today` falls in - Winter is January to March, Spring April to June,
+    Summer July to September, Fall October to December."""
+    import datetime
+
+    today = today or datetime.date.today()
+    index = (today.month - 1) // 3 + 1
+    year = today.year + index // 4
+    month, name = _ANIME_SEASONS[index % 4]
+    start = datetime.date(year, month, 1)
+    end = datetime.date(year + (month + 3) // 13, (month + 2) % 12 + 1, 1) - datetime.timedelta(days=1)
+    return f"{name} {year}", start, end
+
+
 def discover(media_type, category="popular", page=1, genre_ids=None, year_from=None, year_to=None,
              runtime_from=None, runtime_to=None, rating_from=None, rating_to=None,
              original_language=None, origin_country=None, with_companies=None, certification=None,
@@ -890,6 +931,11 @@ def discover(media_type, category="popular", page=1, genre_ids=None, year_from=N
 
         params["sort_by"] = f"{date_field}.asc"
         gte_candidates.append(datetime.date.today().isoformat())
+    if category == "next_season":
+        # Anime premiering next season (Discover's "Winter 2027" tab, mockup 06).
+        _label, season_start, season_end = next_anime_season()
+        gte_candidates.append(season_start.isoformat())
+        lte_candidates.append(season_end.isoformat())
     # "trending" and "popular" both use the popularity.desc default above -
     # see the module docstring for why they're not more differentiated here.
 
@@ -1583,6 +1629,8 @@ def get_full_details(media_type, tmdb_id, api_key=None):
         # "network" field (see Title's own field comment). Movies have no
         # equivalent concept, so this key is simply absent for a movie.
         "networks": [] if is_movie else [n["name"] for n in data.get("networks") or [] if n.get("name")],
+        # tv only - the show's creators, for the Details tile's "Created by".
+        "created_by": [] if is_movie else [c["name"] for c in data.get("created_by") or [] if c.get("name")],
         "collection_id": (data.get("belongs_to_collection") or {}).get("id") if is_movie else None,
     }
 
@@ -1658,6 +1706,18 @@ def _crew_person(crew_member):
     }
 
 
+def get_keywords(media_type, tmdb_id, api_key=None, limit=8):
+    """[{"id", "name"}, ...]: TMDB's keywords for a title (the Details tile's
+    chips, mockup 17), cached like every other TMDB read; [] on any failure.
+    A movie's come under "keywords", a show's under "results"."""
+    try:
+        data = _list_request(f"{media_type}/{tmdb_id}/keywords", api_key=api_key) or {}
+    except Exception:
+        return []
+    rows = data.get("keywords") or data.get("results") or []
+    return [{"id": k.get("id"), "name": k["name"]} for k in rows if k.get("name")][:limit]
+
+
 def get_directors(media_type, tmdb_id, api_key=None):
     """Every credited director (a film can have several), in TMDB's crew
     order, shaped like get_director()'s single entry; [] if none. Same
@@ -1675,6 +1735,39 @@ def get_directors(media_type, tmdb_id, api_key=None):
         seen.add(key)
         directors.append(_crew_person(member))
     return directors
+
+
+# The Crew list's jobs (mockup 18), in the order they are shown; directors
+# are listed with the cast already.
+CREW_JOBS = (
+    "Screenplay", "Writer", "Story", "Novel", "Producer", "Executive Producer", "Director of Photography",
+    "Editor", "Original Music Composer", "Production Design", "Costume Design", "Casting",
+)
+
+
+def get_crew(media_type, tmdb_id, api_key=None, limit=24):
+    """[{"name", "job", "profile_url", "tmdb_person_id"}, ...]: the main crew
+    besides the directors, one entry per person with their jobs joined
+    ("Screenplay, Producer"), ordered by CREW_JOBS. Same /credits endpoint and
+    cache as get_credits(), so no request of its own."""
+    data = _list_request(f"{media_type}/{tmdb_id}/credits", api_key=api_key)
+    order = {job: i for i, job in enumerate(CREW_JOBS)}
+    people = {}
+    for member in (data or {}).get("crew") or []:
+        job = member.get("job")
+        if job not in order or not member.get("name"):
+            continue
+        key = member.get("id") or member["name"]
+        entry = people.setdefault(key, {**_crew_person(member), "jobs": [], "rank": order[job]})
+        if job not in entry["jobs"]:
+            entry["jobs"].append(job)
+        entry["rank"] = min(entry["rank"], order[job])
+    rows = sorted(people.values(), key=lambda p: p["rank"])
+    for p in rows:
+        p["jobs"].sort(key=lambda j: order[j])
+        p["job"] = ", ".join(p.pop("jobs"))
+        p.pop("rank")
+    return rows[:limit]
 
 
 # TMDB has no single consistent "the writer" job title the way "Director"
@@ -1858,6 +1951,86 @@ def get_season_details(tmdb_id, season_number):
     return {"episodes": episodes}
 
 
+_OUTLINE_FIELDS = ("episode_number", "name", "still_url", "air_date", "runtime")
+# Request-local copies of outlines already read (see season_outlines_memo).
+_OUTLINE_MEMO = contextvars.ContextVar("tmdb_season_outline_memo", default=None)
+
+
+def get_season_outline(tmdb_id, season_number):
+    """get_season_details() cut to what lists of shows need - each episode's
+    number, name, still, air date and runtime - and cached on its own. TMDB's
+    full season answer carries every episode's crew and guest stars, so
+    reading it from the cache for each of 100+ shows in progress made the
+    Dashboard several times slower; this outline is a few kB. Same lifetime
+    as the full season (6h); None when TMDB has nothing (also in
+    cache_only(), where a miss is recorded as usual by the full request)."""
+    from django.core.cache import cache
+
+    memo = _OUTLINE_MEMO.get()
+    memo_key = (str(tmdb_id), season_number)
+    if memo is not None and memo_key in memo:
+        return memo[memo_key]
+    path = f"tv/{tmdb_id}/season/{season_number}"
+    key = _cache_key(path, {}) + ":outline"
+    outline = None
+    try:
+        outline = cache.get(key)
+    except Exception:
+        logger.debug("TMDB outline cache read failed", exc_info=True)
+    if outline is None:
+        full = get_season_details(tmdb_id, season_number)
+        if full is not None:
+            outline = {"episodes": [{f: ep.get(f) for f in _OUTLINE_FIELDS} for ep in full.get("episodes") or []]}
+            try:
+                cache.set(key, outline, _ttl_for(path))
+            except Exception:
+                logger.debug("TMDB outline cache write failed", exc_info=True)
+    # Only an answer is kept: inside cache_only() each read of a season that
+    # isn't cached must record its miss again (the next-episode walk stops
+    # at a miss instead of skipping the season).
+    if memo is not None and outline is not None:
+        memo[memo_key] = outline
+    return outline
+
+
+def prefetch_season_outlines(pairs):
+    """Inside season_outlines_memo(): read these (tmdb_id, season) outlines
+    from the cache in one round trip instead of one each. Only cached
+    outlines are kept; anything else is left to get_season_outline as
+    usual, so what it returns is unchanged."""
+    from django.core.cache import cache
+
+    memo = _OUTLINE_MEMO.get()
+    if memo is None:
+        return
+    keys = {}
+    for tmdb_id, season_number in pairs:
+        memo_key = (str(tmdb_id), season_number)
+        if memo_key not in memo:
+            keys[_cache_key(f"tv/{tmdb_id}/season/{season_number}", {}) + ":outline"] = memo_key
+    if not keys:
+        return
+    try:
+        found = cache.get_many(list(keys))
+    except Exception:
+        logger.debug("TMDB outline cache read failed", exc_info=True)
+        return
+    for key, outline in found.items():
+        if outline is not None:
+            memo[keys[key]] = outline
+
+
+@contextlib.contextmanager
+def season_outlines_memo():
+    """Within this block each season outline is read from the cache once
+    (a show's walk and its row read the same season)."""
+    token = _OUTLINE_MEMO.set({})
+    try:
+        yield
+    finally:
+        _OUTLINE_MEMO.reset(token)
+
+
 def _episode_crew(ep, *jobs):
     """[{"name", "tmdb_person_id"}, ...] - one episode's crew with any of these jobs, each person once."""
     seen, people = set(), []
@@ -1878,6 +2051,9 @@ def get_watch_providers(media_type, tmdb_id, region="US", api_key=None):
     region_data = ((data or {}).get("results") or {}).get(region) or {}
     seen = set()
     providers = []
+    # TMDB's own page for the title's offers in the region (it links on to each service).
+    link = region_data.get("link") or ""
+    kinds = {"flatrate": "With subscription", "free": "Free", "ads": "Free with ads"}
     for key in ("flatrate", "free", "ads"):
         for p in region_data.get(key) or []:
             name = p.get("provider_name")
@@ -1890,7 +2066,9 @@ def get_watch_providers(media_type, tmdb_id, region="US", api_key=None):
                 continue
             seen.add(provider_key(name))
             logo_path = p.get("logo_path")
-            providers.append({"name": family, "logo_url": f"{PROFILE_BASE}{logo_path}" if logo_path else None})
+            providers.append(
+                {"name": family, "logo_url": f"{PROFILE_BASE}{logo_path}" if logo_path else None, "kind": kinds[key], "link": link}
+            )
     return providers[:6]
 
 

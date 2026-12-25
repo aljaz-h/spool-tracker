@@ -8,6 +8,45 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.208.0] - 2026-12-25
+
+### Added
+- **Stats: 30 days / 2026 / All time.** One switch sets the period for the whole Stats page, is kept in the address and works on other members' Stats. The streak, level, badges and household comparison stay all-time.
+- **Settings:** Maintenance counts titles missing a poster, TMDB link or genres; Logs can **Run now** a missed nightly job and has **Show** and **Who** pickers; an export being built can be cancelled.
+- **Settings, Integrations:** each service says **Working**, **Key not working** (with **Fix key**) or **On**, shows the redirect address to copy, and links to where its keys are made.
+- **Settings, Profiles:** what each person did last ("Watched today, 07:48"), for people who share their activity.
+- **Settings, My schedule:** its own Save, a "Focus on one show" card, and the week already planned.
+
+### Changed
+- **Home:** every row pairs a narrow tile with a wide one, with no gaps. Tonight shows "Free until", stills and who's watching. "Because you finished X" suggests titles like the last one you finished. Up next lists each show once. Poster rows are larger.
+- **Title, movie and episode pages:** Your rating (1 to 10 in one tap) and Household in the side column; richer Details, Where to watch, Cast and crew, Media and Age ratings; collections count what you've watched; an episode shows when it's in your schedule. Rotten Tomatoes is labelled Critics, and sources without a score are left out.
+- **Discover:** Add to list on the hero, posters with genre, year and your progress, an "Under two hours" row, the episode name in Airing next, and next season's anime. With no matches it names the filters that are on.
+- **Search:** a show you're watching names its next episode and how far into the season you are. Adding a title that is already on the list says so.
+- **Stats:** Shows completed per period, hours by type, genres split into movies and episodes, See all on the top lists, and a simpler Compare.
+- **Calendar:** planned counts per day, your hours out shaded, and a clearer finish estimate.
+- **Lists:** your Watchlist first, natural name order, Share, search within a list, progress and time left, and shared lists you edit offered in Add to list.
+- **History, Household, Notifications, Person, Badges:** month headings, a Show filter, Mark watched and Remove on notifications, a Share button and busiest years on people, and thousands separators on XP.
+- **Settings:** /settings/ opens Account and security, actions return to their own tab, avatars use softer colours (your saved colour is unchanged), and Import and backups lists the server folder first.
+- **A service with no key is skipped quietly** by scheduled syncs, scores and backups instead of failing; they start working once a key is set. A key that is set but refused still reports an error.
+- **Faster pages:** Home is about twice as fast for someone with many shows in progress; the Household feed and the title page load faster too.
+
+### Fixed
+- **Keys and passwords no longer appear in logs** (web, worker and scheduler, failed tasks included), error reports or saved error messages; they show as `[hidden]`. Server logs and Sentry reports written by older versions may still contain them.
+- **Next episode:** seasons that haven't aired yet are no longer offered, and anime filler is skipped correctly from season 2 on. Stored next episodes correct themselves; `python manage.py fix_next_episodes` lists them and `--apply` fixes them.
+- **My schedule on a rewatch:** the same block was planned again on every Home load. Fixed, and the copies this made are removed the next time the plan is rebuilt. Blocks you added by hand are never touched.
+- **Badges earned through a backfill** (for example after the title-data commands) are now awarded on the nightly run, without a pop-up or feed post for plays that are long past.
+- **Recommending a title someone already watched** looked sent while nothing was delivered; it now says "Seen it, not sent" when they share their activity.
+- **Calendar** says "Nothing coming up" when only housemates' shared lists have releases.
+- **Household's feed** goes back day by day instead of stopping at the newest 500 items.
+- **History** searches as you type, and **Search** tab counts are right on every tab.
+- **Home:** Mark watched on a movie in progress takes it out of Continue watching; the This month bars match their hours (also on Stats and Badges).
+- **Stats** shows newly added genres, countries and cast at once.
+- **Simkl** requests identify Spool the way Simkl's API now requires.
+- **Sign-in and 404 pages** no longer wait for their artwork after a restart.
+- **Logs on a phone** no longer squeeze the "Needs attention" notice.
+
+No database changes in this release.
+
 ## [0.207.1] - 2026-12-24
 
 ### Fixed

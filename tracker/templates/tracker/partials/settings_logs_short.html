@@ -1,0 +1,46 @@
+{% load icons %}
+{# context: entries, hint (optional). Short rows inside a grouped Logs run (mockup 41): status dot, job and who, a one-line detail and the time. The full error (with Copy) and the imported titles stay one click away under "More"; the Flat list keeps the full table. #}
+<ul class="set-lrows">
+  {% for entry in entries %}
+    <li class="set-lrow" data-status="{{ entry.status }}"{% if entry.error_message or entry.imported_titles %} x-data="{ more: false, copied: false }"{% endif %}>
+      <span class="set-lrow-dot" aria-hidden="true"></span>
+      <span class="set-lrow-name">{{ entry.action }}{% if entry.profile %}<span class="set-lrow-who">, {{ entry.profile.display_name }}</span>{% endif %}</span>
+      <span class="set-lrow-text" {% if entry.error_message %}title="{{ entry.error_message }}"{% elif entry.detail %}title="{{ entry.detail }}"{% endif %}>
+        {% if entry.status == "failed" %}<span class="sr-only">Failed: </span>{% elif entry.status == "not_run" %}<span class="sr-only">Not run: </span>{% endif %}
+        {% if entry.status == "running" %}<span class="text-info">running</span> {% elif entry.status == "paused" %}<span class="text-warning">paused</span> {% elif entry.status == "waiting" %}<span class="text-info">awaiting review</span> {% elif entry.status == "cancelled" %}<span>cancelled</span> {% endif %}
+        {% if entry.status == "failed" and entry.duration_seconds and entry.duration_seconds < 1 %}<span tabindex="0" class="text-warning/90 cursor-help spool-tooltip" aria-label="Failed in under a second - likely rejected before reaching Trakt/Simkl at all (an expired or invalid token), not a network timeout or slow response." data-tooltip="Failed in under a second - likely rejected before reaching Trakt/Simkl at all (an expired or invalid token), not a network timeout or slow response.">fast fail</span> {% endif %}
+        {% if entry.error_message %}{{ entry.error_message|truncatechars:120 }}{% elif entry.detail %}{{ entry.detail }}{% elif entry.item_count %}{{ entry.item_count }} item{{ entry.item_count|pluralize }}{% elif entry.status == "success" %}Done{% endif %}
+      </span>
+      {% if entry.status == "not_run" and entry.action_key %}
+        <form method="post" action="{% url 'run_nightly_job' entry.action_key %}" class="set-lrow-time">
+          {% csrf_token %}
+          <button type="submit" class="s-btn" aria-label="Run {{ entry.action }} now">Run now</button>
+        </form>
+      {% else %}
+        <span class="set-lrow-time tabular-nums">{% if entry.timestamp %}{{ entry.timestamp|date:"H:i:s" }}{% else %}—{% endif %}</span>
+      {% endif %}
+      {% if entry.error_message or entry.imported_titles %}
+        <button type="button" class="set-lrow-more" @click="more = !more" :aria-expanded="more.toString()" x-text="more ? 'Less' : 'More'">More</button>
+        <div x-show="more" x-cloak class="set-lrow-full">
+          {% if entry.error_message %}
+            <div x-ref="fulltext" class="font-mono text-[12px] whitespace-pre-wrap break-all bg-base-300 border border-line rounded-md p-2 select-text">{{ entry.error_message }}</div>
+            <button type="button" @click="navigator.clipboard.writeText($refs.fulltext.innerText); copied = true; setTimeout(() => copied = false, 1500)" class="s-btn mt-2"><span x-show="!copied">Copy</span><span x-show="copied" x-cloak>Copied!</span></button>
+          {% endif %}
+          {% if entry.imported_titles %}
+            <ul class="mt-1 max-h-48 overflow-y-auto text-[12px] text-ink-dim">
+              {% for label in entry.imported_titles %}<li class="truncate" title="{{ label }}">{{ label }}</li>{% endfor %}
+            </ul>
+            {% if entry.imported_titles_more %}<div class="mt-1 text-[12px] text-ink-faint">+{{ entry.imported_titles_more }} more</div>{% endif %}
+          {% endif %}
+        </div>
+      {% endif %}
+    </li>
+  {% endfor %}
+</ul>
+{% if hint %}
+  <div class="set-lrow-hint" role="note">
+    <span aria-hidden="true">{% icon "key" "w-5 h-5" %}</span>
+    <span class="flex-1 min-w-0">{{ hint }}</span>
+    <a href="{% url 'settings' %}?tab=server_integrations" @click.prevent="setTab('server_integrations')" class="s-btn flex-none">Check key</a>
+  </div>
+{% endif %}

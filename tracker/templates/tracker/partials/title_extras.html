@@ -5,10 +5,13 @@
 {% include "tracker/partials/title_x_directed_by.html" %}
 {% include "tracker/partials/title_x_cast_tab.html" %}
 {% include "tracker/partials/title_x_cast_panel.html" %}
+{% if details.media_type != "movie" %}{% include "tracker/partials/title_x_cast_tile.html" %}{% endif %}{# only a show's Episodes tab has its slot #}
 {% include "tracker/partials/title_x_trailer_tile.html" %}
 {% include "tracker/partials/title_x_trailer_dialog.html" %}
 {% include "tracker/partials/title_x_gallery.html" %}
+{% include "tracker/partials/title_x_media_tab.html" %}
 {% include "tracker/partials/title_x_overview_note.html" %}
 {% include "tracker/partials/title_x_collection.html" %}
 {% include "tracker/partials/title_x_providers.html" %}
+{% include "tracker/partials/title_x_keywords.html" %}
 {% include "tracker/partials/title_x_similar.html" %}

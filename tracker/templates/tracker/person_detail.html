@@ -72,6 +72,9 @@
                 </div>
               </div>
             {% endif %}
+            {# Share (mockup 21): the phone's share sheet, else the link is copied. #}
+            <button type="button" class="pf-pill" x-data="{ done: false }" :aria-label="done ? 'Link copied' : 'Share'" title="Share"
+              @click="const u = location.href; if (navigator.share) { navigator.share({ title: document.title, url: u }).catch(() => {}); } else if (navigator.clipboard) { navigator.clipboard.writeText(u).then(() => { done = true; setTimeout(() => done = false, 2000); }); }">{% icon "share" "w-4 h-4" %}<span x-show="done" x-cloak>Link copied</span></button>
           </div>
         {% endif %}
       </div>
@@ -102,8 +105,11 @@
               {% endfor %}
             </div>
           {% endif %}
-          {% if stats.avg_rating %}
-            <div class="pf-figures"><div class="ext-score"><span class="ext-score-value">{{ stats.avg_rating }}</span><span class="ext-score-source">Your average rating</span></div></div>
+          {% if stats.avg_rating or busiest_decade %}
+            <div class="pf-figures">
+              {% if stats.avg_rating %}<div class="ext-score"><span class="ext-score-value">{{ stats.avg_rating }}</span><span class="ext-score-source">Your average rating</span></div>{% endif %}
+              {% if busiest_decade %}<div class="ext-score"><span class="ext-score-value">{{ busiest_decade }}</span><span class="ext-score-source">Busiest years</span></div>{% endif %}
+            </div>
           {% endif %}
         </section>
       {% endif %}
@@ -205,7 +211,7 @@
       <div class="pf-grid pf-panel mt-5" data-pf-grid>
         {% for item in credits %}
           <div class="pf-item" data-pf-item data-depts="{{ item.departments|join:' ' }}" data-watched="{{ item.watched|yesno:'1,0' }}" data-type="{{ item.media_type }}" data-rating="{{ item.vote_average|default:0 }}" data-pop="{{ item.popularity }}" data-date="{{ item.release_date|default:'' }}" data-decade="{{ item.decade_label|default:'Undated' }}">
-            {% include "tracker/partials/discover_tile.html" with item=item eager=False %}
+            {% include "tracker/partials/discover_tile.html" with item=item eager=False tile_caption=item.person_caption %}
           </div>
         {% endfor %}
       </div>
@@ -266,6 +272,17 @@
       </div>
       <p class="sr-only" role="status" aria-live="polite" data-pf-status></p>
     </section>
+    {% if often_with %}
+      {# Often works with (mockup 21): names stored on their titles in your library. #}
+      <section class="dash-tile mt-6" aria-labelledby="pf-often-h">
+        <div class="dash-tile-head"><h2 id="pf-often-h" class="dash-tile-title">Often works with</h2><span class="dash-tile-note">From your library</span></div>
+        <ul class="pf-often">
+          {% for row in often_with %}
+            <li><a href="{% url 'search' %}?q={{ row.name|urlencode }}&amp;type=people" class="pf-often-item"><span class="pf-often-face" aria-hidden="true">{{ row.name|initials }}</span><span class="min-w-0"><span class="block truncate font-medium">{{ row.name }}</span><span class="block text-[0.8125rem] text-ink-dim">{{ row.count }} titles</span></span></a></li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endif %}
     <script src="{% static 'js/person-filmography.js' %}" defer></script>
   {% endif %}
 

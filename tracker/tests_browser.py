@@ -7,6 +7,7 @@ attributes), and the stats bar charts' geometry.
 Skipped, with the reason, only when Playwright, its Chromium or the built CSS
 is missing (`npm run build:css`, `playwright install chromium`)."""
 import os
+import threading
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -14,12 +15,34 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.core.servers.basehttp import ThreadedWSGIServer
 from django.test import override_settings
+from django.test.testcases import LiveServerThread
 from django.utils import timezone
 
 from .models import Episode, MediaType, Profile, Title, WatchEvent
 
 CSS = Path(settings.BASE_DIR) / "static" / "dist" / "app.css"
+
+
+class _OneViewAtATime(ThreadedWSGIServer):
+    # The tests' SQLite database lives in memory, on one connection the live
+    # server's threads share; Home's lazy tiles asking at once locked it up.
+    # Connections still get their own thread (the browser keeps them open),
+    # but only one request runs the app at a time. A real server has a
+    # database connection per request.
+    def set_app(self, application):
+        lock = threading.Lock()
+
+        def one_at_a_time(environ, start_response):
+            with lock:
+                return application(environ, start_response)
+
+        super().set_app(one_at_a_time)
+
+
+class _LiveServer(LiveServerThread):
+    server_class = _OneViewAtATime
 
 
 def _skip_reason():
@@ -44,6 +67,8 @@ def _skip_reason():
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 })
 class BrowserLayoutTests(StaticLiveServerTestCase):
+    server_thread_class = _LiveServer
+
     @classmethod
     def setUpClass(cls):
         reason = _skip_reason()
@@ -83,6 +108,10 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
             "value": self.client.cookies[settings.SESSION_COOKIE_NAME].value,
             "url": self.live_server_url,
         }])
+        # No real request leaves this machine (fonts, artwork): only the live
+        # server answers, everything else fails at once.
+        local = self.live_server_url
+        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(local) else route.abort())
         page = context.new_page()
         page.set_default_timeout(20000)
         css = []
@@ -201,3 +230,144 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
                         self.assertGreaterEqual(min(tops), max(bottoms) - 1, chart["cls"])
                     # The chart fills its tile: no empty band under it.
                     self.assertLess(chart["tileBottom"] - chart["olBottom"], 48, chart["cls"])
+
+    def _home(self, page):
+        # Some history, so this is the full Home, not the new-profile one.
+        page.goto(f"{self.live_server_url}/", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        page.wait_for_timeout(800)
+        page.wait_for_function("() => !document.querySelector('.dash-grid [hx-get][hx-trigger]') || !document.querySelector('.htmx-request')")
+
+    def test_home_rows_are_always_a_narrow_tile_and_a_wide_one(self):
+        # 0.208.0, mockup 01. Every combination of tiles that can be there or
+        # not, in Home's order, through the page's own packing script.
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Old Movie", year=2001)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now() - timedelta(days=400))
+        page = self._page(width=1440)
+        self._home(page)
+        bad = page.evaluate("""() => {
+            const tiles = [['tonight','dash-narrow'],['watchlist','dash-wide'],['trending','dash-wide'],['upnext','dash-narrow'],
+              ['month','dash-narrow'],['because','dash-wide'],['rechome','dash-wide'],['athome','dash-narrow'],
+              ['start','dash-wide'],['recent','dash-wide'],['onthisday','dash-narrow'],['featured','']];
+            const problems = [];
+            for (let mask = 0; mask < (1 << tiles.length); mask++) {
+              const grid = document.createElement('div'); grid.className = 'dash-grid';
+              tiles.forEach(([name, cls], i) => { if (mask & (1 << i)) { const t = document.createElement('section');
+                t.className = ("dash-tile " + cls).trim(); t.dataset.name = name; if (name === "rechome") t.dataset.dashPair = "keep"; if (name === "athome") t.dataset.dashPair = "keep"; t.textContent = name; grid.appendChild(t); } });
+              document.querySelector('#main').appendChild(grid);
+              window.spoolPackDash(grid);
+              const rows = {};
+              for (const t of grid.children) { const r = +t.style.getPropertyValue('--dr');
+                (rows[r] = rows[r] || []).push({name: t.dataset.name, c: +t.style.getPropertyValue('--dc'), s: +t.style.getPropertyValue('--ds'),
+                  narrow: t.classList.contains('dash-narrow')}); }
+              const names = [...grid.children].map(t => t.dataset.name);
+              for (const [r, row] of Object.entries(rows)) {
+                const total = row.reduce((a, t) => a + t.s, 0);
+                const ok = total === 4 && (row.length === 1 || (row.length === 2 && row[0].narrow !== row[1].narrow
+                  && row[0].c === 1 && row[1].c === 1 + row[0].s && row.every(t => t.s === (t.narrow ? 1 : 3))));
+                if (!ok) problems.push([names.join(','), r, JSON.stringify(row)]);
+              }
+              // Two tiles of different sizes are never alone on rows one after the other.
+              const order = Object.keys(rows).map(Number).sort((x, y) => x - y).map(r => rows[r]);
+              for (let k = 1; k < order.length; k++) {
+                const p = order[k - 1], q = order[k];
+                if (p.length === 1 && q.length === 1 && p[0].name !== 'featured' && q[0].name !== 'featured'
+                    && p[0].narrow !== q[0].narrow) problems.push([names.join(','), 'wasted', p[0].name, q[0].name]);
+              }
+              // Without household recommendations, At home sits bottom left with Start watching beside it.
+              const a = rows[+[...grid.children].find(t => t.dataset.name === 'athome')?.style.getPropertyValue('--dr')];
+              if (names.includes('athome') && names.includes('start') && !names.includes('rechome')
+                  && !(a && a.length === 2 && a[0].name === 'athome' && a[1].name === 'start')) problems.push([names.join(','), 'athome']);
+              if (names.includes('athome') && names.includes('rechome')
+                  && !(a && a.length === 2 && a[0].name === 'rechome' && a[1].name === 'athome')) problems.push([names.join(','), 'rechome']);
+              grid.remove();
+            }
+            return problems.slice(0, 5);
+        }""")
+        self.assertEqual(bad, [])
+        # The real page: every row is full width.
+        rows = page.evaluate("""() => { const g = document.querySelector('.dash-grid').getBoundingClientRect();
+            const rows = {}; for (const t of document.querySelectorAll('.dash-grid > .dash-tile')) { const r = t.getBoundingClientRect();
+              if (!r.height) continue; (rows[Math.round(r.top)] = rows[Math.round(r.top)] || []).push([r.left - g.left, r.right - g.left]); }
+            return {width: g.width, rows: Object.values(rows)}; }""")
+        for row in rows["rows"]:
+            self.assertLess(abs(min(x[0] for x in row)), 1.5, row)
+            self.assertLess(abs(max(x[1] for x in row) - rows["width"]), 1.5, row)
+
+    def test_this_months_bars_follow_the_hours(self):
+        # 0.208.0: 15.0h, 10.5h and 10.2h used to be the same height.
+        now = timezone.localtime()
+        for i, (days_ago, count) in enumerate(((0, 3), (7, 1), (14, 2))):
+            if now.day - days_ago < 1:
+                continue
+            for n in range(count):
+                movie = Title.objects.create(media_type=MediaType.MOVIE, name=f"Movie {i}-{n}", year=2020, runtime_minutes=90 + 30 * i)
+                WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=now - timedelta(days=days_ago, minutes=n))
+        page = self._page(width=1440)
+        self._home(page)
+        bars = page.evaluate("""() => [...document.querySelectorAll('.dash-week')].map(w => ({
+            hours: parseFloat(w.querySelector('.dash-week-hours').textContent),
+            h: w.querySelector('.dash-week-bar').getBoundingClientRect().height,
+            fill: getComputedStyle(w.querySelector('.dash-week-bar')).backgroundColor,
+            track: w.querySelector('.dash-week-track').getBoundingClientRect().height,
+            valBottom: w.querySelector('.dash-week-hours').getBoundingClientRect().bottom,
+            barTop: w.querySelector('.dash-week-bar').getBoundingClientRect().top }))""")
+        self.assertGreaterEqual(len([b for b in bars if b["hours"]]), 1)
+        peak = max(b["hours"] for b in bars)
+        for b in bars:
+            expected = max(b["track"] * b["hours"] / peak, 4 if b["hours"] else 0)
+            self.assertLess(abs(b["h"] - expected), 2, (b, bars))
+            self.assertLessEqual(b["valBottom"], b["barTop"] + 1, b)
+            if b["hours"]:  # a bar you can see, not only its label
+                self.assertNotIn(b["fill"], ("rgba(0, 0, 0, 0)", "transparent"), b)
+
+    def test_home_poster_rows_are_as_large_as_the_mockups(self):
+        # 0.208.0: six posters at 1440, as in mockup 01 (145 px each); a wider
+        # screen adds posters only while they stay that large; phones scroll.
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Old Movie", year=2001)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now() - timedelta(days=400))
+        measure = """() => {
+            const tile = document.createElement('section'); tile.className = 'dash-tile dash-wide';
+            const row = document.createElement('div'); row.className = 'media-row';
+            for (let i = 0; i < 12; i++) { const a = document.createElement('a'); a.style.aspectRatio = '2 / 3'; a.textContent = i; row.appendChild(a); }
+            tile.appendChild(row); document.querySelector('.dash-grid').prepend(tile); window.spoolPackDash(document.querySelector('.dash-grid'));
+            const box = row.getBoundingClientRect(); const shown = [...row.children].filter(a => { const r = a.getBoundingClientRect(); return r.height > 0 && r.top < box.bottom - 1 && r.right <= box.right + 1; });
+            const widths = shown.map(a => a.getBoundingClientRect().width);
+            const out = {shown: shown.length, min: Math.min(...widths), scrolls: row.scrollWidth > row.clientWidth + 1};
+            tile.remove(); return out; }"""
+        for width, posters in ((1440, (6, 6)), (1920, (7, 12)), (390, (1, 12))):
+            page = self._page(width=width)
+            self._home(page)
+            got = page.evaluate(measure)
+            if width == 390:
+                self.assertTrue(got["scrolls"], got)
+                continue
+            self.assertGreaterEqual(got["shown"], posters[0], (width, got))
+            self.assertLessEqual(got["shown"], posters[1], (width, got))
+            self.assertGreaterEqual(got["min"], 145, (width, got))
+
+    def test_a_tap_pins_a_by_type_item_on_a_phone(self):
+        # 0.208.0: a tap used to select the item and unselect it at once.
+        now = timezone.now()
+        for i, kind in enumerate((MediaType.MOVIE, MediaType.TV, MediaType.TV, MediaType.ANIME, MediaType.ANIME, MediaType.ANIME)):
+            title = Title.objects.create(media_type=kind, name=f"T{i}", year=2020, runtime_minutes=40)
+            WatchEvent.objects.create(profile=self.profile, title=title, watched_at=now - timedelta(hours=i + 1))
+        context = self.browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+        self.addCleanup(context.close)
+        context.add_cookies([{"name": settings.SESSION_COOKIE_NAME, "value": self.client.cookies[settings.SESSION_COOKIE_NAME].value, "url": self.live_server_url}])
+        local = self.live_server_url
+        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(local) else route.abort())
+        page = context.new_page()
+        page.goto(f"{self.live_server_url}/stats/?period=all", wait_until="networkidle")
+        mid = page.locator(".st-donut-mid span").first
+        self.assertEqual(mid.inner_text(), "50%")  # the biggest part, anime
+        movies = page.locator(".st-legend button", has_text="Movies")
+        movies.scroll_into_view_if_needed()
+        movies.tap()
+        page.wait_for_timeout(200)
+        self.assertEqual(mid.inner_text(), "17%")
+        self.assertEqual(movies.get_attribute("aria-pressed"), "true")
+        movies.tap()
+        page.wait_for_timeout(200)
+        self.assertEqual(mid.inner_text(), "50%")

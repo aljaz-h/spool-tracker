@@ -46,7 +46,7 @@ def _rate_limit_headers(resp):
 
 
 def fetch_ratings(media_type, tmdb_id):
-    """Returns {"status": "ok"|"not_found"|"rate_limited"|"error",
+    """Returns {"status": "ok"|"not_found"|"rate_limited"|"unauthorized"|"error",
     "ratings": [...], "remaining": int|None, "reset_epoch": int|None}.
     "ok" covers a 200 with an empty ratings list too - that's a real
     "MDBList has no ratings for this title" result, not a failure."""
@@ -70,6 +70,11 @@ def fetch_ratings(media_type, tmdb_id):
         return {"status": "not_found", "ratings": [], **limits}
     if resp.status_code == 429:
         return {"status": "rate_limited", "ratings": [], **limits}
+    if resp.status_code in (401, 403):
+        # The key itself was refused - Settings > Integrations shows
+        # "Key not working" from the failed log this leaves.
+        logger.warning("MDBList refused the API key (HTTP %s)", resp.status_code)
+        return {"status": "unauthorized", "ratings": [], **limits}
     if not resp.ok:
         logger.warning("MDBList returned HTTP %s for %s/%s", resp.status_code, media_type, tmdb_id)
         return {"status": "error", "ratings": [], **limits}

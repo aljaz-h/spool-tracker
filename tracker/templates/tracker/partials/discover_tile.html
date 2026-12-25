@@ -1,5 +1,5 @@
 {% load ui %}{% load tracker_extras icons %}
-{# context: item (dict: tmdb_id, media_type, name, year, poster_url, vote_average, genre_names (list of str, optional - see views.discover's own stamping; absent anywhere else this partial renders), optional display_mode), my_lists (list of WatchList, for the list-picker popover), discover_title_by_key/discover_watched/discover_watch_count/discover_in_progress/discover_list_membership from selectors.discover_action_context(), hide_type_badge (bool, optional - Movies/TV/Anime's own grid passes this, since every tile on that page is already the one type the page picked; every other renderer mixes types and still shows "Movie"/"TV"/"Anime" in the meta line) #}
+{# context: item (dict: tmdb_id, media_type, name, year, poster_url, vote_average, genre_names (list of str, optional - see views.discover's own stamping; absent anywhere else this partial renders), optional display_mode), my_lists (list of WatchList, for the list-picker popover), discover_title_by_key/discover_watched/discover_watch_count/discover_in_progress/discover_list_membership from selectors.discover_action_context(), grid_meta (bool, optional - the Discover grid: "Genre, year", mockups 04 to 06; a show you're partway through shows "N of M episodes" and a bar instead, from discover_progress), home_meta (bool, optional - the home tiles: "Genre, Year" under the title, mockup 01), hide_type_badge (bool, optional - Movies/TV/Anime's own grid passes this, since every tile on that page is already the one type the page picked; every other renderer mixes types and still shows "Movie"/"TV"/"Anime" in the meta line) #}
 {% comment %}
 Poster-first media card (same family as poster_card.html): the artwork,
 then title and a one-line meta ("2024 · ★ 7.8") underneath. A watched/in-
@@ -61,7 +61,12 @@ opacity until hovered/focused (discover-tile-dim, see app.css).
   <a href="{{ preview_url }}" class="block min-w-0" title="{{ item.name }}{% if item.genre_names %}, {{ item.genre_names|join:", " }}{% endif %}">
     <span class="media-title">{{ item.name }}</span>
     {% if item.known_line %}<span class="block text-[13px] text-ink-dim truncate">{{ item.known_line }}</span>{% endif %}
-    {% if hide_type_badge %}{% ui_meta "" item.year item.vote_average %}{% else %}{% ui_meta type_key|default:item.media_type item.year item.vote_average %}{% endif %}
+    {% with prog=discover_progress|get_item:key %}{% if prog %}<span class="media-sub">{{ prog.seen }} of {{ prog.total }} episodes</span><span class="st-track tile-progress" role="img" aria-label="{{ prog.pct }}% watched"><span style="width: {{ prog.pct }}%"></span></span>{% endif %}{% endwith %}
+    {% if discover_progress|get_item:key %}
+    {% elif tile_caption %}<span class="media-sub">{{ tile_caption }}</span>
+    {% elif grid_meta %}<span class="media-sub">{{ item.genre_names.0 }}{% if item.genre_names and item.year %}, {% endif %}{{ item.year|default:"" }}{% if item.vote_average %}{% if item.genre_names or item.year %}, {% endif %}<span title="TMDB score">&#9733; {{ item.vote_average|floatformat:1 }}</span>{% endif %}</span>
+    {% elif home_meta %}<span class="media-sub">{{ item.genre_name }}{% if item.genre_name and item.year %}, {% endif %}{{ item.year|default:"" }}</span>
+    {% elif hide_type_badge %}{% ui_meta "" item.year item.vote_average %}{% else %}{% ui_meta type_key|default:item.media_type item.year item.vote_average %}{% endif %}
   </a>
 </div>
 {% endwith %}

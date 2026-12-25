@@ -23,7 +23,13 @@
     {% if is_own_history %}{% url 'stats_heatmap' as heat_url %}{% else %}{% url 'member_stats_heatmap' profile.pk as heat_url %}{% endif %}
     <div x-data="{ hidden: localStorage.getItem('spool.historyHeatmap') === 'hidden', toggle() { this.hidden = !this.hidden; localStorage.setItem('spool.historyHeatmap', this.hidden ? 'hidden' : 'shown'); } }">
       <section class="dash-tile hist-heat" x-show="!hidden" aria-label="Plays by day">
-        {% include "tracker/partials/lazy_block.html" with url=heat_url|add:"?variant=history" trigger="load" skeleton="tracker/partials/skeleton_stats_heatmap.html" label="your plays by day" %}
+        {% if month_filter %}
+          {% with mq=month_filter|date:"Y-m" yq=month_filter|date:"Y" %}
+            {% include "tracker/partials/lazy_block.html" with url=heat_url|add:"?variant=history&month="|add:mq|add:"&year="|add:yq trigger="load" skeleton="tracker/partials/skeleton_stats_heatmap.html" label="your plays by day" %}
+          {% endwith %}
+        {% else %}
+          {% include "tracker/partials/lazy_block.html" with url=heat_url|add:"?variant=history" trigger="load" skeleton="tracker/partials/skeleton_stats_heatmap.html" label="your plays by day" %}
+        {% endif %}
       </section>
       <button type="button" class="hist-heat-show" x-show="hidden" x-cloak @click="toggle()">{% icon "calendar-days" "w-4 h-4" %}Show heatmap</button>
     </div>

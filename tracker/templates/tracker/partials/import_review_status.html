@@ -1,4 +1,5 @@
 {# context: session #}
+{% load ui %}
 <div
   id="import-review-status"
   {% if session.status == "scanning" or session.status == "importing" or session.status == "paused" %}
@@ -32,6 +33,6 @@
     {% endwith %}
   {% elif session.status == "failed" %}
     <div class="text-lg text-error">Scan failed</div>
-    {% if session.error_message %}<div class="text-ink-dim text-sm mt-1 font-mono">{{ session.error_message }}</div>{% endif %}
+    {% if session.error_message %}<div class="text-ink-dim text-sm mt-1 font-mono">{{ session.error_message|redact }}</div>{% endif %}
   {% endif %}
 </div>

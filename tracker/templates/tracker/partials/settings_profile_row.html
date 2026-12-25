@@ -8,7 +8,7 @@
         <span class="set-item-title truncate">{{ p.display_name }}</span>
         {% if p.id == profile.id %}<span class="set-you">You</span>{% endif %}
       </div>
-      <div class="set-item-sub">Signs in as <span class="text-base-content">{{ p.user.username }}</span></div>
+      <div class="set-item-sub">Signs in as <span class="text-base-content">{{ p.user.username }}</span>.{% if p.last_activity %} {{ p.last_activity }}{% endif %}</div>
     </div>
     {% if p.id != profile.id %}
       <div class="set-item-actions">

@@ -74,7 +74,7 @@
         {% for swatch in avatar_swatches %}
           <label class="group relative cursor-pointer">
             <input type="radio" name="avatar_color" value="{{ swatch.hex }}" x-model="color" aria-label="{{ swatch.name }}" class="sr-only" {% if swatch.hex == profile.avatar_color %}checked{% endif %}>
-            <span class="flex w-11 h-11 items-center justify-center rounded-full ring-2 ring-transparent ring-offset-[3px] ring-offset-base-200 group-has-[:checked]:ring-base-content group-has-[:focus-visible]:ring-primary" style="background:{{ swatch.hex }};color:#1a1305;">
+            <span class="flex w-11 h-11 items-center justify-center rounded-full ring-2 ring-transparent ring-offset-[3px] ring-offset-base-200 group-has-[:checked]:ring-base-content group-has-[:focus-visible]:ring-primary" style="background:{{ swatch.tone }};color:#1a1305;">
               {% icon "check" "ico-sm w-5 h-5 opacity-0 group-has-[:checked]:opacity-100" %}
             </span>
           </label>
@@ -110,7 +110,7 @@
               {% if profile_now_watching.title.poster_url %}<img src="{{ profile_now_watching.title.poster_url|poster_size:"w92" }}" alt="" loading="lazy" class="w-full h-full object-cover">{% endif %}
             </div>
             <div class="min-w-0">
-              <div class="text-[0.875rem] text-ink-dim">Watched {{ profile_now_watching.watched_at|timesince }} ago</div>
+              <div class="text-[0.875rem] text-ink-dim">{{ profile_now_watching.watched_label }}</div>
               <div class="font-semibold truncate">{{ profile_now_watching.title.name }}</div>
               {% if profile_now_watching.episode %}<div class="text-[0.875rem] text-ink-dim truncate">{{ profile_now_watching.episode|epcode_text }}{% if profile_now_watching.episode.name %}, {{ profile_now_watching.episode.name }}{% endif %}</div>{% endif %}
             </div>

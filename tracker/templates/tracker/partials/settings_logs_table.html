@@ -48,16 +48,16 @@
   {% endif %}
 
   {% if logs_grouped and logs_summary.problem_count %}
-    <div class="banner banner-warning mb-4" role="status">
+    <div class="banner banner-warning mb-4 set-attention" role="status">
       <span class="banner-icon" aria-hidden="true">{% icon "triangle-alert" "w-6 h-6" %}</span>
-      <div class="min-w-0 flex-1">
+      <div class="min-w-0 flex-1 max-sm:basis-[calc(100%-3rem)]">
         <p class="banner-title">Needs attention.</p>
         <p class="banner-text">
           {% for sentence in logs_summary.problem_sentences %}<span class="mr-2">{{ sentence }}</span>{% empty %}<span>{{ logs_summary.problem_count }} run{{ logs_summary.problem_count|pluralize }} need{{ logs_summary.problem_count|pluralize:"s," }} a look, marked in red below.</span>{% endfor %}
           {% if logs_summary.problem_more %}<span>+{{ logs_summary.problem_more }} more</span>{% endif %}
         </p>
       </div>
-      <div class="flex gap-2 shrink-0">
+      <div class="flex gap-2 shrink-0 set-attention-actions">
         <button type="button" class="s-btn" @click="onlyProblems = !onlyProblems" x-text="onlyProblems ? 'Show all' : 'Show problems'">Show problems</button>
         <button type="button" class="s-btn"
           hx-post="{% url 'logs_attention_dismiss' %}?{{ logs_query_string }}" hx-target="#logs-table-region" hx-swap="outerHTML"
@@ -98,7 +98,7 @@
             <span class="set-run-chev" :class="open && 'rotate-180'" aria-hidden="true">{% icon "chevron-down" "w-5 h-5" %}</span>
           </button>
           <div x-show="open" x-cloak class="set-run-body">
-            {% include "tracker/partials/settings_logs_entries.html" with entries=group.entries %}
+            {% include "tracker/partials/settings_logs_short.html" with entries=group.entries hint=group.hint %}
           </div>
         </section>
       {% endfor %}

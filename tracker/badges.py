@@ -504,10 +504,29 @@ def mark_all_stale():
     Profile.objects.filter(badges_stale=False).update(badges_stale=True)
 
 
-def rebuild(profile):
+def refresh_all():
+    """Recount every profile now (Q4). For when title data changed under the
+    history - a backfill, the nightly job - which no watch marks stale, so a
+    badge whose count already passed its goal ("32 / 1") gets awarded. Never
+    raises (ensure_fresh). Returns how many profiles were rebuilt.
+
+    What this awards comes from old plays, so it is awarded quietly (no
+    unlock pop-up, feed post or level-up). A profile a new watch already
+    flagged is rebuilt as usual, so that watch's own unlock still shows."""
+    watched_since = set(Profile.objects.filter(badges_stale=True).values_list("pk", flat=True))
+    mark_all_stale()
+    rebuilt = 0
+    for profile in Profile.objects.all():
+        if ensure_fresh(profile, quiet=profile.pk not in watched_since) is not None:
+            rebuilt += 1
+    return rebuilt
+
+
+def rebuild(profile, quiet=False):
     """Recount the history and award every tier newly reached. Never removes
-    one. The first rebuild of a profile backfills silently."""
-    silent = profile.badge_level_seen == 0
+    one. The first rebuild of a profile backfills silently, and so does a
+    quiet one (refresh_all)."""
+    silent = profile.badge_level_seen == 0 or quiet
     counts = compute_counts(profile)
     size = household_size()
     holders = tier_holders()
@@ -550,13 +569,13 @@ def needs_rebuild(profile):
     return checked is None or timezone.now() - checked > RECHECK_AFTER
 
 
-def ensure_fresh(profile):
+def ensure_fresh(profile, quiet=False):
     """Rebuild when the history moved (or it has been a while). Never raises:
     a badge problem must not take a page down."""
     if profile is None or not needs_rebuild(profile):
         return None
     try:
-        return rebuild(profile)
+        return rebuild(profile, quiet=quiet)
     except Exception:
         logger.exception("Rebuilding badges for profile %s failed", profile.pk)
         return None
@@ -701,6 +720,7 @@ def profile_cards(profile):
     if held:
         n, badge, tier = min(held, key=lambda h: (h[0], -h[2]))
         rarest = {"badge": badge, "tier": tier, "holders": n, "text": rarity_text(n, size),
+                  "share": f"{n} in {size}",
                   "note": f"Tier {tier}, {n} of {size} profile{'s' if size != 1 else ''} {'have' if n != 1 else 'has'} it"}
     info = level_info(profile.badge_xp)
     return {
@@ -717,6 +737,7 @@ def profile_cards(profile):
         "tiers_earned": sum(c["tiers_done"] for c in cards),
         "tiers_total": TOTAL_TIERS,
         "xp": profile.badge_xp,
+        "xp_text": f"{profile.badge_xp:,}",
         "rarest": rarest,
         "household_size": size,
         "pin_limit": pin_limit(info.level),
@@ -816,6 +837,28 @@ def pinned_cards(profile, limit=None):
     return out[:limit] if limit else out
 
 
+def latest_cards(profile, limit=7):
+    """The profile's most recently earned badges as cards, newest first, each
+    with "Tier N" and the day its latest tier came. Tiers with no known date
+    (the first backfill) come after the dated ones."""
+    earned = _earned_by_badge(profile)
+    holders = {}
+    rows = []
+    for key, tiers in earned.items():
+        badge = BADGE_BY_KEY.get(key)
+        if badge is None or not tiers:
+            continue
+        top = max(tiers)
+        dates = [t.earned_at for t in tiers.values() if t.earned_at]
+        card = badge_card(badge, {key: 0}, tiers, holders, 1)
+        card["tier_label"] = f"Tier {top}"
+        card["latest_at"] = max(dates) if dates else None
+        rows.append(card)
+    epoch = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+    rows.sort(key=lambda c: (c["latest_at"] is not None, c["latest_at"] or epoch), reverse=True)
+    return rows[:limit]
+
+
 def pin_badge(profile, key, pinned):
     """Pin or unpin an earned badge. Returns (ok, message)."""
     if key not in BADGE_BY_KEY:
@@ -869,21 +912,28 @@ def popup_context(viewer, target):
     }
 
 
-def feed_items(limit=30):
+def feed_items(limit=30, profile_id=None, since=None, until=None):
     """Activity-feed entries for tier unlocks and level-ups, for profiles that
     opted in (Settings → Badges: post to the feed) and share their activity.
-    Silent first-rebuild tiers (earned_at NULL) never appear."""
+    Silent first-rebuild tiers (earned_at NULL) never appear. profile_id /
+    since / until narrow it in the query (the Activity page's member and day)."""
     items = []
-    tiers = (
-        ProfileBadgeTier.objects.filter(
-            profile__badges_to_feed=True,
-            profile__show_badges=True,
-            profile__share_activity=True,
-            earned_at__isnull=False,
-        )
-        .select_related("profile")
-        .order_by("-earned_at")[:limit]
+    tiers = ProfileBadgeTier.objects.filter(
+        profile__badges_to_feed=True,
+        profile__show_badges=True,
+        profile__share_activity=True,
+        earned_at__isnull=False,
     )
+    levels = ProfileLevelUp.objects.filter(
+        profile__badges_to_feed=True, profile__show_badges=True, profile__share_activity=True
+    )
+    if profile_id is not None:
+        tiers, levels = tiers.filter(profile_id=profile_id), levels.filter(profile_id=profile_id)
+    if since is not None:
+        tiers, levels = tiers.filter(earned_at__gte=since), levels.filter(reached_at__gte=since)
+    if until is not None:
+        tiers, levels = tiers.filter(earned_at__lt=until), levels.filter(reached_at__lt=until)
+    tiers = tiers.select_related("profile").order_by("-earned_at")[:limit]
     for row in tiers:
         badge = BADGE_BY_KEY.get(row.badge_key)
         if badge is None:
@@ -899,13 +949,7 @@ def feed_items(limit=30):
                 "xp": row.xp,
             }
         )
-    levels = (
-        ProfileLevelUp.objects.filter(
-            profile__badges_to_feed=True, profile__show_badges=True, profile__share_activity=True
-        )
-        .select_related("profile")
-        .order_by("-reached_at")[:limit]
-    )
+    levels = levels.select_related("profile").order_by("-reached_at")[:limit]
     for row in levels:
         items.append(
             {

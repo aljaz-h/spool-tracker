@@ -1,4 +1,4 @@
-{% load tracker_extras icons %}
+{% load tracker_extras icons ui %}
 {% comment %}
   context: n (Notification, select_related title/release_schedule, with
   .display_message set by _group_notifications_for_panel); changelog_url
@@ -36,7 +36,16 @@
     {% else %}
       <div class="notification-text">{{ n.display_message }}</div>
     {% endif %}
-    <div class="text-sm text-ink-dim mt-0.5">{{ n.created_at|short_timesince }} ago</div>
+    {% if n.kind == "upcoming_release" and n.release_schedule %}
+      {# Mockup 02: a coming-up row says the episode and, when known, the time - not when the reminder was made. #}
+      {% with ep=n.release_schedule.episode rs=n.release_schedule %}
+        {% if ep or rs.has_exact_time %}
+          <div class="text-sm text-ink-dim mt-0.5">{% if ep %}{% epcode ep.season ep.episode %}{% if ep.name %}, {{ ep.name }}{% endif %}{% endif %}{% if rs.has_exact_time %}{% if ep %}, {% endif %}{% if active_profile.time_format == "24h" %}{{ rs.release_date|time:"H:i" }}{% else %}{{ rs.release_date|time:"g:i A" }}{% endif %}{% endif %}</div>
+        {% endif %}
+      {% endwith %}
+    {% else %}
+      <div class="text-sm text-ink-dim mt-0.5">{{ n.created_at|short_timesince }} ago</div>
+    {% endif %}
   </div>
   {% if not n.read %}
     <span class="unread-dot" aria-hidden="true"></span><span class="sr-only">Unread.</span>

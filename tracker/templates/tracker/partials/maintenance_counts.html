@@ -1,0 +1,4 @@
+{# Settings > Maintenance (mockup 40): out-of-band counts for the Fill in missing details rows, from views.maintenance_counts. #}
+{% for key, n in counts.items %}
+  <span id="set-mcount-{{ key }}" hx-swap-oob="true" class="set-mcount">{% if n %}{{ n }} title{{ n|pluralize }} missing{% else %}{% include "tracker/partials/status_badge.html" with kind="on" label="None missing" %}{% endif %}</span>
+{% endfor %}

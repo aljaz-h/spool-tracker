@@ -1,4 +1,4 @@
-{% load activity_ui %}
+{% load activity_ui icons %}
 {# context: heatmap_year, heatmap_years, heatmap_weeks, heatmap_months, heatmap_active_days, heatmap_base_url. request.GET.variant == "history" draws History's header (mockup 11: "2026  N of your plays", Hide heatmap); otherwise Stats' "Every day of 2026" (mockup 12). One cell per day, weeks as columns, Monday on top; brighter amber = more plays. #}
 {% with variant=request.GET.variant|default:"stats" %}
 <div id="heatmap-panel" class="heat-panel">
@@ -8,6 +8,17 @@
         <h2 class="heat-year">{{ heatmap_year }}</h2>
         <span class="text-ink-dim tabular-nums">{{ heatmap_weeks|heat_total }} of {% if request.resolver_match.url_name == "member_stats_heatmap" %}their{% else %}your{% endif %} plays</span>
       </div>
+      {% if heatmap_month %}
+        {# Mockup 11: the month in the middle, its plays and time; the arrows open the month before / after in History. #}
+        <div class="heat-month-head">
+          <a href="{{ heatmap_history_url }}?month={{ heatmap_month.prev }}" class="sch-nav" aria-label="Earlier month">{% icon "chevron-left" "w-4 h-4" %}</a>
+          <div class="text-center min-w-0">
+            <div class="font-semibold">{{ heatmap_month.date|date:"F" }}</div>
+            <div class="text-[13px] text-ink-dim tabular-nums">{{ heatmap_month.plays }} play{{ heatmap_month.plays|pluralize }}{% if heatmap_month.time %}, {{ heatmap_month.time }}{% endif %}</div>
+          </div>
+          {% if heatmap_month.next %}<a href="{{ heatmap_history_url }}?month={{ heatmap_month.next }}" class="sch-nav" aria-label="Later month">{% icon "chevron-right" "w-4 h-4" %}</a>{% else %}<span class="sch-nav invisible" aria-hidden="true"></span>{% endif %}
+        </div>
+      {% endif %}
     {% else %}
       <h2 class="dash-tile-title">Every day of {{ heatmap_year }}</h2>
     {% endif %}
@@ -48,9 +59,10 @@
           {% endfor %}
         {% endfor %}
       </div>
-      <div class="heat-months" aria-hidden="true">
-        {% for m in heatmap_months|month_spans %}<span style="grid-column: span {{ m.span }}">{{ m.label }}</span>{% endfor %}
-      </div>
+      {# Each month opens History for that month (mockups 11 and 12); this month is marked. #}
+      <nav class="heat-months" aria-label="Plays by month, {{ heatmap_year }}">
+        {% for m in heatmap_months|month_spans %}{% if m.num %}{% with ym=heatmap_year|stringformat:"d"|add:"-"|add:m.num_2 %}<a href="{{ heatmap_history_url }}?month={{ ym }}" class="heat-month{% if ym == heatmap_this_month %} is-current{% endif %}" style="grid-column: span {{ m.span }}" aria-label="{{ m.label }} {{ heatmap_year }}"{% if ym == heatmap_this_month %} aria-current="date"{% endif %}>{{ m.label }}</a>{% endwith %}{% else %}<span style="grid-column: span {{ m.span }}"></span>{% endif %}{% endfor %}
+      </nav>
     </div>
   </div>
   {% if variant != "history" %}

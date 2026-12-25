@@ -1,7 +1,7 @@
 {% load tracker_extras icons %}
 {# Stats page, "Most watched": the top title large, the next three small. rows come from stats_page.stats_extras; unit is "movie" or "show". #}
 <div class="dash-tile">
-  <div class="dash-tile-head"><h3 class="dash-tile-title">{{ heading }}</h3></div>
+  <div class="dash-tile-head"><h3 class="dash-tile-title">{{ heading }}</h3>{% if see_all and rows %}<a href="{{ see_all }}" class="dash-tile-link">See all</a>{% endif %}</div>
   {% if rows %}
     {% with top=rows.0 %}
       <div class="st-top-first">
@@ -10,6 +10,12 @@
           <span class="st-top-rank is-large" aria-hidden="true">1</span>
           <a href="{% url 'title_detail' top.title.pk %}" class="st-top-name">{{ top.title.name }}</a>
           {% if top.title.year %}<div class="text-ink-dim">{{ top.title.year }}</div>{% endif %}
+          {% if top.progress %}
+            <div class="st-top-progress">
+              <span class="st-track"><span style="width: {{ top.progress.pct }}%"></span></span>
+              <span class="text-sm text-ink-dim tabular-nums">{{ top.progress.seen|thousands }} of {{ top.progress.total|thousands }}</span>
+            </div>
+          {% endif %}
           <dl class="st-top-stats">
             <div><dt>play{{ top.plays|pluralize }}</dt><dd>{{ top.plays }}</dd></div>
             {% if unit != "movie" %}<div><dt>episode{{ top.episodes|pluralize }}</dt><dd>{{ top.episodes }}</dd></div>{% endif %}
