@@ -1041,6 +1041,38 @@ def sync_title_release(title_id, skip_tvmaze=False):
     return touched
 
 
+@shared_task
+def fill_title_after_click(title_id, season=None):
+    """0.211.0: a click saves at once, answering from TMDB's cache only (views._cache_only_click);
+    what wasn't cached is fetched here afterwards - the title's details and the season, plus the
+    names and runtimes of episodes saved without them."""
+    from .models import Episode
+
+    title = Title.objects.filter(pk=title_id).first()
+    tmdb_id = title and (title.external_ids or {}).get("tmdb")
+    if not tmdb_id:
+        return 0
+    kind = "movie" if title.media_type == "movie" else "tv"
+    tmdb.get_full_details(kind, tmdb_id)
+    if kind != "tv" or season is None:
+        return 1
+    data = tmdb.get_season_details(tmdb_id, season) or {}
+    filled = 0
+    for ep in data.get("episodes") or []:
+        changes = {}
+        row = Episode.objects.filter(title=title, season=season, episode=ep.get("episode_number")).first()
+        if row is None:
+            continue
+        if not row.name and ep.get("name"):
+            changes["name"] = ep["name"]
+        if not row.runtime_minutes and ep.get("runtime"):
+            changes["runtime_minutes"] = ep["runtime"]
+        if changes:
+            Episode.objects.filter(pk=row.pk).update(**changes)
+            filled += 1
+    return filled
+
+
 def _log_system_datalog(action, item_count, imported_titles=None, detail=""):
     """Shared tail of every nightly beat job below that logs its own run
     to DataLog (see _system_profile's own docstring for the "no acting

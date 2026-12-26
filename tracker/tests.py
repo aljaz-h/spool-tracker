@@ -37622,6 +37622,48 @@ class InstantActions0211Tests(TitleTilesBase):
         self.assertEqual(resp.status_code, 302)
         self.assertNotIn("spool:undo-toast", resp.get("HX-Trigger", ""))
 
+    def test_an_instant_click_never_waits_for_tmdb_and_fills_in_later(self):
+        from .integrations import tmdb as tmdb_module
+
+        modes = []
+
+        def season(*args, **kwargs):
+            # What the click would ask TMDB: answered from the cache only (here: not cached).
+            misses = tmdb_module._CACHE_ONLY.get()
+            modes.append(misses is not None)
+            if misses is not None:
+                misses.append("tv/2/season/1")
+                return None
+            return {"episodes": [{"episode_number": 3, "name": "Machines", "air_date": "2023-05-05", "runtime": 50}]}
+
+        url = reverse("episode_mark_watched", args=[self.show.pk, 1, 3])
+        with patch("tracker.integrations.tmdb.get_season_details", side_effect=season), \
+                patch("tracker.views._dispatch_sync_task_safely") as dispatch:
+            self.assertEqual(self.client.post(url, {"when": "now"}, **self.HX).status_code, 200)
+            self.assertTrue(modes and all(modes))
+            self.assertEqual(self.plays(episode__season=1, episode__episode=3), 1)
+            from . import tasks
+
+            dispatch.assert_called_once()
+            self.assertEqual(dispatch.call_args.args[:2], (tasks.fill_title_after_click, [self.show.pk, 1]))
+            # "On release date" needs the date: it may ask TMDB.
+            modes.clear()
+            self.client.post(url, {"when": "release"}, **self.HX)
+            self.assertIn(False, modes)
+            self.assertEqual(self.plays(episode__season=1, episode__episode=3), 2)
+            event = WatchEvent.objects.filter(episode__season=1, episode__episode=3).order_by("-pk").first()
+            self.assertEqual(timezone.localtime(event.watched_at).date().isoformat(), "2023-05-05")
+
+    def test_the_background_fill_names_episodes_saved_without_one(self):
+        from . import tasks
+
+        ep = Episode.objects.create(title=self.show, season=1, episode=3, name="")
+        data = {"episodes": [{"episode_number": 3, "name": "Machines", "runtime": 50}]}
+        with patch("tracker.integrations.tmdb.get_season_details", return_value=data):
+            self.assertEqual(tasks.fill_title_after_click(self.show.pk, 1), 1)
+        ep.refresh_from_db()
+        self.assertEqual((ep.name, ep.runtime_minutes), ("Machines", 50))
+
     def test_instant_controls_are_marked_and_every_page_has_the_failure_toast(self):
         self.watch(self.movie)
         html = self.get(self.movie)

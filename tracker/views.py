@@ -1,5 +1,6 @@
 import calendar as calendar_stdlib
 import csv
+import functools
 import hashlib
 import json
 from types import SimpleNamespace
@@ -253,6 +254,26 @@ DISCOVER_RUNTIME_BUCKETS = [
 PROFILE_TIMEZONES = sorted(
     tz for tz in zoneinfo.available_timezones() if "/" in tz and not tz.startswith("Etc/")
 )
+
+
+def _cache_only_click(view):
+    """0.211.0: an instant click (marking one episode or movie, watch again, remove last, rating, lists)
+    never waits for TMDB: it answers from TMDB's cache only and saves at once; whatever wasn't cached
+    (an episode's name, the next episode's dates) is fetched afterwards (tasks.fill_title_after_click),
+    and the page's blocks pick it up when they refresh. "On release date" may wait: it needs the date."""
+
+    @functools.wraps(view)
+    def inner(request, *args, **kwargs):
+        if request.POST.get("when") == "release":
+            return view(request, *args, **kwargs)
+        with tmdb.cache_only() as misses:
+            response = view(request, *args, **kwargs)
+        title_pk = kwargs.get("pk") or live.title_from_post(request, kwargs)
+        if misses and title_pk and getattr(response, "status_code", 500) < 400:
+            _dispatch_sync_task_safely(tasks.fill_title_after_click, [int(title_pk), kwargs.get("season")], timeout=0.05)
+        return response
+
+    return inner
 
 
 def timezone_city(tz):
@@ -3519,6 +3540,7 @@ def _watching_card_oob(request, profile, title):
 @login_required
 @require_POST
 @live.changes("watch")
+@_cache_only_click
 def title_mark_watched(request, pk):
     """The quick "mark as watched" action, used by both the detail page's
     own header button (unwatched state) and the poster card action bar's
@@ -3707,6 +3729,7 @@ def title_resume_watching(request, pk):
 @login_required
 @require_POST
 @live.changes("watch")
+@_cache_only_click
 def title_unmark_last_watched(request, pk):
     """The poster card watched-button popover's "Remove last watched" -
     undoes a single play instead of title_unmark_watched's "clear
@@ -3750,6 +3773,7 @@ def title_unmark_last_watched(request, pk):
 @login_required
 @require_POST
 @live.changes("watch")
+@_cache_only_click
 def episode_mark_watched(request, pk, season, episode_number):
     """The episode browser's per-episode watched button, and the "Watch
     again" item in its own watched-state popover menu
@@ -3859,6 +3883,7 @@ def _episode_watched_button_response(request, profile, title, season, episode_nu
 @login_required
 @require_POST
 @live.changes("watch")
+@_cache_only_click
 def episode_unmark_last_watched(request, pk, season, episode_number):
     """The episode watched popover's "Remove last watched" - undoes a
     single play of this one episode, the episode-scoped counterpart to
@@ -4304,6 +4329,7 @@ def title_rewatch_all_seasons(request, pk):
 @login_required
 @require_POST
 @live.changes("rating", "watch")
+@_cache_only_click
 def title_rate(request, pk):
     """Updates the most recent watch's rating if one exists, otherwise
     rating implies a watch (same as clicking a star on Trakt logs the
@@ -4344,6 +4370,7 @@ def _back_to_title(request, pk):
 @login_required
 @require_POST
 @live.changes("rating", "watch")
+@_cache_only_click
 def title_clear_rating(request, pk):
     """"Clear rating": takes this profile's score off the show - every watch
     of it that carries one. The watches themselves stay."""
@@ -6177,6 +6204,7 @@ def _list_action_redirect(request, list_id):
 @login_required
 @require_POST
 @live.changes("list", title_from=live.title_from_post)
+@_cache_only_click
 def add_to_list(request, list_id):
     response = _add_to_list(request, list_id)
     if request.headers.get("X-Spool-Overlay") and response.status_code in (200, 302):
@@ -6215,6 +6243,7 @@ def _add_to_list(request, list_id):
 @login_required
 @require_POST
 @live.changes("list", title_from=live.title_from_post)
+@_cache_only_click
 def remove_from_list(request, list_id):
     profile = Profile.objects.filter(user=request.user).first()
     watchlist = get_object_or_404(WatchList, pk=list_id)
