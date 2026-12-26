@@ -8,6 +8,10 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+### Planned
+- Exact anime times for later seasons: follow AniList's season links by id
+  from the stored MyAnimeList id to the season that is airing.
+
 ## [0.210.0] - 2026-12-26
 
 ### Added
@@ -29,7 +33,10 @@ migration/env step or breaking an existing workflow.
   tonight. The same start and end time is not saved: the form keeps what
   you typed and says why next to the field.
 - Exact air times for anime that only had a date, from AniList's airing
-  schedule (once a night, no key, matched by MyAnimeList id only).
+  schedule (once a night, no key, matched by MyAnimeList id only). For now
+  this mostly works for first seasons: a show's stored MyAnimeList id is
+  usually its first season's, and AniList keeps each later season as a
+  separate entry, so later seasons keep just the date. Nothing is guessed.
 
 ### Changed
 - Home, Movies/TV/Anime and title page heroes are a little taller, and the
