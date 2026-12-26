@@ -7111,6 +7111,23 @@ def _attach_last_activity(profiles, viewer):
             p.last_activity = f"Last watched {local.day} {local:%b %Y}."
 
 
+def _schedule_settings_context(request, profile):
+    """Settings > My schedule. After a refused save (the same start and end
+    time) the form shows once more as it was typed, with the message - see
+    schedule_views.schedule_save; nothing of it was saved."""
+    from django.http import QueryDict
+
+    refused = request.session.pop(schedule_views.FORM_SESSION_KEY, None)
+    if refused:
+        post = QueryDict(mutable=True)
+        for key, values in (refused.get("post") or {}).items():
+            post.setlist(key, values)
+        return schedule_views._settings_context(
+            profile, schedule_views.typed_plan(profile, post), refused.get("errors") or {}
+        )
+    return schedule_views._settings_context(profile, planner.get_plan(profile))
+
+
 def _settings_page_context(request, profile):
     """Shared context for the merged Settings/My Profile/Admin Dashboard
     page - settings_view, my_profile, and admin_dashboard all render the
@@ -7127,7 +7144,7 @@ def _settings_page_context(request, profile):
     context = {
         "profile": profile,
         "notification_table": notification_prefs.table(profile),
-        "schedule_settings": schedule_views._settings_context(profile, planner.get_plan(profile)),
+        "schedule_settings": _schedule_settings_context(request, profile),
         # "Your week with this" (mockup 33): the stored plan only, never replanned here.
         "schedule_upcoming": planner.upcoming(profile),
         "schedule_time_format": schedule_views._time_format_str(profile),

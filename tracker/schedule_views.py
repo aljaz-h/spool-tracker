@@ -2,6 +2,7 @@
 and the slot buttons. The logic lives in tracker/planner.py; these views
 only parse requests and hand it the profile."""
 
+import copy
 import datetime
 from datetime import date, timedelta
 
@@ -57,7 +58,34 @@ def _sync_sources(profile):
     return rows
 
 
-def _weekday_row(plan, index, name, day_windows):
+SAME_TIME_ERROR = "Start and end can't be the same time. For time past midnight, end earlier, like 22:00 to 01:00."
+FORM_SESSION_KEY = "spool_schedule_form"
+
+
+def _window_errors(post):
+    """{"window" or "day_<n>": message} for each window posted with the same
+    start and end. Such a form is not saved; it comes back with the message
+    next to the field and what was typed still in it."""
+    errors = {}
+    pairs = [("window", "window_start", "window_end")] + [(f"day_{i}", f"day_start_{i}", f"day_end_{i}") for i in range(7)]
+    for key, a, b in pairs:
+        start, end = planner.parse_time(post.get(a)), planner.parse_time(post.get(b))
+        if start and end and start == end:
+            errors[key] = SAME_TIME_ERROR
+    return errors
+
+
+def typed_plan(profile, post):
+    """An unsaved copy of the plan with the posted settings on it, to show a
+    refused form again as it was typed."""
+    plan = copy.copy(planner.get_plan(profile))
+    _parse_settings(plan, post, profile, save=False)
+    if post.get("from") == "settings":
+        plan.enabled = post.get("enabled") == "1"
+    return plan
+
+
+def _weekday_row(plan, index, name, day_windows, errors=None):
     """One day of Settings > My schedule (mockup 33): whether it's planned and
     its times. A day without its own times shows the usual window."""
     own = day_windows.get(str(index)) or ["", ""]
@@ -72,19 +100,21 @@ def _weekday_row(plan, index, name, day_windows):
         "eff_start": eff[0],
         "eff_end": eff[1],
         "own_time": eff != usual,
+        "error": (errors or {}).get(f"day_{index}", ""),
     }
 
 
-def _settings_context(profile, plan):
+def _settings_context(profile, plan, errors=None):
     day_windows = plan.day_windows or {}
     return {
         "plan": plan,
+        "errors": errors or {},
         "mode_choices": SchedulePlan.Mode.choices,
         "list_choices": planner.list_choices(profile, plan),
         "media_choices": SchedulePlan.Media.choices,
         "order_choices": SchedulePlan.Order.choices,
         "focus_choices": planner.focus_choices(profile, plan),
-        "weekday_rows": [_weekday_row(plan, index, name, day_windows) for index, name in enumerate(planner.WEEKDAYS)],
+        "weekday_rows": [_weekday_row(plan, index, name, day_windows, errors) for index, name in enumerate(planner.WEEKDAYS)],
     }
 
 
@@ -157,7 +187,7 @@ def _summary(week, tonight, days, now_day):
     }
 
 
-def _pane_context(request, profile, error=""):
+def _pane_context(request, profile, error="", form_plan=None, form_errors=None):
     days = DAY_CHOICES.get(request.GET.get("days") or request.POST.get("days") or "7", 7)
     now = timezone.now()
     tz = selectors.profile_zoneinfo(profile)
@@ -168,7 +198,9 @@ def _pane_context(request, profile, error=""):
     home = today - timedelta(days=today.weekday()) if days == 7 else today
     context = {
         "profile": profile,
-        "settings": _settings_context(profile, plan),
+        # A refused form shows what was typed (form_plan, unsaved) and why.
+        "settings": _settings_context(profile, form_plan or plan, form_errors),
+        "form_errors": form_errors or {},
         "plan": plan,
         "days": days,
         "day_options": [("7", "Week"), ("3", "3 days"), ("1", "Day")],
@@ -204,12 +236,15 @@ def schedule_pane(request):
     return render(request, "tracker/partials/schedule_pane.html", _pane_context(request, profile))
 
 
-def _parse_settings(plan, post, profile):
+def _parse_settings(plan, post, profile, save=True):
     """Writes the posted settings onto plan; unknown or malformed values
-    keep what was there."""
-    visible = {str(wl.id): wl for wl, _selected, _count in planner.list_choices(profile, plan)}
-    chosen = [visible[i] for i in post.getlist("lists") if i in visible]
-    plan.source_lists.set(chosen)
+    keep what was there. With save=False nothing is written to the database
+    and a window with the same start and end is kept as typed (to show the
+    form again next to its message)."""
+    if save:
+        visible = {str(wl.id): wl for wl, _selected, _count in planner.list_choices(profile, plan)}
+        chosen = [visible[i] for i in post.getlist("lists") if i in visible]
+        plan.source_lists.set(chosen)
     if post.get("mode") in SchedulePlan.Mode.values:
         plan.mode = post["mode"]
     if post.get("media") in SchedulePlan.Media.values:
@@ -223,17 +258,18 @@ def _parse_settings(plan, post, profile):
     start, end = planner.parse_time(post.get("window_start")), planner.parse_time(post.get("window_end"))
     # An end before the start runs past midnight (22:00 to 01:00); the same
     # time twice is no window and keeps the old one.
-    if planner.valid_window(start, end):
+    if planner.valid_window(start, end) or (not save and start and end):
         plan.window_start, plan.window_end = start, end
     overrides = {}
     for index in range(7):
         a, b = planner.parse_time(post.get(f"day_start_{index}")), planner.parse_time(post.get(f"day_end_{index}"))
-        if planner.valid_window(a, b) and (a, b) != (plan.window_start, plan.window_end):
+        if (planner.valid_window(a, b) or (not save and a and b)) and (a, b) != (plan.window_start, plan.window_end):
             # A day on the usual window needs no times of its own.
             overrides[str(index)] = [a.strftime("%H:%M"), b.strftime("%H:%M")]
     plan.day_windows = overrides
-    plan.dirty = True
-    plan.save()
+    if save:
+        plan.dirty = True
+        plan.save()
 
 
 @login_required
@@ -244,6 +280,17 @@ def schedule_save(request):
     switch) and goes back there with a message."""
     profile = _profile(request)
     plan = planner.get_plan(profile)
+    errors = _window_errors(request.POST)
+    if errors:
+        # Nothing is saved: the form comes back as typed, with the message.
+        if request.POST.get("from") == "settings":
+            request.session[FORM_SESSION_KEY] = {"post": {k: request.POST.getlist(k) for k in request.POST if k != "csrfmiddlewaretoken"}, "errors": errors}
+            messages.error(request, "Not saved. Start and end can't be the same time.")
+            return redirect(f"{reverse('settings')}?tab=schedule")
+        return render(
+            request, "tracker/partials/schedule_pane.html",
+            _pane_context(request, profile, form_plan=typed_plan(profile, request.POST), form_errors=errors),
+        )
     _parse_settings(plan, request.POST, profile)
     if request.POST.get("from") == "settings":
         plan.enabled = request.POST.get("enabled") == "1"
@@ -263,6 +310,13 @@ def schedule_toggle(request):
     profile = _profile(request)
     plan = planner.get_plan(profile)
     if request.POST.get("setup"):
+        errors = _window_errors(request.POST)
+        if errors:
+            # Not turned on: the setup form comes back as typed, with the message.
+            return render(
+                request, "tracker/partials/schedule_pane.html",
+                _pane_context(request, profile, form_plan=typed_plan(profile, request.POST), form_errors=errors),
+            )
         _parse_settings(plan, request.POST, profile)
     plan.enabled = request.POST.get("enabled") == "1"
     plan.dirty = True

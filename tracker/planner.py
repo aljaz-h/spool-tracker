@@ -1112,7 +1112,6 @@ def household_guide(viewer, profiles, day=None, now=None):
     Returns None when no shown member has a schedule turned on."""
     now = now or timezone.now()
     tz = selectors.profile_zoneinfo(viewer)
-    day = day or now.astimezone(tz).date()
     shown = [p for p in profiles if p.pk == viewer.pk or p.share_activity]
     plans = {
         plan.profile_id: plan
@@ -1120,13 +1119,26 @@ def household_guide(viewer, profiles, day=None, now=None):
     }
     if not plans:
         return None
-    day_start, day_end = _at(day, datetime.time(0, 0), tz), _at(day + timedelta(days=1), datetime.time(0, 0), tz)
+    is_tonight = day is None or day == now.astimezone(tz).date()
+    if day is None:
+        day = now.astimezone(tz).date()
+        # At 00:30 while someone's 22:00 to 01:00 is still open, tonight is
+        # still last evening.
+        yesterday = day - timedelta(days=1)
+        if any(evening_range(plan, yesterday, tz)[1] > now for plan in plans.values()):
+            day = yesterday
+    # Each member's evening: midnight to midnight, but a window past midnight
+    # keeps its blocks after it (evening_range).
+    ranges = {pk: evening_range(plan, day, tz) for pk, plan in plans.items()}
     slots = list(
-        ScheduledSlot.objects.filter(profile_id__in=plans, start__gte=day_start, start__lt=day_end)
+        ScheduledSlot.objects.filter(
+            profile_id__in=plans, start__gte=min(r[0] for r in ranges.values()), start__lt=max(r[1] for r in ranges.values())
+        )
         .exclude(status=ScheduledSlot.Status.MOVED)
         .select_related("title")
         .prefetch_related("episodes")
     )
+    slots = [s for s in slots if ranges[s.profile_id][0] <= s.start < ranges[s.profile_id][1]]
     rows = []
     for profile in shown:
         plan = plans.get(profile.pk)
@@ -1147,19 +1159,23 @@ def household_guide(viewer, profiles, day=None, now=None):
             views.append(view)
         rows.append({"profile": profile, "window": window, "slots": views})
 
-    # The hour range drawn: every window and block, rounded out to whole hours.
-    starts = [r["window"][0].hour for r in rows if r["window"]] + [v["start"].hour for r in rows for v in r["slots"]]
-    ends = [
-        (t.hour + (1 if t.minute else 0))
-        for t in [r["window"][1] for r in rows if r["window"] and r["window"][1] > r["window"][0]]
-        + [v["end"].timetz() for r in rows for v in r["slots"] if v["end"].date() == day]
-    ]
-    first = min(starts) if starts else 18
-    last = max(ends) if ends else 23
-    if any(v["end"].date() > day for r in rows for v in r["slots"]) or any(
-        r["window"] and r["window"][1] <= r["window"][0] for r in rows
-    ):
-        last = 24
+    def minutes_of(moment):
+        # Minutes from the evening's midnight; after midnight runs past 24:00.
+        return (moment.date() - day).days * 24 * 60 + moment.hour * 60 + moment.minute
+
+    for row in rows:
+        if row["window"]:
+            a = row["window"][0].hour * 60 + row["window"][0].minute
+            row["free_minutes"] = (a, a + window_minutes(row["window"]))
+        for v in row["slots"]:
+            v["minutes"] = (minutes_of(v["start"]), minutes_of(v["end"]))
+
+    # The hour range drawn: every window and block, rounded out to whole
+    # hours - past midnight when one runs into the night (to its real end).
+    starts = [r["free_minutes"][0] for r in rows if r["window"]] + [v["minutes"][0] for r in rows for v in r["slots"]]
+    ends = [r["free_minutes"][1] for r in rows if r["window"]] + [v["minutes"][1] for r in rows for v in r["slots"]]
+    first = min(starts) // 60 if starts else 18
+    last = -(-max(ends) // 60) if ends else 23
     last = max(last, first + 1)
     span = (last - first) * 60
 
@@ -1168,16 +1184,13 @@ def household_guide(viewer, profiles, day=None, now=None):
 
     for row in rows:
         if row["window"]:
-            s, e = row["window"]
-            a = s.hour * 60 + s.minute
-            b = a + window_minutes(row["window"])  # past midnight: clipped at the row's end by pct
+            a, b = row["free_minutes"]
             row["free"] = {"left": pct(a), "width": pct(b) - pct(a)}
         for v in row["slots"]:
-            a = v["start"].hour * 60 + v["start"].minute
-            b = (24 * 60) if v["end"].date() > day else v["end"].hour * 60 + v["end"].minute
+            a, b = v["minutes"]
             v["left"], v["width"] = pct(a), pct(b) - pct(a)
-    hours = [{"label": f"{h:02d}:00", "left": pct(h * 60)} for h in range(first, last)]
-    return {"day": day, "rows": rows, "hours": hours}
+    hours = [{"label": f"{h % 24:02d}:00", "left": pct(h * 60)} for h in range(first, last)]
+    return {"day": day, "is_tonight": is_tonight, "rows": rows, "hours": hours}
 
 
 def remaining_minutes(profile, plan, now=None):

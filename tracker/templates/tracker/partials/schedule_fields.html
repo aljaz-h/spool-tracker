@@ -82,16 +82,17 @@
               <span>{{ row.name }}</span>
             </label>
             <div class="sch-free-times" x-show="on"{% if not row.free %} x-cloak{% endif %}>
-              <input type="text" data-picker="time" name="day_start_{{ row.index }}" value="{{ row.eff_start }}" x-model="s" class="sch-time" aria-label="{{ row.name }} from">
+              <input type="text" data-picker="time" name="day_start_{{ row.index }}" value="{{ row.eff_start }}" x-model="s" class="sch-time" aria-label="{{ row.name }} from"{% if row.error %} aria-invalid="true" aria-describedby="sch-day-error-{{ row.index }}"{% endif %}>
               <span class="text-ink-dim text-[13px]">to</span>
-              <input type="text" data-picker="time" name="day_end_{{ row.index }}" value="{{ row.eff_end }}" x-model="e" class="sch-time" aria-label="{{ row.name }} until">
+              <input type="text" data-picker="time" name="day_end_{{ row.index }}" value="{{ row.eff_end }}" x-model="e" class="sch-time" aria-label="{{ row.name }} until"{% if row.error %} aria-invalid="true" aria-describedby="sch-day-error-{{ row.index }}"{% endif %}>
               <span class="sch-free-note" x-show="s !== '{{ plan.window_start|time:'H:i' }}' || e !== '{{ plan.window_end|time:'H:i' }}'"{% if not row.own_time %} x-cloak{% endif %}>Own time</span>
             </div>
+            {% if row.error %}<p class="sch-field-error" id="sch-day-error-{{ row.index }}" role="alert">{{ row.error }}</p>{% endif %}
             <span class="sch-free-note" x-show="!on"{% if row.free %} x-cloak{% endif %}>Not planned</span>
           </div>
         {% endfor %}
       </div>
-      <p class="text-[11.5px] text-ink-faint mt-2">A window has to end by midnight. Turn a day off to plan nothing on it.</p>
+      <p class="text-[11.5px] text-ink-faint mt-2">A window can run past midnight, like 22:00 to 01:00. Turn a day off to plan nothing on it.</p>
     </div>
   {% else %}
   <div>
@@ -109,22 +110,24 @@
   <div>
     <div class="sch-eyebrow mb-1.5">Window</div>
     <div class="flex items-center gap-2">
-      <input type="text" data-picker="time" name="window_start" value="{{ plan.window_start|time:'H:i' }}" class="sch-time" aria-label="Free from">
+      <input type="text" data-picker="time" name="window_start" value="{{ plan.window_start|time:'H:i' }}" class="sch-time" aria-label="Free from"{% if settings.errors.window %} aria-invalid="true" aria-describedby="sch-window-error"{% endif %}>
       <span class="text-ink-dim text-[12px]">to</span>
-      <input type="text" data-picker="time" name="window_end" value="{{ plan.window_end|time:'H:i' }}" class="sch-time" aria-label="Free until">
+      <input type="text" data-picker="time" name="window_end" value="{{ plan.window_end|time:'H:i' }}" class="sch-time" aria-label="Free until"{% if settings.errors.window %} aria-invalid="true" aria-describedby="sch-window-error"{% endif %}>
     </div>
+    {% if settings.errors.window %}<p class="sch-field-error" id="sch-window-error" role="alert">{{ settings.errors.window }}</p>{% endif %}
     {% if not setup %}
-      <details class="mt-2 group">
+      <details class="mt-2 group"{% for row in settings.weekday_rows %}{% if row.error %} open{% endif %}{% endfor %}>
         <summary class="text-[13px] text-ink-dim cursor-pointer hover:text-base-content select-none min-h-11 flex items-center">Different times on some days</summary>
         <div class="mt-2 flex flex-col gap-1.5">
           {% for row in settings.weekday_rows %}
             {% if row.free %}
               <div class="flex items-center gap-2 text-[12px]">
                 <span class="w-8 text-ink-dim">{{ row.name }}</span>
-                <input type="text" data-picker="time" name="day_start_{{ row.index }}" value="{{ row.start }}" class="sch-time" aria-label="{{ row.name }} from">
+                <input type="text" data-picker="time" name="day_start_{{ row.index }}" value="{{ row.start }}" class="sch-time" aria-label="{{ row.name }} from"{% if row.error %} aria-invalid="true" aria-describedby="sch-day-error-{{ row.index }}"{% endif %}>
                 <span class="text-ink-faint">to</span>
-                <input type="text" data-picker="time" name="day_end_{{ row.index }}" value="{{ row.end }}" class="sch-time" aria-label="{{ row.name }} until">
+                <input type="text" data-picker="time" name="day_end_{{ row.index }}" value="{{ row.end }}" class="sch-time" aria-label="{{ row.name }} until"{% if row.error %} aria-invalid="true" aria-describedby="sch-day-error-{{ row.index }}"{% endif %}>
               </div>
+              {% if row.error %}<p class="sch-field-error" id="sch-day-error-{{ row.index }}" role="alert">{{ row.error }}</p>{% endif %}
             {% endif %}
           {% endfor %}
           <p class="text-[11.5px] text-ink-faint">Leave both blank to use the window above.</p>

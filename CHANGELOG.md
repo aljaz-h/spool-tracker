@@ -24,8 +24,10 @@ migration/env step or breaking an existing workflow.
   recommendation keeps it hidden until it is opened.
 - My schedule accepts free time past midnight, such as 22:00 to 01:00, for
   the usual window and for single days. The time belongs to the evening it
-  starts on, everywhere: the week, Tonight, Tonight at home, the finish
-  line and Who's watching tonight.
+  starts on, everywhere: the week, Tonight, Tonight at home (a block after
+  midnight is drawn to its real end), the finish line and Who's watching
+  tonight. The same start and end time is not saved: the form keeps what
+  you typed and says why next to the field.
 - Exact air times for anime that only had a date, from AniList's airing
   schedule (once a night, no key, matched by MyAnimeList id only).
 

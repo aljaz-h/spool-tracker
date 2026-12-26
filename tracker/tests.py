@@ -35035,6 +35035,33 @@ class OvernightWindowTests(PlannerTestBase):
         self.assertEqual(week["hours"][-1]["label"], 1)
         self.assertEqual(week["hours"][-1]["hour"], 25)
 
+    def test_tonight_at_home_draws_a_block_to_its_real_end_after_midnight(self):
+        title = self.add_movie("Late One", 120)
+        start = _dt.datetime(2026, 10, 26, 23, 30, tzinfo=self.tz)
+        _ScheduledSlot.objects.create(profile=self.profile, title=title, start=start, end=start + timedelta(minutes=120))
+        guide = _planner.household_guide(self.profile, [self.profile], now=self.now)
+        row = guide["rows"][0]
+        self.assertEqual(guide["day"], _dt.date(2026, 10, 26))
+        self.assertEqual([h["label"] for h in guide["hours"]][-2:], ["00:00", "01:00"])
+        block = row["slots"][0]
+        self.assertEqual(block["minutes"], (23 * 60 + 30, 25 * 60 + 30))
+        # Not cut at midnight: it ends at the right edge (01:30 rounds the range out to 02:00).
+        self.assertEqual(block["left"] + block["width"], round((25 * 60 + 30 - 22 * 60) * 100 / (4 * 60), 3))
+        self.assertEqual(row["free"]["left"] + row["free"]["width"], 75.0)  # 01:00 of 22:00 to 02:00
+
+    def test_tonight_at_home_at_half_past_midnight_is_last_evening(self):
+        title = self.add_movie("Late One", 120)
+        start = _dt.datetime(2026, 10, 26, 23, 30, tzinfo=self.tz)
+        _ScheduledSlot.objects.create(profile=self.profile, title=title, start=start, end=start + timedelta(minutes=120))
+        now = _dt.datetime(2026, 10, 27, 0, 30, tzinfo=self.tz)
+        guide = _planner.household_guide(self.profile, [self.profile], now=now)
+        self.assertEqual(guide["day"], _dt.date(2026, 10, 26))
+        self.assertTrue(guide["is_tonight"])
+        self.assertEqual(len(guide["rows"][0]["slots"]), 1)
+        # Once that window has closed, tonight is the new day.
+        later = _dt.datetime(2026, 10, 27, 2, 0, tzinfo=self.tz)
+        self.assertEqual(_planner.household_guide(self.profile, [self.profile], now=later)["day"], _dt.date(2026, 10, 27))
+
     def test_free_evening_for_watching_together_counts_past_midnight(self):
         from tracker import watch_together
 
@@ -35069,6 +35096,49 @@ class OvernightWindowSaveTests(TestCase):
         plan = self.save(window_start="22:00", window_end="22:00", day_start_5="20:00", day_end_5="20:00")
         self.assertEqual((plan.window_start, plan.window_end), (_dt.time(19, 0), _dt.time(22, 30)))
         self.assertEqual(plan.day_windows, {})
+
+    def test_the_same_time_is_shown_next_to_the_field_and_kept_as_typed(self):
+        # Calendar -> Plan settings (htmx): nothing saved, the form comes back.
+        before = _planner.get_plan(self.profile)
+        response = self.client.post(reverse("schedule_save"), {
+            "free_days": ["0", "5"], "mode": "auto", "media": "movie", "order": "list",
+            "window_start": "21:15", "window_end": "21:15", "days": "7",
+        })
+        html = response.content.decode()
+        self.assertIn('id="sch-window-error"', html)
+        self.assertIn("Start and end can&#x27;t be the same time.", html)
+        self.assertIn('name="window_start" value="21:15"', html)
+        self.assertIn('name="window_end" value="21:15"', html)
+        self.assertIn('aria-invalid="true"', html)
+        after = _planner.get_plan(self.profile)
+        after.refresh_from_db()
+        self.assertEqual((after.window_start, after.window_end, after.media), (before.window_start, before.window_end, before.media))
+
+    def test_the_same_time_on_one_day_is_shown_on_the_settings_page(self):
+        response = self.client.post(reverse("schedule_save"), {
+            "from": "settings", "enabled": "1", "free_days": ["0", "5"], "mode": "auto", "media": "all", "order": "list",
+            "window_start": "19:00", "window_end": "22:30", "day_start_5": "20:00", "day_end_5": "20:00",
+        })
+        self.assertEqual(response.status_code, 302)
+        html = self.client.get(response["Location"]).content.decode()
+        self.assertIn('id="sch-day-error-5"', html)
+        self.assertIn('name="day_start_5" value="20:00"', html)
+        self.assertIn('name="day_end_5" value="20:00"', html)
+        self.assertIn("Not saved.", html)
+        # Shown once: a fresh load is back to what is saved.
+        self.assertNotIn('id="sch-day-error-5"', self.client.get(response["Location"]).content.decode())
+        self.assertEqual(_planner.get_plan(self.profile).day_windows, {})
+
+    def test_first_time_setup_with_the_same_time_is_not_turned_on(self):
+        response = self.client.post(reverse("schedule_toggle"), {
+            "enabled": "1", "setup": "1", "free_days": ["0"], "mode": "auto", "window_start": "20:00", "window_end": "20:00",
+        })
+        html = response.content.decode()
+        self.assertIn('id="sch-window-error"', html)
+        self.assertIn('<details class="sch-off-setup" open>', html)
+        plan = _planner.get_plan(self.profile)
+        plan.refresh_from_db()
+        self.assertFalse(plan.enabled)
 
     def test_the_week_shows_it_as_22_to_01(self):
         self.save(window_start="22:00", window_end="01:00")

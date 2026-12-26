@@ -14237,6 +14237,17 @@ html.sq-lock {
   gap: 0.625rem 0.75rem;
   min-height: 2.75rem;
 }
+/* A window refused for the same start and end (0.210.0): the message sits
+   right under the fields, on its own line in a day's row. */
+.sch-field-error {
+  flex-basis: 100%;
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--color-error);
+}
+.sch-free-day .sch-field-error { margin-top: 0; }
+.sch-time[aria-invalid="true"] { border-color: var(--color-error); }
 .sch-free-toggle {
   display: inline-flex;
   align-items: center;
