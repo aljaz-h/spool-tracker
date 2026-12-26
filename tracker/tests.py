@@ -27664,7 +27664,9 @@ class HistoryDayGroupTotalDurationTests(TestCase):
 
         user = User.objects.create_user("daydurationuser", password="pass12345")
         self.profile = Profile.objects.create(user=user, display_name="DayDurationUser")
-        self.now = timezone.now()
+        # Midday, not the real clock: "now - 5 minutes" is yesterday in the
+        # first minutes after midnight.
+        self.now = timezone.make_aware(_dt.datetime(2026, 10, 28, 12, 0))
 
     def test_sums_movie_and_episode_runtimes_for_the_day(self):
         movie = Title.objects.create(media_type=MediaType.MOVIE, name="Fathom", year=2020, runtime_minutes=100)
@@ -28001,7 +28003,9 @@ class HistoryTileDeleteButtonsTests(TestCase):
 
         self.user = User.objects.create_user("deletebuttonviewer", password="pass12345")
         self.profile = Profile.objects.create(user=self.user, display_name="DeleteButtonViewer")
-        self.now = timezone.now()
+        # Midday, not the real clock: plays a few minutes apart must land on
+        # one day to form a group, which fails just after midnight.
+        self.now = timezone.make_aware(_dt.datetime(2026, 10, 28, 12, 0))
         self.client.login(username="deletebuttonviewer", password="pass12345")
 
     def test_single_tile_delete_button_is_not_hover_gated(self):
