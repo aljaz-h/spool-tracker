@@ -146,7 +146,7 @@
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
           hx-confirm="Mark every canon episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched, skipping filler/recap?" data-confirm-label="Mark canon watched" data-confirm-tone="neutral"
           class="menu-opt"
-        ><span class="menu-opt-text">Season watched, canon only</span>
+        ><span class="menu-opt-text">Season watched, canon only<span class="menu-opt-sub">Skips filler and recaps</span></span>
         </button>
       {% endif %}
 
@@ -174,7 +174,7 @@
             hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
             hx-confirm="Mark every canon episode of every season of “{{ episodes_title_name }}” as watched, skipping filler/recap? This can take a moment for shows with many seasons." data-confirm-label="Mark canon watched" data-confirm-tone="neutral"
             class="menu-opt"
-          ><span class="menu-opt-text">All watched, canon only</span>
+          ><span class="menu-opt-text">All watched, canon only<span class="menu-opt-sub">Skips filler and recaps</span></span>
           </button>
         {% endif %}
       {% endif %}

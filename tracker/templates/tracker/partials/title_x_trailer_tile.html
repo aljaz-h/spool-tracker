@@ -1,13 +1,15 @@
 {% comment %}
-  context: trailer, poster_seed, pending, oob. The hero's Trailer action tile (display:contents wrapper: the tile stays a flex item of the action row).
+  context: trailer, poster_seed, pending, oob. The hero's Trailer button (display:contents wrapper: it stays a flex item of the action row).
+  0.210.3 (mockup 52): a round 44px button with the outline YouTube icon, always last in the row. While the extras load it is a
+  44px circle of skeleton, so nothing moves when the button arrives; without a trailer the circle goes and nothing is left.
 {% endcomment %}
 {% load icons %}
 <div id="tl-trailer-tile" class="contents" {% if oob %}hx-swap-oob="true"{% endif %}>
 {% if pending %}
-  <div class="flex-1 min-w-0" x-show="!extrasFailed" aria-hidden="true"><div class="skel w-full h-full min-h-[3.25rem] rounded-lg"></div></div>
+  <div class="tl-ibtn-skel" x-show="!extrasFailed" aria-hidden="true"><div class="skel"></div></div>
 {% elif trailer %}
-  <div class="flex-1 min-w-0">
-    <button type="button" onclick="openTrailerModal('trailer-modal-{{ poster_seed }}', this)" class="atile">{% icon "play" %}<span>Trailer</span></button>
+  <div class="flex-none">
+    <button type="button" onclick="openTrailerModal('trailer-modal-{{ poster_seed }}', this)" class="atile tl-ibtn tl-tip" aria-label="Watch trailer" data-tip="Watch trailer">{% icon "youtube-logo" %}</button>
   </div>
 {% endif %}
 </div>

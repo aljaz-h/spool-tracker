@@ -1,5 +1,6 @@
 {% load icons tracker_extras %}
-{# context: title (Title), my_lists (list of WatchList), in_list_ids (set of watchlist pk) #}
+{# context: title (Title), my_lists (list of WatchList), in_list_ids (set of watchlist pk), list_main (bool: a movie not out yet and not watched, views._awaiting_release - then this is the main button, an amber "Add to list" pill, grey "On 1 list" once it is on one) #}
+{# 0.210.3 (mockup 52): otherwise a round 44px icon button, amber when the title is on a list, named by aria-label and a tooltip. #}
 {% comment %}
 Same fixed/getBoundingClientRect() popover as poster_card_list_popover.html
 (same header+icon-row layout too - see that template's own comment), just
@@ -17,13 +18,25 @@ one, after a click - see views._render_title_detail_list_popover.
     this.$nextTick(() => window.positionPopover(button, this.$refs.panel, 288, false));
   },
 }">
+  {% if list_main %}
   <button
     type="button"
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    class="atile {% if in_list_ids %}atile-accent{% endif %}" :class="open && 'atile-open'"
+    class="atile tl-main-list {% if not in_list_ids %}atile-next{% endif %}" :class="open && 'ring-2 ring-white/40'"
   >{% icon "list-checks" %}<span>{% if in_list_ids %}On {{ in_list_ids|length }} list{{ in_list_ids|length|pluralize }}{% else %}Add to list{% endif %}</span></button>
+  {% else %}
+  <button
+    type="button"
+    @click="togglePanel($el)"
+    :aria-expanded="open.toString()"
+    aria-haspopup="true"
+    aria-label="{% if in_list_ids %}On {{ in_list_ids|length }} list{{ in_list_ids|length|pluralize }}{% else %}Add to list{% endif %}"
+    data-tip="{% if in_list_ids %}On {{ in_list_ids|length }} list{{ in_list_ids|length|pluralize }}{% else %}Add to list{% endif %}"
+    class="atile tl-ibtn tl-tip{% if in_list_ids %} is-on{% endif %}" :class="open && 'atile-open'"
+  >{% icon "list-checks" %}</button>
+  {% endif %}
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"

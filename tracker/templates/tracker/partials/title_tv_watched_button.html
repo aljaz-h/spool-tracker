@@ -3,6 +3,12 @@
 done: green "Watched" only when the show is finished or you are all caught up - the progress card's own state (progress_state: caught_up / finished) when TMDB gave one, else the old COMPLETED-progress flag (show_completed). Anything partway through is the blue "Watching".
 {% endcomment %}
 {% if progress_state %}{% if progress_state == "caught_up" or progress_state == "finished" %}{% firstof "1" as done %}{% endif %}{% elif show_completed %}{% firstof "1" as done %}{% endif %}
+{% comment %}
+0.210.3 (mockup 52): a grey status button with an arrow - Watching (blue play), Caught up or Finished (green check),
+Dropped (x). A show not started has no status button: its main button is "Mark S1E1 watched" (next_ep), and marking a
+season or the whole show is in the episode list's season menu. The wrapper stays (hidden) so the OOB swap always has a
+target. Without a first episode to offer (no season data), a grey "Not started" keeps this menu reachable.
+{% endcomment %}
 {# context: title (Title, TV/anime), watch_count (int - selectors.title_watch_count: the least-rewatched locally-known episode's own play count), show_completed (bool - whether the whole show has a COMPLETED WatchProgress, drives the popover's mark-vs-rewatch wording), season_cards (list, from views._episode_panel_context - {"number", "total_episodes", "watched_count", ...} per season, drives the popover's own per-season rows), oob (bool, optional - true when appended to another response as an hx-swap-oob fragment, see views._hero_watched_button_oob) #}
 {% comment %}
 The header's "Watched" control for a show/anime - same visual/popover
@@ -30,6 +36,9 @@ already uses elsewhere (Dashboard/Discover/similar rows) - a blue play
 icon + "Watching" while watched but not COMPLETED, the green check only
 once show_completed is actually true.
 {% endcomment %}
+{% if watch_count == 0 and progress.status != "dropped" and next_ep %}
+<div class="hidden" id="tv-watched-wrap-{{ title.pk }}" {% if oob %}hx-swap-oob="true"{% endif %}></div>
+{% else %}
 <div class="relative flex-1 min-w-0" id="tv-watched-wrap-{{ title.pk }}" {% if oob %}hx-swap-oob="true"{% endif %} x-data="{
   open: false,
   togglePanel(button) {
@@ -43,9 +52,9 @@ once show_completed is actually true.
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    class="atile {% if watch_count > 0 %}{% if done %}atile-green{% else %}atile-primary{% endif %}{% endif %}"
+    class="atile tl-status {% if progress.status == "dropped" %}is-dropped{% elif watch_count == 0 %}is-idle{% elif done %}atile-green{% else %}atile-primary{% endif %}"
     :class="open && 'ring-2 ring-white/40'"
-  >{% if progress.status == "dropped" %}{% icon "circle-x" %}<span>Dropped</span>{% elif watch_count > 0 %}{% if done %}{% icon "check" %}<span>Watched{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span>{% else %}{% icon "play" %}<span>Watching{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span>{% endif %}{% else %}{% icon "check" %}<span>Mark watched</span>{% endif %}</button>
+  >{% if progress.status == "dropped" %}{% icon "x" %}<span>Dropped</span>{% elif watch_count == 0 %}<span>Not started</span>{% elif done %}{% icon "check" %}<span>{% if progress_state == "caught_up" %}Caught up{% else %}Finished{% endif %}</span>{% else %}{% icon "play-fill" %}<span>Watching</span>{% endif %}{% icon "chevron-down" "tl-chev" %}</button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
@@ -54,3 +63,4 @@ once show_completed is actually true.
     {% include "tracker/partials/tv_watched_menu_panel.html" with title=title show_completed=show_completed season_cards=season_cards %}
   </div>
 </div>
+{% endif %}

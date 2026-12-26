@@ -27,8 +27,8 @@ back after a menu action taken from here.
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    class="atile atile-green" :class="open && 'ring-2 ring-white/40'"
-  >{% icon "check" %}<span>Watched{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span></button>
+    class="atile tl-status atile-green" :class="open && 'ring-2 ring-white/40'"
+  >{% icon "check" %}<span>Watched{% if watch_count > 1 %}<span class="tl-times"> {{ watch_count }} times</span>{% endif %}</span>{% icon "chevron-down" "tl-chev" %}</button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"

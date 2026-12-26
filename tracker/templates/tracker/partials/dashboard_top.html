@@ -12,16 +12,22 @@
         <div class="dash-hero-art">{% hero_img hero.art %}</div>
         <div class="page w-full dash-hero-inner">
           <div class="dash-hero-body">
-            <p class="dash-hero-eyebrow">{{ hero.eyebrow }}</p>
             <h1 id="dash-hero-title" class="dash-hero-title"><a href="{% url 'title_detail' title.pk %}">{{ title.name }}</a></h1>
             <div class="dash-hero-meta">
               {% if hero.score %}<span class="dash-hero-score" title="TMDB score">{{ hero.score }}</span>{% endif %}
               {% if hero.year %}<span>{{ hero.year }}</span>{% endif %}
-              {% if hero.season_label %}<span>{{ hero.season_label }}</span>{% endif %}
               {% if hero.runtime %}<span>{{ hero.runtime }}</span>{% endif %}
               {% if hero.genres %}<span>{{ hero.genres }}</span>{% endif %}
             </div>
             {% if hero.overview %}<p class="dash-hero-overview">{{ hero.overview }}</p>{% endif %}
+            {% if hero.next_ep %}{% with ep=hero.next_ep %}
+              {# The next episode, one line: the name is cut with "..." (full name in the tooltip), the length always shows. #}
+              <p class="dash-hero-next">
+                <span class="sr-only">Next episode: {{ ep.code }}{% if ep.name %} {{ ep.name }}{% endif %}{% if ep.minutes %}, {{ ep.minutes }} minutes{% endif %}</span>
+                <span class="dash-hero-next-ep" aria-hidden="true"{% if ep.name %} title="{{ ep.code }} {{ ep.name }}"{% endif %}>{{ ep.code }}{% if ep.name %} {{ ep.name }}{% endif %}</span>
+                {% if ep.minutes %}<span class="dash-hero-next-len" aria-hidden="true">{{ ep.minutes }} min</span>{% endif %}
+              </p>
+            {% endwith %}{% endif %}
             {% if hero.season_total %}
               <div class="dash-hero-progress">
                 <div class="progress-track" role="progressbar" aria-label="Season {{ item.season }} progress" aria-valuemin="0" aria-valuemax="{{ hero.season_total }}" aria-valuenow="{{ hero.season_done }}"><div class="progress-fill progress-fill-amber" style="width: {{ hero.season_percent }}%"></div></div>

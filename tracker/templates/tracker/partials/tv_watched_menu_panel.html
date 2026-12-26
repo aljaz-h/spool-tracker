@@ -18,7 +18,7 @@
     hx-target="#history-card" hx-swap="outerHTML"
     hx-confirm="Mark &quot;{{ title.name }}&quot; as dropped? Your watch history stays intact - you can resume any time." data-confirm-label="Drop this show"
     class="menu-opt"
-  ><span class="menu-opt-text">Drop this show</span>
+  ><span class="menu-opt-text">Drop this show<span class="menu-opt-sub">Your history stays</span></span>
   </button>
 {% elif progress.status == "dropped" %}
   <button type="button"

@@ -12,6 +12,35 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.210.3] - 2026-12-26
+
+### Changed
+- Title page buttons (mockup 52): the main button first, then the status
+  (shows), then round buttons for Add to list, your rating and the
+  trailer. Each round button has a name and a tooltip on hover and on
+  keyboard focus. The list button turns amber when the title is on a
+  list; once rated, the rating button shows a filled star and your score.
+  The trailer button uses the YouTube icon and is left out when there is
+  no trailer.
+- A show's status button says Watching, Caught up, Finished or Dropped,
+  with an arrow to its menu. A show you haven't started offers "Mark S1E1
+  watched" (the first season that has aired); a watched movie says
+  "Watched" or "Watched 2 times".
+- A movie that isn't out yet has "Add to list" as its main button (grey
+  "On 1 list" once it is on one), with no Mark watched or rating.
+- On phones a show's amber button spans the full width, with the status
+  and the round buttons under it; a movie keeps one row.
+- The amber line above a title page's name is gone; its text ("New
+  episode Sun, Dec 27", "Out Fri, Jan 16", "In cinemas now") ends the row
+  with the year and genres.
+- Home's hero has no amber line either. For a show, one line above the
+  progress bar names the next episode and its length ("S1E4 Final
+  Selection  23 min"); the season and length left the row with the year.
+- Not-yet-tracked titles: the rating button is greyed out and named "Add
+  it first to rate it".
+- "Drop this show" says "Your history stays" again, and the two "canon
+  only" options say "Skips filler and recaps", in small grey text.
+
 ## [0.210.2] - 2026-12-26
 
 ### Fixed
