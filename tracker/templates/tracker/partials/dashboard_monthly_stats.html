@@ -4,7 +4,7 @@
   Dashboard's This month tile: hours, episodes and movies this month, the movies / TV / anime split (amber, grey,
   dark grey, always labelled), hours per week, and the streak line that used to sit under the greeting.
 {% endcomment %}
-<section class="dash-tile dash-narrow" aria-labelledby="monthly-stats-heading">
+<section id="dash-month-tile" class="dash-tile dash-narrow" aria-labelledby="monthly-stats-heading" data-live="watch">
   <div class="dash-tile-head">
     <h2 id="monthly-stats-heading" class="dash-tile-title">This month<span class="sr-only">, Monthly Stats</span></h2>
     <a href="{% url 'stats' %}" class="dash-tile-link">Stats</a>

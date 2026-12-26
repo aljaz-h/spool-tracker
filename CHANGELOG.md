@@ -11,6 +11,52 @@ migration/env step or breaking an existing workflow.
 ### Planned
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
+- History: "Load more" can skip one play.
+
+## [0.211.0] - 2026-12-26
+
+### Changed
+- Everything updates right away. After marking, watching again, removing a
+  play, a season or a whole show, dropping, resuming, deleting in History,
+  rating, lists and Undo, every part of the page that shows it refreshes
+  itself: season posters and counts, Activity, the Household tile, the
+  progress and the hero. Parts in a closed tab refresh when you open it.
+  The episode page and the best match in Search no longer reload the
+  whole page, and a page brought back with the Back button refreshes its
+  data if something changed since.
+- Instant buttons: marking one episode or movie, watch again, remove last,
+  rating, clear rating, lists and notifications read change at the click,
+  before the server answers. Totals that need the server follow.
+- Clicks never wait for TMDB: what isn't cached yet (an episode's name,
+  the next episode's dates) is filled in afterwards. "On release date"
+  may still wait for the date.
+- Calm transitions: one set of times (120 ms buttons, 180 ms menus and
+  tiles, 220 ms sheets), fades only, and no click waits for a fade. Season
+  changes keep the old season until the new one is there and grey it only
+  after 300 ms. With "Interface animations" off or reduced motion on,
+  nothing moves and nothing waits.
+- The web server now runs 8 threads per worker by default instead of 2
+  (`GUNICORN_THREADS`, still adjustable). Browsers open spare connections
+  that send nothing, and with 2 threads these could make the first click
+  after opening a page wait 5 to 10 seconds on installs without a reverse
+  proxy in front. **If your own `.env` sets `GUNICORN_THREADS=2`, that
+  still wins: change it to 8**, or remove the line to use the new default.
+  Each thread may keep one database connection open, so 3 workers use up
+  to 24, well below Postgres's default limit of 100.
+
+### Added
+- When a save fails or the connection is gone, the page goes back to how
+  it was and a toast says "Couldn't save that" with Try again, for every
+  action in Spool.
+- "Remove last watched" offers Undo, which restores the same play with its
+  date. Undo only restores your own play.
+- Whole seasons and shows, bulk actions, imports, syncs and settings show
+  a working state on the button while they save.
+
+### Fixed
+- A double click no longer saves two plays, and fast clicks on several
+  episodes are all saved, with an older answer never overwriting a newer
+  one.
 
 ## [0.210.4] - 2026-12-26
 

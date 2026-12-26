@@ -10,7 +10,7 @@
   (household, where to watch, details) beside the season's episodes, how TMDB rates each one, and who
   is in it. Parts with no data are left out.
 {% endcomment %}
-<section class="tl-hero ep-hero bleed relative" aria-label="{{ ep.name|default:"Episode" }}">
+<section id="ep-hero" class="tl-hero ep-hero bleed relative" aria-label="{{ ep.name|default:"Episode" }}" data-live="watch rating" data-live-title="{{ title.pk }}">
   <div class="tl-hero-art {% if not hero_url %}{{ title.pk|gradient_class }} is-plain{% endif %}" aria-hidden="true">
     {% if hero_url %}{% if watch_count %}{% hero_img hero_url %}{% else %}{% hero_img hero_url 'class="spoiler-still"' %}{% endif %}{% endif %}
   </div>
@@ -36,12 +36,10 @@
           {% if watch_count %}
             <span class="atile atile-green">{% icon "check" %}<span>Watched{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span></span>
             <button type="button" class="atile"
-              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this"
-              hx-on::after-request="if (event.detail.successful) location.reload()">{% icon "rotate-ccw" %}<span>Watch again</span></button>
+              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this" data-opt="again">{% icon "rotate-ccw" %}<span>Watch again</span></button>
           {% else %}
             <button type="button" class="atile atile-next"
-              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this"
-              hx-on::after-request="if (event.detail.successful) location.reload()">{% icon "check" %}<span>Mark watched</span></button>
+              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this" data-opt="mark">{% icon "check" %}<span>Mark watched</span></button>
           {% endif %}
           <a class="atile" href="{% url 'title_detail' title.pk %}?season={{ season }}#episode-{{ season }}-{{ ep.episode_number }}">{% icon "list" %}<span>All episodes</span></a>
         </div>
@@ -75,7 +73,7 @@
 <div class="tl-body">
   <div class="tl-main min-w-0 tl-stack">
     {% if grid %}
-      <section class="dash-tile" aria-labelledby="ep-season-h">
+      <section id="ep-season-tile" class="dash-tile" aria-labelledby="ep-season-h" data-live="watch rating" data-live-title="{{ title.pk }}">
         <div class="dash-tile-head">
           <h2 id="ep-season-h" class="dash-tile-title">Season {{ season }}</h2>
           <a class="dash-tile-link" href="{% url 'title_detail' title.pk %}?season={{ season }}#episodes">All episodes</a>
@@ -132,7 +130,7 @@
   <aside class="tl-rail min-w-0">
     {% if tonight_slot %}
       {# Tonight at home (mockup 20): this episode's next planned slot. #}
-      <section class="dash-tile tl-card" aria-labelledby="ep-tonight-h">
+      <section id="ep-tonight-tile" class="dash-tile tl-card" aria-labelledby="ep-tonight-h" data-live="watch rating" data-live-title="{{ title.pk }}">
         <h2 id="ep-tonight-h" class="dash-tile-title">{% if tonight_slot.today %}Tonight at home{% else %}At home {{ tonight_slot.start|date:"l" }}{% endif %}</h2>
         <div class="tl-release-row">
           {% icon "calendar-days" "w-5 h-5 text-primary flex-none" %}
@@ -142,7 +140,7 @@
       </section>
     {% endif %}
     {% if household %}
-      <section class="dash-tile tl-card" aria-labelledby="ep-house-h">
+      <section id="ep-house-tile" class="dash-tile tl-card" aria-labelledby="ep-house-h" data-live="watch rating" data-live-title="{{ title.pk }}">
         <h2 id="ep-house-h" class="dash-tile-title">Household</h2>
         <ul class="ep-house">
           {% for row in household %}

@@ -5072,25 +5072,28 @@ class NotificationsListViewTests(TestCase):
         resp2 = self.client.get(reverse("notifications_list") + "?page=2")
         self.assertContains(resp2, "Page 2 of 2")
 
-    def test_dismiss_is_a_plain_form_not_htmx(self):
+    def test_dismiss_posts_in_the_background_and_keeps_its_form_as_a_fallback(self):
+        # 0.211.0: no page reload; the page refreshes its own list (static/js/live.js). Was a plain form.
         n = Notification.objects.create(profile=self.profile, kind=Notification.Kind.SYNC_FAILED, message="Dismiss me")
         resp = self.client.get(reverse("notifications_list"))
         content = resp.content.decode()
-        self.assertIn(f'action="{reverse("mark_notification_read", args=[n.pk])}"', content)
-        self.assertNotIn(f'hx-post="{reverse("mark_notification_read", args=[n.pk])}"', content)
+        url = reverse("mark_notification_read", args=[n.pk])
+        self.assertIn(f'action="{url}" class="flex-none" hx-post="{url}" hx-swap="none"', content)
+        self.assertIn('id="ntf-page" class="ntf-page" data-live="notif watch list"', content)
 
     def test_empty_state_reads_all_caught_up(self):
         resp = self.client.get(reverse("notifications_list"))
         self.assertContains(resp, "caught up")
 
-    def test_mark_all_read_and_clear_all_are_plain_forms_with_text_labels(self):
+    def test_mark_all_read_posts_in_the_background_and_clear_all_is_a_plain_form_with_text_labels(self):
         # Unlike the dropdown's icon-only buttons, this page's own
         # actions carry a visible text label alongside the icon.
+        # 0.211.0: Mark all read no longer reloads the page; Clear all (it asks first) still does.
         Notification.objects.create(profile=self.profile, kind=Notification.Kind.SYNC_FAILED, message="x")
         resp = self.client.get(reverse("notifications_list"))
         content = resp.content.decode()
-        self.assertIn(f'action="{reverse("mark_all_notifications_read")}"', content)
-        self.assertNotIn(f'hx-post="{reverse("mark_all_notifications_read")}"', content)
+        url = reverse("mark_all_notifications_read")
+        self.assertIn(f'action="{url}" hx-post="{url}" hx-swap="none"', content)
         self.assertIn(f'action="{reverse("clear_all_notifications")}"', content)
         self.assertNotIn(f'hx-post="{reverse("clear_all_notifications")}"', content)
         self.assertContains(resp, "Mark all read")
@@ -26282,19 +26285,20 @@ class AnimationSystemTests(TestCase):
         resp = self.client.get(reverse("settings"))
         self.assertContains(resp, 'name="animations_enabled" class="toggle toggle-primary" aria-label="Interface animations" checked')
 
-    def test_animated_swap_actually_differs_in_rendered_markup(self):
-        # Step 4 scope check, end to end: the exact same page (Discover's
-        # mark-watched button family) renders a genuinely different
-        # hx-swap attribute depending on the profile setting - not just
-        # the filter unit itself (AnimatedSwapFilterTests), the real
-        # template output.
+    def test_animated_swap_never_makes_a_click_wait_in_either_state(self):
+        # 0.211.0: end to end, the real template output - no hx-swap carries
+        # a swap:/settle: delay with animations off or on. The old content
+        # stays until the answer is there and is replaced at once.
         title = Title.objects.create(media_type=MediaType.MOVIE, name="Animated Movie", year=2020)
         resp_off = self.client.get(reverse("title_detail", args=[title.pk]))
         self.assertContains(resp_off, 'hx-swap="outerHTML"')
+        self.assertNotContains(resp_off, "swap:150ms")
         self.profile.animations_enabled = True
         self.profile.save(update_fields=["animations_enabled"])
         resp_on = self.client.get(reverse("title_detail", args=[title.pk]))
-        self.assertContains(resp_on, 'hx-swap="outerHTML swap:150ms settle:150ms"')
+        self.assertContains(resp_on, 'hx-swap="outerHTML"')
+        self.assertNotContains(resp_on, "swap:150ms")
+        self.assertNotContains(resp_on, "settle:150ms")
 
     def test_popover_classes_present_regardless_of_the_setting(self):
         # The popover fade is gated purely in CSS (see app.css), not a
@@ -26316,10 +26320,12 @@ class AnimatedSwapFilterTests(TestCase):
     the CSS these timings drive (htmx only applies .htmx-swapping/
     .htmx-settling when a swap has an explicit delay)."""
 
-    def test_appends_swap_and_settle_timing_when_enabled(self):
+    def test_adds_no_swap_or_settle_delay_when_enabled(self):
+        # 0.211.0: a click never waits for a fade (season and tab changes
+        # fade in afterwards from static/js/actions.js instead).
         from tracker.templatetags.tracker_extras import animated_swap
 
-        self.assertEqual(animated_swap("outerHTML", True), "outerHTML swap:150ms settle:150ms")
+        self.assertEqual(animated_swap("outerHTML", True), "outerHTML")
 
     def test_leaves_the_base_swap_untouched_when_disabled(self):
         from tracker.templatetags.tracker_extras import animated_swap
@@ -26329,7 +26335,64 @@ class AnimatedSwapFilterTests(TestCase):
     def test_works_with_any_base_swap_value(self):
         from tracker.templatetags.tracker_extras import animated_swap
 
-        self.assertEqual(animated_swap("innerHTML", True), "innerHTML swap:150ms settle:150ms")
+        self.assertEqual(animated_swap("innerHTML", True), "innerHTML")
+
+
+class CalmTransitions0211Tests(TestCase):
+    """0.211.0 Part 4: one set of times, no swap delays, the switch and
+    reduced motion stop every transition."""
+
+    def _css(self):
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parent.parent / "static" / "src" / "app.css").read_text(encoding="utf-8")
+
+    def test_every_transition_time_comes_from_the_three_tokens(self):
+        import re
+
+        css = self._css()
+        for name, value in (("--motion-btn", "120ms"), ("--motion-menu", "180ms"), ("--motion-sheet", "220ms")):
+            self.assertIn(f"{name}: {value};", css)
+        self.assertIn("--default-transition-duration: 120ms;", css)
+        odd = [
+            line.strip()
+            for line in css.splitlines()
+            if re.search(r"transition[a-z-]*\s*:", line) and "0.01ms" not in line and not line.strip().startswith("--")
+            and re.search(r"(?<![\w.-])(?!0m?s\b)\d+(\.\d+)?m?s\b", line.split(":", 1)[1])
+        ]
+        self.assertEqual(odd, [])
+
+    def test_animations_off_and_reduced_motion_stop_transitions_and_their_delays(self):
+        css = self._css()
+        self.assertIn('body[data-animations="off"] *::after {', css)
+        off = css.split('body[data-animations="off"] *::after {', 1)[1].split("}", 1)[0]
+        self.assertIn("transition-duration: 0s !important;", off)
+        self.assertIn("transition-delay: 0s !important;", off)
+        # Spinners and grey placeholders stay still with the switch off.
+        self.assertIn('body[data-animations="off"] .spool-spinner,', css)
+        self.assertIn('body[data-animations="off"] .skel::after,', css)
+        reduced = css.split("@media (prefers-reduced-motion: reduce) {", 1)[1].split("}", 2)[0]
+        self.assertIn("transition-duration: 0s !important;", reduced)
+        self.assertIn("transition-delay: 0s !important;", reduced)
+
+    def test_no_template_waits_for_a_swap_delay(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent / "templates"
+        hits = [str(p) for p in root.rglob("*.html") if "swap:150ms" in p.read_text(encoding="utf-8") or "settle:150ms" in p.read_text(encoding="utf-8")]
+        self.assertEqual(hits, [])
+
+    def test_alpine_transitions_only_fade_at_a_shared_time(self):
+        import re
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent / "templates"
+        bare = []
+        for p in root.rglob("*.html"):
+            text = p.read_text(encoding="utf-8")
+            # a bare x-transition is Alpine's own 150/75ms with a 0.95 scale
+            bare += [f"{p.name}: {m.group(0)}" for m in re.finditer(r"x-transition(\.opacity)?(?=[\s>])", text)]
+        self.assertEqual(bare, [])
 
 
 class IconTagTests(TestCase):
@@ -26542,7 +26605,10 @@ class ListStatsTests(TestCase):
     def test_adding_or_removing_an_item_tells_the_strip_to_reload(self):
         title = self._title("Reload me", add=False)
         resp = self.client.post(reverse("add_to_list", args=[self.wl.id]), {"title_id": title.pk}, HTTP_HX_REQUEST="true")
-        self.assertEqual(resp["HX-Trigger"], "list-changed")
+        # 0.211.0: next to spool:changed (tracker/live.py), which the rest of the page listens for.
+        events = json.loads(resp["HX-Trigger"])
+        self.assertIn("list-changed", events)
+        self.assertEqual(events["spool:changed"], {"title": title.pk, "kinds": ["list"]})
 
 
 class ListDetailFiltersTests(TestCase):
@@ -37380,6 +37446,295 @@ class TitleButtons0210_3Tests(TitleTilesBase):
         self.assertEqual(html.count('class="menu-opt-sub"'), 2)
 
 
+class LiveChanges0211Tests(TitleTilesBase):
+    """0.211.0 Part 1: every change answers with one spool:changed event and the spool_rev cookie (tracker/live.py),
+    and the blocks that show the data refresh themselves (static/js/live.js)."""
+
+    def events(self, resp):
+        return json.loads(resp["HX-Trigger"])
+
+    def assert_changed(self, resp, title, kinds):
+        self.assertLess(resp.status_code, 400)
+        self.assertEqual(self.events(resp)["spool:changed"], {"title": title, "kinds": kinds})
+        self.assertTrue(resp.cookies["spool_rev"].value.isdigit())
+
+    def test_every_watch_action_says_what_changed(self):
+        hx = {"HTTP_HX_REQUEST": "true"}
+        movie, show = self.movie, self.show
+        cases = [
+            ("title_mark_watched", [movie.pk], {"when": "now"}),
+            ("title_unmark_last_watched", [movie.pk], {}),
+            ("title_unmark_watched", [movie.pk], {}),
+            ("episode_mark_watched", [show.pk, 1, 1], {"when": "now"}),
+            ("episode_unmark_last_watched", [show.pk, 1, 1], {}),
+            ("episode_unmark_all_watched", [show.pk, 1, 1], {}),
+            ("title_drop", [show.pk], {}),
+            ("title_resume_watching", [show.pk], {}),
+        ]
+        for name, args, data in cases:
+            with self.subTest(name), patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("tv")), \
+                    patch("tracker.integrations.tmdb.get_season_details", return_value=None):
+                resp = self.client.post(reverse(name, args=args), data, **hx)
+                self.assert_changed(resp, args[0], ["watch"])
+
+    def test_rating_answers_without_a_reload_when_htmx_asks(self):
+        self.watch(self.movie)
+        resp = self.client.post(reverse("title_rate", args=[self.movie.pk]), {"rating": "8"}, HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.content, b"")
+        self.assert_changed(resp, self.movie.pk, ["rating", "watch"])
+        resp = self.client.post(reverse("title_clear_rating", args=[self.movie.pk]), HTTP_HX_REQUEST="true")
+        self.assert_changed(resp, self.movie.pk, ["rating", "watch"])
+        # A plain form (no script) still goes back to the page.
+        resp = self.client.post(reverse("title_rate", args=[self.movie.pk]), {"rating": "7"})
+        self.assertRedirects(resp, reverse("title_detail", args=[self.movie.pk]), fetch_redirect_response=False)
+        self.assertIn("spool_rev", resp.cookies)
+
+    def test_lists_and_notifications_say_so_too(self):
+        wl = ensure_watchlist(self.profile)
+        resp = self.client.post(reverse("add_to_list", args=[wl.id]), {"title_id": self.movie.pk}, HTTP_HX_REQUEST="true")
+        self.assert_changed(resp, self.movie.pk, ["list"])
+        n = Notification.objects.create(profile=self.profile, kind=Notification.Kind.SYNC_FAILED, message="x")
+        resp = self.client.post(reverse("mark_notification_read", args=[n.pk]), HTTP_HX_REQUEST="true")
+        self.assert_changed(resp, None, ["notif"])
+
+    def test_the_api_deletes_say_so_too(self):
+        play = self.watch(self.movie)
+        resp = self.client.delete(f"/api/history/{play.pk}")
+        self.assert_changed(resp, self.movie.pk, ["watch"])
+
+    def test_a_failed_or_refused_request_says_nothing(self):
+        resp = self.client.post(reverse("title_rate", args=[self.movie.pk]), {"rating": "11"}, HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 404)
+        self.assertNotIn("spool_rev", resp.cookies)
+        self.client.logout()
+        resp = self.client.post(reverse("title_mark_watched", args=[self.movie.pk]), HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 302)  # to sign in
+        self.assertNotIn("spool_rev", resp.cookies)
+
+    def test_existing_events_are_kept_next_to_it(self):
+        from django.http import HttpResponse
+
+        from tracker import live
+
+        resp = HttpResponse()
+        resp["HX-Trigger"] = "list-changed"
+        live.changed(resp, title=5, kinds=("list",))
+        live.changed(resp, title=5, kinds=("watch",))
+        self.assertEqual(json.loads(resp["HX-Trigger"]), {"list-changed": None, "spool:changed": {"title": 5, "kinds": ["list", "watch"]}})
+        live.changed(resp, title=6, kinds=("watch",))
+        self.assertIsNone(json.loads(resp["HX-Trigger"])["spool:changed"]["title"])  # two titles: refresh anything
+
+    def test_the_title_page_marks_its_blocks(self):
+        body = self.get(self.show)
+        for block in ('id="tl-acts-live" class="live-slot contents" data-live="watch rating list" data-live-title="%d"',
+                      'id="history-card"', 'id="show-progress"', 'id="tl-rate-tile"'):
+            self.assertIn(block.replace("%d", str(self.show.pk)) if "%d" in block else block, body)
+        # The Household parts only show with more than one profile (TitlePageMockup07Tests covers the rail's id).
+        self.assertIn('<meta name="spool-rev" content="">', body)
+        self.client.cookies["spool_rev"] = "123"
+        self.assertIn('<meta name="spool-rev" content="123">', self.get(self.show))
+
+    def test_the_episode_list_refreshes_on_the_season_it_shows(self):
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("tv")), \
+                patch("tracker.integrations.tmdb.get_season_details", return_value={"episodes": []}):
+            body = self.client.get(reverse("title_episodes", args=[self.show.pk]), {"season": 1}, HTTP_HX_REQUEST="true").content.decode()
+        self.assertIn(f'data-live-url="{reverse("title_episodes", args=[self.show.pk])}?season=1"', body)
+
+    def test_no_page_reloads_itself_after_marking(self):
+        for path in ("tracker/episode_detail.html", "tracker/search.html", "tracker/partials/title_next_ep_button.html",
+                     "tracker/partials/dashboard_top.html", "tracker/partials/title_activity_more.html"):
+            source = Path(django_settings.BASE_DIR, "tracker", "templates", path).read_text(encoding="utf-8")
+            self.assertNotIn("location.reload", source, path)
+            self.assertNotIn("htmx.ajax", source, path)
+        js = Path(django_settings.BASE_DIR, "static", "js", "ui-controls.js").read_text(encoding="utf-8")
+        self.assertNotIn("window.location.reload()", js)  # list Undo
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "instant-0211"}})
+class InstantActions0211Tests(TitleTilesBase):
+    """0.211.0 Part 2: a change is saved once even when it is sent twice (X-Spool-Key, tracker/live.py),
+    "Remove last watched" offers Undo with the same play (tracker/undo_play.py), and the controls that
+    show their result at the click are marked for static/js/actions.js."""
+
+    HX = {"HTTP_HX_REQUEST": "true"}
+
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        for target, value in (("get_full_details", self.details("tv")), ("get_season_details", None)):
+            patcher = patch(f"tracker.integrations.tmdb.{target}", return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def plays(self, **filters):
+        return WatchEvent.objects.filter(profile=self.profile, **filters).count()
+
+    def test_the_same_key_twice_saves_one_play_and_still_says_what_changed(self):
+        url = reverse("episode_mark_watched", args=[self.show.pk, 1, 1])
+        first = self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="k-1", **self.HX)
+        again = self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="k-1", **self.HX)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(self.plays(title=self.show), 1)
+        self.assertEqual(again["HX-Reswap"], "none")
+        self.assertEqual(json.loads(again["HX-Trigger"])["spool:changed"], {"title": self.show.pk, "kinds": ["watch"]})
+        # A new click (a new key) is a new play.
+        self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="k-2", **self.HX)
+        self.assertEqual(self.plays(title=self.show), 2)
+        # Without a key nothing changes from before.
+        self.client.post(url, {"when": "now"}, **self.HX)
+        self.assertEqual(self.plays(title=self.show), 3)
+
+    def test_a_key_is_free_again_when_nothing_was_saved(self):
+        url = reverse("episode_mark_watched", args=[999999, 1, 1])
+        self.assertEqual(self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="k-404", **self.HX).status_code, 404)
+        good = reverse("episode_mark_watched", args=[self.show.pk, 1, 1])
+        # The same key on a change that works runs it (only a successful answer uses a key up).
+        from django.core.cache import cache
+
+        self.assertIsNone(cache.get(f"spool:once:{self.profile.user.pk}:k-404"))
+        self.client.post(good, {"when": "now"}, HTTP_X_SPOOL_KEY="k-404", **self.HX)
+        self.assertEqual(self.plays(title=self.show), 1)
+
+    def test_keys_are_per_user_and_odd_keys_are_ignored(self):
+        url = reverse("title_mark_watched", args=[self.movie.pk])
+        self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="same", **self.HX)
+        other = User.objects.create_user("other-key", password="pass12345")
+        Profile.objects.create(user=other, display_name="Other")
+        self.client.force_login(other)
+        self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="same", **self.HX)
+        self.assertEqual(WatchEvent.objects.filter(title=self.movie).count(), 2)
+        for odd in ("x" * 65, "a b", "<k>"):
+            self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY=odd, **self.HX)
+            self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY=odd, **self.HX)
+        self.assertEqual(WatchEvent.objects.filter(title=self.movie).count(), 8)
+
+    def _remove_last(self, name, args):
+        resp = self.client.post(reverse(name, args=args), {}, **self.HX)
+        self.assertEqual(resp.status_code, 200)
+        toast = json.loads(resp["HX-Trigger"])["spool:undo-toast"]
+        self.assertEqual(toast["url"], reverse("restore_play"))
+        return resp, toast
+
+    def test_undo_after_remove_last_brings_back_the_same_play(self):
+        from .models import PushRecord
+
+        ep, _ = Episode.objects.get_or_create(title=self.show, season=1, episode=2)
+        when = timezone.now() - timedelta(days=40, hours=3)
+        older = WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=when - timedelta(days=1))
+        last = WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=when,
+                                         is_rewatch=True, user_rating=7, source=WatchEvent.Source.choices[0][0])
+        PushRecord.objects.create(profile=self.profile, provider="wetrakr", watch_event=last, status="sent", detail="ok", attempts=1)
+        resp, toast = self._remove_last("episode_unmark_last_watched", [self.show.pk, 1, 2])
+        self.assertIn("Silo S1E2", toast["message"])
+        self.assertFalse(WatchEvent.objects.filter(pk=last.pk).exists())
+        self.assertTrue(WatchEvent.objects.filter(pk=older.pk).exists())
+
+        undo = self.client.post(toast["url"], {"token": toast["token"]})
+        self.assertEqual(undo.status_code, 200)
+        self.assertEqual(undo.json(), {"restored": True, "title": self.show.pk, "kinds": ["watch"], "message": "Play restored"})
+        self.assertEqual(json.loads(undo["HX-Trigger"])["spool:changed"], {"title": self.show.pk, "kinds": ["watch"]})
+        back = WatchEvent.objects.get(pk=last.pk)
+        self.assertEqual((back.episode_id, back.watched_at, back.is_rewatch, back.user_rating, back.source, back.profile_id),
+                         (ep.pk, when, True, 7, last.source, self.profile.pk))
+        push = PushRecord.objects.get(watch_event=back)
+        self.assertEqual((push.provider, push.status, push.detail, push.attempts), ("wetrakr", "sent", "ok", 1))
+        # Undo twice: still one copy.
+        self.assertEqual(self.client.post(toast["url"], {"token": toast["token"]}).status_code, 200)
+        self.assertEqual(self.plays(episode=ep), 2)
+
+    def test_undo_for_a_movie_play(self):
+        when = timezone.now() - timedelta(days=3)
+        event = WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=when, user_rating=9)
+        _, toast = self._remove_last("title_unmark_last_watched", [self.movie.pk])
+        self.assertEqual(toast["message"], "Removed the last play of Heat")
+        self.assertEqual(self.plays(title=self.movie), 0)
+        self.client.post(toast["url"], {"token": toast["token"]})
+        back = WatchEvent.objects.get(pk=event.pk)
+        self.assertEqual((back.watched_at, back.user_rating), (when, 9))
+
+    def test_undo_only_restores_your_own_play(self):
+        event = WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=timezone.now())
+        _, toast = self._remove_last("title_unmark_last_watched", [self.movie.pk])
+        other = User.objects.create_user("other-undo", password="pass12345")
+        Profile.objects.create(user=other, display_name="Other")
+        self.client.force_login(other)
+        resp = self.client.post(toast["url"], {"token": toast["token"]})
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["restored"], False)
+        self.assertFalse(WatchEvent.objects.filter(pk=event.pk).exists())
+        # A changed token is refused too.
+        self.client.force_login(self.profile.user)
+        bad = self.client.post(toast["url"], {"token": toast["token"][:-2] + "xx"})
+        self.assertEqual(bad.status_code, 400)
+        self.assertFalse(WatchEvent.objects.filter(pk=event.pk).exists())
+
+    def test_nothing_to_remove_offers_no_undo(self):
+        resp = self.client.post(reverse("title_unmark_last_watched", args=[self.movie.pk]), {}, **self.HX)
+        self.assertNotIn("spool:undo-toast", json.loads(resp["HX-Trigger"]))
+        # A plain form (no HTMX) has no toast to show it in.
+        WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=timezone.now())
+        resp = self.client.post(reverse("title_unmark_last_watched", args=[self.movie.pk]), {})
+        self.assertEqual(resp.status_code, 302)
+        self.assertNotIn("spool:undo-toast", resp.get("HX-Trigger", ""))
+
+    def test_an_instant_click_never_waits_for_tmdb_and_fills_in_later(self):
+        from .integrations import tmdb as tmdb_module
+
+        modes = []
+
+        def season(*args, **kwargs):
+            # What the click would ask TMDB: answered from the cache only (here: not cached).
+            misses = tmdb_module._CACHE_ONLY.get()
+            modes.append(misses is not None)
+            if misses is not None:
+                misses.append("tv/2/season/1")
+                return None
+            return {"episodes": [{"episode_number": 3, "name": "Machines", "air_date": "2023-05-05", "runtime": 50}]}
+
+        url = reverse("episode_mark_watched", args=[self.show.pk, 1, 3])
+        with patch("tracker.integrations.tmdb.get_season_details", side_effect=season), \
+                patch("tracker.views._dispatch_sync_task_safely") as dispatch:
+            self.assertEqual(self.client.post(url, {"when": "now"}, **self.HX).status_code, 200)
+            self.assertTrue(modes and all(modes))
+            self.assertEqual(self.plays(episode__season=1, episode__episode=3), 1)
+            from . import tasks
+
+            dispatch.assert_called_once()
+            self.assertEqual(dispatch.call_args.args[:2], (tasks.fill_title_after_click, [self.show.pk, 1]))
+            # "On release date" needs the date: it may ask TMDB.
+            modes.clear()
+            self.client.post(url, {"when": "release"}, **self.HX)
+            self.assertIn(False, modes)
+            self.assertEqual(self.plays(episode__season=1, episode__episode=3), 2)
+            event = WatchEvent.objects.filter(episode__season=1, episode__episode=3).order_by("-pk").first()
+            self.assertEqual(timezone.localtime(event.watched_at).date().isoformat(), "2023-05-05")
+
+    def test_the_background_fill_names_episodes_saved_without_one(self):
+        from . import tasks
+
+        ep = Episode.objects.create(title=self.show, season=1, episode=3, name="")
+        data = {"episodes": [{"episode_number": 3, "name": "Machines", "runtime": 50}]}
+        with patch("tracker.integrations.tmdb.get_season_details", return_value=data):
+            self.assertEqual(tasks.fill_title_after_click(self.show.pk, 1), 1)
+        ep.refresh_from_db()
+        self.assertEqual((ep.name, ep.runtime_minutes), ("Machines", 50))
+
+    def test_instant_controls_are_marked_and_every_page_has_the_failure_toast(self):
+        self.watch(self.movie)
+        html = self.get(self.movie)
+        for marker in ('data-opt="again"', 'data-opt="remove-last"', 'data-opt="rate"', 'data-opt="list"',
+                       'id="failed-toast-tpl"', "Couldn't save that", "Try again", "js/actions."):
+            self.assertIn(marker, html)
+        self.assertIn('hx-sync="this:queue last" data-opt="rate"', html)
+        show = self.get(self.show)
+        self.assertIn('data-opt="mark"', show)
+
+
 class UnreleasedMovieUnmark0210_4Tests(TitleTilesBase):
     """0.210.4: unmarking a watched movie that isn't out yet goes straight back to "Add to list", no reload."""
 
@@ -44271,9 +44626,9 @@ class NextEpisodeFromTmdbTests(TestCase):
         resp = self.client.post(reverse("episode_unmark_all_watched", args=[self.title.pk, 4, 16]),
                                 HTTP_HX_REQUEST="true", HTTP_HX_CURRENT_URL=page)
         self.assertEqual(_json.loads(resp["HX-Trigger"])["spool:next-episode"]["key"], "4-16")
-        # From anywhere else (no episode list there) the header is not sent.
+        # From anywhere else (no episode list there) the event is not sent (0.211.0: only spool:changed is).
         resp = self.client.post(reverse("episode_mark_watched", args=[self.title.pk, 4, 16]), HTTP_HX_REQUEST="true")
-        self.assertNotIn("HX-Trigger", resp)
+        self.assertEqual(list(_json.loads(resp["HX-Trigger"])), ["spool:changed"])
 
     def test_row_avatars_show_only_profiles_that_share_their_activity(self):
         self._watched_to(1, 2)
@@ -46552,7 +46907,7 @@ class TitlePageMockup07Tests(TitleDetailViewTests):
         with patch("tracker.integrations.tmdb.get_full_details", return_value=self._details()):
             page = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
         # The tile renders with the page (no request of its own after first paint).
-        tile = page.split('<section class="dash-tile tl-card" aria-label="Household">', 1)[1].split("</section>", 1)[0]
+        tile = page.split('<section id="tl-household-rail" class="dash-tile tl-card" aria-label="Household"', 1)[1].split("</section>", 1)[0]
         self.assertIn("Buddy07", tile)
         self.assertNotIn("Hidden07", tile)
         rail = self.client.get(reverse("title_household", args=[self.title.pk]), {"rail": "1"}).content.decode()
@@ -49324,7 +49679,7 @@ class UndoRemoveFromListTests(TestCase):
         self.assertFalse(WatchListItem.objects.filter(title=self.titles[1]).exists())
         before = Notification.objects.count()
         undo = self.client.post(toast["url"], {"token": toast["token"]})
-        self.assertEqual(undo.json(), {"restored": True})
+        self.assertEqual(undo.json(), {"restored": True, "title": self.titles[1].pk})  # 0.211.0: the title, for the page's refresh
         item = WatchListItem.objects.get(watchlist=self.lst, title=self.titles[1])
         self.assertEqual((item.position, item.added_by, item.added_at), (2, self.owner, self.added_at))
         self.assertEqual(Notification.objects.count(), before)  # never a shared-list notification

@@ -23,7 +23,8 @@ published. Config comes from Coolify's environment variables, not a `.env`.
    | `TIME_ZONE` | e.g. `Europe/Ljubljana` |
 
    Optional: `TMDB_API_KEY`, `MDBLIST_API_KEY`, `DOESTHEDOGDIE_API_KEY`, `TRAKT_CLIENT_ID/SECRET`,
-   `SIMKL_CLIENT_ID/SECRET`, `GUNICORN_WORKERS`, `GUNICORN_THREADS`,
+   `SIMKL_CLIENT_ID/SECRET`, `GUNICORN_WORKERS` (default 3),
+   `GUNICORN_THREADS` (default 8; keep at least 8, see `.env.example`),
    `CELERY_WORKER_CONCURRENCY`. Secure cookies default to on because
    NPM serves over HTTPS.
 4. In NPM add a Proxy Host for `spool.example.com`: Scheme `http`, Forward

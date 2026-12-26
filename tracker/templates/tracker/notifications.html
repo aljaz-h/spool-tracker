@@ -18,7 +18,7 @@
   the second label is hidden with CSS (.ntf-day-label > span + span).
 {% endcomment %}
 {% now "Y-m-d" as today_key %}
-<div class="ntf-page" x-data="{
+<div id="ntf-page" class="ntf-page" data-live="notif watch list" x-data="{
     {# ?cat=household etc. opens on that filter (Home's Recommended at home See all). #}
     cat: ['all', 'releases', 'household', 'system'].includes(new URLSearchParams(location.search).get('cat')) ? new URLSearchParams(location.search).get('cat') : 'all',
     unread: { all: 0, releases: 0, household: 0, system: 0 },
@@ -42,7 +42,7 @@
     </div>
     <div class="ntf-actions">
       {% if has_notifications %}
-        <form method="post" action="{% url 'mark_all_notifications_read' %}">
+        <form method="post" action="{% url 'mark_all_notifications_read' %}" hx-post="{% url 'mark_all_notifications_read' %}" hx-swap="none">
           {% csrf_token %}
           <input type="hidden" name="next" value="{{ request.get_full_path }}">
           <button type="submit" class="btn btn-soft min-h-11">{% icon "check" "w-4 h-4" %}Mark all read</button>
@@ -122,7 +122,7 @@
                 {% endif %}
                 {% if not n.read %}
                   <span class="sr-only">Unread.</span>
-                  <form method="post" action="{% url 'mark_notification_read' n.pk %}">
+                  <form method="post" action="{% url 'mark_notification_read' n.pk %}" hx-post="{% url 'mark_notification_read' n.pk %}" hx-swap="none" data-opt="notif-read">
                     {% csrf_token %}
                     <input type="hidden" name="next" value="{{ request.get_full_path }}">
                     <button type="submit" title="Dismiss" aria-label="Dismiss notification" class="ntf-dismiss is-small">{% icon "x" "w-3.5 h-3.5" %}</button>

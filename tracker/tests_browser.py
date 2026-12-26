@@ -7,6 +7,7 @@ attributes), and the stats bar charts' geometry.
 Skipped, with the reason, only when Playwright, its Chromium or the built CSS
 is missing (`npm run build:css`, `playwright install chromium`)."""
 import os
+import re
 import threading
 import unittest
 from datetime import timedelta
@@ -67,7 +68,9 @@ def _skip_reason():
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 })
-class BrowserLayoutTests(StaticLiveServerTestCase):
+class _BrowserCase(StaticLiveServerTestCase):
+    """Chromium for the whole class, and a signed-in page per test (self.client's session)."""
+
     server_thread_class = _LiveServer
 
     @classmethod
@@ -95,14 +98,8 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
         else:
             os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = cls._async_unsafe
 
-    def setUp(self):
-        self.user = User.objects.create_user("browser", password="pass12345")
-        self.profile = Profile.objects.create(user=self.user, display_name="Browser")
-        self.show = Title.objects.create(media_type=MediaType.TV, name="Kestrel Point", year=2024)
-        self.client.force_login(self.user)
-
-    def _page(self, width=1440, height=900):
-        context = self.browser.new_context(viewport={"width": width, "height": height})
+    def _page(self, width=1440, height=900, **options):
+        context = self.browser.new_context(viewport={"width": width, "height": height}, **options)
         self.addCleanup(context.close)
         context.add_cookies([{
             "name": settings.SESSION_COOKIE_NAME,
@@ -122,6 +119,19 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
 
     def _assert_css_loaded(self, page):
         self.assertEqual(self._css, [200], "app.css did not load")
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class BrowserLayoutTests(_BrowserCase):
+    def setUp(self):
+        self.user = User.objects.create_user("browser", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Browser")
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Kestrel Point", year=2024)
+        self.client.force_login(self.user)
+
 
     def _boost_to(self, page, path):
         # A real hx-boost click, the way a person moves through the app.
@@ -622,3 +632,669 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
         phone.wait_for_timeout(200)
         self.assertEqual(phone.evaluate("() => document.querySelector('.tl-acts .tl-ibtn').getAttribute('aria-expanded')"), "false")
         self.assertEqual(phone.evaluate(tip)["opacity"], "0")
+
+
+# 0.211.0: after a change, every block on the page that shows it catches up by itself
+# (live.js, tracker/live.py). Each check does the action the way a person would, waits
+# for the blocks to refresh, and compares what is on screen with the same page reloaded.
+LIVE_STATE = """() => {
+  const boxes = (el) => getComputedStyle(el).display === 'contents' ? [...el.children].flatMap(boxes) : [el];
+  const shown = (el) => boxes(el).some((b) => b.getClientRects().length > 0);
+  const out = {};
+  document.querySelectorAll('[data-live][id]').forEach((el) => {
+    if (!shown(el)) return;
+    const marks = [...el.querySelectorAll('[aria-label],[aria-pressed],[aria-checked]')]
+      .filter(shown).map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed'), b.getAttribute('aria-checked')].join('/'));
+    out[el.id] = (el.innerText + ' | ' + marks.join(',')).replace(/\\s+/g, ' ').trim();
+  });
+  return out;
+}"""
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class _LiveCase(_BrowserCase):
+    """A show with a play of S1E1, TMDB answered locally, and helpers to act and compare with a refresh."""
+
+    SEASONS, PER_SEASON = 2, 4
+    maxDiff = None
+
+    def setUp(self):
+        from . import tests as unit_tests
+
+        self.user = User.objects.create_user("livebrowser", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Live")
+        self.client.force_login(self.user)
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Kestrel Point", year=2024,
+                                         external_ids={"tmdb": "9", "tmdb_kind": "tv"})
+        self.plays = [self._play(1, 1, days=3)]
+
+        details = {**unit_tests.TitleTilesBase.details("tv"), "name": "Kestrel Point",
+                   "number_of_seasons": self.SEASONS, "number_of_episodes": self.SEASONS * self.PER_SEASON,
+                   "seasons": [(n, self.PER_SEASON) for n in range(1, self.SEASONS + 1)],
+                   "last_episode_to_air": {"season_number": self.SEASONS}, "episode_runtime": 40}
+        tv = {"number_of_episodes": self.SEASONS * self.PER_SEASON, "episode_run_time": 40,
+              "seasons": [{"season_number": n, "episode_count": self.PER_SEASON} for n in range(1, self.SEASONS + 1)]}
+
+        def season(tmdb_id, number, *args, **kwargs):
+            return {"episodes": [{"episode_number": n, "name": f"Part {number}.{n}", "runtime": 40, "still_url": None,
+                                  "air_date": "2024-01-01", "overview": ""} for n in range(1, self.PER_SEASON + 1)]}
+
+        # Nothing here may reach TMDB or the task broker.
+        targets = [(f"tracker.integrations.tmdb.{name}", {"return_value": default, "create": True}) for name, default in (
+            ("get_director", None), ("get_directors", []), ("get_watch_providers", []), ("get_credits", []),
+            ("get_similar", []), ("get_backdrops", []), ("get_trailer", None), ("get_keywords", []),
+            ("get_recommendations", []))]
+        targets += [
+            ("tracker.integrations.tmdb.get_full_details", {"return_value": details}),
+            ("tracker.integrations.tmdb.get_tv_details", {"return_value": tv}),
+            ("tracker.integrations.tmdb.get_season_details", {"side_effect": season}),
+            ("tracker.completion._backfill_episode_runtimes", {"return_value": None}),
+            ("tracker.views._media_gallery_context", {"return_value": {"trailer": None, "gallery_items": [], "gallery_image_urls": []}}),
+            ("tracker.views._dispatch_sync_task_safely", {}),
+        ]
+        for target, kwargs in targets:
+            patcher = patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self._reset()
+
+    def _reset(self, *more):
+        """Back to one play of S1E1 (plus `more`), with the show's progress worked out as the app does."""
+        from . import completion
+
+        WatchEvent.objects.filter(profile=self.profile).exclude(pk=self.plays[0].pk).delete()
+        WatchProgress.objects.filter(profile=self.profile).delete()
+        for season, number in more:
+            self._play(season, number, days=2)
+        completion.sync_show_completion(self.profile, self.show, ensure_watching=True)
+
+    def _play(self, season, number, days=0):
+        ep, _ = Episode.objects.get_or_create(title=self.show, season=season, episode=number, defaults={"runtime_minutes": 40})
+        return WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep,
+                                         watched_at=timezone.now() - timedelta(days=days, minutes=10 - number))
+
+    # -- helpers ---------------------------------------------------------
+    def _open(self, path, width=1440, height=900):
+        page = self._page(width=width, height=height)
+        page.add_init_script("window.__lr = 0; document.addEventListener('spool:live-refreshed', () => { window.__lr += 1; });")
+        page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        # Set once per document: still there afterwards means nothing reloaded the page.
+        page.evaluate("() => { window.__same_document = true; }")
+        return page
+
+    def _after(self, page, action):
+        """Runs the action, then waits for the blocks that show it to refresh (no fixed wait)."""
+        before = page.evaluate("() => window.__lr")
+        action()
+        page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+        self.assertTrue(page.evaluate("() => window.__same_document === true"), "the page reloaded itself")
+        return page.evaluate(LIVE_STATE)
+
+    def _assert_same_as_refresh(self, page, state, ready=None):
+        # The episode list keeps the season you were looking at (the live refresh asks for it by
+        # its own address); a reload of the page with that season is the same view.
+        url = page.evaluate("() => document.querySelector('#episodes-panel')?.dataset.liveUrl || ''")
+        season = re.search(r"season=(\d+)", url)
+        if season:
+            page.goto(f"{self.live_server_url}{page.evaluate('location.pathname')}?season={season[1]}", wait_until="networkidle")
+        else:
+            page.reload(wait_until="networkidle")
+        if ready:
+            page.wait_for_selector(ready, state="attached")
+        fresh = page.evaluate(LIVE_STATE)
+        self.assertTrue(fresh, "no live blocks on the page")
+        self.assertEqual(state, fresh)
+        page.evaluate("() => { window.__same_document = true; }")
+
+    def _menu(self, page, label):
+        return page.locator("[x-ref='panel']:visible").get_by_role("button", name=label, exact=True).first
+
+    def _row(self, page, season, number):
+        pk = self.show.pk
+        button = page.locator(f"button#ep-watched-btn-{pk}-{season}-{number}, div#ep-watched-btn-{pk}-{season}-{number} > button").first
+        # The row's menu closes on scroll: get the row in the middle of the screen first (clear of the
+        # sticky tabs), so the click itself never scrolls.
+        button.evaluate("(b) => b.scrollIntoView({block: 'center', behavior: 'instant'})")
+        page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        return button
+
+    def _episodes_tab(self, page):
+        tab = page.get_by_role("tab", name="Episodes")
+        if tab.count() and tab.first.is_visible():
+            tab.first.click()
+        page.wait_for_selector("#episodes-panel .ep-check", state="visible")
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class LiveUpdateBrowserTests(_LiveCase):
+    # -- title page --------------------------------------------------------
+    def test_title_page_matches_a_refresh_after_each_episode_action(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset()
+                page = self._open(f"/titles/{self.show.pk}/", width=width)
+                self._episodes_tab(page)
+
+                def mark_row():
+                    self._row(page, 1, 3).click()
+                    self._menu(page, "Watched now").click()
+                state = self._after(page, mark_row)
+                self._assert_same_as_refresh(page, state, "#episodes-panel .ep-check")
+                self._episodes_tab(page)
+
+                # The hero's next episode (S1E2) from the buttons under the poster.
+                state = self._after(page, lambda: page.locator("#tl-next-ep button.atile-next:visible").first.click())
+                self._assert_same_as_refresh(page, state, "#episodes-panel .ep-check")
+                self._episodes_tab(page)
+
+                def watch_again():
+                    self._row(page, 1, 1).click()
+                    self._menu(page, "Watch again").click()
+                state = self._after(page, watch_again)
+                self._assert_same_as_refresh(page, state, "#episodes-panel .ep-check")
+                self._episodes_tab(page)
+
+                def remove_last():
+                    self._row(page, 1, 3).click()
+                    self._menu(page, "Remove last watched").click()
+                state = self._after(page, remove_last)
+                self._assert_same_as_refresh(page, state, "#episodes-panel .ep-check")
+                page.context.close()
+
+    def test_a_closed_tab_catches_up_when_it_is_opened(self):
+        page = self._open(f"/titles/{self.show.pk}/", width=390, height=900)
+        page.get_by_role("tab", name="Overview").first.click()
+        page.wait_for_selector("#episodes-panel", state="hidden")
+        page.evaluate("() => { window.__lr_before = window.__lr; }")
+        page.locator("#tl-next-ep button.atile-next:visible").first.click()
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        page.wait_for_function("() => document.querySelector('#episodes-panel')?.dataset.liveStale === '1'")
+        page.get_by_role("tab", name="Episodes").first.click()
+        # S1E2 (the hero's episode) shows as watched once the list has caught up.
+        page.wait_for_selector(f"button#ep-watched-btn-{self.show.pk}-1-2", state="visible")
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        state = page.evaluate(LIVE_STATE)
+        self.assertIn("episodes-panel", state)
+        self._assert_same_as_refresh(page, state, "#episodes-panel .ep-check")
+
+    # -- episode page --------------------------------------------------------
+    def test_episode_page_marks_without_a_reload_and_keeps_the_scroll(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset()
+                page = self._open(f"/titles/{self.show.pk}/episode/1/2/", width=width)
+                page.evaluate("() => window.scrollTo(0, 120)")
+                y = page.evaluate("() => scrollY")
+                button = page.locator("#ep-hero").get_by_role("button", name="Mark watched").first
+                state = self._after(page, button.click)
+                self.assertEqual(page.evaluate("() => scrollY"), y)
+                self.assertEqual(WatchEvent.objects.filter(profile=self.profile, episode__season=1, episode__episode=2).count(), 1)
+                self._assert_same_as_refresh(page, state)
+                page.context.close()
+
+    # -- Home --------------------------------------------------------------
+    def test_home_hero_mark_matches_a_refresh(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset((1, 2))
+                page = self._open("/", width=width)
+                def mark():
+                    # The card's buttons show on hover (a tap on a phone), the way a person reaches them.
+                    card = page.locator("#dash-top .cw-card:visible").first
+                    card.scroll_into_view_if_needed()
+                    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+                    card.hover()
+                    card.locator("button.cw-mark").click()
+                    self._menu(page, "Watched now").click()
+                state = self._after(page, mark)
+                self._assert_same_as_refresh(page, state, "#dash-top")
+                page.context.close()
+
+    # -- Search ------------------------------------------------------------
+    def test_search_best_match_marks_without_a_reload_and_matches_a_refresh(self):
+        # The library answers; TMDB's half of the search stays empty.
+        for target, value in (("tracker.integrations.tmdb.search", {"results": []}),
+                              ("tracker.integrations.tmdb.search_people", [])):
+            patcher = patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset((1, 2))
+                page = self._open("/search/?q=Kestrel+Point", width=width)
+                best = page.locator("#sr-best-tile button[data-opt='mark']")
+                self.assertIn("Mark S1E3 watched", " ".join(best.inner_text().split()))
+                state = self._after(page, best.click)
+                self.assertEqual(WatchEvent.objects.filter(profile=self.profile, episode__season=1, episode__episode=3).count(), 1)
+                # Still the same document (checked by _after), now offering the next episode.
+                self.assertIn("S1E4", " ".join(page.locator("#sr-best-tile").inner_text().split()))
+                self._assert_same_as_refresh(page, state, "#sr-best-tile")
+                page.context.close()
+
+    # -- History -----------------------------------------------------------
+    def test_history_delete_matches_a_refresh(self):
+        for n in (2, 3):
+            self._play(1, n, days=3)
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                page = self._open("/history/", width=width)
+                page.get_by_role("button", name=f"More for {self.show.name}").first.click()
+                page.once("dialog", lambda d: d.accept())
+
+                def remove():
+                    page.locator("[aria-label^='Remove S01E03'], [aria-label^='Remove 1x3'], [aria-label^='Remove S1E3']").first.click()
+                    confirm = page.locator("#confirm-modal-confirm-btn")
+                    confirm.wait_for(state="visible")
+                    confirm.click()
+                state = self._after(page, remove)
+                self._assert_same_as_refresh(page, state)
+                self._play(1, 3, days=3)
+                page.context.close()
+
+    # -- Notifications -----------------------------------------------------
+    def test_notification_read_and_remove_without_a_reload(self):
+        from .models import Notification
+
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                Notification.objects.filter(profile=self.profile).delete()
+                Notification.objects.create(profile=self.profile, kind=Notification.Kind.SYNC_FAILED, message="First note")
+                Notification.objects.create(profile=self.profile, kind=Notification.Kind.SYNC_FAILED, message="Second note")
+                page = self._open("/notifications/all/", width=width)
+                state = self._after(page, page.get_by_role("button", name="Mark notification read").first.click)
+                self.assertEqual(Notification.objects.filter(profile=self.profile, read=False).count(), 1)
+                self._assert_same_as_refresh(page, state)
+                state = self._after(page, page.get_by_role("button", name="Remove notification").first.click)
+                # Removed rows are kept for the nightly job, out of the page (in_app off).
+                self.assertEqual(Notification.objects.filter(profile=self.profile, in_app=True).count(), 1)
+                self._assert_same_as_refresh(page, state)
+                page.context.close()
+
+    # -- lists -------------------------------------------------------------
+    def test_list_remove_and_undo_match_a_refresh(self):
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Low Tide", year=2020)
+        watchlist = WatchList.objects.create(profile=self.profile, name="Weekend")
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                WatchListItem.objects.get_or_create(watchlist=watchlist, title=movie)
+                WatchListItem.objects.get_or_create(watchlist=watchlist, title=self.show)
+                page = self._open(f"/lists/{watchlist.pk}/", width=width)
+                item = page.locator("#list-items form[hx-post*='remove']").first
+                item.hover()
+                state = self._after(page, item.get_by_role("button", name="Remove from list").click)
+                self.assertEqual(watchlist.items.count(), 1)
+                undo = page.get_by_role("button", name="Undo")
+                undo.wait_for(state="visible")
+                state = self._after(page, undo.click)
+                self.assertEqual(watchlist.items.count(), 2)
+                page.get_by_text("Back on the list").wait_for()
+                self._assert_same_as_refresh(page, state)
+                page.context.close()
+
+    def test_title_page_list_add_and_remove_match_a_refresh(self):
+        watchlist = WatchList.objects.create(profile=self.profile, name="Weekend")
+        pk = self.show.pk
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                WatchListItem.objects.filter(watchlist=watchlist).delete()
+                page = self._open(f"/titles/{pk}/", width=width)
+
+                def toggle():
+                    button = page.locator(f"#list-popover-detail-{pk} > button:visible").first
+                    button.scroll_into_view_if_needed()
+                    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+                    button.click()
+                    self._menu(page, "Weekend").click()
+                state = self._after(page, toggle)
+                self.assertTrue(watchlist.items.filter(title=self.show).exists())
+                self._assert_same_as_refresh(page, state)
+                state = self._after(page, toggle)
+                self.assertFalse(watchlist.items.filter(title=self.show).exists())
+                self._assert_same_as_refresh(page, state)
+                page.context.close()
+
+    # -- Back ----------------------------------------------------------------
+    def test_back_after_a_change_shows_the_change(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset()
+                page = self._open(f"/titles/{self.show.pk}/", width=width)
+                self._episodes_tab(page)
+                # A plain link (no hx-boost) to the episode, a change there, then the browser's Back.
+                page.goto(f"{self.live_server_url}/titles/{self.show.pk}/episode/1/2/", wait_until="networkidle")
+                page.locator("#ep-hero").get_by_role("button", name="Mark watched").first.click()
+                page.wait_for_function("() => !document.querySelector('.htmx-request')")
+                page.wait_for_function("() => document.cookie.includes('spool_rev=')")
+                page.go_back(wait_until="networkidle")
+                self._episodes_tab(page)
+                page.wait_for_function("() => !document.querySelector('.htmx-request')")
+                page.wait_for_function(f"""() => !!document.querySelector('button#ep-watched-btn-{self.show.pk}-1-2')""")
+                state = page.evaluate(LIVE_STATE)
+                self._assert_same_as_refresh(page, state, "#episodes-panel .ep-check")
+                page.context.close()
+
+
+
+# 0.211.0 Part 2: instant buttons. The result shows at the click, before the answer; a failed answer
+# puts everything back with a toast and Try again; a double click saves once; answers out of order
+# never leave an old state. Answers are held and released by the test (no fixed waits).
+@override_settings(
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    },
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "instant-browser"}},
+)
+class InstantActionsBrowserTests(_LiveCase):
+    SEASONS, PER_SEASON = 2, 6
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        super().setUp()
+        cache.clear()
+
+    def _hold(self, page, pattern):
+        """Answers to requests matching pattern wait until the test releases them."""
+        held = []
+        page.route(pattern, lambda route: held.append(route))
+        return held
+
+    def _mark_url(self, season, number):
+        return f"**/titles/{self.show.pk}/episodes/{season}/{number}/mark-watched/"
+
+    def _state(self, page, season, number):
+        return page.evaluate(f"""() => {{ const r = document.querySelector('#episodes-panel [data-episode="{season}-{number}"]');
+            const c = document.querySelector('#episodes-panel [data-season-counts]');
+            return {{state: r && r.dataset.state, done: !!(r && r.querySelector('.ep-check.is-done')),
+                     watched: c && (c.textContent.match(/(\\d+) watched/) || [])[1]}}; }}""")
+
+    def _plays(self, season, number):
+        return WatchEvent.objects.filter(profile=self.profile, episode__season=season, episode__episode=number).count()
+
+    def _mark_row(self, page, season, number):
+        self._row(page, season, number).click()
+        # This row's own menu (another row's may still be fading out).
+        page.locator(f"#ep-watched-btn-{self.show.pk}-{season}-{number} [x-ref='panel']").get_by_role(
+            "button", name="Watched now", exact=True).click()
+
+    def _menus_closed(self, page):
+        page.wait_for_function("() => ![...document.querySelectorAll(\"[x-ref='panel']\")].some((p) => p.getClientRects().length)")
+
+    def test_marking_shows_at_the_click_and_the_slow_answer_brings_the_rest(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset()
+                page = self._open(f"/titles/{self.show.pk}/", width=width)
+                self._episodes_tab(page)
+                self.assertEqual(self._state(page, 1, 3), {"state": "unwatched", "done": False, "watched": "1"})
+                held = self._hold(page, self._mark_url(1, 3))
+                before = page.evaluate("() => window.__lr")
+                self._mark_row(page, 1, 3)
+                page.wait_for_function("() => true")
+                # Before any answer: the row, its check and the season count.
+                self.assertEqual(self._state(page, 1, 3), {"state": "watched", "done": True, "watched": "2"})
+                # A first play shows no "×N" count.
+                self.assertEqual(page.locator('#episodes-panel [data-episode="1-3"] .ep-check-count').count(), 0)
+                self.assertEqual(len(held), 1)
+                self.assertEqual(self._plays(1, 3), 0)
+                held[0].continue_()
+                page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+                self.assertEqual(self._plays(1, 3), 1)
+                self._assert_same_as_refresh(page, page.evaluate(LIVE_STATE), "#episodes-panel .ep-check")
+                page.context.close()
+
+    def test_an_answer_that_fails_puts_everything_back_and_try_again_saves_once(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset()
+                page = self._open(f"/titles/{self.show.pk}/", width=width)
+                self._episodes_tab(page)
+                start = page.evaluate(LIVE_STATE)
+                # The server saves it, but its answer is lost on the way back.
+                lost = []
+
+                def lose(route):
+                    lost.append(route.fetch())
+                    route.fulfill(status=502, body="Bad gateway")
+                page.route(self._mark_url(1, 3), lose)
+                self._mark_row(page, 1, 3)
+                toast = page.get_by_role("alert").filter(has_text="Couldn't save that")
+                toast.wait_for()
+                self.assertEqual(len(lost), 1)
+                self.assertEqual(self._plays(1, 3), 1)
+                # Nothing wrong stays on the page.
+                page.wait_for_function("() => !document.querySelector('.htmx-request')")
+                self._menus_closed(page)
+                self.assertEqual(self._state(page, 1, 3), {"state": "unwatched", "done": False, "watched": "1"})
+                self.assertEqual(page.evaluate(LIVE_STATE), start)
+                page.unroute(self._mark_url(1, 3))
+                before = page.evaluate("() => window.__lr")
+                toast.get_by_role("button", name="Try again").click()
+                page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+                self.assertEqual(self._plays(1, 3), 1, "Try again saved the play a second time")
+                toast.wait_for(state="detached")
+                self._assert_same_as_refresh(page, page.evaluate(LIVE_STATE), "#episodes-panel .ep-check")
+                page.context.close()
+
+    def test_no_connection_puts_it_back_and_try_again_works_once_online(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset()
+                page = self._open(f"/titles/{self.show.pk}/", width=width)
+                hero = page.locator("#tl-next-ep button.atile-next:visible").first
+                self.assertEqual(hero.inner_text().strip(), "Mark S1E2 watched")
+                page.context.set_offline(True)
+                hero.click()
+                toast = page.get_by_role("alert").filter(has_text="Couldn't save that")
+                toast.wait_for()
+                page.wait_for_function("() => !document.querySelector('.htmx-request')")
+                self.assertEqual(hero.inner_text().strip(), "Mark S1E2 watched")
+                self.assertTrue(hero.is_enabled())
+                self.assertEqual(self._plays(1, 2), 0)
+                page.context.set_offline(False)
+                before = page.evaluate("() => window.__lr")
+                toast.get_by_role("button", name="Try again").click()
+                page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+                self.assertEqual(self._plays(1, 2), 1)
+                self._assert_same_as_refresh(page, page.evaluate(LIVE_STATE))
+                page.context.close()
+
+    def test_a_double_click_saves_one_play(self):
+        self._reset()
+        page = self._open(f"/titles/{self.show.pk}/")
+        before = page.evaluate("() => window.__lr")
+        page.locator("#tl-next-ep button.atile-next:visible").first.dblclick()
+        page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+        self.assertEqual((self._plays(1, 2), self._plays(1, 3)), (1, 0))
+        # The episode page's Mark watched too.
+        page = self._open(f"/titles/{self.show.pk}/episode/1/4/")
+        before = page.evaluate("() => window.__lr")
+        page.locator("#ep-hero").get_by_role("button", name="Mark watched").dblclick()
+        page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+        self.assertEqual(self._plays(1, 4), 1)
+
+    def test_five_episodes_clicked_quickly_are_all_saved_and_old_answers_never_win(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset()
+                page = self._open(f"/titles/{self.show.pk}/", width=width)
+                self._episodes_tab(page)
+                held = self._hold(page, f"**/titles/{self.show.pk}/episodes/1/*/mark-watched/")
+                for number in range(2, 7):
+                    self._mark_row(page, 1, number)
+                page.wait_for_function("() => document.querySelectorAll('#episodes-panel [data-state=watched]').length === 6")
+                self.assertEqual(self._state(page, 1, 6)["watched"], "6")
+                page.wait_for_function("() => true")
+                self.assertEqual(len(held), 5)
+                before = page.evaluate("() => window.__lr")
+                # Newest first: the oldest answer arrives last.
+                for route in reversed(held):
+                    route.continue_()
+                page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+                self._menus_closed(page)
+                self.assertEqual([self._plays(1, n) for n in range(1, 7)], [1, 1, 1, 1, 1, 1])
+                self._assert_same_as_refresh(page, page.evaluate(LIVE_STATE), "#episodes-panel .ep-check")
+                page.context.close()
+
+    def test_undo_after_remove_last_brings_back_the_same_play(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset()
+                play = self.plays[0]
+                page = self._open(f"/titles/{self.show.pk}/", width=width)
+                self._episodes_tab(page)
+
+                def remove_last():
+                    self._row(page, 1, 1).click()
+                    self._menu(page, "Remove last watched").click()
+                self._after(page, remove_last)
+                self.assertFalse(WatchEvent.objects.filter(pk=play.pk).exists())
+                toast = page.locator("[data-toast]").filter(has_text="Removed the last play of Kestrel Point S1E1")
+                state = self._after(page, toast.get_by_role("button", name="Undo").click)
+                page.locator("[data-toast]").filter(has_text="Play restored").wait_for()
+                back = WatchEvent.objects.get(pk=play.pk)
+                self.assertEqual(back.watched_at, play.watched_at)
+                self._assert_same_as_refresh(page, state, "#episodes-panel .ep-check")
+                page.context.close()
+
+    def test_rating_and_lists_show_at_the_click(self):
+        watchlist = WatchList.objects.create(profile=self.profile, name="Weekend")
+        pk = self.show.pk
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset()
+                WatchListItem.objects.filter(watchlist=watchlist).delete()
+                page = self._open(f"/titles/{pk}/", width=width)
+                # Rating: the stars and the number change before the answer.
+                held = self._hold(page, f"**/titles/{pk}/rate/")
+                tile = page.locator(f"#rating-tile-{pk} > button")
+                tile.scroll_into_view_if_needed()
+                tile.click()
+                panel = page.locator(f"#rating-tile-{pk} [x-ref='panel']")
+                panel.get_by_role("button", name="Rate 8 out of 10", exact=True).click()
+                page.wait_for_function("() => true")
+                self.assertEqual(panel.locator(".text-right > span").first.inner_text().strip(), "8")
+                self.assertEqual(panel.locator(".rate-star-fill").count(), 4)
+                self.assertEqual(tile.get_attribute("aria-label"), "Your rating: 8")
+                before = page.evaluate("() => window.__lr")
+                held[0].continue_()
+                page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+                # The buttons under the poster follow once the rating menu is closed.
+                before = page.evaluate("() => window.__lr")
+                page.keyboard.press("Escape")
+                page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+                self._menus_closed(page)
+                page.unroute(f"**/titles/{pk}/rate/")
+                self._assert_same_as_refresh(page, page.evaluate(LIVE_STATE))
+                self.assertEqual(page.locator(f"#rating-tile-{pk} > button").get_attribute("aria-label"), "Your rating: 8")
+                # Lists: the item turns on before the answer.
+                held = self._hold(page, "**/add/")
+                button = page.locator(f"#list-popover-detail-{pk} > button:visible").first
+                button.scroll_into_view_if_needed()
+                button.click()
+                item = page.locator("[x-ref='panel']:visible").get_by_role("button", name="Weekend")
+                item.click()
+                page.wait_for_function("() => true")
+                self.assertEqual(item.get_attribute("aria-pressed"), "true")
+                self.assertEqual(len(held), 1)
+                before = page.evaluate("() => window.__lr")
+                held[0].continue_()
+                page.wait_for_function("n => window.__lr > n && !document.querySelector('.htmx-request')", arg=before)
+                self._menus_closed(page)
+                self.assertTrue(watchlist.items.filter(title=self.show).exists())
+                self._assert_same_as_refresh(page, page.evaluate(LIVE_STATE))
+                page.context.close()
+
+
+
+
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class CalmTransitionsBrowserTests(_LiveCase):
+    """0.211.0 Part 4: season changes keep the old content, placeholders only after 300ms, and the
+    animations switch and reduced motion stop every transition."""
+
+    SEASONS, PER_SEASON = 3, 4
+
+    WATCH_PANEL = """() => { window.__busyAt = null; window.__faded = false;
+        new MutationObserver((records) => {
+            for (const r of records) {
+                const el = r.target;
+                if (el.id === 'episodes-panel' && el.classList.contains('is-loading') && window.__busyAt === null)
+                    window.__busyAt = performance.now() - window.__t0;
+                if (el.classList && el.classList.contains('spool-fade-in')) window.__faded = true;
+            }
+        }).observe(document.body, {attributes: true, attributeFilter: ['class'], subtree: true}); }"""
+
+    def _season_click(self, page, number):
+        page.evaluate("""(n) => { window.__t0 = performance.now();
+            [...document.querySelectorAll('.season-tile')].find((t) => t.getAttribute('hx-get').endsWith('season=' + n)).click(); }""", number)
+
+    def _durations(self, page, selector):
+        return page.evaluate("""(s) => getComputedStyle(document.querySelector(s)).transitionDuration
+            .split(',').map((d) => parseFloat(d) * (d.trim().endsWith('ms') ? 1 : 1000))""", selector)
+
+    def test_a_slow_season_change_keeps_the_old_season_and_greys_it_only_after_300ms(self):
+        self.profile.animations_enabled = True
+        self.profile.save(update_fields=["animations_enabled"])
+        for width, height in ((1440, 900), (390, 844)):
+            with self.subTest(width=width):
+                page = self._open(f"/titles/{self.show.pk}/", width, height)
+                self._episodes_tab(page)
+                held = []
+                page.route(re.compile(r".*/episodes/\?season=2$"), lambda route: held.append(route))
+                page.evaluate(self.WATCH_PANEL)
+                self._season_click(page, 2)
+                page.wait_for_function("() => window.__busyAt !== null")
+                self.assertGreaterEqual(page.evaluate("window.__busyAt"), 290)
+                # The old season stays until the new one is there.
+                self.assertTrue(page.locator('#episodes-panel [data-episode="1-1"]').count())
+                self.assertEqual(page.locator("#episodes-panel").get_attribute("aria-busy"), "true")
+                self.assertEqual(len(held), 1)
+                held[0].continue_()
+                page.wait_for_selector('#episodes-panel [data-episode="2-1"]', state="attached")
+                page.wait_for_function("() => !document.querySelector('#episodes-panel.is-loading, #episodes-panel[aria-busy]')")
+                self.assertTrue(page.evaluate("window.__faded"), "the new season did not fade in")
+                page.close()
+
+    def test_a_quick_season_change_never_shows_the_placeholder(self):
+        page = self._open(f"/titles/{self.show.pk}/")
+        self._episodes_tab(page)
+        page.evaluate(self.WATCH_PANEL)
+        self._season_click(page, 3)
+        page.wait_for_selector('#episodes-panel [data-episode="3-1"]', state="attached")
+        self.assertIsNone(page.evaluate("window.__busyAt"))
+        # Animations are off by default: nothing fades.
+        self.assertFalse(page.evaluate("window.__faded"))
+
+    def test_the_animations_switch_and_reduced_motion_stop_every_transition(self):
+        for animations, reduced, expected in (("off", False, "none"), ("on", False, "180"), ("on", True, "none")):
+            with self.subTest(animations=animations, reduced=reduced):
+                self.profile.animations_enabled = animations == "on"
+                self.profile.save(update_fields=["animations_enabled"])
+                page = self._page(width=1440, height=900)
+                if reduced:
+                    page.emulate_media(reduced_motion="reduce")
+                page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
+                self._assert_css_loaded(page)
+                self._episodes_tab(page)
+                tile = self._durations(page, ".season-tile")
+                tab = self._durations(page, "#episodes-panel .ep-check")
+                if expected == "none":
+                    self.assertTrue(all(d < 0.1 for d in tile + tab), (tile, tab))
+                else:
+                    self.assertEqual(tile, [180.0])
+                    self.assertTrue(all(d == 120.0 for d in tab), tab)
+                page.close()

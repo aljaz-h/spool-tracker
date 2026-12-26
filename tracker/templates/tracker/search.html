@@ -66,7 +66,7 @@
       {% if selected_type != "people" %}
       <div class="dash-pair">
         {% if best and selected_type != "episodes" %}
-          <section class="dash-tile sr-best" aria-labelledby="sr-best-title">
+          <section id="sr-best-tile" class="dash-tile sr-best" aria-labelledby="sr-best-title" data-live="watch rating list">
             <a href="{{ best.url }}" class="sr-best-poster {% if not best.poster and best.title %}{{ best.title.pk|gradient_class }}{% endif %}" tabindex="-1" aria-hidden="true">
               {% if best.poster %}<img src="{{ best.poster|poster_size:"w342" }}" alt="">{% endif %}
             </a>
@@ -84,8 +84,7 @@
                 {% if best.next_episode %}
                   <button type="button" class="btn btn-primary min-h-11"
                     hx-post="{% url 'episode_mark_watched' best.title.pk best.next_episode.season best.next_episode.episode %}"
-                    hx-vals='{"when": "now", "id_suffix": "-best", "oob": "0"}' hx-swap="none"
-                    hx-on::after-request="if (event.detail.successful) window.location.reload()">{% icon "check" "ico-sm w-4 h-4" %}Mark {% epcode best.next_episode.season best.next_episode.episode plain=True %} watched</button>
+                    hx-vals='{"when": "now", "id_suffix": "-best", "oob": "0"}' hx-swap="none" hx-disabled-elt="this" data-opt="mark">{% icon "check" "ico-sm w-4 h-4" %}Mark {% epcode best.next_episode.season best.next_episode.episode plain=True %} watched</button>
                   <a href="{{ best.url }}?season={{ best.next_episode.season }}" class="btn btn-soft min-h-11">All episodes</a>
                 {% else %}
                   <a href="{{ best.url }}" class="btn {% if best.title %}btn-soft{% else %}btn-primary{% endif %} min-h-11">View details</a>
@@ -95,7 +94,7 @@
           </section>
         {% endif %}
         {% if episodes %}
-          <section class="dash-tile {% if best and selected_type != 'episodes' %}sr-half{% endif %}" aria-labelledby="sr-episodes">
+          <section id="sr-episodes-tile" class="dash-tile {% if best and selected_type != 'episodes' %}sr-half{% endif %}" aria-labelledby="sr-episodes" data-live="watch">
             <div class="dash-tile-head">
               <h2 id="sr-episodes" class="dash-tile-title">Episodes</h2>
               {% if selected_type != "episodes" %}<a href="?q={{ query|urlencode }}&type=episodes" class="dash-tile-link">All {{ episodes|length }}</a>{% endif %}
@@ -122,7 +121,7 @@
       {% if selected_type != "episodes" %}
       <div class="dash-pair">
         {% if selected_type != "people" %}
-          <section class="dash-tile dash-wide" aria-labelledby="sr-library">
+          <section id="sr-library-tile" class="dash-tile dash-wide" aria-labelledby="sr-library" data-live="watch list">
             <div class="dash-tile-head">
               <h2 id="sr-library" class="dash-tile-title">In your library{% if library_results %}<span class="dash-tile-count">{{ library_results|length }}</span>{% endif %}</h2>
             </div>

@@ -1,7 +1,7 @@
 {% load tracker_extras %}
 {# context: start_watching (selectors.start_watching(): watchlist titles worth starting now), my_lists plus selectors.poster_action_context()'s keys. Nothing at all when there is nothing to suggest, so the tile goes away. #}
 {% if start_watching %}
-  <section class="dash-tile dash-wide" aria-labelledby="dash-start-watching">
+  <section id="dash-start-tile" class="dash-tile dash-wide" aria-labelledby="dash-start-watching" data-live="watch list" data-live-url="{% url 'dashboard_start_watching' %}">
     <div class="dash-tile-head">
       <h2 id="dash-start-watching" class="dash-tile-title">Start watching</h2>
       <a href="{% url 'lists' %}" class="dash-tile-link">Watchlist</a>

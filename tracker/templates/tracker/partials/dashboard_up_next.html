@@ -1,7 +1,7 @@
 {% load tracker_extras %}
 {# context: up_next (selectors.up_next()). The Dashboard's Up next tile: what is about to come out for something already tracked. Left out when there is nothing, so its partner tile takes the row. #}
 {% if up_next %}
-  <section class="dash-tile dash-narrow" aria-labelledby="dash-up-next">
+  <section id="dash-up-next-tile" class="dash-tile dash-narrow" aria-labelledby="dash-up-next" data-live="watch">
     <div class="dash-tile-head">
       <h2 id="dash-up-next" class="dash-tile-title">Up next</h2>
       <a href="{% url 'calendar' %}" class="dash-tile-link">Calendar</a>

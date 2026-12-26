@@ -1,11 +1,11 @@
 {% load tracker_extras %}
 {% load icons %}
-{# context: none explicit - reads show_activity_nav and other_profiles from context_processors.py (already available everywhere - other_profiles is the same list topbar.html's own Friends dropdown reads). Mobile-only "More" bottom sheet, opened by bottom_nav.html's More button (bottomSheetOpen, on base.html's root x-data). Transition timing/easing directly mirrors sidebar.html's own drawer (ease-out 200ms in / ease-in 150ms out), just sliding up (Y axis) instead of in from the left (X axis). Focus-trapped via @alpinejs/focus's x-trap (vendored static/vendor/alpine-focus.js) since nothing else in this codebase hand-rolls focus trapping. #}
+{# context: none explicit - reads show_activity_nav and other_profiles from context_processors.py (already available everywhere - other_profiles is the same list topbar.html's own Friends dropdown reads). Mobile-only "More" bottom sheet, opened by bottom_nav.html's More button (bottomSheetOpen, on base.html's root x-data). It fades in with a 1rem rise and out the same way, at the sheet time (--motion-sheet, 220ms); a dragged sheet fades out where it was let go. Focus-trapped via @alpinejs/focus's x-trap (vendored static/vendor/alpine-focus.js) since nothing else in this codebase hand-rolls focus trapping. #}
 <div
   x-show="bottomSheetOpen"
   x-cloak
   @click="bottomSheetOpen = false"
-  x-transition.opacity
+  x-transition.opacity.duration.220ms
   class="lg:hidden fixed inset-0 bg-black/60 z-40"
 ></div>
 
@@ -15,12 +15,12 @@
   x-trap="bottomSheetOpen"
   @keydown.escape.window="bottomSheetOpen = false"
   @click.outside="bottomSheetOpen = false"
-  x-transition:enter="transition ease-out duration-200"
-  x-transition:enter-start="translate-y-full"
-  x-transition:enter-end="translate-y-0"
-  x-transition:leave="transition ease-in duration-150"
-  x-transition:leave-start="translate-y-0"
-  x-transition:leave-end="translate-y-full"
+  x-transition:enter="transition ease-out duration-(--motion-sheet)"
+  x-transition:enter-start="opacity-0 translate-y-4"
+  x-transition:enter-end="opacity-100 translate-y-0"
+  x-transition:leave="transition ease-in duration-(--motion-sheet)"
+  x-transition:leave-start="opacity-100 translate-y-0"
+  x-transition:leave-end="opacity-0 translate-y-4"
   role="dialog"
   aria-modal="true"
   aria-label="More"
@@ -31,12 +31,12 @@
   @touchend="
     dragging = false;
     if (dragY > 80) {
-      $el.style.transform = '';
       bottomSheetOpen = false;
+      setTimeout(() => { $el.style.transform = ''; }, 260);
     } else {
       $el.classList.add('spool-snap-back');
       $el.style.transform = '';
-      setTimeout(() => $el.classList.remove('spool-snap-back'), 200);
+      setTimeout(() => $el.classList.remove('spool-snap-back'), 220);
     }
   "
 >

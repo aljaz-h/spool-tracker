@@ -87,6 +87,8 @@
               trailer.
             {% endcomment %}
             <div class="atile-row" role="group" aria-label="Actions">
+              {# 0.211.0: the buttons refresh as one block after any change (tracker/live.py); the trailer stays outside, it loads on its own. #}
+              <div id="tl-acts-live" class="live-slot contents"{% if not is_preview %} data-live="watch rating list" data-live-title="{{ title.pk }}"{% endif %}>
                 {% if not is_preview and title.media_type != "movie" %}
                   {% include "tracker/partials/title_next_ep_button.html" %}
                 {% endif %}
@@ -109,7 +111,7 @@
                   <div class="relative flex-1 min-w-0" x-data="{ open: false, showCustom: false }" @keydown.escape.window="open = false">
                     <button type="button" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" class="atile atile-next" :class="open && 'atile-open'">{% icon "check" %}<span>Mark watched</span></button>
                     <div
-                      x-show="open" x-cloak x-transition @click.outside="open = false"
+                      x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false"
                       class="absolute z-50 top-full mt-1.5 left-0 w-72 menu-surface p-2"
                     >
                       <form method="post" action="{% url 'title_preview_mark_watched' preview_media_type preview_tmdb_id %}">
@@ -208,7 +210,7 @@
                     <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="atile atile-next" :class="open && 'atile-open'">{% icon "check" %}<span>Mark watched</span></button>
                     <div
                       x-ref="panel"
-                      x-show="open" x-cloak x-transition @click.outside="open = false"
+                      x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false"
                       class="fixed z-50 w-72 menu-surface p-2"
                     >
                       <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
@@ -269,7 +271,7 @@
                     {% endif %}
                     <div
                       x-ref="panel"
-                      x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
+                      x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
                       class="fixed z-50 w-72 menu-surface p-2"
                     >
                       <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
@@ -297,6 +299,7 @@
                     <div class="flex-1 min-w-0"><button type="button" class="atile tl-ibtn tl-tip" aria-disabled="true" aria-label="Add it first to rate it" data-tip="Add it first to rate it">{% icon "star" %}</button></div>
                   {% endif %}
                 {% endif %}
+              </div>
                 {% include "tracker/partials/title_x_trailer_tile.html" with pending=lazy_blocks %}
             </div>
             {% if not is_preview and title.media_type != "movie" %}
@@ -373,7 +376,7 @@
 
       <div class="tl-panels">
         {% if seasons %}
-          <div x-show="tab === 'episodes'" role="tabpanel" class="tl-stack">
+          <div x-show="tab === 'episodes'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" role="tabpanel" class="tl-stack">
             <div class="dash-tile tl-panel">
               {% include "tracker/partials/title_episodes.html" %}
             </div>
@@ -381,7 +384,7 @@
           </div>
         {% endif %}
 
-        <div x-show="tab === 'overview'" {% if seasons %}x-cloak{% endif %} role="tabpanel" class="tl-stack">
+        <div x-show="tab === 'overview'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" {% if seasons %}x-cloak{% endif %} role="tabpanel" class="tl-stack">
           {% include "tracker/partials/title_x_cast_row.html" with pending=lazy_blocks %}
           {% include "tracker/partials/title_x_collection.html" with pending=lazy_blocks %}
 
@@ -392,13 +395,13 @@
 
         {% include "tracker/partials/title_x_cast_panel.html" with pending=lazy_blocks %}
         {# Media (mockup 07): the trailer and stills, a tab of their own. #}
-        <div x-show="tab === 'media'" x-cloak role="tabpanel" class="dash-tile tl-panel">
+        <div x-show="tab === 'media'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" x-cloak role="tabpanel" class="dash-tile tl-panel">
           {% include "tracker/partials/title_x_gallery.html" with pending=lazy_blocks %}
         </div>
 
         {% if cw or details.age_ratings %}
           {# Content warnings above the age ratings, in one stack so they get the normal gap between tiles (mockup 50). #}
-          <div x-show="tab === 'ages'" x-cloak role="tabpanel" class="tl-stack">
+          <div x-show="tab === 'ages'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" x-cloak role="tabpanel" class="tl-stack">
             {% if cw %}{% include "tracker/partials/content_warnings_tile.html" %}{% endif %}
             {% if details.age_ratings %}
               {# Age ratings: every country's rating from TMDB's release dates, summed up; the full list folded. #}
@@ -434,7 +437,7 @@
           </div>
         {% endif %}
 
-        <div x-show="tab === 'activity'" x-cloak role="tabpanel" class="dash-tile tl-panel">
+        <div x-show="tab === 'activity'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" x-cloak role="tabpanel" class="dash-tile tl-panel">
           {% include "tracker/partials/title_history_card.html" with progress=progress recent_events=recent_events %}
           {% if household_enabled %}
             <section
@@ -446,6 +449,7 @@
                 hx-get="{% url 'title_household' title.pk %}"
                 hx-trigger="intersect once"
                 hx-swap="innerHTML"
+                data-live="watch rating" data-live-title="{{ title.pk }}" data-live-url="{% url 'title_household' title.pk %}" data-live-swap="inner"
               {% endif %}
             >
               <div class="flex items-center justify-between gap-3 mb-3">
@@ -465,11 +469,11 @@
     </div>
 
     <aside class="tl-rail min-w-0" :class="tab === 'overview' ? '' : 'max-lg:hidden'">
-      <section class="dash-tile tl-card" aria-labelledby="tl-scores-h">
+      <section id="tl-rate-tile" class="dash-tile tl-card" aria-labelledby="tl-scores-h"{% if not is_preview %} data-live="rating" data-live-title="{{ title.pk }}"{% endif %}>
         {% if not is_preview %}
           {# Mockup 07: your rating as 1 to 10 (the same whole points the stars save), then the scores. #}
           <div class="dash-tile-head"><h2 id="tl-scores-h" class="dash-tile-title">Your rating</h2>{% if latest_rating %}<span class="tl-rate-now tabular-nums">{{ latest_rating }}</span>{% endif %}</div>
-          <form method="post" action="{% url 'title_rate' title.pk %}" class="tl-rate-row" role="group" aria-label="Rate {{ title.name }} from 1 to 10">
+          <form method="post" action="{% url 'title_rate' title.pk %}" class="tl-rate-row" role="group" aria-label="Rate {{ title.name }} from 1 to 10" hx-post="{% url 'title_rate' title.pk %}" hx-swap="none">
             {% csrf_token %}
             {% for _ in "0123456789" %}
               <button type="submit" name="rating" value="{{ forloop.counter }}" class="tl-rate-n{% if latest_rating and forloop.counter <= latest_rating %} is-on{% endif %}" aria-label="Rate {{ forloop.counter }} out of 10" aria-pressed="{% if latest_rating == forloop.counter %}true{% else %}false{% endif %}">{{ forloop.counter }}</button>
@@ -484,7 +488,7 @@
 
       {% if household_enabled and not is_preview %}
         {# Household (mockup 07): the short version here; the Activity tab keeps the full one. #}
-        <section class="dash-tile tl-card" aria-label="Household">
+        <section id="tl-household-rail" class="dash-tile tl-card" aria-label="Household" data-live="watch rating" data-live-title="{{ title.pk }}">
           {% include "tracker/partials/title_household_rail.html" with household=household_rail %}
         </section>
       {% endif %}

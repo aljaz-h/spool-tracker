@@ -1,6 +1,6 @@
 {% load icons tracker_extras ui %}
 {# context: watchlist, can_edit, can_reorder, items, page_obj, base_query - can_reorder (only true in the fully unfiltered/manual-order view, see views._list_detail_context) gates the drag handles: dragging a subset of a filtered view can't unambiguously reposition items relative to whatever's hidden. Drag-and-drop only ever reorders within the current page (views.reorder_list splices that page's new order back into the full list server-side) - dragging an item onto a different page isn't supported. #}
-<div id="list-items">
+<div id="list-items" data-live="list">
 <div class="media-grid" id="list-grid">
   {% for item in items %}
     <div

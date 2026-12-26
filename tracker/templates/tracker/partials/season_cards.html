@@ -69,7 +69,7 @@
     <h2 class="section-title">Season {{ season }}</h2>
     <div class="meta meta-sm mt-1">
       <span>{{ episodes|length }} episode{{ episodes|length|pluralize }}</span>
-      {% if season_watched_count or season_remaining_count %}<span>{{ season_watched_count }} watched, {{ season_remaining_count }} left{% if season_remaining_runtime %}, {{ season_remaining_runtime }} left{% endif %}</span>{% endif %}
+      {% if season_watched_count or season_remaining_count %}<span data-season-counts>{{ season_watched_count }} watched, {{ season_remaining_count }} left{% if season_remaining_runtime %}, {{ season_remaining_runtime }} left{% endif %}</span>{% endif %}
       {% if season_avg_rating %}<span>&#9733; {{ season_avg_rating }} season avg</span>{% endif %}
       {% if season_total_runtime %}<span>{{ season_total_runtime }} total</span>{% endif %}
     </div>
@@ -121,7 +121,7 @@
       {% if card.state != "announced" %}
       <div
         x-ref="panel"
-        x-show="open" x-cloak x-transition.opacity @click.outside="open = false"
+        x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false"
         class="season-menu fixed z-50 w-72 menu-surface p-2"
         role="dialog" aria-label="Mark episodes"
       >

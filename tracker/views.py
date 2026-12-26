@@ -1,5 +1,6 @@
 import calendar as calendar_stdlib
 import csv
+import functools
 import hashlib
 import json
 from types import SimpleNamespace
@@ -51,8 +52,10 @@ from django.views import View
 from django.views.decorators.http import require_GET, require_POST
 from itsdangerous import URLSafeTimedSerializer
 
+from .formatting import episode_code
 from .templatetags.tracker_extras import media_label, runtime_hm
 from .redact import redact as redact_secrets
+from . import live, undo_play
 from . import (
     badges,
     completion,
@@ -251,6 +254,26 @@ DISCOVER_RUNTIME_BUCKETS = [
 PROFILE_TIMEZONES = sorted(
     tz for tz in zoneinfo.available_timezones() if "/" in tz and not tz.startswith("Etc/")
 )
+
+
+def _cache_only_click(view):
+    """0.211.0: an instant click (marking one episode or movie, watch again, remove last, rating, lists)
+    never waits for TMDB: it answers from TMDB's cache only and saves at once; whatever wasn't cached
+    (an episode's name, the next episode's dates) is fetched afterwards (tasks.fill_title_after_click),
+    and the page's blocks pick it up when they refresh. "On release date" may wait: it needs the date."""
+
+    @functools.wraps(view)
+    def inner(request, *args, **kwargs):
+        if request.POST.get("when") == "release":
+            return view(request, *args, **kwargs)
+        with tmdb.cache_only() as misses:
+            response = view(request, *args, **kwargs)
+        title_pk = kwargs.get("pk") or live.title_from_post(request, kwargs)
+        if misses and title_pk and getattr(response, "status_code", 500) < 400:
+            _dispatch_sync_task_safely(tasks.fill_title_after_click, [int(title_pk), kwargs.get("season")], timeout=0.05)
+        return response
+
+    return inner
 
 
 def timezone_city(tz):
@@ -1667,6 +1690,7 @@ def search_quick(request):
 
 @login_required
 @require_POST
+@live.changes("watch", title_from=None)
 def search_quick_watch(request, pk):
     """The overlay's W key on a library row: a movie gets a watch now; a show
     gets its next episode (the same one the Dashboard's Continue watching
@@ -3515,6 +3539,8 @@ def _watching_card_oob(request, profile, title):
 
 @login_required
 @require_POST
+@live.changes("watch")
+@_cache_only_click
 def title_mark_watched(request, pk):
     """The quick "mark as watched" action, used by both the detail page's
     own header button (unwatched state) and the poster card action bar's
@@ -3558,6 +3584,7 @@ def title_mark_watched(request, pk):
 
 @login_required
 @require_POST
+@live.changes("watch")
 def title_unmark_watched(request, pk):
     """The detail page's own header "Watched" control, once already
     watched - a genuine toggle, unlike title_mark_watched's other
@@ -3592,6 +3619,7 @@ def title_unmark_watched(request, pk):
 
 @login_required
 @require_POST
+@live.changes("watch")
 def title_drop(request, pk):
     """The "Your history" card's "Drop" action (title_history_card.html) -
     records that a title was quit partway through instead of the only
@@ -3672,6 +3700,7 @@ def title_household(request, pk):
 
 @login_required
 @require_POST
+@live.changes("watch")
 def title_resume_watching(request, pk):
     """The "Your history" card's "Resume watching" action - the other
     half of title_drop, only ever reachable from a Dropped title (see
@@ -3699,6 +3728,8 @@ def title_resume_watching(request, pk):
 
 @login_required
 @require_POST
+@live.changes("watch")
+@_cache_only_click
 def title_unmark_last_watched(request, pk):
     """The poster card watched-button popover's "Remove last watched" -
     undoes a single play instead of title_unmark_watched's "clear
@@ -3717,7 +3748,9 @@ def title_unmark_last_watched(request, pk):
         .order_by("-watched_at")
         .first()
     )
+    undo = None
     if last is not None:
+        undo = undo_play.token_for(last)
         last.delete()
     watch_count = selectors.plain_watch_count(profile, title)
     if request.headers.get("HX-Request"):
@@ -3725,7 +3758,7 @@ def title_unmark_last_watched(request, pk):
         if template == "tracker/partials/title_detail_watched_button.html" and not watch_count and (
             body := _unreleased_movie_unmarked_oob(request, profile, title)
         ) is not None:
-            return HttpResponse(body + _history_card_oob(request, profile, title))
+            return _with_play_undo(request, HttpResponse(body + _history_card_oob(request, profile, title)), undo, title.name)
         response = render(
             request,
             template,
@@ -3733,12 +3766,14 @@ def title_unmark_last_watched(request, pk):
         )
         if template == "tracker/partials/title_detail_watched_button.html":
             response.write(_history_card_oob(request, profile, title))
-        return response
+        return _with_play_undo(request, response, undo, title.name)
     return redirect("title_detail", pk=pk)
 
 
 @login_required
 @require_POST
+@live.changes("watch")
+@_cache_only_click
 def episode_mark_watched(request, pk, season, episode_number):
     """The episode browser's per-episode watched button, and the "Watch
     again" item in its own watched-state popover menu
@@ -3847,6 +3882,8 @@ def _episode_watched_button_response(request, profile, title, season, episode_nu
 
 @login_required
 @require_POST
+@live.changes("watch")
+@_cache_only_click
 def episode_unmark_last_watched(request, pk, season, episode_number):
     """The episode watched popover's "Remove last watched" - undoes a
     single play of this one episode, the episode-scoped counterpart to
@@ -3863,14 +3900,47 @@ def episode_unmark_last_watched(request, pk, season, episode_number):
         .order_by("-watched_at")
         .first()
     )
+    undo = None
     if last is not None:
+        undo = undo_play.token_for(last)
         last.delete()
     completion.sync_show_completion(profile, title)
-    return _episode_watched_button_response(request, profile, title, season, episode_number)
+    response = _episode_watched_button_response(request, profile, title, season, episode_number)
+    return _with_play_undo(request, response, undo, f"{title.name} {episode_code(season, episode_number)}")
+
+
+def _with_play_undo(request, response, token, name):
+    """0.211.0: the toast after "Remove last watched", with Undo (undo_play.py)."""
+    if token and request.headers.get("HX-Request") and response.status_code < 400:
+        _add_trigger(response, "spool:undo-toast", {
+            "message": f"Removed the last play of {name}",
+            "url": reverse("restore_play"),
+            "token": token,
+        })
+    return response
 
 
 @login_required
 @require_POST
+def restore_play(request):
+    """The Undo on that toast: the same play back (undo_play.restore). Only your own play."""
+    profile = Profile.objects.filter(user=request.user).first()
+    try:
+        event = undo_play.restore(request.POST.get("token", ""), profile)
+    except undo_play.Refused as exc:
+        mine = str(exc) != "not yours"
+        return JsonResponse({"restored": False, "reason": "expired" if mine else "not yours"}, status=400 if mine else 403)
+    if event.episode_id:
+        completion.sync_show_completion(profile, event.title)
+    return live.changed(
+        JsonResponse({"restored": True, "title": event.title_id, "kinds": ["watch"], "message": "Play restored"}),
+        title=event.title_id, kinds=("watch",),
+    )
+
+
+@login_required
+@require_POST
+@live.changes("watch")
 def episode_unmark_all_watched(request, pk, season, episode_number):
     """The episode watched popover's "Remove all watched history" - clears
     every play of this one episode, the episode-scoped counterpart to
@@ -4083,6 +4153,7 @@ def _render_episodes_panel(request, profile, title, force_season=None, details=N
 
 @login_required
 @require_POST
+@live.changes("watch")
 def title_mark_season_watched(request, pk, season):
     """The episode browser's "Mark season watched" action - catches up
     every episode TMDB reports for this one season the profile hasn't
@@ -4120,6 +4191,7 @@ def title_mark_season_watched(request, pk, season):
 
 @login_required
 @require_POST
+@live.changes("watch")
 def title_unmark_season_watched(request, pk, season):
     """The episode browser's "Unmark season watched" - shown instead of
     "Mark season watched" once every episode in this season already has a
@@ -4138,6 +4210,7 @@ def title_unmark_season_watched(request, pk, season):
 
 @login_required
 @require_POST
+@live.changes("watch")
 def title_mark_all_seasons_watched(request, pk):
     """The episode browser's "Mark all seasons watched" action -
     episode_mark_watched/title_mark_season_watched's whole-show version.
@@ -4180,6 +4253,7 @@ def title_mark_all_seasons_watched(request, pk):
 
 @login_required
 @require_POST
+@live.changes("watch")
 def title_unmark_all_seasons_watched(request, pk):
     """The episode browser's "Unmark all watched" - shown instead of
     "Mark all watched" once the whole show is COMPLETED
@@ -4196,6 +4270,7 @@ def title_unmark_all_seasons_watched(request, pk):
 
 @login_required
 @require_POST
+@live.changes("watch")
 def title_rewatch_season(request, pk, season):
     """The hero "Watched" button's per-season "Watch again" action
     (tv_watched_menu_panel.html) - only ever offered once that season is
@@ -4222,6 +4297,7 @@ def title_rewatch_season(request, pk, season):
 
 @login_required
 @require_POST
+@live.changes("watch")
 def title_rewatch_all_seasons(request, pk):
     """The hero "Watched" button's whole-show "Watch all seasons again"
     action - only offered once show_completed - the rewatch counterpart
@@ -4252,6 +4328,8 @@ def title_rewatch_all_seasons(request, pk):
 
 @login_required
 @require_POST
+@live.changes("rating", "watch")
+@_cache_only_click
 def title_rate(request, pk):
     """Updates the most recent watch's rating if one exists, otherwise
     rating implies a watch (same as clicking a star on Trakt logs the
@@ -4278,7 +4356,12 @@ def title_rate(request, pk):
 
 def _back_to_title(request, pk):
     """Back to the title page; the rating popup's own forms ask for it to
-    stay open (open_rating) so one visit can rate the show and its seasons."""
+    stay open (open_rating) so one visit can rate the show and its seasons.
+    0.211.0: the page's own forms post through htmx; that answer is empty and
+    the page refreshes its rating blocks itself (tracker/live.py), the popup
+    staying open."""
+    if request.headers.get("HX-Request"):
+        return HttpResponse(status=200)
     if request.POST.get("open_rating"):
         return redirect(f"{reverse('title_detail', args=[pk])}?rating=open")
     return redirect("title_detail", pk=pk)
@@ -4286,6 +4369,8 @@ def _back_to_title(request, pk):
 
 @login_required
 @require_POST
+@live.changes("rating", "watch")
+@_cache_only_click
 def title_clear_rating(request, pk):
     """"Clear rating": takes this profile's score off the show - every watch
     of it that carries one. The watches themselves stay."""
@@ -4299,6 +4384,7 @@ def title_clear_rating(request, pk):
 
 @login_required
 @require_POST
+@live.changes("rating", "watch")
 def title_season_rate(request, pk, season):
     """A score for one season (the rating popup's "By season" list), or -
     with clear=1 - taking it off again. Independent of the show's own
@@ -4836,6 +4922,7 @@ def title_preview_add_to_watchlist(request, media_type, tmdb_id):
 
 @login_required
 @require_POST
+@live.changes("watch", title_from=None)
 def title_preview_mark_watched(request, media_type, tmdb_id):
     """The Discover grid's watched button (HTMX, no local Title row yet)
     AND the preview page's own header "Mark as Watched" popover (a plain
@@ -4874,6 +4961,7 @@ def title_preview_mark_watched(request, media_type, tmdb_id):
 
 @login_required
 @require_POST
+@live.changes("watch", title_from=None)
 def title_preview_episode_mark_watched(request, media_type, tmdb_id, season, episode_number):
     """The episode browser's per-episode watched button on a not-yet-
     tracked preview title - materializes the Title (see
@@ -4924,6 +5012,7 @@ def title_preview_episode_mark_watched(request, media_type, tmdb_id, season, epi
 
 @login_required
 @require_POST
+@live.changes("watch", title_from=None)
 def title_preview_mark_season_watched(request, media_type, tmdb_id, season):
     """Preview counterpart of title_mark_season_watched (the "Mark
     episodes" popover's own catch-up row, now also offered on a
@@ -4943,6 +5032,7 @@ def title_preview_mark_season_watched(request, media_type, tmdb_id, season):
 
 @login_required
 @require_POST
+@live.changes("watch", title_from=None)
 def title_preview_mark_all_seasons_watched(request, media_type, tmdb_id):
     """Preview counterpart of title_mark_all_seasons_watched - see
     title_preview_mark_season_watched's own docstring."""
@@ -4956,6 +5046,7 @@ def title_preview_mark_all_seasons_watched(request, media_type, tmdb_id):
 
 @login_required
 @require_POST
+@live.changes("list", title_from=None)
 def title_preview_add_to_list(request, media_type, tmdb_id, list_id):
     """The Discover grid's list-picker popover's first click on a
     not-yet-tracked title - materializes it, adds it to the chosen list,
@@ -5271,6 +5362,7 @@ def _resync_completion_after_history_delete(profile, title_ids):
 
 @login_required
 @require_POST
+@live.changes("watch", title_from=None)
 def history_bulk_delete(request):
     """Deletes multiple WatchEvents at once from History's multi-select
     bar. Checkbox values are either a single event id or (for a collapsed
@@ -5296,6 +5388,7 @@ def history_bulk_delete(request):
 
 @login_required
 @require_POST
+@live.changes("watch", title_from=None)
 def history_delete_episode(request, event_id):
     """The binge-group tile's per-episode delete dropdown - removes one
     episode from an existing group and re-renders just that group
@@ -5332,6 +5425,7 @@ def history_delete_episode(request, event_id):
 
 @login_required
 @require_POST
+@live.changes("watch", title_from=None)
 def history_delete_group(request):
     """The binge-group tile's top-right delete button - removes every
     episode in the group in one action, unlike the count badge's dropdown
@@ -6109,6 +6203,8 @@ def _list_action_redirect(request, list_id):
 
 @login_required
 @require_POST
+@live.changes("list", title_from=live.title_from_post)
+@_cache_only_click
 def add_to_list(request, list_id):
     response = _add_to_list(request, list_id)
     if request.headers.get("X-Spool-Overlay") and response.status_code in (200, 302):
@@ -6146,6 +6242,8 @@ def _add_to_list(request, list_id):
 
 @login_required
 @require_POST
+@live.changes("list", title_from=live.title_from_post)
+@_cache_only_click
 def remove_from_list(request, list_id):
     profile = Profile.objects.filter(user=request.user).first()
     watchlist = get_object_or_404(WatchList, pk=list_id)
@@ -6215,6 +6313,7 @@ def _add_trigger(response, name, detail):
 
 @login_required
 @require_POST
+@live.changes("list", title_from=None)
 def undo_remove_from_list(request):
     """The toast's Undo: puts the title back with the same position, date
     added and "added by". Edit rights are checked again; if the title is on
@@ -6244,7 +6343,7 @@ def undo_remove_from_list(request):
     added_at = parse_datetime(data.get("at") or "")
     if added_at is not None:
         WatchListItem.objects.filter(pk=item.pk).update(added_at=added_at)
-    return JsonResponse({"restored": True})
+    return JsonResponse({"restored": True, "title": title.pk})
 
 
 @login_required
@@ -9045,6 +9144,7 @@ def _attach_notification_actions(profile, items):
 
 @login_required
 @require_POST
+@live.changes("notif", title_from=None)
 def remove_notification(request, pk):
     """Mockup 03's per-row Remove. The row leaves the app (in_app=False, read) but
     is kept, like a push-only row: the nightly release job keys on it, so
@@ -9060,6 +9160,7 @@ def remove_notification(request, pk):
 
 @login_required
 @require_POST
+@live.changes("notif", title_from=None)
 def mark_notification_read(request, pk):
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None:
@@ -9080,6 +9181,7 @@ def mark_notification_read(request, pk):
 
 @login_required
 @require_POST
+@live.changes("notif", title_from=None)
 def mark_all_notifications_read(request):
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None:
@@ -9096,6 +9198,7 @@ def mark_all_notifications_read(request):
 
 @login_required
 @require_POST
+@live.changes("notif", title_from=None)
 def clear_all_notifications(request):
     """The header bell's eraser button - deletes every one of this
     profile's notifications outright (not just marking them read, which

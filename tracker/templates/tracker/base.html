@@ -74,6 +74,8 @@
   <link rel="stylesheet" href="{% static 'dist/app.css' %}">
   {# htmx keeps page snapshots for the back button in localStorage by default; a snapshot of a page with Alpine state in it restores badly, and this one holds household data. A boosted back/forward navigation refetches the page instead (HtmxFullPageMiddleware serves it whole). #}
   <meta name="htmx-config" content='{"historyCacheSize": 0}'>
+  {# 0.211.0: the last change this page knows about (tracker/live.py). A page shown again from the browser's cache with an older one refreshes its data (static/js/live.js). #}
+  <meta name="spool-rev" content="{{ request.COOKIES.spool_rev|default:'' }}">
   <script>
     // Hero pages (partials/hero_mark.html): the header floats over the artwork, then takes the
     // page colour once the hero has scrolled up under it. Looked up afresh every time, because
@@ -107,6 +109,8 @@
     plugin's <script> tag ahead of alpinejs.js's own, not after.
   {% endcomment %}
   <script defer src="{% static 'js/ui-controls.js' %}"></script>
+  <script defer src="{% static 'js/live.js' %}"></script>
+  <script defer src="{% static 'js/actions.js' %}"></script>
   <script defer src="{% static 'vendor/alpine-focus.js' %}"></script>
   <script defer src="{% static 'vendor/alpinejs.js' %}"></script>
   <script>
@@ -336,7 +340,7 @@
         el.style.transition = 'none';
         el.style.transform = `translate(${dx}px, ${dy}px)`;
         requestAnimationFrame(() => {
-          el.style.transition = 'transform 220ms ease';
+          el.style.transition = 'transform var(--motion-menu) ease';
           el.style.transform = '';
         });
       }
@@ -345,7 +349,7 @@
     // (mark watched, add/remove list, Filters, the episode season picker,
     // ...) - sets panel.style.left the same clamped way every caller
     // already did, then picks above vs. below by actually measuring the
-    // panel (already laid out - just visually mid x-transition - once
+    // panel (already laid out - just visually mid x-transition.opacity.duration.180ms - once
     // its x-show flips true, which Alpine guarantees has happened by the
     // time the caller's own $nextTick runs this). preferAbove is each
     // caller's own previous fixed default (poster-card actions used to
@@ -365,7 +369,7 @@
       const margin = 8;
       const rect = button.getBoundingClientRect();
       panel.style.maxHeight = '';
-      // offsetWidth/offsetHeight: the layout size, not the size mid x-transition (scaled).
+      // offsetWidth/offsetHeight: the layout size, not the size mid x-transition.opacity.duration.180ms (scaled).
       const w = Math.max(width, panel.offsetWidth || 0);
       const desiredLeft = align === 'right' ? rect.right - w : rect.left;
       panel.style.left = Math.max(margin, Math.min(desiredLeft, window.innerWidth - w - margin)) + 'px';
@@ -551,7 +555,7 @@
 </head>
 <body class="bg-base-100 text-base-content min-h-screen" data-animations="{% if active_profile.animations_enabled %}on{% else %}off{% endif %}" data-blur-unwatched="{% if active_profile.blur_unwatched_episodes %}on{% else %}off{% endif %}" data-time-format="{% if active_profile.time_format == '24h' %}24{% else %}12{% endif %}" data-today="{% now 'Y-m-d' %}"{% block body_attrs %}{% endblock %}>
   <a href="#main" class="skip-link">Skip to content</a>
-  <div id="spool-progress-bar" class="fixed top-0 left-0 h-[2.5px] w-0 bg-primary z-[200] opacity-0 pointer-events-none transition-[width,opacity] duration-200 ease-out" aria-hidden="true"></div>
+  <div id="spool-progress-bar" class="fixed top-0 left-0 h-[2.5px] w-0 bg-primary z-[200] opacity-0 pointer-events-none transition-[width,opacity] duration-(--motion-menu) ease-out" aria-hidden="true"></div>
   {% comment %}
     x-effect below locks background scroll for as long as the bottom
     sheet is open, toggling Tailwind's own overflow-hidden on <body>
@@ -620,6 +624,8 @@
 
   {% include "tracker/partials/toasts.html" %}
   {# The Undo toast after removing a title from a list (ui-controls.js, spool:undo-toast). #}
+  {# 0.211.0: a change that could not be saved (static/js/actions.js). #}
+  <template id="failed-toast-tpl"><div data-toast role="alert" class="spool-toast ui-toast"><span class="toast-icon text-error" aria-hidden="true">{% icon "triangle-alert" "w-6 h-6" %}</span><div class="toast-body">Couldn't save that</div><button type="button" class="ui-toast-action" data-toast-retry>Try again</button><button type="button" class="toast-close" aria-label="Dismiss">{% icon "x" "ico-sm w-4 h-4" %}</button></div></template>
   <template id="undo-toast-tpl"><div data-toast role="status" class="spool-toast ui-toast"><span class="toast-icon text-ink-dim" aria-hidden="true">{% icon "check" "w-6 h-6" %}</span><div class="toast-body" data-toast-text></div><button type="button" class="ui-toast-action" data-toast-undo>Undo</button><button type="button" class="toast-close" aria-label="Dismiss">{% icon "x" "ico-sm w-4 h-4" %}</button></div></template>
   {% if active_profile %}{% include "tracker/partials/search_overlay.html" %}{% endif %}
 

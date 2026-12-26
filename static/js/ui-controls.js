@@ -714,10 +714,10 @@
   }, true);
 
   // ---------------------------------------------------------------- undo toast
-  // remove_from_list answers with HX-Trigger spool:undo-toast {message, url,
-  // token}: the UI kit toast with Undo for 8 seconds (paused while hovered or
-  // focused). Undo posts the token back; the page then reloads so every list
-  // button, poster and count shows the title back where it was.
+  // remove_from_list and "Remove last watched" (0.211.0) answer with HX-Trigger
+  // spool:undo-toast {message, url, token}: the UI kit toast with Undo for 8
+  // seconds (paused while hovered or focused). Undo posts the token back; the
+  // blocks that show it then refresh themselves (static/js/live.js).
   const UNDO_MS = 8000;
   const toastStack = () => {
     let stack = document.getElementById('toast-stack');
@@ -739,7 +739,7 @@
     const dismiss = () => {
       clearTimeout(timer);
       el.classList.add('spool-toast-leaving');
-      setTimeout(() => el.remove(), 200);
+      setTimeout(() => el.remove(), 180);
     };
     const arm = () => { clearTimeout(timer); timer = setTimeout(dismiss, UNDO_MS); };
     el.querySelector('.toast-close').addEventListener('click', dismiss);
@@ -749,15 +749,33 @@
       clearTimeout(timer);
       const body = new FormData();
       body.append('token', detail.token);
-      fetch(detail.url, {
+      const send = () => fetch(detail.url, {
         method: 'POST', body, credentials: 'same-origin',
         headers: { 'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '' },
-      }).then((r) => r.json().catch(() => ({}))).then((data) => {
-        if (data && data.restored) { window.location.reload(); return; }
+      }).then((r) => {
+        if (r.status >= 500) throw new Error(String(r.status));
+        return r.json().catch(() => ({}));
+      }).then((data) => {
+        if (data && data.restored) {
+          // 0.211.0: no reload - the blocks that show it refresh themselves (static/js/live.js).
+          const kinds = data.kinds || ['list'];
+          if (kinds.includes('list')) document.body.dispatchEvent(new CustomEvent('list-changed', { bubbles: true }));
+          window.spoolLive?.changed({ title: data.title ?? null, kinds });
+          el.querySelector('[data-toast-text]').textContent = data.message || 'Back on the list';
+          undo.remove();
+          arm();
+          return;
+        }
         el.querySelector('[data-toast-text]').textContent = data && data.reason === 'already' ? 'It is already back on the list' : 'Could not undo that';
         undo.remove();
         arm();
-      }).catch(() => { undo.disabled = false; arm(); });
+      }).catch(() => {
+        // Offline or a server error: say so, with Try again (static/js/actions.js).
+        undo.disabled = false;
+        arm();
+        window.spoolActions?.failed(() => { undo.disabled = true; send(); });
+      });
+      send();
     });
     el.addEventListener('mouseenter', () => clearTimeout(timer));
     el.addEventListener('mouseleave', arm);

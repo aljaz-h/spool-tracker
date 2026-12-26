@@ -31,7 +31,7 @@ back after a menu action taken from here.
   >{% icon "check" %}<span>Watched{% if watch_count > 1 %}<span class="tl-times"> {{ watch_count }} times</span>{% endif %}</span>{% icon "chevron-down" "tl-chev" %}</button>
   <div
     x-ref="panel"
-    x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
+    x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
     class="fixed z-50 w-72 menu-surface p-2"
   >
     {% include "tracker/partials/watched_menu_panel.html" with title=title %}
@@ -53,7 +53,7 @@ back after a menu action taken from here.
     aria-haspopup="true" class="atile atile-next" :class="open && 'atile-open'">{% icon "check" %}<span>Mark watched</span></button>
   <div
     x-ref="panel"
-    x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
+    x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
     class="first-watch-panel fixed z-50 w-72 menu-surface p-2"
   >
     {% url 'title_mark_watched' title.pk as mark_watched_url %}

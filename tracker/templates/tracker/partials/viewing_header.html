@@ -11,7 +11,7 @@
       <button type="button" x-ref="btn" class="btn btn-soft vh-menu-btn" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-controls="vh-menu">
         <span class="text-ink-dim">Viewing</span><span class="font-semibold">{{ vh.profile.display_name }}</span>{% icon "chevron-down" "w-4 h-4" %}
       </button>
-      <ul id="vh-menu" x-show="open" x-cloak x-transition.opacity class="vh-menu menu-surface">
+      <ul id="vh-menu" x-show="open" x-cloak x-transition.opacity.duration.180ms class="vh-menu menu-surface">
         {% for o in vh.options %}
           <li>
             <a href="{{ o.url }}" class="vh-menu-item" onclick="this.href = this.href.split('#')[0] + location.hash"{% if o.current %} aria-current="page"{% endif %}>

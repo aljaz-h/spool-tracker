@@ -64,4 +64,7 @@ EXPOSE 8000
 # --threads lets one worker serve another request while the current one
 # is blocked on an external call (TMDB/Trakt/Simkl/Gemini) instead of
 # tying up an entire worker process for that call's whole latency.
-CMD exec gunicorn spool.wsgi:application --bind 0.0.0.0:8000 --workers ${GUNICORN_WORKERS:-3} --threads ${GUNICORN_THREADS:-2}
+# 8 threads by default (0.211.0): browsers open spare connections that send
+# nothing, and each one holds a thread for a few seconds, so with too few
+# threads the first click after opening a page waits for them.
+CMD exec gunicorn spool.wsgi:application --bind 0.0.0.0:8000 --workers ${GUNICORN_WORKERS:-3} --threads ${GUNICORN_THREADS:-8}

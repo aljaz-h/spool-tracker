@@ -39,7 +39,7 @@ one, after a click - see views._render_title_detail_list_popover.
   {% endif %}
   <div
     x-ref="panel"
-    x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
+    x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
     class="fixed z-50 w-72 menu-surface p-2"
   >
     <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
@@ -57,7 +57,7 @@ one, after a click - see views._render_title_detail_list_popover.
           hx-vals='{"title_id": "{{ title.pk }}"}'
           hx-target="#list-popover-detail-{{ title.pk }}"
           hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          aria-pressed="{% if list.id in in_list_ids %}true{% else %}false{% endif %}"
+          aria-pressed="{% if list.id in in_list_ids %}true{% else %}false{% endif %}" data-opt="list"
           class="menu-opt{% if list.id in in_list_ids %} is-on{% endif %}"
         >
           <span class="menu-opt-text">{{ list.name }}</span>
