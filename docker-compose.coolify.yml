@@ -136,7 +136,7 @@ services:
       ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Admin}
 
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}
-      GUNICORN_THREADS: ${GUNICORN_THREADS:-2}
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-8}
 
     # Accessible through Docker networking only.
     # No host port publication required.

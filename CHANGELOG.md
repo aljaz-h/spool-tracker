@@ -11,6 +11,7 @@ migration/env step or breaking an existing workflow.
 ### Planned
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
+- History: "Load more" can skip one play.
 
 ## [0.211.0] - 2026-12-26
 
@@ -34,6 +35,14 @@ migration/env step or breaking an existing workflow.
   changes keep the old season until the new one is there and grey it only
   after 300 ms. With "Interface animations" off or reduced motion on,
   nothing moves and nothing waits.
+- The web server now runs 8 threads per worker by default instead of 2
+  (`GUNICORN_THREADS`, still adjustable). Browsers open spare connections
+  that send nothing, and with 2 threads these could make the first click
+  after opening a page wait 5 to 10 seconds on installs without a reverse
+  proxy in front. **If your own `.env` sets `GUNICORN_THREADS=2`, that
+  still wins: change it to 8**, or remove the line to use the new default.
+  Each thread may keep one database connection open, so 3 workers use up
+  to 24, well below Postgres's default limit of 100.
 
 ### Added
 - When a save fails or the connection is gone, the page goes back to how
