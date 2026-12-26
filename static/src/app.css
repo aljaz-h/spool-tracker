@@ -4040,8 +4040,14 @@
   }
   /* The "Interface animations" switch off (the default): nothing fades or
      moves and nothing waits for one, including Alpine's x-transition and
-     the inline transitions some scripts set. Loading spinners and
-     placeholders keep their own rules. */
+     the inline transitions some scripts set. Loading spinners and grey
+     placeholders stay still too (they still show). */
+  body[data-animations="off"] .spool-spinner,
+  body[data-animations="off"] .skel::after,
+  body[data-animations="off"] .cw-skel .cw-tile > span,
+  body[data-animations="off"] .cw-skel.is-chips > span {
+    animation: none !important;
+  }
   body[data-animations="off"],
   body[data-animations="off"] *,
   body[data-animations="off"] *::before,

@@ -857,6 +857,27 @@ class LiveUpdateBrowserTests(_LiveCase):
                 self._assert_same_as_refresh(page, state, "#dash-top")
                 page.context.close()
 
+    # -- Search ------------------------------------------------------------
+    def test_search_best_match_marks_without_a_reload_and_matches_a_refresh(self):
+        # The library answers; TMDB's half of the search stays empty.
+        for target, value in (("tracker.integrations.tmdb.search", {"results": []}),
+                              ("tracker.integrations.tmdb.search_people", [])):
+            patcher = patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                self._reset((1, 2))
+                page = self._open("/search/?q=Kestrel+Point", width=width)
+                best = page.locator("#sr-best-tile button[data-opt='mark']")
+                self.assertIn("Mark S1E3 watched", " ".join(best.inner_text().split()))
+                state = self._after(page, best.click)
+                self.assertEqual(WatchEvent.objects.filter(profile=self.profile, episode__season=1, episode__episode=3).count(), 1)
+                # Still the same document (checked by _after), now offering the next episode.
+                self.assertIn("S1E4", " ".join(page.locator("#sr-best-tile").inner_text().split()))
+                self._assert_same_as_refresh(page, state, "#sr-best-tile")
+                page.context.close()
+
     # -- History -----------------------------------------------------------
     def test_history_delete_matches_a_refresh(self):
         for n in (2, 3):

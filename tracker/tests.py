@@ -26368,6 +26368,9 @@ class CalmTransitions0211Tests(TestCase):
         off = css.split('body[data-animations="off"] *::after {', 1)[1].split("}", 1)[0]
         self.assertIn("transition-duration: 0s !important;", off)
         self.assertIn("transition-delay: 0s !important;", off)
+        # Spinners and grey placeholders stay still with the switch off.
+        self.assertIn('body[data-animations="off"] .spool-spinner,', css)
+        self.assertIn('body[data-animations="off"] .skel::after,', css)
         reduced = css.split("@media (prefers-reduced-motion: reduce) {", 1)[1].split("}", 2)[0]
         self.assertIn("transition-duration: 0s !important;", reduced)
         self.assertIn("transition-delay: 0s !important;", reduced)
