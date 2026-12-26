@@ -19,8 +19,10 @@
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    class="atile {% if latest_rating %}atile-accent{% endif %}" :class="open && 'atile-open'"
-  >{% icon "star" "atile-star" %}<span>{% if latest_rating %}{{ latest_rating }}/10{% else %}Rate{% endif %}</span></button>
+    aria-label="{% if latest_rating %}Your rating: {{ latest_rating }}{% else %}Rate{% endif %}"
+    data-tip="{% if latest_rating %}Your rating: {{ latest_rating }}{% else %}Rate{% endif %}"
+    class="atile tl-ibtn tl-tip{% if latest_rating %} is-on has-num{% endif %}" :class="open && 'atile-open'"
+  >{% if latest_rating %}{% icon "star-fill" %}<span class="tl-ibtn-num" aria-hidden="true">{{ latest_rating }}</span>{% else %}{% icon "star" %}{% endif %}</button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"

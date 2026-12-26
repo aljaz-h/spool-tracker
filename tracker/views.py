@@ -434,14 +434,14 @@ def _dashboard_hero(profile, item):
     }
     season, number = item.get("season"), item.get("episode_number")
     if is_movie:
-        hero["eyebrow"] = f"Continue watching, {item['caption']}" if item.get("caption") else "Continue watching"
         hero["runtime"] = f"{title.runtime_minutes} min" if title.runtime_minutes else ""
     elif season:
-        ep_name = item.get("episode_name") or ""
-        hero["eyebrow"] = f"Next up, S{season}E{number}" + (f" {ep_name}" if ep_name else "")
-        hero["season_label"] = f"Season {season}"
+        # 0.210.3: no amber line above the title; the next episode is its own
+        # line above the progress bar ("S1E4 Final Selection  23 min"), and
+        # the season and length leave the fact row.
         episode = Episode.objects.filter(title=title, season=season, episode=number).first()
-        hero["runtime"] = f"{episode.runtime_minutes} min" if episode and episode.runtime_minutes else ""
+        minutes = episode.runtime_minutes if episode and episode.runtime_minutes else None
+        hero["next_ep"] = {"code": f"S{season}E{number}", "name": item.get("episode_name") or "", "minutes": minutes}
         season_data = None
         if tmdb_id:
             try:
@@ -457,8 +457,6 @@ def _dashboard_hero(profile, item):
         if total:
             hero["season_done"], hero["season_total"] = min(watched, total), total
             hero["season_percent"] = round(min(watched, total) / total * 100)
-    else:
-        hero["eyebrow"] = "Continue watching"
     return hero
 
 
@@ -1826,11 +1824,12 @@ def _episode_release_label(air_date_str):
 
 
 def _title_hero_eyebrow(details):
-    """The short amber line above a title page's heading (mockups 07/17),
-    only from real TMDB dates: a show's next episode ("S2E6 airs Sun 28
-    Dec"), a movie that is not out yet ("Out Fri 16 Jan"), or a movie that
-    came out in the last 90 days with no digital release yet ("In cinemas
-    now"). None otherwise, and the line is left out."""
+    """The release note at the end of a title page's fact row (0.210.3; it
+    was an amber line above the heading), only from real TMDB dates: a
+    show's next episode ("New episode Sun, Dec 27"), a movie that is not
+    out yet ("Out Fri, Jan 16"), or a movie that came out in the last 90
+    days with no digital release yet ("In cinemas now"). None otherwise,
+    and it is left out."""
     if not details:
         return None
     today = timezone.localdate()
@@ -1839,7 +1838,7 @@ def _title_hero_eyebrow(details):
         if released is None:
             return None
         if released > today:
-            return f"Out {date_format(released, 'D j M')}"
+            return f"Out {date_format(released, 'D, M j')}"
         digital = details.get("digital_release_date")
         if (today - released).days <= 90 and (digital is None or digital > today):
             return "In cinemas now"
@@ -1847,7 +1846,7 @@ def _title_hero_eyebrow(details):
     nxt = details.get("next_episode_to_air") or {}
     airs = _parse_tmdb_date(nxt.get("air_date"))
     if airs and airs >= today and nxt.get("season_number") and nxt.get("episode_number"):
-        return f"S{nxt['season_number']}E{nxt['episode_number']} airs {date_format(airs, 'D j M')}"
+        return f"New episode {date_format(airs, 'D, M j')}"
     return None
 
 
@@ -1855,14 +1854,65 @@ def _title_next_episode(profile, title):
     """The episode a show's hero "Mark SxEy watched" button logs: the same
     next episode the Dashboard's Continue watching card offers
     (selectors.continue_watching, scoped to this title; the TMDB season
-    data it reads is already cached by the page). None for a movie, a show
-    not started, or one with nothing left that has aired."""
+    data it reads is already cached by the page). A show not started yet
+    offers its first episode (0.210.3, _first_episode). None for a movie, a
+    dropped show, or one with nothing left that has aired."""
     if profile is None or title.media_type == MediaType.MOVIE:
         return None
     item = next(iter(selectors.continue_watching(profile, title_id=title.pk)), None)
-    if not item or not item.get("season") or not item.get("episode_number"):
+    if item and item.get("season") and item.get("episode_number"):
+        return {"season": item["season"], "episode": item["episode_number"]}
+    started = (
+        WatchEvent.objects.filter(profile=profile, title=title).exists()
+        or WatchProgress.objects.filter(
+            profile=profile, title=title, status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED]
+        ).exists()
+    )
+    return None if started else _first_episode(title)
+
+
+def _awaiting_release(is_movie, details, watch_count):
+    """A movie that is not out yet and that you haven't watched (a watched
+    one counts as watched): its main button is "Add to list" (0.210.3,
+    mockup 52), with no Mark watched and no rating. Needs a TMDB release
+    date in the future; without a date it counts as out."""
+    if not is_movie or watch_count:
+        return False
+    released = _parse_tmdb_date((details or {}).get("release_date"))
+    return bool(released and released > timezone.localdate())
+
+
+def _first_episode(title):
+    """S1E1, or the first episode of the lowest real season (not the
+    specials' season 0) that has started airing, from TMDB's cached season
+    list; without it, the lowest episode Spool knows of. None when nothing
+    has aired yet."""
+    tmdb_id = (title.external_ids or {}).get("tmdb")
+    details = None
+    if tmdb_id:
+        try:
+            details = tmdb.get_full_details(tmdb.media_type_for(title), tmdb_id)
+        except Exception:
+            details = None
+    # get_full_details: "seasons" is [(number, episode_count)] without the
+    # specials, "season_air_dates" {number: "YYYY-MM-DD" or None} (missing
+    # from a details dict cached before it existed: then a season with
+    # episodes counts as started).
+    seasons = (details or {}).get("seasons")
+    if seasons:
+        air_dates = (details or {}).get("season_air_dates")
+        today = timezone.localdate()
+        for number, count in sorted(s for s in seasons if isinstance(s, (tuple, list)) and len(s) == 2):
+            if not number or number < 1 or not count:
+                continue
+            if air_dates is None:
+                return {"season": number, "episode": 1}
+            aired = _parse_tmdb_date(air_dates.get(number) or air_dates.get(str(number)))
+            if aired and aired <= today:
+                return {"season": number, "episode": 1}
         return None
-    return {"season": item["season"], "episode": item["episode_number"]}
+    first = Episode.objects.filter(title=title, season__gte=1).order_by("season", "episode").first()
+    return {"season": first.season, "episode": first.episode} if first else None
 
 
 def _release_info(details):
@@ -2878,6 +2928,7 @@ def title_detail(request, pk):
     context["show_progress"] = show_progress.build(profile, title, details) if profile else None
     context["hero_eyebrow"] = _title_hero_eyebrow(details)
     context["next_ep"] = next_ep
+    context["list_main"] = _awaiting_release(title.media_type == MediaType.MOVIE, details, context.get("watch_count"))
     # The rating popup under the poster stays open after one of its own
     # actions (the star, Clear, a season) - they redirect back with ?rating=open.
     context["rating_open"] = request.GET.get("rating") == "open"
@@ -3965,10 +4016,15 @@ def _hero_watched_button_oob(request, profile, title, episode_context=None):
     # The tile's colour follows the progress card (green only when caught up
     # or finished), so it needs the same state the card is about to show.
     card = show_progress.build(profile, title, details)
+    # The hero (its "Mark SxEy watched", and whether a show not started gets a
+    # status button at all) only exists on the title page.
+    from_title_page = _from_title_page(request)
+    next_ep = _title_next_episode(profile, title) if from_title_page else None
     return render_to_string(
         "tracker/partials/title_tv_watched_button.html",
         {
             "title": title,
+            "next_ep": next_ep,
             "watch_count": selectors.title_watch_count(profile, title),
             "progress_state": card["state"] if card else None,
             "progress": WatchProgress.objects.filter(profile=profile, title=title).first(),
@@ -3982,10 +4038,10 @@ def _hero_watched_button_oob(request, profile, title, episode_context=None):
         # It only exists on the title page, so only a request from there gets it.
         render_to_string(
             "tracker/partials/title_next_ep_button.html",
-            {"title": title, "next_ep": _title_next_episode(profile, title), "oob": True},
+            {"title": title, "next_ep": next_ep, "oob": True},
             request=request,
         )
-        if _from_title_page(request) else ""
+        if from_title_page else ""
     )
 
 
@@ -4359,6 +4415,7 @@ def title_preview(request, media_type, tmdb_id):
     if profile is not None and discover_items:
         context.update(selectors.discover_action_context(profile, discover_items))
     context["collection_watched"] = _collection_watched_count(context)
+    context["list_main"] = _awaiting_release(media_type == "movie", details, 0)
     return render(request, "tracker/title_detail.html", context)
 
 
@@ -5982,10 +6039,18 @@ def _render_title_detail_list_popover(request, profile, title):
     in_list_ids = set(
         WatchListItem.objects.filter(watchlist__in=[wl.pk for wl in my_lists], title=title).values_list("watchlist_id", flat=True)
     )
+    list_main = False
+    if title.media_type == MediaType.MOVIE and not selectors.plain_watch_count(profile, title):
+        tmdb_id = title.external_ids.get("tmdb")
+        try:
+            details = tmdb.get_full_details("movie", tmdb_id) if tmdb_id else None
+        except Exception:
+            details = None
+        list_main = _awaiting_release(True, details, 0)
     return render(
         request,
         "tracker/partials/title_detail_list_popover.html",
-        {"title": title, "my_lists": my_lists, "in_list_ids": in_list_ids},
+        {"title": title, "my_lists": my_lists, "in_list_ids": in_list_ids, "list_main": list_main},
     )
 
 

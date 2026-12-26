@@ -20,7 +20,7 @@ from django.test import override_settings
 from django.test.testcases import LiveServerThread
 from django.utils import timezone
 
-from .models import Episode, MediaType, Profile, Title, TitleFanartCache, WatchEvent, WatchProgress
+from .models import Episode, MediaType, Profile, Title, TitleFanartCache, WatchEvent, WatchList, WatchListItem, WatchProgress
 
 CSS = Path(settings.BASE_DIR) / "static" / "dist" / "app.css"
 
@@ -416,6 +416,10 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
         self.assertTrue(all(p["ok"] for p in closed["points"]), ("closed", path, closed["points"]))
         count = page.evaluate("""s => [...document.querySelector(s).querySelectorAll('[aria-haspopup="true"]')].filter(b => b.offsetParent).length""", hero)
         self.assertGreaterEqual(count, min_menus, path)
+        # What was opened: each button's name and size (0.210.3: the round list and rating buttons are among them).
+        opened = page.evaluate("""s => [...document.querySelector(s).querySelectorAll('[aria-haspopup="true"]')].filter(b => b.offsetParent)
+            .map(b => { const r = b.getBoundingClientRect(); return {name: (b.getAttribute('aria-label') || b.textContent).trim().replace(/\\s+/g, ' '),
+                round: b.classList.contains('tl-ibtn'), w: Math.round(r.width), h: Math.round(r.height)}; })""", hero)
         for i in range(count):
             with self.subTest(path=path, menu=i):
                 before = page.evaluate(self._MENU_PROBE, [i, hero, after])["btn"]
@@ -431,6 +435,7 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
                 page.evaluate("""([s, i]) => { const b = [...document.querySelector(s).querySelectorAll('[aria-haspopup="true"]')].filter(b => b.offsetParent)[i];
                     if (b.getAttribute('aria-expanded') === 'true') b.click(); }""", [hero, i])
                 page.wait_for_timeout(300)
+        return opened
 
     def test_hero_menus_open_above_the_page_without_hiding_the_tabs(self):
         movie = Title.objects.create(media_type=MediaType.MOVIE, name="Harbour Lights", year=2023, runtime_minutes=101)
@@ -438,12 +443,24 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
         ep1 = Episode.objects.create(title=self.show, season=1, episode=1, runtime_minutes=40)
         Episode.objects.create(title=self.show, season=1, episode=2, runtime_minutes=40)
         WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep1, watched_at=timezone.now() - timedelta(days=1))
-        for width, height in ((1440, 1000), (390, 1400)):
+        # 0.210.3: the show is on a list (the round list button amber) and not rated (the plain round star).
+        watchlist = WatchList.objects.create(profile=self.profile, name="Later")
+        WatchListItem.objects.create(watchlist=watchlist, title=self.show)
+        expect = {movie.pk: ("Add to list", "Your rating: 7"), self.show.pk: ("On 1 list", "Rate")}
+        for width, height in ((1440, 1000), (390, 1400), (360, 1400)):
             for title in (movie, self.show):
                 with self.subTest(width=width, title=title.name):
                     page = self._page(width=width, height=height)
                     # Watched (or Watching), Add to list and Rate.
-                    self._check_hero_menus(page, f"/titles/{title.pk}/", ".tl-hero", ".tl-body", 3)
+                    opened = self._check_hero_menus(page, f"/titles/{title.pk}/", ".tl-hero", ".tl-body", 3)
+                    round_ones = {b["name"]: b for b in opened if b["round"]}
+                    self.assertEqual(set(round_ones), set(expect[title.pk]), opened)
+                    for b in opened:
+                        self.assertEqual(b["h"], 44, b)  # pills and circles, one height
+                    unrated = round_ones.get("Rate") or round_ones.get("Add to list") or round_ones.get("On 1 list")
+                    self.assertEqual(unrated["w"], 44, unrated)
+                    if "Your rating: 7" in round_ones:
+                        self.assertGreater(round_ones["Your rating: 7"]["w"], 44)  # the star and the number
 
     def test_home_hero_never_covers_the_first_tile(self):
         # Home's hero has no menus of its own; its picture must still stay
@@ -458,3 +475,85 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
             with self.subTest(width=width):
                 page = self._page(width=width, height=height)
                 self._check_hero_menus(page, "/", ".dash-hero", "#dash-top ~ :not(script, style)", 0)
+
+    _ROW = """() => { const row = document.querySelector('.tl-acts .atile-row'); const rr = row.getBoundingClientRect();
+        const items = [...row.querySelectorAll('button')].filter(b => b.offsetParent).map(b => { const r = b.getBoundingClientRect();
+            return {name: (b.getAttribute('aria-label') || b.innerText).trim().replace(/\\s+/g, ' '), top: Math.round(r.top), left: Math.round(r.left),
+                    w: Math.round(r.width), h: Math.round(r.height), main: b.classList.contains('atile-next')}; });
+        return {items, rowLeft: Math.round(rr.left), rowWidth: Math.round(rr.width), scroll: document.documentElement.scrollWidth, vw: innerWidth}; }"""
+
+    def test_title_page_buttons_fit_a_phone_and_name_themselves(self):
+        # 0.210.3 (mockup 52). A show being watched with a long episode number: the amber button over the full width,
+        # the status and the round buttons under it; a movie all in one row; nothing scrolls sideways at 360 px.
+        e1095 = Episode.objects.create(title=self.show, season=21, episode=1095, runtime_minutes=24)
+        e1096 = Episode.objects.create(title=self.show, season=21, episode=1096, runtime_minutes=24)
+        WatchEvent.objects.create(profile=self.profile, title=self.show, episode=e1095, watched_at=timezone.now() - timedelta(hours=2))
+        WatchProgress.objects.create(profile=self.profile, title=self.show, current_episode=e1096, status=WatchProgress.Status.WATCHING)
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Glass Harbour", year=2022, runtime_minutes=96)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now() - timedelta(days=9))
+        WatchEvent.objects.create(profile=self.profile, title=movie, user_rating=9, watched_at=timezone.now() - timedelta(days=2))
+        for width in (1440, 390, 360):
+            with self.subTest(width=width, title="show"):
+                page = self._page(width=width, height=1200)
+                page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
+                self._assert_css_loaded(page)
+                # No TMDB here, so no trailer: a stand-in round button where it lands, for the widest row.
+                page.evaluate("""() => { const b = document.querySelector('.tl-acts .tl-ibtn').cloneNode(true);
+                    b.setAttribute('aria-label', 'Watch trailer'); b.removeAttribute('aria-haspopup');
+                    const w = document.createElement('div'); w.className = 'flex-none'; w.appendChild(b);
+                    document.getElementById('tl-trailer-tile').appendChild(w); }""")
+                got = page.evaluate(self._ROW)
+                self.assertLessEqual(got["scroll"], got["vw"], got)
+                names = [b["name"] for b in got["items"]]
+                self.assertEqual(names[:4], ["Mark S21E1096 watched", "Watching", "Add to list", "Rate"], got)
+                main, rest = got["items"][0], got["items"][1:]
+                self.assertTrue(main["main"])
+                for b in got["items"]:
+                    self.assertEqual(b["h"], 44, b)
+                if width < 768:
+                    self.assertEqual(main["w"], got["rowWidth"], got)  # over the full width
+                    self.assertTrue(all(b["top"] > main["top"] for b in rest), got)
+                    self.assertEqual(len({b["top"] for b in rest}), 1, got)  # status and icons in one row under it
+                else:
+                    self.assertEqual(len({b["top"] for b in got["items"]}), 1, got)
+            with self.subTest(width=width, title="movie"):
+                page = self._page(width=width, height=1200)
+                page.goto(f"{self.live_server_url}/titles/{movie.pk}/", wait_until="networkidle")
+                got = page.evaluate(self._ROW)
+                self.assertLessEqual(got["scroll"], got["vw"], got)
+                self.assertEqual(len({b["top"] for b in got["items"]}), 1, got)  # one row
+                status = got["items"][0]
+                self.assertEqual(status["name"], "Watched" if width < 380 else "Watched 2 times", got)
+                self.assertEqual([b["name"] for b in got["items"][1:3]], ["Add to list", "Your rating: 9"], got)
+
+    def test_icon_button_names_show_on_hover_and_keyboard_focus_but_not_after_a_tap(self):
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Night Ferry", year=2020)
+        tip = """() => { const b = document.querySelector('.tl-acts .tl-ibtn'); const s = getComputedStyle(b, '::after');
+            return {content: s.content, opacity: s.opacity, visibility: s.visibility}; }"""
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/titles/{movie.pk}/", wait_until="networkidle")
+        self.assertEqual(page.evaluate(tip)["opacity"], "0")
+        page.hover(".tl-acts .tl-ibtn")
+        page.wait_for_timeout(150)
+        got = page.evaluate(tip)
+        self.assertEqual((got["content"], got["opacity"], got["visibility"]), ('"Add to list"', "1", "visible"))
+        page.mouse.move(5, 5)
+        page.keyboard.press("Shift")  # the last input was the keyboard, so focus() is keyboard focus (:focus-visible)
+        page.evaluate("() => document.querySelector('.tl-acts .tl-ibtn').focus()")
+        page.wait_for_timeout(150)
+        self.assertEqual(page.evaluate(tip)["opacity"], "1")
+        # A phone: no hover, so a tap shows no tooltip.
+        context = self.browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+        self.addCleanup(context.close)
+        context.add_cookies([{"name": settings.SESSION_COOKIE_NAME, "value": self.client.cookies[settings.SESSION_COOKIE_NAME].value, "url": self.live_server_url}])
+        local = self.live_server_url
+        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(local) else route.abort())
+        phone = context.new_page()
+        phone.goto(f"{self.live_server_url}/titles/{movie.pk}/", wait_until="networkidle")
+        phone.locator(".tl-acts .tl-ibtn").first.tap()
+        phone.wait_for_timeout(200)
+        self.assertEqual(phone.evaluate("() => document.querySelector('.tl-acts .tl-ibtn').getAttribute('aria-expanded')"), "true")
+        phone.locator(".tl-acts .tl-ibtn").first.tap()  # a second tap closes it, as on a phone
+        phone.wait_for_timeout(200)
+        self.assertEqual(phone.evaluate("() => document.querySelector('.tl-acts .tl-ibtn').getAttribute('aria-expanded')"), "false")
+        self.assertEqual(phone.evaluate(tip)["opacity"], "0")

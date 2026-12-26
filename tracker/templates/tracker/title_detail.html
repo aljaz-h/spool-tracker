@@ -69,7 +69,6 @@
 
     <div class="page relative tl-hero-inner">
       <div class="tl-grid">
-        {% if hero_eyebrow %}<p class="tl-eyebrow dash-hero-eyebrow">{{ hero_eyebrow }}</p>{% endif %}
         {# The poster and the actions column; display:contents, so both are items of .tl-grid. #}
         <div class="tl-side">
           <div class="poster tl-poster {% if not display_poster_url %}{{ poster_seed|gradient_class }}{% endif %}">
@@ -91,7 +90,9 @@
                 {% if not is_preview and title.media_type != "movie" %}
                   {% include "tracker/partials/title_next_ep_button.html" %}
                 {% endif %}
-                {% if is_preview and preview_media_type == "movie" %}
+                {% if list_main %}
+                  {# A movie not out yet that you haven't watched (views._awaiting_release): "Add to list" below is the main button; no Mark watched, no rating (mockup 52). #}
+                {% elif is_preview and preview_media_type == "movie" %}
                   {% comment %}
                     Not-yet-tracked, so this is a plain (non-HTMX) form - a
                     real page load, unlike every other first-watch popover in
@@ -247,8 +248,10 @@
                   {% include "tracker/partials/title_tv_watched_button.html" with title=title watch_count=watch_count show_completed=show_completed season_cards=season_cards progress_state=show_progress.state %}
                 {% endif %}
                 {% if not is_preview %}
-                  {% include "tracker/partials/title_detail_list_popover.html" with title=title my_lists=my_lists in_list_ids=in_list_ids %}
-                  {% include "tracker/partials/title_rating_tile.html" with title=title latest_rating=latest_rating star_fill=star_fill season_rating_rows=season_rating_rows rating_open=rating_open %}
+                  {% include "tracker/partials/title_detail_list_popover.html" with title=title my_lists=my_lists in_list_ids=in_list_ids list_main=list_main %}
+                  {% if not list_main %}
+                    {% include "tracker/partials/title_rating_tile.html" with title=title latest_rating=latest_rating star_fill=star_fill season_rating_rows=season_rating_rows rating_open=rating_open %}
+                  {% endif %}
                 {% else %}
                   {# Not tracked yet: the same "Add to list" popup as a tracked title, but each row is a plain form post that tracks the title and adds it (title_preview_add_to_list). Nothing to rate until it is tracked. #}
                   <div class="relative flex-1 min-w-0" x-data="{
@@ -259,7 +262,11 @@
                       this.$nextTick(() => window.positionPopover(button, this.$refs.panel, 288, false));
                     },
                   }">
-                    <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="atile" :class="open && 'atile-open'">{% icon "list-checks" %}<span>Add to list</span></button>
+                    {% if list_main %}
+                      <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="atile tl-main-list atile-next" :class="open && 'ring-2 ring-white/40'">{% icon "list-checks" %}<span>Add to list</span></button>
+                    {% else %}
+                      <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" aria-label="Add to list" data-tip="Add to list" class="atile tl-ibtn tl-tip" :class="open && 'atile-open'">{% icon "list-checks" %}</button>
+                    {% endif %}
                     <div
                       x-ref="panel"
                       x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
@@ -285,7 +292,10 @@
                       <a href="{% url 'lists' %}" class="block px-2 pt-2 mt-2 text-[12.5px] text-ink-faint hover:text-primary">New list…</a>
                     </div>
                   </div>
-                  <div class="flex-1 min-w-0"><button type="button" class="atile" disabled title="Track it first to rate it">{% icon "star" "atile-star" %}<span>Rate</span></button></div>
+                  {% if not list_main %}
+                    {# Not tracked yet: nothing to rate. Greyed out; the name is the reason (aria-disabled keeps it focusable, so the tooltip also shows on keyboard focus). #}
+                    <div class="flex-1 min-w-0"><button type="button" class="atile tl-ibtn tl-tip" aria-disabled="true" aria-label="Add it first to rate it" data-tip="Add it first to rate it">{% icon "star" %}</button></div>
+                  {% endif %}
                 {% endif %}
                 {% include "tracker/partials/title_x_trailer_tile.html" with pending=lazy_blocks %}
             </div>
@@ -307,6 +317,7 @@
             {% if details.certification %}<span class="tl-cert" title="Age rating">{{ details.certification }}</span>{% endif %}
             {% if status_badge %}<span class="chip">{{ status_badge.label }}</span>{% endif %}
             {% if details.genres %}<span aria-label="Genres">{{ details.genres|join:", " }}</span>{% endif %}
+            {% if hero_eyebrow %}<span class="tl-release-note">{{ hero_eyebrow }}</span>{% endif %}
           </div>
 
           {% if details.tagline or details.overview %}

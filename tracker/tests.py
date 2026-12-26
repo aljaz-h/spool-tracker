@@ -22,6 +22,8 @@ from django_celery_beat.models import PeriodicTask
 
 from . import completion, crypto, csv_import, episode_matching, ical, imdb_import, import_pipeline, instance_config, letterboxd_import, notifications, push, ratelimit, recommendations, release_sync, rewatches, scheduling, selectors, tasks, title_matching, totp, tvtime_import, update_check, views
 from django.utils import timezone as _tz
+from django.template.loader import render_to_string
+from django.utils.formats import date_format
 from .watchlists import ensure_watchlist
 from .integrations import anifiller, animelist, fanart, mdblist, myanimelist, nuvio, scrobble, simkl, tenrai, tmdb, tmdb_account, trakt, tvmaze, wetrakr
 from .models import (
@@ -18690,7 +18692,7 @@ class TitleDetailViewTests(TestCase):
         mock_trailer.return_value = {"key": "abc123", "name": "Official Trailer"}
         mock_details.return_value = self._details()
         resp = self.client.get(reverse("title_extras", args=[self.title.pk]))
-        self.assertContains(resp, "<span>Trailer</span>")
+        self.assertContains(resp, 'aria-label="Watch trailer"')  # 0.210.3: a round icon button
         self.assertContains(resp, f"openTrailerModal('trailer-modal-{self.title.pk}', this)")
         self.assertEqual(resp.context["trailer_videos_json"], '[{"key": "abc123", "name": "Official Trailer", "kind": "Trailer"}]')
         self.assertContains(resp, 'class="trailer-modal"')
@@ -18781,7 +18783,7 @@ class TitleDetailViewTests(TestCase):
         resp = self.client.get(reverse("title_detail", args=[already_watched.pk]))
         self.assertTrue(resp.context["is_watched"])
         self.assertEqual(resp.context["watch_count"], 1)
-        self.assertContains(resp, "atile atile-green")
+        self.assertContains(resp, "atile tl-status atile-green")
         self.assertContains(resp, reverse("title_unmark_watched", args=[already_watched.pk]))
         # Same popover menu as the poster card's watched button - not the
         # old bare toggle-with-JS-confirm.
@@ -18799,7 +18801,7 @@ class TitleDetailViewTests(TestCase):
         WatchEvent.objects.create(profile=self.profile, title=rewatched, watched_at=timezone.now())
         resp = self.client.get(reverse("title_detail", args=[rewatched.pk]))
         self.assertEqual(resp.context["watch_count"], 2)
-        self.assertContains(resp, "&times;2")
+        self.assertContains(resp, 'Watched<span class="tl-times"> 2 times</span>')  # 0.210.3: was "Watched ×2"
 
     def test_header_reflects_episode_level_watch_count(self):
         # A show watched only via the episode browser (no separate
@@ -18834,7 +18836,8 @@ class TitleDetailViewTests(TestCase):
         )
         with patch("tracker.integrations.tmdb.get_full_details", return_value=None):
             resp = self.client.get(reverse("title_detail", args=[show.pk]))
-        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
+        # 0.210.3: no first episode known (no TMDB data), so the grey "Not started" keeps the menu reachable.
+        self.assertContains(resp, "<span>Not started</span>")
         self.assertNotContains(resp, reverse("title_mark_watched", args=[show.pk]))
         self.assertContains(resp, reverse("title_mark_all_seasons_watched", args=[show.pk]))
 
@@ -22655,7 +22658,7 @@ class TitleUnmarkAllSeasonsWatchedTests(TestCase):
         self._watch(1, 1)
         resp = self.client.post(reverse("title_unmark_all_seasons_watched", args=[self.title.pk]))
         self.assertContains(resp, f'id="tv-watched-wrap-{self.title.pk}"')
-        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
+        self.assertContains(resp, "<span>Not started</span>")  # 0.210.3; not from the title page, so no first episode to offer
 
 
 class TitleRewatchSeasonTests(TestCase):
@@ -22807,8 +22810,9 @@ class TitleTvWatchedButtonTests(TestCase):
     @patch("tracker.integrations.tmdb.get_full_details", return_value=None)
     def test_never_watched_shows_the_primary_mark_button(self, mock_details):
         resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
-        self.assertContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
-        self.assertNotContains(resp, "atile atile-green")
+        # 0.210.3: no TMDB seasons here, so no first episode to offer: the grey "Not started" with the show menu.
+        self.assertContains(resp, "<span>Not started</span>")
+        self.assertNotContains(resp, "atile tl-status atile-green")
 
     @patch("tracker.integrations.tmdb.get_full_details", return_value=None)
     def test_any_episode_watched_shows_the_in_progress_button_with_its_count(self, mock_details):
@@ -22817,9 +22821,9 @@ class TitleTvWatchedButtonTests(TestCase):
         # the_success_button_once_the_show_is_actually_finished below).
         self._watch(1, 1)
         resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
-        self.assertContains(resp, "atile atile-primary")
+        self.assertContains(resp, "atile tl-status atile-primary")
         self.assertContains(resp, "Watching")
-        self.assertNotContains(resp, "atile atile-green")
+        self.assertNotContains(resp, "atile tl-status atile-green")
         self.assertNotContains(resp, "<span>Mark watched</span>")  # 0.208.0: was "Track" (mockup 17)
 
     @patch("tracker.integrations.tmdb.get_tv_details", return_value=None)
@@ -22829,9 +22833,9 @@ class TitleTvWatchedButtonTests(TestCase):
         WatchProgress.objects.create(profile=self.profile, title=self.title, status=WatchProgress.Status.COMPLETED)
         mock_details.return_value = self._details(1)
         resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
-        self.assertContains(resp, "atile atile-green")
-        self.assertContains(resp, "atile atile-green")
-        self.assertNotContains(resp, "atile atile-primary")
+        self.assertContains(resp, "atile tl-status atile-green")
+        self.assertContains(resp, "<span>Finished</span>")
+        self.assertNotContains(resp, "atile tl-status atile-primary")
 
     @patch("tracker.integrations.tmdb.get_tv_details", return_value=None)
     @patch("tracker.integrations.tmdb.get_full_details")
@@ -24066,7 +24070,7 @@ class TitlePreviewViewTests(TestCase):
         mock_trailer.return_value = {"key": "abc123", "name": ""}
         mock_details.return_value = self._details()
         resp = self.client.get(reverse("title_preview", args=["movie", 42]))
-        self.assertContains(resp, "<span>Trailer</span>")
+        self.assertContains(resp, 'aria-label="Watch trailer"')  # 0.210.3: a round icon button
         self.assertEqual([v["key"] for v in json.loads(resp.context["trailer_videos_json"])], ["abc123"])
         self.assertContains(resp, 'class="trailer-modal"')
 
@@ -37024,7 +37028,7 @@ class TitleTilesLayoutTests(TitleTilesBase):
         side = css[css.index(".tl-side {"):]
         self.assertIn("display: contents", side[: side.index("}")])
         grid = css[css.index(".tl-grid {"):]
-        self.assertIn('grid-template-areas: "eyebrow" "head" "info" "acts"', grid[: grid.index("}")])
+        self.assertIn('grid-template-areas: "head" "info" "acts"', grid[: grid.index("}")])
         self.assertEqual(body.count('class="atile-row"'), 1)
 
     def test_the_poster_column_is_a_bit_wider(self):
@@ -37051,40 +37055,40 @@ class TitleTilesLayoutTests(TitleTilesBase):
         self.trailer = {"key": "abc", "name": "Official"}
         body = self.get(self.movie)
         # The Trailer tile arrives with the lazy blocks: its slot is where it will land, after the other three.
-        order = [body.index(x) for x in ("<span>Mark watched</span>", "<span>Add to list</span>", "<span>Rate</span>", 'id="tl-trailer-tile"')]
+        order = [body.index(x) for x in ("<span>Mark watched</span>", 'aria-label="Add to list"', 'aria-label="Rate"', 'id="tl-trailer-tile"')]
         self.assertEqual(order, sorted(order))
         with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("movie")), patch(
             "tracker.views._media_gallery_context", return_value={"trailer": self.trailer, "gallery_items": [], "gallery_image_urls": []}
         ):
             extras = self.client.get(reverse("title_extras", args=[self.movie.pk])).content.decode()
-        self.assertIn("<span>Trailer</span>", extras)
+        self.assertIn('aria-label="Watch trailer"', extras)
 
 
 class TitleStatusTileTests(TitleTilesBase):
     def test_not_tracked_is_neutral_everywhere(self):
         body = self.get(self.movie)
         self.assertIn("<span>Mark watched</span>", body)  # 0.208.0: was "Track"
-        self.assertIn("<span>Add to list</span>", body)
-        self.assertIn("<span>Rate</span>", body)
+        self.assertIn('aria-label="Add to list"', body)  # 0.210.3: round icon buttons, named by aria-label
+        self.assertIn('aria-label="Rate"', body)
         self.assertNotIn("atile-green", body)
         self.assertNotIn("atile-primary", body)
 
     def test_a_watched_movie_is_green(self):
         self.watch(self.movie)
         body = self.get(self.movie)
-        self.assertIn("atile atile-green", body)
+        self.assertIn("atile tl-status atile-green", body)
         self.assertIn("<span>Watched", body)
 
     def test_a_show_in_progress_is_amber_and_a_completed_one_is_green(self):
         ep = Episode.objects.create(title=self.show, season=1, episode=1)
         WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=timezone.now())
         body = self.get(self.show)
-        self.assertIn("atile atile-primary", body)
+        self.assertIn("atile tl-status atile-primary", body)
         self.assertIn("<span>Watching", body)
         self.assertNotIn("atile-green", body)
         WatchProgress.objects.create(profile=self.profile, title=self.show, status=WatchProgress.Status.COMPLETED)
         body = self.get(self.show)
-        self.assertIn("atile atile-green", body)
+        self.assertIn("atile tl-status atile-green", body)
         self.assertNotIn("atile-primary", body)
 
     def watched_episodes(self, count):
@@ -37107,7 +37111,7 @@ class TitleStatusTileTests(TitleTilesBase):
     def test_partway_through_a_show_is_blue_never_green(self):
         self.watched_episodes(3)
         body = self.get_tv(self.tv_details(aired=10))
-        self.assertIn("atile atile-primary", body)
+        self.assertIn("atile tl-status atile-primary", body)
         self.assertIn("<span>Watching", body)
         self.assertNotIn("atile-green", body)
 
@@ -37116,21 +37120,21 @@ class TitleStatusTileTests(TitleTilesBase):
         self.watched_episodes(3)
         WatchProgress.objects.create(profile=self.profile, title=self.show, status=WatchProgress.Status.COMPLETED)
         body = self.get_tv(self.tv_details(aired=10))
-        self.assertIn("atile atile-primary", body)
+        self.assertIn("atile tl-status atile-primary", body)
         self.assertNotIn("atile-green", body)
 
     def test_green_only_when_caught_up_or_finished(self):
         self.watched_episodes(10)
-        for status in ("Returning Series", "Ended"):
+        for status, label in (("Returning Series", "Caught up"), ("Ended", "Finished")):  # 0.210.3: was "Watched" for both
             body = self.get_tv(self.tv_details(aired=10, status=status))
-            self.assertIn("atile atile-green", body, status)
-            self.assertIn("<span>Watched", body, status)
+            self.assertIn("atile tl-status atile-green", body, status)
+            self.assertIn(f"<span>{label}</span>", body, status)
             self.assertNotIn("atile-primary", body, status)
 
     def test_caught_up_is_green_without_any_completed_flag(self):
         self.watched_episodes(10)
         self.assertFalse(WatchProgress.objects.filter(profile=self.profile, title=self.show).exists())
-        self.assertIn("atile atile-green", self.get_tv(self.tv_details(aired=10)))
+        self.assertIn("atile tl-status atile-green", self.get_tv(self.tv_details(aired=10)))
 
     def test_the_tile_and_the_card_always_agree(self):
         for watched, aired in ((0, 10), (4, 10), (10, 10)):
@@ -37138,7 +37142,7 @@ class TitleStatusTileTests(TitleTilesBase):
             Episode.objects.all().delete()
             self.watched_episodes(watched)
             body = self.get_tv(self.tv_details(aired=aired))
-            green, blue = "atile atile-green" in body, "atile atile-primary" in body
+            green, blue = "atile tl-status atile-green" in body, "atile tl-status atile-primary" in body
             card_done = "sprog is-caughtup" in body or "sprog is-finished" in body
             self.assertEqual(green, card_done, (watched, aired))
             self.assertEqual(blue, 0 < watched < aired, (watched, aired))
@@ -37153,22 +37157,23 @@ class TitleStatusTileTests(TitleTilesBase):
         with patch("tracker.integrations.tmdb.get_full_details", return_value=self.tv_details(aired=10)), \
                 patch("tracker.integrations.tmdb.get_tv_details", return_value=None):
             body = views._hero_watched_button_oob(self.rf(), self.profile, self.show)
-        self.assertIn("atile atile-primary", body)
+        self.assertIn("atile tl-status atile-primary", body)
         for n in range(4, 11):
             ep = Episode.objects.create(title=self.show, season=1, episode=n)
             WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=timezone.now())
         with patch("tracker.integrations.tmdb.get_full_details", return_value=self.tv_details(aired=10)), \
                 patch("tracker.integrations.tmdb.get_tv_details", return_value=None):
             body = views._hero_watched_button_oob(self.rf(), self.profile, self.show)
-        self.assertIn("atile atile-green", body)
+        self.assertIn("atile tl-status atile-green", body)
 
     def test_the_list_tile_turns_amber_when_it_is_on_a_list(self):
         wl = WatchList.objects.create(profile=self.profile, name="Faves")
-        self.assertNotIn("atile-accent", self.get(self.movie).split("Add to list")[0][-300:])
+        # 0.210.3: a round icon button, amber (is-on) when the title is on a list.
+        self.assertIn('class="atile tl-ibtn tl-tip"', self.get(self.movie))
         WatchListItem.objects.create(watchlist=wl, title=self.movie)
         body = self.get(self.movie)
-        self.assertIn("On 1 list", body)
-        self.assertIn("atile atile-accent", body)
+        self.assertIn('aria-label="On 1 list"', body)
+        self.assertIn('class="atile tl-ibtn tl-tip is-on"', body)
 
     def test_the_hero_tile_updates_after_a_watch_like_the_old_button_did(self):
         ep = Episode.objects.create(title=self.show, season=1, episode=1)
@@ -37180,13 +37185,245 @@ class TitleStatusTileTests(TitleTilesBase):
         self.assertIn("<span>Watching", body)
 
 
+class TitleButtons0210_3Tests(TitleTilesBase):
+    """0.210.3 (mockup 52): main button, status (shows), then round list, rating and trailer buttons."""
+
+    def future(self, days=30):
+        return (timezone.localdate() + timedelta(days=days)).isoformat()
+
+    def get_with(self, title, details, trailer=None, **params):
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=details), \
+                patch("tracker.views._media_gallery_context", return_value={"trailer": trailer, "gallery_items": [], "gallery_image_urls": []}):
+            return self.client.get(reverse("title_detail", args=[title.pk]), params).content.decode()
+
+    def row(self, body):
+        start = body.index('class="atile-row"')
+        return body[start: body.index('id="tl-trailer-tile"', start)]
+
+    def test_a_movie_not_watched_is_amber_mark_watched_then_three_round_buttons(self):
+        row = self.row(self.get(self.movie))
+        self.assertIn("atile atile-next", row)
+        order = [row.index(x) for x in ("<span>Mark watched</span>", 'aria-label="Add to list"', 'aria-label="Rate"')]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(row.count("tl-ibtn"), 2)
+        self.assertNotIn("tl-status", row)
+
+    def test_a_movie_watched_twice_and_rated(self):
+        self.watch(self.movie)
+        self.watch(self.movie, rating=9)
+        row = self.row(self.get(self.movie))
+        self.assertIn('class="atile tl-status atile-green"', row)
+        self.assertIn('Watched<span class="tl-times"> 2 times</span>', row)
+        self.assertIn('tl-chev" aria-hidden="true"', row)  # the arrow
+        self.assertIn('aria-label="Your rating: 9"', row)
+        self.assertNotIn("<span>Mark watched</span>", row)
+
+    def test_a_movie_not_out_yet_has_an_amber_add_to_list_and_the_trailer_only(self):
+        details = {**self.details("movie"), "release_date": self.future()}
+        body = self.get_with(self.movie, details, trailer={"key": "abc", "name": "T"})
+        row = self.row(body)
+        self.assertIn('class="atile tl-main-list atile-next"', row)
+        self.assertIn("<span>Add to list</span>", row)
+        self.assertNotIn("<span>Mark watched</span>", row)
+        self.assertNotIn(f'id="rating-tile-{self.movie.pk}"', row)
+        self.assertNotIn("tl-ibtn", row)  # no separate list icon, no rating
+        self.assertIn(f"Out {date_format(timezone.localdate() + timedelta(days=30), 'D, M j')}", body)
+
+    def test_a_movie_not_out_yet_on_a_list_is_the_same_button_in_grey(self):
+        wl = WatchList.objects.create(profile=self.profile, name="Soon")
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        row = self.row(self.get_with(self.movie, {**self.details("movie"), "release_date": self.future()}))
+        self.assertIn('class="atile tl-main-list "', row)
+        self.assertIn("<span>On 1 list</span>", row)
+
+    def test_a_movie_not_out_yet_but_watched_counts_as_watched(self):
+        self.watch(self.movie)
+        row = self.row(self.get_with(self.movie, {**self.details("movie"), "release_date": self.future()}))
+        self.assertIn("tl-status", row)
+        self.assertNotIn("tl-main-list", row)
+        self.assertIn('aria-label="Add to list"', row)
+        self.assertIn('aria-label="Rate"', row)
+
+    def test_a_movie_without_a_release_date_counts_as_out(self):
+        row = self.row(self.get_with(self.movie, {**self.details("movie"), "release_date": None}))
+        self.assertIn("<span>Mark watched</span>", row)
+        self.assertNotIn("tl-main-list", row)
+
+    def test_adding_a_not_out_yet_movie_to_a_list_keeps_the_main_button(self):
+        wl = ensure_watchlist(self.profile)
+        with patch("tracker.integrations.tmdb.get_full_details", return_value={**self.details("movie"), "release_date": self.future()}):
+            resp = self.client.post(
+                reverse("add_to_list", args=[wl.id]), {"title_id": self.movie.pk},
+                HTTP_HX_REQUEST="true", HTTP_HX_TARGET=f"list-popover-detail-{self.movie.pk}",
+            ).content.decode()
+        self.assertIn('class="atile tl-main-list "', resp)
+        self.assertIn("<span>On 1 list</span>", resp)
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("movie")):
+            resp = self.client.post(
+                reverse("remove_from_list", args=[wl.id]), {"title_id": self.movie.pk},
+                HTTP_HX_REQUEST="true", HTTP_HX_TARGET=f"list-popover-detail-{self.movie.pk}",
+            ).content.decode()
+        self.assertIn('class="atile tl-ibtn tl-tip"', resp)
+        self.assertIn('aria-label="Add to list"', resp)
+
+    def test_a_show_not_started_offers_s1e1_and_no_status_button(self):
+        for kind in (MediaType.TV, MediaType.ANIME):
+            show = Title.objects.create(media_type=kind, name=f"New {kind}", year=2024, external_ids={"tmdb": "3", "tmdb_kind": "tv"})
+            row = self.row(self.get_with(show, self.details("tv")))
+            self.assertIn("<span>Mark S1E1 watched</span>", row, kind)
+            self.assertIn(f'<div class="hidden" id="tv-watched-wrap-{show.pk}"', row, kind)
+            self.assertNotIn("tl-status", row, kind)
+
+    def test_s1e1_skips_seasons_that_have_not_aired_yet(self):
+        details = {**self.details("tv"), "seasons": [(1, 10), (2, 8)], "season_air_dates": {1: self.future(), 2: self.future(60)}}
+        row = self.row(self.get_with(self.show, details))
+        self.assertNotIn("Mark S1E1 watched", row)
+        self.assertIn("<span>Not started</span>", row)  # nothing out yet: the status menu stays reachable
+        details["season_air_dates"] = {1: "2020-01-01", 2: self.future()}
+        self.assertIn("<span>Mark S1E1 watched</span>", self.row(self.get_with(self.show, details)))
+
+    def test_a_show_being_watched_has_the_amber_episode_and_a_grey_watching(self):
+        ep = Episode.objects.create(title=self.show, season=21, episode=1095)
+        WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=timezone.now())
+        with patch("tracker.views._title_next_episode", return_value={"season": 21, "episode": 1096}):
+            row = self.row(self.get_with(self.show, self.details("tv")))
+        order = [row.index(x) for x in ("<span>Mark S21E1096 watched</span>", "<span>Watching</span>", 'aria-label="Add to list"', 'aria-label="Rate"')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("atile tl-status atile-primary", row)
+        self.assertIn('tl-chev" aria-hidden="true"', row)
+
+    def test_a_dropped_show_has_only_its_status(self):
+        ep = Episode.objects.create(title=self.show, season=1, episode=1)
+        Episode.objects.create(title=self.show, season=1, episode=2)
+        WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=timezone.now())
+        WatchProgress.objects.create(profile=self.profile, title=self.show, status=WatchProgress.Status.DROPPED)
+        row = self.row(self.get_with(self.show, self.details("tv")))
+        self.assertIn("<span>Dropped</span>", row)
+        self.assertIn("is-dropped", row)
+        self.assertNotIn('class="tl-next-ep"', row)
+
+    def test_the_trailer_is_a_round_youtube_button_and_absent_without_one(self):
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("movie")), patch(
+            "tracker.views._media_gallery_context", return_value={"trailer": {"key": "abc", "name": "T"}, "gallery_items": [], "gallery_image_urls": []}
+        ):
+            extras = self.client.get(reverse("title_extras", args=[self.movie.pk])).content.decode()
+        self.assertIn('class="atile tl-ibtn tl-tip" aria-label="Watch trailer" data-tip="Watch trailer"', extras)
+        self.assertIn("M164.44,121.34", extras)  # Phosphor Regular youtube-logo
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("movie")), patch(
+            "tracker.views._media_gallery_context", return_value={"trailer": None, "gallery_items": [], "gallery_image_urls": []}
+        ):
+            extras = self.client.get(reverse("title_extras", args=[self.movie.pk])).content.decode()
+        tile = extras[extras.index('id="tl-trailer-tile"'):]
+        self.assertNotIn("<button", tile[: tile.index("</div>")])
+
+    def test_every_icon_button_has_a_name_and_a_tooltip(self):
+        self.watch(self.movie, rating=6)
+        row = self.row(self.get(self.movie))
+        buttons = re.findall(r"<button[^>]*class=\"atile tl-ibtn[^>]*>", row)
+        self.assertEqual(len(buttons), 2)
+        for button in buttons:
+            self.assertIn("tl-tip", button)
+            self.assertRegex(button, r'aria-label="[^"]+"')
+            self.assertRegex(button, r'data-tip="[^"]+"')
+
+    def test_the_preview_keeps_working_with_the_same_buttons(self):
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("movie")), \
+                patch("tracker.views._media_gallery_context", return_value={"trailer": None, "gallery_items": [], "gallery_image_urls": []}):
+            body = self.client.get(reverse("title_preview", args=["movie", 999002])).content.decode()
+        row = self.row(body)
+        self.assertIn("<span>Mark watched</span>", row)
+        self.assertIn('aria-label="Add to list"', row)
+        self.assertIn('aria-disabled="true" aria-label="Add it first to rate it" data-tip="Add it first to rate it"', row)
+        with patch("tracker.integrations.tmdb.get_full_details", return_value={**self.details("movie"), "release_date": self.future()}), \
+                patch("tracker.views._media_gallery_context", return_value={"trailer": None, "gallery_items": [], "gallery_image_urls": []}):
+            row = self.row(self.client.get(reverse("title_preview", args=["movie", 999003])).content.decode())
+        self.assertIn('class="atile tl-main-list atile-next"', row)
+        self.assertNotIn("<span>Mark watched</span>", row)
+        self.assertNotIn("Add it first to rate it", row)
+
+    def test_the_release_note_sits_at_the_end_of_the_fact_row(self):
+        airs = timezone.localdate() + timedelta(days=3)
+        details = {**self.details("tv"), "next_episode_to_air": {"air_date": airs.isoformat(), "season_number": 1, "episode_number": 2}}
+        body = self.get_with(self.show, details)
+        meta = body[body.index('class="dash-hero-meta tl-meta"'):]
+        meta = meta[: meta.index("</div>")]
+        self.assertIn(f'<span class="tl-release-note">New episode {date_format(airs, "D, M j")}</span>', meta)
+        self.assertNotIn("tl-eyebrow", body)
+
+    def test_only_drop_and_the_canon_only_options_have_a_second_line(self):
+        ep = Episode.objects.create(title=self.show, season=1, episode=1)
+        WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=timezone.now())
+        WatchProgress.objects.create(profile=self.profile, title=self.show, status=WatchProgress.Status.WATCHING)
+        body = self.get_with(self.show, self.details("tv"))
+        self.assertIn('Drop this show<span class="menu-opt-sub">Your history stays</span>', body)
+        self.assertEqual(body.count('class="menu-opt-sub"'), 1)
+        anime = Title.objects.create(media_type=MediaType.ANIME, name="Canon", year=2020, external_ids={"tmdb": "4", "tmdb_kind": "tv"})
+        html = render_to_string("tracker/partials/season_cards.html", {
+            "title": anime, "season": 1, "show_completed": False, "active_profile": self.profile,
+            "preview_tmdb_id": None, "preview_media_type": "", "episodes_title_name": "Canon", "seasons": [1],
+            "season_cards": [{"number": 1, "total_episodes": 12, "watched_count": 0, "state": "in_progress", "airing": False, "air_date": None}],
+        })
+        self.assertIn('Season watched, canon only<span class="menu-opt-sub">Skips filler and recaps</span>', html)
+        self.assertIn('All watched, canon only<span class="menu-opt-sub">Skips filler and recaps</span>', html)
+        self.assertEqual(html.count('class="menu-opt-sub"'), 2)
+
+
+class DashboardHeroNextEpisode0210_3Tests(TestCase):
+    """0.210.3: Home's hero has no amber line; a show gets one line with the next episode and its length."""
+
+    def setUp(self):
+        user = User.objects.create_user("heroline", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Hero")
+        self.client.login(username="heroline", password="pass12345")
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Kestrel", year=2024)
+        TitleFanartCache.objects.create(title=self.show, backdrop_url="https://example.invalid/b.jpg", fetch_attempted=True)
+
+    def top(self, name="Final Selection", minutes=23):
+        Episode.objects.update_or_create(title=self.show, season=1, episode=4, defaults={"runtime_minutes": minutes})
+        item = {"title": self.show, "season": 1, "episode_number": 4, "episode_name": name, "caption": "S1E4"}
+        with patch("tracker.views.selectors.continue_watching", return_value=[item]), \
+                patch("tracker.views.selectors.poster_action_context", return_value={}):
+            return self.client.get(reverse("dashboard_top")).content.decode()
+
+    def test_the_next_episode_line_and_no_amber_line(self):
+        body = self.top()
+        self.assertNotIn("dash-hero-eyebrow", body)
+        self.assertIn('<span class="sr-only">Next episode: S1E4 Final Selection, 23 minutes</span>', body)
+        self.assertIn('<span class="dash-hero-next-ep" aria-hidden="true" title="S1E4 Final Selection">S1E4 Final Selection</span>', body)
+        self.assertIn('<span class="dash-hero-next-len" aria-hidden="true">23 min</span>', body)
+        meta = body[body.index('class="dash-hero-meta"'):]
+        meta = meta[: meta.index("</div>")]
+        self.assertNotIn("Season 1", meta)
+        self.assertNotIn("23 min", meta)
+
+    def test_without_a_name_or_a_length(self):
+        body = self.top(name="", minutes=None)
+        self.assertIn('<span class="sr-only">Next episode: S1E4</span>', body)
+        self.assertIn('<span class="dash-hero-next-ep" aria-hidden="true">S1E4</span>', body)
+        self.assertNotIn("dash-hero-next-len", body)
+
+    def test_a_very_long_name_is_one_line_with_the_full_name_as_a_tooltip(self):
+        name = "The Extraordinarily Long Episode Title That Goes On And On Past Any Reasonable Width"
+        body = self.top(name=name)
+        self.assertIn(f'title="S1E4 {name}"', body)
+        css = (Path(django_settings.BASE_DIR) / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        rule = css[css.index(".dash-hero-next-ep {"):]
+        rule = rule[: rule.index("}")]
+        for prop in ("white-space: nowrap", "text-overflow: ellipsis", "overflow: hidden", "min-width: 0"):
+            self.assertIn(prop, rule)
+        length = css[css.index(".dash-hero-next-len {"):]
+        self.assertIn("flex: none", length[: length.index("}")])
+
+
 class TitleRatingTileTests(TitleTilesBase):
     def test_the_tile_shows_the_score_or_rate(self):
-        self.assertIn("<span>Rate</span>", self.get(self.movie))
+        # 0.210.3: a round star named "Rate"; rated, a filled star with the number, named "Your rating: 8".
+        self.assertIn('aria-label="Rate"', self.get(self.movie))
         self.watch(self.movie, rating=8)
         body = self.get(self.movie)
-        self.assertIn("<span>8/10</span>", body)
-        self.assertIn("atile atile-accent", body)
+        self.assertIn('aria-label="Your rating: 8"', body)
+        self.assertIn('<span class="tl-ibtn-num" aria-hidden="true">8</span>', body)
+        self.assertIn("tl-ibtn tl-tip is-on has-num", body)
 
     def test_the_popup_has_everything_the_design_asks_for(self):
         self.watch(self.show, rating=7)
@@ -37227,7 +37464,7 @@ class TitleRatingTileTests(TitleTilesBase):
     def test_the_preview_page_cannot_rate_until_tracked(self):
         with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("movie")),                 patch("tracker.views._media_gallery_context", return_value={"trailer": None, "gallery_items": [], "gallery_image_urls": []}):
             body = self.client.get(reverse("title_preview", args=["movie", 999001])).content.decode()
-        self.assertIn('title="Track it first to rate it"', body)
+        self.assertIn('aria-disabled="true" aria-label="Add it first to rate it"', body)  # 0.210.3: was "Track it first to rate it"
         # "Add to list" is a popup on an untracked title too (not a bare anchor to the side rail)
         self.assertNotIn("preview-lists", body)  # the old side-rail "Add to a list" card is gone
         self.assertNotIn("Add to a list", body)
@@ -42944,7 +43181,7 @@ class RedesignHeroEyebrowTests(TestCase):
     def test_a_movie_not_out_yet_says_when(self):
         soon = _tz.localdate() + timedelta(days=10)
         line = views._title_hero_eyebrow({"media_type": "movie", "release_date": soon.isoformat()})
-        self.assertTrue(line.startswith("Out "))
+        self.assertEqual(line, "Out " + soon.strftime("%a, %b ") + str(soon.day))  # "Out Fri, Jan 16"
 
     def test_a_recent_movie_without_a_digital_release_is_in_cinemas(self):
         recent = _tz.localdate() - timedelta(days=20)
@@ -42965,7 +43202,7 @@ class RedesignHeroEyebrowTests(TestCase):
         airs = _tz.localdate() + timedelta(days=3)
         line = views._title_hero_eyebrow({"media_type": "tv", "next_episode_to_air": {
             "air_date": airs.isoformat(), "season_number": 2, "episode_number": 6}})
-        self.assertTrue(line.startswith("S2E6 airs "))
+        self.assertEqual(line, "New episode " + airs.strftime("%a, %b ") + str(airs.day))  # "New episode Sun, Dec 27"
 
     def test_no_details_no_line(self):
         self.assertIsNone(views._title_hero_eyebrow(None))
