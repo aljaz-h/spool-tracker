@@ -98,8 +98,8 @@
 
   <div class="bdg-toolbar">
     {% ui_tabs filters "segmented" "Filter badges" %}
-    <select data-dd="pill" data-dd-label="Sort" aria-label="Sort badges" onchange="window.location.href = this.value">
-      {% for s in sorts %}<option value="{{ s.url }}"{% if s.active %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
+    <select data-dd="pill" data-dd-label="Sort" aria-label="Sort badges" onchange="var keys = [{% for s in sorts %}'{{ s.key }}'{% if not forloop.last %}, {% endif %}{% endfor %}], i = keys.indexOf(this.value); if (i < 0) return; var u = new window.URL(window.location.href); u.searchParams.set('sort', keys[i]); window.location.assign(u.pathname + u.search + u.hash)">
+      {% for s in sorts %}<option value="{{ s.key }}"{% if s.active %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
     </select>
   </div>
 

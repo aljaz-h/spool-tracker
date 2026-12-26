@@ -12,6 +12,25 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.210.4] - 2026-12-26
+
+### Security
+- sqlparse 0.6.0 → 0.6.1 (GHSA-xmww-55xg-h3vc; also fixes a slow `format()`
+  on unclosed quotes). Pillow stays at 13.0.0: no fixed release exists yet for
+  GHSA-rr9w-vmjp-9cg9, and Spool doesn't use ImageMath.
+- Badges: the sort menu holds plain sort names and the page builds the
+  address itself, changing only `sort` (CodeQL js/xss-through-dom).
+- Settings: old `?tab=` links redirect to the settings route instead of the
+  request path, keeping their other parameters and section (CodeQL
+  py/url-redirection). `/profile/?tab=…` and `/admin-dashboard/?tab=…` now
+  land on `/settings/?tab=…`, the same page.
+
+### Fixed
+- A finished show watched more than once says "Finished 2 times", like movies;
+  narrow phones show just "Finished".
+- Unmarking a watched movie that isn't out yet shows "Add to list" right away,
+  without a reload.
+
 ## [0.210.3] - 2026-12-26
 
 ### Changed

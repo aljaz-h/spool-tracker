@@ -22839,6 +22839,18 @@ class TitleTvWatchedButtonTests(TestCase):
 
     @patch("tracker.integrations.tmdb.get_tv_details", return_value=None)
     @patch("tracker.integrations.tmdb.get_full_details")
+    def test_a_show_finished_twice_says_so_like_a_movie(self, mock_details, mock_tv_details):
+        # 0.210.4: "Finished 2 times"; the count is the movies' .tl-times, hidden on narrow phones.
+        ep = self._watch(1, 1)
+        WatchEvent.objects.create(profile=self.profile, title=self.title, episode=ep, watched_at=self.timezone.now())
+        WatchProgress.objects.create(profile=self.profile, title=self.title, status=WatchProgress.Status.COMPLETED)
+        mock_details.return_value = self._details(1)
+        resp = self.client.get(reverse("title_detail", args=[self.title.pk]))
+        self.assertContains(resp, 'Finished<span class="tl-times"> 2 times</span>')
+        self.assertNotContains(resp, "<span>Finished</span>")
+
+    @patch("tracker.integrations.tmdb.get_tv_details", return_value=None)
+    @patch("tracker.integrations.tmdb.get_full_details")
     def test_not_completed_offers_catch_up_wording(self, mock_details, mock_tv_details):
         self._watch(1, 1)
         mock_details.return_value = self._details(1)
@@ -37368,6 +37380,67 @@ class TitleButtons0210_3Tests(TitleTilesBase):
         self.assertEqual(html.count('class="menu-opt-sub"'), 2)
 
 
+class UnreleasedMovieUnmark0210_4Tests(TitleTilesBase):
+    """0.210.4: unmarking a watched movie that isn't out yet goes straight back to "Add to list", no reload."""
+
+    def unmark(self, view, release_date):
+        details = {**self.details("movie"), "release_date": release_date}
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=details):
+            return self.client.post(
+                reverse(view, args=[self.movie.pk]),
+                HTTP_HX_REQUEST="true", HTTP_HX_TARGET=f"watched-popover-detail-{self.movie.pk}",
+            ).content.decode()
+
+    def future(self):
+        return (timezone.localdate() + timedelta(days=30)).isoformat()
+
+    def assert_add_to_list(self, body):
+        pk = self.movie.pk
+        self.assertIn(f'<div class="hidden" id="watched-btn-detail-{pk}"></div>', body)
+        self.assertIn(f'id="list-popover-detail-{pk}" hx-swap-oob="outerHTML"', body)
+        self.assertIn('class="atile tl-main-list atile-next"', body)
+        self.assertIn("<span>Add to list</span>", body)
+        self.assertIn(f'<div id="rating-tile-{pk}" hx-swap-oob="delete"></div>', body)
+        self.assertNotIn("<span>Mark watched</span>", body)
+        self.assertIn("history", body)  # the "Your history" card still updates
+
+    def test_removing_all_history_shows_add_to_list_right_away(self):
+        self.watch(self.movie)
+        self.watch(self.movie)
+        self.assert_add_to_list(self.unmark("title_unmark_watched", self.future()))
+        self.assertFalse(WatchEvent.objects.filter(profile=self.profile, title=self.movie).exists())
+
+    def test_removing_the_last_watch_shows_add_to_list_right_away(self):
+        self.watch(self.movie)
+        self.assert_add_to_list(self.unmark("title_unmark_last_watched", self.future()))
+
+    def test_removing_one_of_two_watches_keeps_the_watched_button(self):
+        self.watch(self.movie)
+        self.watch(self.movie)
+        body = self.unmark("title_unmark_last_watched", self.future())
+        self.assertIn("<span>Watched</span>", body)
+        self.assertNotIn("hx-swap-oob=\"delete\"", body)
+        self.assertNotIn("tl-main-list", body)
+
+    def test_a_movie_that_is_out_goes_back_to_mark_watched(self):
+        self.watch(self.movie)
+        body = self.unmark("title_unmark_watched", "2001-01-01")
+        self.assertIn("<span>Mark watched</span>", body)
+        self.assertNotIn("tl-main-list", body)
+        self.assertNotIn('hx-swap-oob="delete"', body)
+
+    def test_the_grid_card_is_not_affected(self):
+        self.watch(self.movie)
+        details = {**self.details("movie"), "release_date": self.future()}
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=details):
+            body = self.client.post(
+                reverse("title_unmark_watched", args=[self.movie.pk]),
+                HTTP_HX_REQUEST="true", HTTP_HX_TARGET=f"watched-popover-{self.movie.pk}",
+            ).content.decode()
+        self.assertNotIn("tl-main-list", body)
+        self.assertNotIn('hx-swap-oob="delete"', body)
+
+
 class DashboardHeroNextEpisode0210_3Tests(TestCase):
     """0.210.3: Home's hero has no amber line; a show gets one line with the next episode and its length."""
 
@@ -39616,6 +39689,30 @@ class BadgePagesTests(TestCase):
         for secret in ("Time capsule", "decades", "Watch titles from many"):
             self.assertNotContains(detail, secret)
         self.assertContains(detail, "Hidden badge")
+
+    def test_the_sort_menu_carries_plain_sort_names_and_builds_the_address_itself(self):
+        # 0.210.4 (CodeQL #26): option values are sort names, never addresses;
+        # the page changes only "sort" in its own address, after checking the name.
+        body = self.client.get(reverse("badges"), {"filter": "earned", "sort": "rarity", "profile": self.other.pk}).content.decode()
+        start = body.index('aria-label="Sort badges"')
+        menu = body[start: body.index("</select>", start)]
+        self.assertEqual(re.findall(r'<option value="([^"]*)"', menu), ["progress", "rarity", "name"])
+        self.assertIn('<option value="rarity" selected>', menu)
+        self.assertNotIn("window.location.href = this.value", menu)
+        self.assertIn("var keys = ['progress', 'rarity', 'name'], i = keys.indexOf(this.value); if (i < 0) return;", menu)
+        self.assertIn("u.searchParams.set('sort', keys[i])", menu)
+        self.assertIn("window.location.assign(u.pathname + u.search + u.hash)", menu)
+        # The filter tabs keep their own links with the profile and the sort.
+        self.assertIn(f"?profile={self.other.pk}&amp;filter=locked&amp;sort=rarity", body)
+
+    def test_the_server_still_accepts_only_known_sort_names(self):
+        for bad in ("bogus", "https://evil.example", "javascript:alert(1)", ""):
+            body = self.client.get(reverse("badges"), {"sort": bad, "filter": "earned"}).content.decode()
+            start = body.index('aria-label="Sort badges"')
+            menu = body[start: body.index("</select>", start)]
+            self.assertIn('<option value="progress" selected>', menu, bad)
+            self.assertNotIn("evil", menu)
+            self.assertNotIn("javascript:", menu)
 
     def test_filters_and_sorts(self):
         ProfileBadgeTier.objects.create(profile=self.profile, badge_key="first_watch", tier=1, xp=5, notified=True)
@@ -43443,9 +43540,26 @@ class RedesignSettingsTabAliasTests(TestCase):
             "query_performance": "?tab=logs&logs_tab=queries",
         }
         for old, new in cases.items():
-            for name in ("settings", "my_profile"):
+            for name in ("settings", "my_profile", "admin_dashboard"):
                 resp = self.client.get(reverse(name) + f"?tab={old}")
-                self.assertRedirects(resp, reverse(name) + new, fetch_redirect_response=False, msg_prefix=old)
+                # 0.210.4 (CodeQL #21): built from the settings route, not request.path - the same page.
+                self.assertRedirects(resp, reverse("settings") + new, fetch_redirect_response=False, msg_prefix=old)
+
+    def test_the_redirect_keeps_every_other_parameter_and_never_leaves_settings(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        for name in ("settings", "my_profile", "admin_dashboard"):
+            resp = self.client.get(reverse(name), {"tab": "security", "page": "2", "next": "https://evil.example/x", "q": "a b&c"})
+            self.assertEqual(resp.status_code, 302, name)
+            parts = urlsplit(resp["Location"])
+            self.assertEqual((parts.scheme, parts.netloc, parts.path), ("", "", reverse("settings")), name)
+            self.assertEqual(parts.fragment, "security", name)
+            self.assertEqual(parse_qs(parts.query), {"tab": ["account"], "page": ["2"], "next": ["https://evil.example/x"], "q": ["a b&c"]}, name)
+
+    def test_a_path_that_tries_to_point_elsewhere_still_lands_on_settings(self):
+        resp = self.client.get("/settings/", {"tab": "activity_log"}, HTTP_HOST="testserver")
+        self.assertTrue(resp["Location"].startswith(reverse("settings") + "?"))
+        self.assertIn("logs_tab=changes", resp["Location"])
 
     def test_other_query_params_survive_the_redirect(self):
         resp = self.client.get(reverse("settings") + "?tab=activity_log&page=2")

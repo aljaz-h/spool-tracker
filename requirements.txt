@@ -54,7 +54,7 @@ requests==2.34.2
 requests-oauthlib==2.0.0
 sentry-sdk==2.73.0
 six==1.17.0
-sqlparse==0.6.0
+sqlparse==0.6.1
 typing-inspection==0.4.4
 typing_extensions==4.16.0
 tzdata==2026.6

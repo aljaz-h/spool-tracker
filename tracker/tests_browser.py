@@ -11,6 +11,7 @@ import threading
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -525,6 +526,70 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
                 status = got["items"][0]
                 self.assertEqual(status["name"], "Watched" if width < 380 else "Watched 2 times", got)
                 self.assertEqual([b["name"] for b in got["items"][1:3]], ["Add to list", "Your rating: 9"], got)
+
+    def test_unmarking_a_movie_not_out_yet_brings_back_add_to_list_without_a_reload(self):
+        # 0.210.4: the whole page answer arrives in one HTMX response (the main pill swapped in, the rating removed).
+        from . import tests as unit_tests
+
+        details = {**unit_tests.TitleTilesBase.details("movie"),
+                   "release_date": (timezone.localdate() + timedelta(days=30)).isoformat()}
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Low Tide", year=2027,
+                                     external_ids={"tmdb": "77", "tmdb_kind": "movie"})
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=timezone.now() - timedelta(days=1))
+        # Nothing here may reach TMDB: the rest of the page gets empty answers.
+        for name, default in (("get_director", None), ("get_directors", []), ("get_watch_providers", []), ("get_credits", []),
+                              ("get_similar", []), ("get_backdrops", []), ("get_trailer", None), ("get_keywords", []),
+                              ("get_recommendations", [])):
+            patcher = patch(f"tracker.integrations.tmdb.{name}", return_value=default, create=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        gallery = patch("tracker.views._media_gallery_context", return_value={"trailer": None, "gallery_items": [], "gallery_image_urls": []})
+        gallery.start()
+        self.addCleanup(gallery.stop)
+        names = """() => [...document.querySelectorAll('.tl-acts .atile-row .atile')].filter(b => b.offsetParent)
+            .map(b => b.getAttribute('aria-label') || b.innerText.trim())"""
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=details):
+            for width in (1440, 390):
+                with self.subTest(width=width):
+                    WatchEvent.objects.get_or_create(profile=self.profile, title=movie, defaults={"watched_at": timezone.now()})
+                    page = self._page(width=width, height=1000)
+                    page.goto(f"{self.live_server_url}/titles/{movie.pk}/", wait_until="networkidle")
+                    self.assertEqual(page.evaluate(names)[:3], ["Watched", "Add to list", "Rate"])
+                    page.locator(f"#watched-popover-detail-{movie.pk} button.tl-status").click()
+                    page.get_by_role("menuitem", name="Remove all watched history").or_(
+                        page.get_by_role("button", name="Remove all watched history")).first.click()
+                    page.locator("#confirm-modal-confirm-btn").click()
+                    page.wait_for_selector(f"#watched-btn-detail-{movie.pk}.hidden", state="attached")
+                    page.wait_for_function("() => !document.querySelector('.htmx-request')")
+                    page.wait_for_timeout(300)
+                    self.assertEqual(page.evaluate(names), ["Add to list"])
+                    self.assertEqual(page.locator(f"#rating-tile-{movie.pk}").count(), 0)
+                    self.assertIn("atile-next", page.locator(".tl-main-list").get_attribute("class"))
+                    # The new pill is a working menu, not a dead copy.
+                    page.locator(".tl-main-list").click()
+                    page.wait_for_timeout(200)
+                    self.assertEqual(page.locator(".tl-main-list").get_attribute("aria-expanded"), "true")
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+
+    def test_the_badge_sort_menu_changes_only_the_sort_in_the_address(self):
+        other = Profile.objects.create(user=User.objects.create_user("housemate", password="pass12345"), display_name="Housemate")
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/badges/?profile={other.pk}&filter=locked", wait_until="networkidle")
+        select = "select[aria-label='Sort badges']"
+        page.evaluate(f"() => {{ const s = document.querySelector(\"{select}\"); s.value = 'name'; s.dispatchEvent(new Event('change')); }}")
+        page.wait_for_url(lambda url: "sort=name" in url)
+        from urllib.parse import parse_qs, urlsplit
+
+        parts = urlsplit(page.url)
+        self.assertEqual(parts.path, "/badges/")
+        self.assertEqual(parse_qs(parts.query), {"profile": [str(other.pk)], "filter": ["locked"], "sort": ["name"]})
+        self.assertEqual(page.evaluate(f"() => document.querySelector(\"{select}\").value"), "name")
+        # A value that isn't a sort name does nothing.
+        page.evaluate(f"""() => {{ const s = document.querySelector(\"{select}\"); const o = document.createElement('option');
+            o.value = '//evil.example/'; s.appendChild(o); s.value = o.value; s.dispatchEvent(new Event('change')); }}""")
+        page.wait_for_timeout(500)
+        self.assertEqual(urlsplit(page.url).netloc, urlsplit(self.live_server_url).netloc)
+        self.assertIn("sort=name", page.url)
 
     def test_icon_button_names_show_on_hover_and_keyboard_focus_but_not_after_a_tap(self):
         movie = Title.objects.create(media_type=MediaType.MOVIE, name="Night Ferry", year=2020)
