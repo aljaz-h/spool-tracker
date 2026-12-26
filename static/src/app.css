@@ -4597,15 +4597,15 @@ body:has([data-hero-mark]) .app-header.is-solid {
   line-height: 1;
   color: var(--color-marquee);
 }
-/* Where the floating nav pill shows, the SPOOL letters line up with the
-   pill exactly: as tall as it (3.375rem) and level with its top and bottom
-   edges. Measured in the browser: 75px Bebas Neue capitals are 54px, and
-   they sit 3.5px high in their line. */
+/* Where the floating nav pill shows, the SPOOL letters are bigger than on
+   a phone (43px), but no longer as tall as the pill: at its full height
+   (75px) they were far too big. The 3.5px nudge down was measured for 75px
+   Bebas Neue, whose capitals sit a little high in their line. */
 @media (min-width: 1024px) {
   .app-wordmark {
     position: relative;
     top: 0.21875rem;
-    font-size: 4.6875rem;
+    font-size: 2.6875rem;
   }
 }
 .app-header-actions {

@@ -12,6 +12,12 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.210.1] - 2026-12-26
+
+### Fixed
+- The SPOOL logo on wider screens is a sensible size again (43px instead
+  of 75px).
+
 ## [0.210.0] - 2026-12-26
 
 ### Added
