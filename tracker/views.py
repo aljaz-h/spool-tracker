@@ -31,6 +31,7 @@ from django.contrib.auth import logout, update_session_auth_hash
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
+from django.core import signing
 from django.core.management import call_command
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
@@ -43,6 +44,7 @@ from django.template import loader as template_loader
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.cache import patch_vary_headers
 from django.utils.formats import date_format
 from django.views import View
@@ -62,6 +64,7 @@ from . import (
     list_stats,
     instance_config,
     letterboxd_import,
+    list_alerts,
     notification_prefs,
     notifications,
     planner,
@@ -3065,7 +3068,9 @@ def send_recommendation(request, pk):
     to_profile = get_object_or_404(Profile, pk=request.POST.get("to_profile_id"))
     if to_profile.pk == profile.pk:
         raise Http404
-    outcome = recommendations.send(profile, to_profile, title, is_blind=request.POST.get("is_blind") == "on")
+    outcome = recommendations.send(
+        profile, to_profile, title, is_blind=request.POST.get("is_blind") == "on", message=request.POST.get("message", "")
+    )
     include_sharers = request.POST.get("all") == "1"
     response = render(
         request,
@@ -3107,7 +3112,9 @@ def title_preview_send_recommendation(request, media_type, tmdb_id):
     title = _get_or_create_preview_title(media_type, tmdb_id)
     if title is None:
         raise Http404
-    recommendations.send(profile, to_profile, title, is_blind=request.POST.get("is_blind") == "on")
+    recommendations.send(
+        profile, to_profile, title, is_blind=request.POST.get("is_blind") == "on", message=request.POST.get("message", "")
+    )
     return render(
         request,
         "tracker/partials/recommend_card.html",
@@ -4664,6 +4671,7 @@ def person_add_unwatched(request, person_id):
     on_list = set(WatchListItem.objects.filter(watchlist=watchlist).values_list("title_id", flat=True))
     position = (WatchListItem.objects.filter(watchlist=watchlist).aggregate(Max("position"))["position__max"] or 0)
     added = 0
+    added_titles = []
     looked_up = 0
     left_over = 0
     for item in unwatched:
@@ -4682,6 +4690,8 @@ def person_add_unwatched(request, person_id):
         WatchListItem.objects.create(watchlist=watchlist, title=title, position=position, added_by=profile)
         on_list.add(title.pk)
         added += 1
+        added_titles.append(title)
+    list_alerts.note_added(watchlist, profile, added_titles)
     if added:
         message = f"Added {added} title{'s' if added != 1 else ''} to {watchlist.name}."
         if left_over:
@@ -4905,7 +4915,9 @@ def title_preview_add_to_list(request, media_type, tmdb_id, list_id):
     title = _get_or_create_preview_title(media_type, tmdb_id)
     if title is None:
         raise Http404
-    WatchListItem.objects.get_or_create(watchlist=watchlist, title=title, defaults={"added_by": profile})
+    _item, created = WatchListItem.objects.get_or_create(watchlist=watchlist, title=title, defaults={"added_by": profile})
+    if created:
+        list_alerts.note_added(watchlist, profile, [title])
     if not request.headers.get("HX-Request"):
         return redirect("title_detail", pk=title.pk)
     return _render_poster_actions(request, profile, title)
@@ -6027,6 +6039,7 @@ def _add_to_list(request, list_id):
     if not request._spool_already_on_list:
         next_position = (WatchListItem.objects.filter(watchlist=watchlist).aggregate(Max("position"))["position__max"] or 0) + 1
         WatchListItem.objects.create(watchlist=watchlist, title=title, position=next_position, added_by=profile)
+        list_alerts.note_added(watchlist, profile, [title])
     hx_target = request.headers.get("HX-Target") or ""
     if hx_target == "recommendations-block":
         return render(request, "tracker/partials/dashboard_recommendations.html", _recommendations_context(profile))
@@ -6047,7 +6060,25 @@ def remove_from_list(request, list_id):
     if profile is None or not watchlist.can_edit(profile):
         raise Http404
     title = get_object_or_404(Title, pk=request.POST.get("title_id"))
-    WatchListItem.objects.filter(watchlist=watchlist, title=title).delete()
+    item = WatchListItem.objects.filter(watchlist=watchlist, title=title).first()
+    undo = None
+    if item is not None:
+        undo = _undo_token(profile, item)
+        item.delete()
+    response = _after_remove(request, profile, watchlist, title, list_id)
+    if undo:
+        if request.headers.get("HX-Request"):
+            _add_trigger(response, "spool:undo-toast", {
+                "message": f"Removed from {watchlist.name}",
+                "url": reverse("undo_remove_from_list"),
+                "token": undo,
+            })
+        else:
+            messages.success(request, f"Removed from {watchlist.name}")
+    return response
+
+
+def _after_remove(request, profile, watchlist, title, list_id):
     hx_target = request.headers.get("HX-Target") or ""
     if hx_target == "recommendations-block":
         return render(request, "tracker/partials/dashboard_recommendations.html", _recommendations_context(profile))
@@ -6058,6 +6089,70 @@ def remove_from_list(request, list_id):
     if request.headers.get("HX-Request"):
         return _render_list_items(request, watchlist, profile)
     return _list_action_redirect(request, list_id)
+
+
+# Undo after removing a title from a list (mockup: the UI kit toast, 8 s).
+# The token carries what the removed row had - position, date added, added
+# by - signed, so the restore can't be pointed at anything else; it is only
+# good for the person who removed it, for UNDO_MAX_AGE.
+_UNDO_SALT = "spool.list-remove-undo"
+UNDO_MAX_AGE = 10 * 60
+
+
+def _undo_token(profile, item):
+    return signing.dumps(
+        {
+            "p": profile.pk, "l": item.watchlist_id, "t": item.title_id, "pos": item.position,
+            "at": item.added_at.isoformat(), "by": item.added_by_id,
+        },
+        salt=_UNDO_SALT,
+    )
+
+
+def _add_trigger(response, name, detail):
+    events = {}
+    if response.get("HX-Trigger"):
+        try:
+            events = json.loads(response["HX-Trigger"])
+        except ValueError:
+            events = {response["HX-Trigger"]: None}
+    events[name] = detail
+    response["HX-Trigger"] = json.dumps(events)
+    return response
+
+
+@login_required
+@require_POST
+def undo_remove_from_list(request):
+    """The toast's Undo: puts the title back with the same position, date
+    added and "added by". Edit rights are checked again; if the title is on
+    the list again already, nothing changes. Never sends a shared-list
+    notification (list_alerts is only called from the add views)."""
+    profile = Profile.objects.filter(user=request.user).first()
+    try:
+        data = signing.loads(request.POST.get("token", ""), salt=_UNDO_SALT, max_age=UNDO_MAX_AGE)
+    except signing.BadSignature:
+        return JsonResponse({"restored": False, "reason": "expired"}, status=400)
+    if profile is None or data.get("p") != profile.pk:
+        raise Http404
+    watchlist = WatchList.objects.filter(pk=data.get("l")).first()
+    title = Title.objects.filter(pk=data.get("t")).first()
+    if watchlist is None or title is None or not watchlist.can_edit(profile):
+        raise Http404
+    if WatchListItem.objects.filter(watchlist=watchlist, title=title).exists():
+        return JsonResponse({"restored": False, "reason": "already"})
+    added_by = Profile.objects.filter(pk=data.get("by")).first() if data.get("by") else None
+    try:
+        with transaction.atomic():
+            item = WatchListItem.objects.create(
+                watchlist=watchlist, title=title, position=int(data.get("pos") or 0), added_by=added_by
+            )
+    except IntegrityError:
+        return JsonResponse({"restored": False, "reason": "already"})
+    added_at = parse_datetime(data.get("at") or "")
+    if added_at is not None:
+        WatchListItem.objects.filter(pk=item.pk).update(added_at=added_at)
+    return JsonResponse({"restored": True})
 
 
 @login_required
@@ -7016,6 +7111,23 @@ def _attach_last_activity(profiles, viewer):
             p.last_activity = f"Last watched {local.day} {local:%b %Y}."
 
 
+def _schedule_settings_context(request, profile):
+    """Settings > My schedule. After a refused save (the same start and end
+    time) the form shows once more as it was typed, with the message - see
+    schedule_views.schedule_save; nothing of it was saved."""
+    from django.http import QueryDict
+
+    refused = request.session.pop(schedule_views.FORM_SESSION_KEY, None)
+    if refused:
+        post = QueryDict(mutable=True)
+        for key, values in (refused.get("post") or {}).items():
+            post.setlist(key, values)
+        return schedule_views._settings_context(
+            profile, schedule_views.typed_plan(profile, post), refused.get("errors") or {}
+        )
+    return schedule_views._settings_context(profile, planner.get_plan(profile))
+
+
 def _settings_page_context(request, profile):
     """Shared context for the merged Settings/My Profile/Admin Dashboard
     page - settings_view, my_profile, and admin_dashboard all render the
@@ -7032,7 +7144,7 @@ def _settings_page_context(request, profile):
     context = {
         "profile": profile,
         "notification_table": notification_prefs.table(profile),
-        "schedule_settings": schedule_views._settings_context(profile, planner.get_plan(profile)),
+        "schedule_settings": _schedule_settings_context(request, profile),
         # "Your week with this" (mockup 33): the stored plan only, never replanned here.
         "schedule_upcoming": planner.upcoming(profile),
         "schedule_time_format": schedule_views._time_format_str(profile),

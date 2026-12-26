@@ -279,7 +279,33 @@ def get_tv_details(tmdb_id, api_key=None):
     must resolve it once and pass it through, same reason discover()'s
     own parallel page fetches do, so worker threads never hit
     InstanceConfig.load() concurrently/independently."""
-    data = _list_request(f"tv/{tmdb_id}", api_key=api_key)
+    return _shape_tv_details(_list_request(f"tv/{tmdb_id}", api_key=api_key))
+
+
+def cached_tv_details_many(tmdb_ids):
+    """{tmdb_id: get_tv_details(tmdb_id)} for the shows whose TMDB answer is
+    already cached, read in one cache round trip (the Home page's Continue
+    watching row reads one per show in progress - over a hundred for a big
+    history). Shows not in the cache are left out, for get_tv_details."""
+    from django.core.cache import cache
+
+    keys = {_cache_key(f"tv/{tmdb_id}", {}): tmdb_id for tmdb_id in tmdb_ids}
+    if not keys:
+        return {}
+    try:
+        found = cache.get_many(list(keys))
+    except Exception:
+        logger.debug("TMDB tv details cache read failed", exc_info=True)
+        return {}
+    out = {}
+    for key, data in found.items():
+        shaped = _shape_tv_details(data)
+        if shaped is not None:
+            out[keys[key]] = shaped
+    return out
+
+
+def _shape_tv_details(data):
     if not data or data.get("id") is None:
         return None
     episode_run_times = data.get("episode_run_time") or []
@@ -1603,6 +1629,15 @@ def get_full_details(media_type, tmdb_id, api_key=None):
             for sn in data.get("seasons") or []
             if sn.get("season_number")
         ],
+        # tv only - {season_number: "YYYY-MM-DD" or None}, specials left out:
+        # season_alerts says "Season 3 starts Mar 4" from it. A separate key
+        # so the (number, count) tuples above keep their shape; read it with
+        # .get(), a details dict cached before this existed has none.
+        "season_air_dates": {} if is_movie else {
+            sn["season_number"]: sn.get("air_date") or None
+            for sn in data.get("seasons") or []
+            if sn.get("season_number")
+        },
         "episode_runtime": None if is_movie else next((m for m in data.get("episode_run_time") or [] if m), None),
         "backdrop_url": f"{BACKDROP_BASE}{backdrop_path}" if backdrop_path else None,
         "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,

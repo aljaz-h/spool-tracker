@@ -2,7 +2,7 @@
 {# context: plan, week/tonight/summary (when plan.enabled), settings, days, start, prev_start/next_start/home_start/is_home, sync_sources, time_format_str. Calendar -> My schedule: swaps itself (outerHTML) on every navigation and settings change. No cards: hairlines only, like Stats. #}
 <div id="schedule-pane" class="relative" hx-indicator="#schedule-pane"
   x-data="{
-    settingsOpen: (() => { try { return sessionStorage.getItem('spool-sch-settings') === '1' } catch (e) { return false } })(),
+    settingsOpen: {% if form_errors and plan.enabled %}true{% else %}(() => { try { return sessionStorage.getItem('spool-sch-settings') === '1' } catch (e) { return false } })(){% endif %},
     toggleSettings() {
       this.settingsOpen = !this.settingsOpen;
       try { sessionStorage.setItem('spool-sch-settings', this.settingsOpen ? '1' : '0') } catch (e) {}
@@ -27,14 +27,14 @@
       <div class="empty-page-actions">
         <button type="submit" class="btn btn-primary min-h-11">Turn on My schedule</button>
       </div>
-      <details class="sch-off-setup">
+      <details class="sch-off-setup"{% if form_errors %} open{% endif %}>
         <summary>Choose lists and times first</summary>
         <p class="text-[14px] text-ink-dim mt-4 leading-relaxed">
           Turn your lists into an evening-by-evening plan. Slots tick themselves off when a matching watch arrives from Trakt, Simkl, Nuvio,
           the Scrobble API or an import. Off by default and just for you; everything below can be changed later.
         </p>
         <div class="mt-5">
-          {% include "tracker/partials/schedule_fields.html" with setup=True %}
+          {% include "tracker/partials/schedule_fields.html" with setup=True plan=settings.plan %}
         </div>
       </details>
     </form>
@@ -50,7 +50,7 @@
     {% if guide %}
       <section class="dash-tile sch-home" aria-labelledby="sch-home-h">
         <div class="dash-tile-head">
-          <h2 class="dash-tile-title" id="sch-home-h">{% if guide.day == week.now_day %}Tonight at home{% else %}{{ guide.day|date:"l" }} at home{% endif %}</h2>
+          <h2 class="dash-tile-title" id="sch-home-h">{% if guide.is_tonight %}Tonight at home{% else %}{{ guide.day|date:"l" }} at home{% endif %}</h2>
           <span class="dash-tile-note">{{ guide.day|date:"l, F j" }}</span>
         </div>
         {% include "tracker/ui/schedule_guide.html" %}
@@ -149,7 +149,7 @@
         <button type="button" class="sch-nav" aria-label="Close plan settings" @click="toggleSettings()">{% icon "x" "w-4 h-4" %}</button>
       </div>
       <div class="sch-settings-body">
-        {% include "tracker/partials/schedule_settings.html" with variant="sidebar" %}
+        {% include "tracker/partials/schedule_settings.html" with variant="sidebar" plan=settings.plan %}
       </div>
     </section>
   {% endif %}

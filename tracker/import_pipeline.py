@@ -611,9 +611,10 @@ def _sync_downstream(profile, result, on_progress=None):
         done += 1
         if on_progress:
             on_progress(done, total)
-    # bulk_create fires no signals, so say so explicitly: the badges catch up
-    # (counted from the whole history) on this profile's next page.
-    badges.mark_stale(profile.pk)
+    # bulk_create fires no signals, so say so explicitly: old plays are
+    # awarded quietly now, and the badges catch up (counted from the whole
+    # history) on this profile's next page - see badges.settle_imported_plays.
+    badges.settle_imported_plays(profile)
 
 
 # --------------------------------------------------------------------

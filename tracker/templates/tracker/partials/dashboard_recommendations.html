@@ -32,6 +32,7 @@
             </a>
             <a href="{% url 'title_detail' rec.title.pk %}" class="mt-2.5 block text-[15px] font-semibold truncate hover:underline">{{ rec.title.name }}</a>
             <div class="text-sm text-ink-dim truncate">From {{ rec.from_profile.display_name }}</div>
+            {% if rec.message %}<p class="rec-card-message">&ldquo;{{ rec.message }}&rdquo;</p>{% endif %}
             {% if rec.replied_at %}
               <div class="text-sm text-ink-dim mt-0.5 truncate">{% if rec.reply_reaction %}{{ rec.get_reply_reaction_display }}{% endif %}{% if rec.reply_reaction and rec.reply_message %}, {% endif %}{% if rec.reply_message %}&ldquo;{{ rec.reply_message }}&rdquo;{% endif %}</div>
             {% endif %}

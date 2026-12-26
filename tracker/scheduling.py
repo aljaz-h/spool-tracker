@@ -67,6 +67,8 @@ LOG_RETENTION_TASK_NAME = "prune-old-logs"
 MDBLIST_REFRESH_TASK_NAME = "queue-due-mdblist-refreshes"
 FANART_REFRESH_TASK_NAME = "queue-due-fanart-refreshes"
 WATCHLIST_STALE_TASK_NAME = "generate-watchlist-stale-notifications"
+STREAMING_CHECK_TASK_NAME = "check-streaming-availability"
+ANILIST_TIMES_TASK_NAME = "apply-anilist-air-times"
 WRAPPED_TASK_NAME = "generate-wrapped-recaps"
 RECLASSIFY_ANIME_TASK_NAME = "reclassify-anime-titles"
 IMPORT_CLEANUP_TASK_NAME = "expire-import-sessions"
@@ -181,6 +183,43 @@ def ensure_watchlist_stale_task(hour=4, minute=0):
         defaults={
             "crontab": schedule,
             "task": "tracker.tasks.generate_watchlist_stale_notifications",
+            "args": "[]",
+            "enabled": True,
+        },
+    )
+
+
+def ensure_anilist_times_task(hour=3, minute=25):
+    """(Re)creates the nightly PeriodicTask that adds AniList's exact air
+    times to anime releases (tasks.apply_anilist_air_times) - late in the
+    30-minute gap after the 03:00 release sync (whose fanned-out per-title
+    tasks write TMDB's dates back) and before the 03:30 release
+    notifications."""
+    schedule, _ = CrontabSchedule.objects.get_or_create(
+        minute=str(minute), hour=str(hour), day_of_week="*", day_of_month="*", month_of_year="*"
+    )
+    PeriodicTask.objects.update_or_create(
+        name=ANILIST_TIMES_TASK_NAME,
+        defaults={
+            "crontab": schedule,
+            "task": "tracker.tasks.apply_anilist_air_times",
+            "args": "[]",
+            "enabled": True,
+        },
+    )
+
+
+def ensure_streaming_check_task(hour=4, minute=40):
+    """(Re)creates the nightly PeriodicTask behind "X is now on Netflix"
+    (tasks.check_streaming_availability, streaming_alerts.py)."""
+    schedule, _ = CrontabSchedule.objects.get_or_create(
+        minute=str(minute), hour=str(hour), day_of_week="*", day_of_month="*", month_of_year="*"
+    )
+    PeriodicTask.objects.update_or_create(
+        name=STREAMING_CHECK_TASK_NAME,
+        defaults={
+            "crontab": schedule,
+            "task": "tracker.tasks.check_streaming_availability",
             "args": "[]",
             "enabled": True,
         },

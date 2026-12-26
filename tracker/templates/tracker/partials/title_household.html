@@ -66,6 +66,7 @@
       <h3 id="tah-others" class="ta-title">{% if household.kind == "tv" %}Not started yet{% else %}Haven&rsquo;t seen it yet{% endif %}</h3>
       {% if can_recommend %}{% include "tracker/partials/recommend_blind_toggle.html" %}{% endif %}
     </div>
+    {% if can_recommend %}{% include "tracker/partials/recommend_message.html" %}{% endif %}
     <ul class="tah-people">
       {% for row in household.other_rows %}
         <li class="tah-person">
@@ -78,6 +79,7 @@
   </section>
 {% elif can_recommend and not other_profiles %}
   <div class="flex justify-end mt-4">{% include "tracker/partials/recommend_blind_toggle.html" %}</div>
+  {% include "tracker/partials/recommend_message.html" %}
 {% endif %}
 
 {% if household.other_rows and can_recommend %}

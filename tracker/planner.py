@@ -107,7 +107,8 @@ def parse_time(value):
 
 def window_for(plan, weekday):
     """(start, end) times for a weekday, or None when it is not a free day
-    (or its window is empty/backwards)."""
+    (or its window is empty). An end earlier than the start runs past
+    midnight (22:00 to 01:00); the window belongs to the day it starts on."""
     if weekday not in (plan.free_days or []):
         return None
     start, end = plan.window_start, plan.window_end
@@ -115,7 +116,66 @@ def window_for(plan, weekday):
     if override and len(override) == 2:
         start = parse_time(override[0]) or start
         end = parse_time(override[1]) or end
-    return (start, end) if end > start else None
+    return (start, end) if end != start else None
+
+
+def valid_window(start, end):
+    """Times a window may be saved with: both set and not the same (an end
+    before the start means the next day)."""
+    return bool(start and end and start != end)
+
+
+def window_minutes(window):
+    """Clock length of a (start, end) window in minutes, past midnight
+    included (22:00 to 01:00 is 180)."""
+    start = window[0].hour * 60 + window[0].minute
+    end = window[1].hour * 60 + window[1].minute
+    return (end - start) % (24 * 60)
+
+
+def window_bounds(day, window, tz):
+    """The real (start, end) of the window that starts on `day`, as UTC
+    datetimes: the end is on the next day when it is not after the start, and
+    UTC keeps lengths right across the summer/winter time change."""
+    start = _at(day, window[0], tz)
+    end_day = day + timedelta(days=1) if window[1] <= window[0] else day
+    end = _at(end_day, window[1], tz)
+    return start.astimezone(datetime.UTC), end.astimezone(datetime.UTC)
+
+
+def free_windows(plan, first_day, days, tz):
+    """[(day, start, end)] for the free windows starting on first_day and the
+    `days` after it (UTC bounds, window_bounds). A window never overlaps the
+    one before it: it starts no earlier than the previous one ends."""
+    out, previous_end = [], None
+    for offset in range(days):
+        day = first_day + timedelta(days=offset)
+        window = window_for(plan, day.weekday())
+        if not window:
+            continue
+        start, end = window_bounds(day, window, tz)
+        if previous_end is not None and start < previous_end:
+            start = previous_end
+        if start >= end:
+            continue
+        out.append((day, start, end))
+        previous_end = end
+    return out
+
+
+def evening_range(plan, day, tz):
+    """(start, end) of the time that counts as `day`'s: its midnight to the
+    next, but a window past midnight keeps its blocks after midnight (22:00
+    to 01:00 runs to 01:00 the next day) and the next day starts there."""
+    start = _at(day, datetime.time(0, 0), tz)
+    end = _at(day + timedelta(days=1), datetime.time(0, 0), tz)
+    window = window_for(plan, day.weekday())
+    if window and window[1] <= window[0]:
+        end = max(end, window_bounds(day, window, tz)[1])
+    before = window_for(plan, (day - timedelta(days=1)).weekday())
+    if before and before[1] <= before[0]:
+        start = max(start, window_bounds(day - timedelta(days=1), before, tz)[1])
+    return start, end
 
 
 def _at(day, time, tz):
@@ -399,16 +459,15 @@ def fill(profile, plan, now=None):
     focused = plan.focus_title_id and plan.mode == SchedulePlan.Mode.AUTO
     state = _State(profile, items, planned, today, FOCUS_FEED_LIMIT if focused else FEED_LIMIT)
     created = 0
-    for offset in range(HORIZON_DAYS):
-        day = today + timedelta(days=offset)
-        window = window_for(plan, day.weekday())
-        if not window:
-            continue
-        start, end = _at(day, window[0], tz), _at(day, window[1], tz)
-        start = max(start, _ceil5(local_now))
+    # From yesterday: at 00:30 last evening's 22:00 to 01:00 is still open.
+    for day, start, end in free_windows(plan, today - timedelta(days=1), HORIZON_DAYS + 1, tz):
+        start = max(start, _ceil5(local_now).astimezone(datetime.UTC))
         if start >= end:
             continue
-        taken = [(s.start.astimezone(tz), s.end.astimezone(tz)) for s in planned if start - timedelta(days=1) < s.start < end]
+        taken = [
+            (s.start.astimezone(datetime.UTC), s.end.astimezone(datetime.UTC))
+            for s in planned if start - timedelta(days=1) < s.start < end
+        ]
         for a, b in _free_intervals(start, end, taken):
             cursor = a
             while True:
@@ -812,7 +871,12 @@ def week_context(profile, plan, start_day, days, now=None):
     tz = selectors.profile_zoneinfo(profile)
     today = now.astimezone(tz).date()
     day_list = [start_day + timedelta(days=i) for i in range(days)]
-    lo, hi = _at(day_list[0], datetime.time(0, 0), tz), _at(day_list[-1] + timedelta(days=1), datetime.time(0, 0), tz)
+    # A window past midnight (22:00 to 01:00) belongs to the day it starts on,
+    # so the last column also shows what is planned after its midnight.
+    windows = {day: window_for(plan, day.weekday()) for day in day_list}
+    bounds = {day: window_bounds(day, w, tz) for day, w in windows.items() if w}
+    lo = _at(day_list[0], datetime.time(0, 0), tz)
+    hi = max([_at(day_list[-1] + timedelta(days=1), datetime.time(0, 0), tz)] + [b[1] for b in bounds.values()])
     slots = _drop_echoes(
         list(
             ScheduledSlot.objects.filter(profile=profile, start__gte=lo, start__lt=hi)
@@ -832,19 +896,33 @@ def week_context(profile, plan, start_day, days, now=None):
         (v["id"] for v in sorted(views, key=lambda v: v["start"]) if v["status"] == ScheduledSlot.Status.PLANNED and v["end"] > now.astimezone(tz)),
         None,
     )
+    def column_of(moment):
+        """(column day, minutes from that day's midnight) for a local time:
+        after midnight but inside the previous evening's window it is drawn
+        under that evening, past 24:00."""
+        day, minutes = moment.date(), moment.hour * 60 + moment.minute
+        evening = day - timedelta(days=1)
+        if evening in bounds and bounds[evening][0] <= moment < bounds[evening][1]:
+            return evening, minutes + 24 * 60
+        return day, minutes
+
+    for v in views:
+        v["column"], v["start_minutes"] = column_of(v["start"])
+        v["end_minutes"] = v["start_minutes"] + _minutes(v["end"] - v["start"])
     # Only the hours around the planned window are drawn (see first_hour below);
     # the grid opens on the free time (focus_top/focus_bottom).
     marks = []
-    for day in day_list:
-        window = window_for(plan, day.weekday())
+    for day, window in windows.items():
         if window:
-            marks += [window[0].hour * 60 + window[0].minute, window[1].hour * 60 + window[1].minute]
+            start = window[0].hour * 60 + window[0].minute
+            marks += [start, start + window_minutes(window)]
     for v in views:
-        marks += [v["start"].hour * 60 + v["start"].minute, v["end"].hour * 60 + v["end"].minute or 24 * 60]
+        marks += [v["start_minutes"], v["end_minutes"]]
     # Trimmed to the planned window: from two hours before the earliest free
-    # time or slot (16:00 for an 18:00 evening) to midnight.
+    # time or slot (16:00 for an 18:00 evening) to midnight, or past it when a
+    # window or block runs into the night.
     first_hour = max(0, min(marks) // 60 - 2) if marks else DAY_STARTS_AT
-    last_hour = 24
+    last_hour = max(24, -(-max(marks) // 60)) if marks else 24
     range_minutes = (last_hour - first_hour) * 60
 
     def px(moment_minutes):
@@ -852,11 +930,11 @@ def week_context(profile, plan, start_day, days, now=None):
 
     columns = []
     for day in day_list:
-        window = window_for(plan, day.weekday())
-        day_slots = [v for v in views if v["start"].date() == day]
+        window = windows[day]
+        day_slots = [v for v in views if v["column"] == day]
         for v in day_slots:
-            v["top"] = px(v["start"].hour * 60 + v["start"].minute)
-            v["height"] = max(26.0, round(_minutes(v["end"] - v["start"]) / 60 * PIXELS_PER_HOUR, 1))
+            v["top"] = px(v["start_minutes"])
+            v["height"] = max(26.0, round((v["end_minutes"] - v["start_minutes"]) / 60 * PIXELS_PER_HOUR, 1))
             v["is_next"] = v["id"] == next_id
             v["show_poster"] = v["height"] >= 46
         columns.append(
@@ -865,20 +943,22 @@ def week_context(profile, plan, start_day, days, now=None):
                 "is_today": day == today,
                 "window": window,
                 "window_top": px(window[0].hour * 60 + window[0].minute) if window else None,
-                "window_height": round(
-                    ((window[1].hour * 60 + window[1].minute) - (window[0].hour * 60 + window[0].minute)) / 60 * PIXELS_PER_HOUR, 1
-                )
+                "window_height": round(window_minutes(window) / 60 * PIXELS_PER_HOUR, 1)
                 if window
                 else None,
                 "slots": day_slots,
             }
         )
-    now_local = now.astimezone(tz)
+    now_column, now_minutes = column_of(now.astimezone(tz))
     return {
         "columns": columns,
-        "hours": [{"hour": h, "top": px(h * 60)} for h in range(first_hour, last_hour + 1)],
+        # Past midnight the labels start again at 0 (00:00, 01:00).
+        "hours": [{"hour": h, "label": h % 24, "top": px(h * 60)} for h in range(first_hour, last_hour + 1)],
         "grid_height": round(range_minutes / 60 * PIXELS_PER_HOUR + 2 * GRID_PAD, 1),
-        "now_top": px(now_local.hour * 60 + now_local.minute) if first_hour * 60 <= now_local.hour * 60 + now_local.minute <= last_hour * 60 else None,
+        "now_top": px(now_minutes) if first_hour * 60 <= now_minutes <= last_hour * 60 else None,
+        # The column the now line is drawn in: at 00:30 inside last evening's
+        # window that is yesterday's.
+        "now_column": now_column,
         "now_day": today,
         "focus_top": round((min(marks) - first_hour * 60) / 60 * PIXELS_PER_HOUR + GRID_PAD) if marks else round(18 * PIXELS_PER_HOUR),
         "focus_bottom": round((max(marks) - first_hour * 60) / 60 * PIXELS_PER_HOUR + GRID_PAD) if marks else round(23 * PIXELS_PER_HOUR),
@@ -983,10 +1063,13 @@ def tonight_context(profile, plan, now=None):
     tz = selectors.profile_zoneinfo(profile)
     local_now = now.astimezone(tz)
     today = local_now.date()
-    for offset in range(HORIZON_DAYS):
+    # From yesterday: at 00:30 last evening's 22:00 to 01:00 is still tonight.
+    for offset in range(-1, HORIZON_DAYS):
         day = today + timedelta(days=offset)
         window = window_for(plan, day.weekday())
-        day_start, day_end = _at(day, datetime.time(0, 0), tz), _at(day + timedelta(days=1), datetime.time(0, 0), tz)
+        day_start, day_end = evening_range(plan, day, tz)
+        if day_end <= now:
+            continue
         slots = _drop_echoes(
             list(
                 ScheduledSlot.objects.filter(profile=profile, start__gte=day_start, start__lt=day_end)
@@ -1003,13 +1086,13 @@ def tonight_context(profile, plan, now=None):
         planned = [v for v in views if v["status"] == ScheduledSlot.Status.PLANNED]
         left_after = None
         if window and planned:
-            window_end = _at(day, window[1], tz)
+            window_end = window_bounds(day, window, tz)[1].astimezone(tz)
             last_end = max(v["end"] for v in planned)
             if window_end - last_end >= timedelta(minutes=30):
                 left_after = {"start": last_end + SLOT_GAP, "end": window_end}
         return {
             "day": day,
-            "is_today": offset == 0,
+            "is_today": offset <= 0,
             "is_tomorrow": offset == 1,
             "window": window,
             "slots": views,
@@ -1029,7 +1112,6 @@ def household_guide(viewer, profiles, day=None, now=None):
     Returns None when no shown member has a schedule turned on."""
     now = now or timezone.now()
     tz = selectors.profile_zoneinfo(viewer)
-    day = day or now.astimezone(tz).date()
     shown = [p for p in profiles if p.pk == viewer.pk or p.share_activity]
     plans = {
         plan.profile_id: plan
@@ -1037,13 +1119,26 @@ def household_guide(viewer, profiles, day=None, now=None):
     }
     if not plans:
         return None
-    day_start, day_end = _at(day, datetime.time(0, 0), tz), _at(day + timedelta(days=1), datetime.time(0, 0), tz)
+    is_tonight = day is None or day == now.astimezone(tz).date()
+    if day is None:
+        day = now.astimezone(tz).date()
+        # At 00:30 while someone's 22:00 to 01:00 is still open, tonight is
+        # still last evening.
+        yesterday = day - timedelta(days=1)
+        if any(evening_range(plan, yesterday, tz)[1] > now for plan in plans.values()):
+            day = yesterday
+    # Each member's evening: midnight to midnight, but a window past midnight
+    # keeps its blocks after it (evening_range).
+    ranges = {pk: evening_range(plan, day, tz) for pk, plan in plans.items()}
     slots = list(
-        ScheduledSlot.objects.filter(profile_id__in=plans, start__gte=day_start, start__lt=day_end)
+        ScheduledSlot.objects.filter(
+            profile_id__in=plans, start__gte=min(r[0] for r in ranges.values()), start__lt=max(r[1] for r in ranges.values())
+        )
         .exclude(status=ScheduledSlot.Status.MOVED)
         .select_related("title")
         .prefetch_related("episodes")
     )
+    slots = [s for s in slots if ranges[s.profile_id][0] <= s.start < ranges[s.profile_id][1]]
     rows = []
     for profile in shown:
         plan = plans.get(profile.pk)
@@ -1064,16 +1159,23 @@ def household_guide(viewer, profiles, day=None, now=None):
             views.append(view)
         rows.append({"profile": profile, "window": window, "slots": views})
 
-    # The hour range drawn: every window and block, rounded out to whole hours.
-    starts = [r["window"][0].hour for r in rows if r["window"]] + [v["start"].hour for r in rows for v in r["slots"]]
-    ends = [
-        (t.hour + (1 if t.minute else 0))
-        for t in [r["window"][1] for r in rows if r["window"]] + [v["end"].timetz() for r in rows for v in r["slots"] if v["end"].date() == day]
-    ]
-    first = min(starts) if starts else 18
-    last = max(ends) if ends else 23
-    if any(v["end"].date() > day for r in rows for v in r["slots"]):
-        last = 24
+    def minutes_of(moment):
+        # Minutes from the evening's midnight; after midnight runs past 24:00.
+        return (moment.date() - day).days * 24 * 60 + moment.hour * 60 + moment.minute
+
+    for row in rows:
+        if row["window"]:
+            a = row["window"][0].hour * 60 + row["window"][0].minute
+            row["free_minutes"] = (a, a + window_minutes(row["window"]))
+        for v in row["slots"]:
+            v["minutes"] = (minutes_of(v["start"]), minutes_of(v["end"]))
+
+    # The hour range drawn: every window and block, rounded out to whole
+    # hours - past midnight when one runs into the night (to its real end).
+    starts = [r["free_minutes"][0] for r in rows if r["window"]] + [v["minutes"][0] for r in rows for v in r["slots"]]
+    ends = [r["free_minutes"][1] for r in rows if r["window"]] + [v["minutes"][1] for r in rows for v in r["slots"]]
+    first = min(starts) // 60 if starts else 18
+    last = -(-max(ends) // 60) if ends else 23
     last = max(last, first + 1)
     span = (last - first) * 60
 
@@ -1082,14 +1184,13 @@ def household_guide(viewer, profiles, day=None, now=None):
 
     for row in rows:
         if row["window"]:
-            s, e = row["window"]
-            row["free"] = {"left": pct(s.hour * 60 + s.minute), "width": pct(e.hour * 60 + e.minute) - pct(s.hour * 60 + s.minute)}
+            a, b = row["free_minutes"]
+            row["free"] = {"left": pct(a), "width": pct(b) - pct(a)}
         for v in row["slots"]:
-            a = v["start"].hour * 60 + v["start"].minute
-            b = (24 * 60) if v["end"].date() > day else v["end"].hour * 60 + v["end"].minute
+            a, b = v["minutes"]
             v["left"], v["width"] = pct(a), pct(b) - pct(a)
-    hours = [{"label": f"{h:02d}:00", "left": pct(h * 60)} for h in range(first, last)]
-    return {"day": day, "rows": rows, "hours": hours}
+    hours = [{"label": f"{h % 24:02d}:00", "left": pct(h * 60)} for h in range(first, last)]
+    return {"day": day, "is_tonight": is_tonight, "rows": rows, "hours": hours}
 
 
 def remaining_minutes(profile, plan, now=None):
@@ -1140,10 +1241,7 @@ def evening_hours(plan):
     for weekday in range(7):
         window = window_for(plan, weekday)
         if window:
-            start = window[0].hour * 60 + window[0].minute
-            end = window[1].hour * 60 + window[1].minute
-            if end > start:
-                spans.append(end - start)
+            spans.append(window_minutes(window))
     if not spans:
         return None
     return round(sum(spans) / len(spans) / 60, 1)
@@ -1157,17 +1255,12 @@ def finish_date(plan, minutes, now, tz):
         return None
     local_now = now.astimezone(tz)
     left = minutes / PACKING_EFFICIENCY
-    for offset in range(MAX_ESTIMATE_DAYS):
-        day = local_now.date() + timedelta(days=offset)
-        window = window_for(plan, day.weekday())
-        if not window:
-            continue
-        start, end = _at(day, window[0], tz), _at(day, window[1], tz)
-        start = max(start, local_now)
+    for day, start, end in free_windows(plan, local_now.date() - timedelta(days=1), MAX_ESTIMATE_DAYS + 1, tz):
+        start = max(start, now)
         if end > start:
             left -= (end - start).total_seconds() / 60
         if left <= 0:
-            return day
+            return max(day, local_now.date())
     return None
 
 

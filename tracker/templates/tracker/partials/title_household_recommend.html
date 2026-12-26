@@ -5,7 +5,7 @@
     x-show="!sent && !watched"
     hx-post="{% url 'send_recommendation' title.pk %}"
     hx-swap="none"
-    hx-include="#recommend-blind-toggle"
+    hx-include="#recommend-blind-toggle, #recommend-message"
     @htmx:after-request="if ($event.detail.successful) { watched = $event.detail.xhr.getResponseHeader('X-Spool-Recommend') === 'already_watched'; sent = !watched; }"
   >
     {% csrf_token %}

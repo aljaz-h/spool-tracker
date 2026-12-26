@@ -355,7 +355,7 @@
   <div class="tl-body">
     <div class="title-main tl-main min-w-0">
       {# The tab bar sticks under the header while the panel scrolls. #}
-      <nav class="title-tabs tl-tabs sticky top-16 lg:top-[5.5rem] z-20" aria-label="Title sections">
+      <nav class="title-tabs tl-tabs sticky top-16 lg:top-[5.5rem] z-20" data-stick-bg aria-label="Title sections">
         <div class="seg" role="tablist">
           {% if seasons %}
             <button type="button" role="tab" class="seg-item" :class="tab === 'episodes' && 'is-active'" :aria-selected="(tab === 'episodes').toString()" @click="go('episodes')">Episodes{% if totals %}<span class="tl-tab-count">{{ totals.total }}</span>{% endif %}</button>

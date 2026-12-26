@@ -128,6 +128,12 @@ PUSH_ELIGIBLE_KINDS = frozenset(
         Notification.Kind.RECOMMENDATION_REPLIED,
         Notification.Kind.WATCHLIST_STALE,
         Notification.Kind.WRAPPED_READY,
+        Notification.Kind.NEW_SEASON,
+        Notification.Kind.NOW_STREAMING,
+        # Pushed once, when the row is made: further titles from the same
+        # person within the grouping window update it in place (save, not
+        # create), which never reaches the receiver as created=True.
+        Notification.Kind.LIST_ADDITIONS,
     }
 )
 

@@ -595,6 +595,10 @@ class Title(models.Model):
     # by what people actually type. Kept in step by save(); SQL can't
     # strip accents portably (SQLite has no unaccent), hence stored.
     search_name = models.CharField(max_length=255, blank=True, default="", editable=False)
+    # tv/anime: the highest season number (not counting specials) the nightly
+    # release sync has seen on TMDB - a higher one there is a new season
+    # (season_alerts.py). Null until the first sync, which only records it.
+    known_season = models.PositiveSmallIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["name", "year"]
@@ -845,6 +849,22 @@ class TitleTvmazeCache(models.Model):
 
     def __str__(self):
         return f"{self.title} tvmaze cache"
+
+
+class TitleStreamingCheck(models.Model):
+    """What the nightly streaming check (streaming_alerts.py) last saw on
+    TMDB's watch providers for a title on someone's default Watchlist.
+    regions: {"US": {"now": [provider ids with a subscription offer],
+    "seen": {"8": "2026-12-01", ...}}} - "seen" is the last day each id was
+    there, which is what keeps a title that leaves a service and comes back
+    within 30 days quiet. A region with nothing stored yet is only recorded."""
+
+    title = models.OneToOneField(Title, on_delete=models.CASCADE, related_name="streaming_check")
+    checked_at = models.DateTimeField(null=True, blank=True)
+    regions = models.JSONField(default=dict, blank=True)
+
+    def __str__(self):
+        return f"{self.title} streaming check"
 
 
 class WatchEvent(models.Model):
@@ -1154,6 +1174,9 @@ class Notification(models.Model):
         BACKUP_STATUS = "backup_status", "Backup"
         EXPORT_STATUS = "export_status", "Export"
         WRAPPED_READY = "wrapped_ready", "Wrapped ready"
+        NEW_SEASON = "new_season", "New season"
+        NOW_STREAMING = "now_streaming", "Now streaming"
+        LIST_ADDITIONS = "list_additions", "Shared list"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="notifications")
     kind = models.CharField(max_length=25, choices=Kind.choices)
@@ -1180,6 +1203,10 @@ class Notification(models.Model):
     import_session = models.ForeignKey(
         "ImportSession", null=True, blank=True, on_delete=models.SET_NULL, related_name="notifications"
     )
+    # What a kind dedupes or groups on when there is no ReleaseSchedule row:
+    # new_season {"season"}, now_streaming {"provider"}, list_additions
+    # {"list", "by", "titles"} (see season_alerts/streaming_alerts/list_alerts).
+    data = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -1242,6 +1269,9 @@ class Recommendation(models.Model):
     # icon on an opened blind rec). Irrelevant once is_blind is False.
     is_blind = models.BooleanField(default=False)
     revealed = models.BooleanField(default=False)
+    # The sender's optional note ("Add a message"), plain text. Only the
+    # sender and the recipient see it; hidden on a mystery one until opened.
+    message = models.CharField(max_length=160, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     # A reply is deliberately independent of status - "interested!" doesn't
     # mean watched yet, and the recipient not getting around to it for a
@@ -1876,6 +1906,7 @@ class DataLog(models.Model):
         RELEASE_SYNC = "release_sync", "Release Sync"
         RELEASE_NOTIFICATIONS = "release_notifications", "Release Notifications"
         WATCHLIST_STALE = "watchlist_stale", "Watchlist Reminders"
+        STREAMING_CHECK = "streaming_check", "Streaming Check"
         UPDATE_CHECK = "update_check", "Update Check"
         LOG_RETENTION = "log_retention", "Log Retention"
         BACKUP = "backup", "Automatic Backup"

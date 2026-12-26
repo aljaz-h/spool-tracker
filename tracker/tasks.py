@@ -146,7 +146,7 @@ def _run_sync(profile, provider, fetch_and_upsert, direction="pull"):
     if created:
         from . import badges
 
-        badges.mark_stale(profile.pk)
+        badges.settle_imported_plays(profile)
     return created
 
 
@@ -1133,6 +1133,40 @@ def generate_watchlist_stale_notifications():
     created = notifications.generate_watchlist_stale_notifications(labels_out=labels)
     logger.info("generate_watchlist_stale_notifications: %d notification(s) created", created)
     _log_system_datalog(DataLog.Action.WATCHLIST_STALE, created, labels)
+    return created
+
+
+@shared_task
+def apply_anilist_air_times():
+    """Nightly beat job, after the release sync: exact air times from AniList
+    for anime rows that only have a date - see anilist_times.py."""
+    from . import anilist_times
+
+    stats = anilist_times.run()
+    logger.info("apply_anilist_air_times: %(timed)d of %(rows)d row(s) timed, %(requests)d request(s)", stats)
+    _log_system_datalog(
+        DataLog.Action.RELEASE_SYNC, stats["timed"],
+        detail=f"AniList air times: {stats['timed']} of {stats['rows']} anime releases, {stats['requests']} request(s)",
+    )
+    return stats["timed"]
+
+
+@shared_task
+def check_streaming_availability():
+    """Nightly beat job: "X is now on Netflix" - see streaming_alerts.py for
+    which titles, how often and who hears about it."""
+    from . import streaming_alerts
+
+    labels = []
+    created, stats = streaming_alerts.run(labels_out=labels)
+    logger.info(
+        "check_streaming_availability: %d notification(s), %d title(s), %d title + %d catalog request(s), %d failed",
+        created, stats["titles"], stats["title_requests"], stats["catalog_requests"], stats["failed"],
+    )
+    _log_system_datalog(
+        DataLog.Action.STREAMING_CHECK, created, labels,
+        detail=f"{stats['titles']} titles checked, {stats['title_requests'] + stats['catalog_requests']} TMDB lookups",
+    )
     return created
 
 

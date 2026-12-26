@@ -18333,7 +18333,9 @@ class ActivityViewTemplateTests(TestCase):
         other_user = User.objects.create_user("activityother", password="pass12345")
         Profile.objects.create(user=other_user, display_name="ActivityOther")
         self.show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
-        self.now = timezone.now()
+        # Yesterday at noon: plays minutes apart stay on one day whatever the
+        # real clock says (they split across midnight just after it).
+        self.now = timezone.localtime().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
         self.client.login(username="activityviewer", password="pass12345")
 
     def test_no_expand_chevron_or_alpine_state_on_a_group(self):
@@ -29081,7 +29083,8 @@ class HistoryGroupTileDropdownTests(TestCase):
         user = User.objects.create_user("tiledropdown", password="pass12345")
         self.profile = Profile.objects.create(user=user, display_name="TileDropdown")
         self.show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
-        now = timezone.now()
+        # Yesterday at noon - see ActivityViewTemplateTests.
+        now = timezone.localtime().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
         self.events = []
         for i, epnum in enumerate([1, 2, 3]):
             ep = Episode.objects.create(title=self.show, season=1, episode=epnum)
@@ -34927,9 +34930,364 @@ class WindowTests(PlannerTestBase):
         self.plan.day_windows = {"5": ["14:00", "23:00"]}
         self.assertEqual(_planner.window_for(self.plan, 5), (_dt.time(14, 0), _dt.time(23, 0)))
 
-    def test_a_backwards_window_is_no_window(self):
-        self.plan.window_start, self.plan.window_end = _dt.time(22, 0), _dt.time(20, 0)
+    def test_an_end_before_the_start_runs_past_midnight(self):
+        # 0.210.0: this used to be refused as backwards; now it is 22:00 to 01:00.
+        self.plan.window_start, self.plan.window_end = _dt.time(22, 0), _dt.time(1, 0)
+        self.assertEqual(_planner.window_for(self.plan, 0), (_dt.time(22, 0), _dt.time(1, 0)))
+        self.assertEqual(_planner.window_minutes((_dt.time(22, 0), _dt.time(1, 0))), 180)
+
+    def test_the_same_start_and_end_is_no_window(self):
+        self.plan.window_start, self.plan.window_end = _dt.time(22, 0), _dt.time(22, 0)
         self.assertIsNone(_planner.window_for(self.plan, 0))
+        self.assertFalse(_planner.valid_window(_dt.time(22, 0), _dt.time(22, 0)))
+
+
+class OvernightWindowTests(PlannerTestBase):
+    """Free time past midnight (0.210.0): 22:00 to 01:00 belongs to the day
+    it starts on."""
+
+    def setUp(self):
+        super().setUp()
+        self.plan.window_start, self.plan.window_end = _dt.time(22, 0), _dt.time(1, 0)
+        self.plan.free_days = [0, 1, 2, 3, 4, 5, 6]
+        self.plan.save()
+
+    def local(self, moment):
+        return moment.astimezone(self.tz)
+
+    def test_the_bounds_end_on_the_next_day(self):
+        start, end = _planner.window_bounds(_dt.date(2026, 10, 26), (_dt.time(22, 0), _dt.time(1, 0)), self.tz)
+        self.assertEqual(self.local(start), _dt.datetime(2026, 10, 26, 22, 0, tzinfo=self.tz))
+        self.assertEqual(self.local(end), _dt.datetime(2026, 10, 27, 1, 0, tzinfo=self.tz))
+
+    def test_the_bounds_are_real_hours_across_the_clock_change(self):
+        # Europe's clocks go back at 03:00 on Sunday 25 Oct 2026: 23:00 to 04:00
+        # that night is six real hours, not five.
+        tz = _ZoneInfo("Europe/Ljubljana")
+        start, end = _planner.window_bounds(_dt.date(2026, 10, 24), (_dt.time(23, 0), _dt.time(4, 0)), tz)
+        self.assertEqual(end - start, timedelta(hours=6))
+        # And spring forward on 29 Mar 2026: four real hours.
+        start, end = _planner.window_bounds(_dt.date(2026, 3, 28), (_dt.time(23, 0), _dt.time(4, 0)), tz)
+        self.assertEqual(end - start, timedelta(hours=4))
+
+    def test_fill_plans_past_midnight_without_overlaps(self):
+        self.add_show("Andor", 1, self.eps(30, runtime=50))
+        self.start_tmdb()
+        _planner.fill(self.profile, self.plan, self.now)
+        slots = self.slots()
+        self.assertTrue(slots)
+        for earlier, later in zip(slots, slots[1:]):
+            self.assertLessEqual(earlier.end, later.start)
+        for s in slots:
+            start = self.local(s.start)
+            evening = start.date() if start.hour >= 22 else start.date() - timedelta(days=1)
+            low, high = _planner.window_bounds(evening, (_dt.time(22, 0), _dt.time(1, 0)), self.tz)
+            self.assertGreaterEqual(s.start, low)
+            self.assertLessEqual(s.end, high)
+        # 50-minute episodes in three hours: some blocks run past midnight.
+        self.assertTrue(any(self.local(s.end).date() > self.local(s.start).date() or self.local(s.start).hour < 2 for s in slots))
+
+    def test_at_half_past_midnight_last_evenings_window_is_still_used(self):
+        self.add_show("Andor", 1, self.eps(30, runtime=20))
+        self.start_tmdb()
+        now = _dt.datetime(2026, 10, 27, 0, 30, tzinfo=self.tz)
+        _planner.fill(self.profile, self.plan, now)
+        first = self.slots()[0]
+        self.assertEqual(self.local(first.start), _dt.datetime(2026, 10, 27, 0, 30, tzinfo=self.tz))
+        self.assertLessEqual(self.local(first.end), _dt.datetime(2026, 10, 27, 1, 0, tzinfo=self.tz))
+
+    def test_two_windows_never_overlap(self):
+        # Monday 20:00 to 02:00 and Tuesday's own 01:00 to 03:00: Tuesday's
+        # starts where Monday's ends.
+        self.plan.window_start, self.plan.window_end = _dt.time(1, 0), _dt.time(3, 0)
+        self.plan.day_windows = {"0": ["20:00", "02:00"]}
+        windows = _planner.free_windows(self.plan, _dt.date(2026, 10, 26), 2, self.tz)
+        self.assertEqual(len(windows), 2)
+        self.assertEqual(windows[0][2], windows[1][1])
+        self.assertEqual(self.local(windows[1][1]), _dt.datetime(2026, 10, 27, 2, 0, tzinfo=self.tz))
+
+    def test_hours_a_week_and_the_finish_date_count_the_time_after_midnight(self):
+        self.assertEqual(_planner.evening_hours(self.plan), 3.0)  # the average free evening
+        # 3 hours a night at the packing rate: 150 minutes fit tonight.
+        minutes = int(170 * _planner.PACKING_EFFICIENCY)
+        self.assertEqual(_planner.finish_date(self.plan, minutes, self.now, self.tz), _dt.date(2026, 10, 26))
+
+    def test_tonight_at_half_past_midnight_is_last_evening(self):
+        self.add_show("Andor", 1, self.eps(30, runtime=20))
+        self.start_tmdb()
+        now = _dt.datetime(2026, 10, 27, 0, 30, tzinfo=self.tz)
+        _planner.fill(self.profile, self.plan, now)
+        tonight = _planner.tonight_context(self.profile, self.plan, now)
+        self.assertEqual(tonight["day"], _dt.date(2026, 10, 26))
+        self.assertTrue(tonight["is_today"])
+        self.assertEqual(tonight["window"], (_dt.time(22, 0), _dt.time(1, 0)))
+
+    def test_the_week_grid_draws_after_midnight_under_the_evening(self):
+        self.add_show("Andor", 1, self.eps(30, runtime=50))
+        self.start_tmdb()
+        _planner.fill(self.profile, self.plan, self.now)
+        week = _planner.week_context(self.profile, self.plan, _dt.date(2026, 10, 26), 7, self.now)
+        monday = week["columns"][0]
+        self.assertEqual(monday["window_height"], round(3 * _planner.PIXELS_PER_HOUR, 1))
+        self.assertTrue(all(v["column"] == _dt.date(2026, 10, 26) for v in monday["slots"]))
+        self.assertTrue(any(v["end"].date() == _dt.date(2026, 10, 27) for v in monday["slots"]))
+        self.assertTrue(all(v["end_minutes"] <= 25 * 60 for v in monday["slots"]))
+        self.assertEqual(week["hours"][-1]["label"], 1)
+        self.assertEqual(week["hours"][-1]["hour"], 25)
+
+    def test_tonight_at_home_draws_a_block_to_its_real_end_after_midnight(self):
+        title = self.add_movie("Late One", 120)
+        start = _dt.datetime(2026, 10, 26, 23, 30, tzinfo=self.tz)
+        _ScheduledSlot.objects.create(profile=self.profile, title=title, start=start, end=start + timedelta(minutes=120))
+        guide = _planner.household_guide(self.profile, [self.profile], now=self.now)
+        row = guide["rows"][0]
+        self.assertEqual(guide["day"], _dt.date(2026, 10, 26))
+        self.assertEqual([h["label"] for h in guide["hours"]][-2:], ["00:00", "01:00"])
+        block = row["slots"][0]
+        self.assertEqual(block["minutes"], (23 * 60 + 30, 25 * 60 + 30))
+        # Not cut at midnight: it ends at the right edge (01:30 rounds the range out to 02:00).
+        self.assertEqual(block["left"] + block["width"], round((25 * 60 + 30 - 22 * 60) * 100 / (4 * 60), 3))
+        self.assertEqual(row["free"]["left"] + row["free"]["width"], 75.0)  # 01:00 of 22:00 to 02:00
+
+    def test_tonight_at_home_at_half_past_midnight_is_last_evening(self):
+        title = self.add_movie("Late One", 120)
+        start = _dt.datetime(2026, 10, 26, 23, 30, tzinfo=self.tz)
+        _ScheduledSlot.objects.create(profile=self.profile, title=title, start=start, end=start + timedelta(minutes=120))
+        now = _dt.datetime(2026, 10, 27, 0, 30, tzinfo=self.tz)
+        guide = _planner.household_guide(self.profile, [self.profile], now=now)
+        self.assertEqual(guide["day"], _dt.date(2026, 10, 26))
+        self.assertTrue(guide["is_tonight"])
+        self.assertEqual(len(guide["rows"][0]["slots"]), 1)
+        # Once that window has closed, tonight is the new day.
+        later = _dt.datetime(2026, 10, 27, 2, 0, tzinfo=self.tz)
+        self.assertEqual(_planner.household_guide(self.profile, [self.profile], now=later)["day"], _dt.date(2026, 10, 27))
+
+    def test_free_evening_for_watching_together_counts_past_midnight(self):
+        from tracker import watch_together
+
+        evening = watch_together.free_evening(self.profile, self.plan, self.now)
+        self.assertEqual(evening["day"], _dt.date(2026, 10, 26))
+        self.assertEqual(evening["minutes"], 180)
+
+
+class OvernightWindowSaveTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user("nightowl", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Night")
+        self.client.login(username="nightowl", password="pass12345")
+
+    def save(self, **fields):
+        data = {"from": "settings", "enabled": "1", "free_days": ["0", "5"], "mode": "auto", "media": "all", "order": "list"}
+        data.update(fields)
+        self.client.post(reverse("schedule_save"), data)
+        plan = _planner.get_plan(self.profile)
+        plan.refresh_from_db()
+        return plan
+
+    def test_a_usual_window_past_midnight_is_saved(self):
+        plan = self.save(window_start="22:00", window_end="01:00")
+        self.assertEqual((plan.window_start, plan.window_end), (_dt.time(22, 0), _dt.time(1, 0)))
+
+    def test_a_single_day_past_midnight_is_saved(self):
+        plan = self.save(window_start="19:00", window_end="22:30", day_start_5="22:00", day_end_5="01:00")
+        self.assertEqual(plan.day_windows, {"5": ["22:00", "01:00"]})
+
+    def test_the_same_start_and_end_is_refused(self):
+        plan = self.save(window_start="22:00", window_end="22:00", day_start_5="20:00", day_end_5="20:00")
+        self.assertEqual((plan.window_start, plan.window_end), (_dt.time(19, 0), _dt.time(22, 30)))
+        self.assertEqual(plan.day_windows, {})
+
+    def test_the_same_time_is_shown_next_to_the_field_and_kept_as_typed(self):
+        # Calendar -> Plan settings (htmx): nothing saved, the form comes back.
+        before = _planner.get_plan(self.profile)
+        response = self.client.post(reverse("schedule_save"), {
+            "free_days": ["0", "5"], "mode": "auto", "media": "movie", "order": "list",
+            "window_start": "21:15", "window_end": "21:15", "days": "7",
+        })
+        html = response.content.decode()
+        self.assertIn('id="sch-window-error"', html)
+        self.assertIn("Start and end can&#x27;t be the same time.", html)
+        self.assertIn('name="window_start" value="21:15"', html)
+        self.assertIn('name="window_end" value="21:15"', html)
+        self.assertIn('aria-invalid="true"', html)
+        after = _planner.get_plan(self.profile)
+        after.refresh_from_db()
+        self.assertEqual((after.window_start, after.window_end, after.media), (before.window_start, before.window_end, before.media))
+
+    def test_the_same_time_on_one_day_is_shown_on_the_settings_page(self):
+        response = self.client.post(reverse("schedule_save"), {
+            "from": "settings", "enabled": "1", "free_days": ["0", "5"], "mode": "auto", "media": "all", "order": "list",
+            "window_start": "19:00", "window_end": "22:30", "day_start_5": "20:00", "day_end_5": "20:00",
+        })
+        self.assertEqual(response.status_code, 302)
+        html = self.client.get(response["Location"]).content.decode()
+        self.assertIn('id="sch-day-error-5"', html)
+        self.assertIn('name="day_start_5" value="20:00"', html)
+        self.assertIn('name="day_end_5" value="20:00"', html)
+        self.assertIn("Not saved.", html)
+        # Shown once: a fresh load is back to what is saved.
+        self.assertNotIn('id="sch-day-error-5"', self.client.get(response["Location"]).content.decode())
+        self.assertEqual(_planner.get_plan(self.profile).day_windows, {})
+
+    def test_first_time_setup_with_the_same_time_is_not_turned_on(self):
+        response = self.client.post(reverse("schedule_toggle"), {
+            "enabled": "1", "setup": "1", "free_days": ["0"], "mode": "auto", "window_start": "20:00", "window_end": "20:00",
+        })
+        html = response.content.decode()
+        self.assertIn('id="sch-window-error"', html)
+        self.assertIn('<details class="sch-off-setup" open>', html)
+        plan = _planner.get_plan(self.profile)
+        plan.refresh_from_db()
+        self.assertFalse(plan.enabled)
+
+    def test_the_week_shows_it_as_22_to_01(self):
+        self.save(window_start="22:00", window_end="01:00")
+        html = self.client.get(reverse("schedule_pane")).content.decode()
+        # The profile's default 12-hour clock: 22:00 to 01:00.
+        self.assertIn("10:00 PM to 1:00 AM", html)
+
+
+class AnilistAirTimesTests(TestCase):
+    """Exact anime times from AniList (0.210.0): id match only, within 24 h of
+    the TMDB date, never a new row. AniList itself is never called here."""
+
+    def setUp(self):
+        from tracker import anilist_times
+
+        self.mod = anilist_times
+        self.now = _dt.datetime(2026, 10, 26, 10, 0, tzinfo=_dt.UTC)
+        self.calls = []
+
+    def anime(self, name, mal=None, media=MediaType.ANIME):
+        ids = {"tmdb": "1", "tmdb_kind": "tv"}
+        if mal:
+            ids["mal"] = str(mal)
+        return Title.objects.create(media_type=media, name=name, year=2026, external_ids=ids)
+
+    def row(self, title, day, exact=False):
+        return ReleaseSchedule.objects.create(
+            title=title, release_type=ReleaseSchedule.ReleaseType.EPISODE,
+            release_date=_dt.datetime(2026, 10, day, 0, 0, tzinfo=_dt.UTC), has_exact_time=exact,
+        )
+
+    def fake(self, answer):
+        def fetch(ids):
+            self.calls.append(list(ids))
+            return {k: list(v) for k, v in answer.items() if k == "__stop__" or int(k) in ids}
+        return fetch
+
+    def test_one_airing_within_a_day_sets_the_time(self):
+        row = self.row(self.anime("Frieren", mal=52991), 28)
+        aired = _dt.datetime(2026, 10, 28, 14, 30, tzinfo=_dt.UTC)
+        stats = self.mod.run(self.now, self.fake({"52991": [aired, aired + timedelta(days=7)]}))
+        row.refresh_from_db()
+        self.assertEqual(row.release_date, aired)
+        self.assertTrue(row.has_exact_time)
+        self.assertEqual(stats, {"requests": 1, "rows": 1, "timed": 1})
+
+    def test_no_match_or_two_matches_keeps_the_date(self):
+        far = self.row(self.anime("Far", mal=1), 28)
+        two = self.row(self.anime("Two", mal=2), 28)
+        stats = self.mod.run(self.now, self.fake({
+            "1": [_dt.datetime(2026, 10, 30, 12, 0, tzinfo=_dt.UTC)],  # two days off
+            "2": [_dt.datetime(2026, 10, 27, 23, 0, tzinfo=_dt.UTC), _dt.datetime(2026, 10, 28, 9, 0, tzinfo=_dt.UTC)],
+        }))
+        for row in (far, two):
+            row.refresh_from_db()
+            self.assertFalse(row.has_exact_time)
+            self.assertEqual(row.release_date, _dt.datetime(2026, 10, 28, 0, 0, tzinfo=_dt.UTC))
+        self.assertEqual(stats["timed"], 0)
+
+    def test_without_a_mal_id_nothing_is_asked_or_guessed(self):
+        row = self.row(self.anime("No id"), 28)
+        stats = self.mod.run(self.now, self.fake({}))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(stats, {"requests": 0, "rows": 0, "timed": 0})
+        row.refresh_from_db()
+        self.assertFalse(row.has_exact_time)
+
+    def test_only_anime_rows_without_a_time_are_asked_and_nothing_is_created(self):
+        self.row(self.anime("Timed", mal=3), 28, exact=True)
+        self.row(self.anime("A show", mal=4, media=MediaType.TV), 28)
+        self.row(self.anime("Old", mal=5), 20)  # already aired
+        before = ReleaseSchedule.objects.count()
+        self.mod.run(self.now, self.fake({}))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(ReleaseSchedule.objects.count(), before)
+
+    def test_many_titles_go_in_one_request(self):
+        for mal in range(10, 15):
+            self.row(self.anime(f"A{mal}", mal=mal), 28)
+        stats = self.mod.run(self.now, self.fake({}))
+        self.assertEqual(stats["requests"], 1)
+        self.assertEqual(sorted(self.calls[0]), [10, 11, 12, 13, 14])
+
+    def test_it_stops_when_anilist_is_out_of_requests(self):
+        for mal in (20, 21, 22):
+            self.row(self.anime(f"B{mal}", mal=mal), 28)
+        with patch.object(self.mod, "PER_REQUEST", 1):
+            stats = self.mod.run(self.now, self.fake({"__stop__": []}))
+        self.assertEqual(stats["requests"], 1)
+
+        def limited(ids):
+            self.calls.append(ids)
+            raise self.mod.RateLimited
+
+        self.calls = []
+        with patch.object(self.mod, "PER_REQUEST", 1):
+            stats = self.mod.run(self.now, limited)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_fetch_reads_the_answer_and_the_rate_limit_headers(self):
+        class Resp:
+            def __init__(self, status, body=None, headers=None):
+                self.status_code, self._body, self.headers = status, body, headers or {}
+
+            def json(self):
+                return self._body
+
+        body = {"data": {"Page": {"media": [{"idMal": 7, "airingSchedule": {"nodes": [{"airingAt": 1793190600, "episode": 4}]}}]}}}
+        with patch("tracker.anilist_times.requests.post", return_value=Resp(200, body, {"X-RateLimit-Remaining": "0"})):
+            out = self.mod.fetch_airing([7])
+        self.assertEqual(out["7"], [_dt.datetime.fromtimestamp(1793190600, tz=_dt.UTC)])
+        self.assertIn("__stop__", out)
+        with patch("tracker.anilist_times.requests.post", return_value=Resp(429)):
+            with self.assertRaises(self.mod.RateLimited):
+                self.mod.fetch_airing([7])
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class CachedTvDetailsManyTests(TestCase):
+    """Home's Continue watching reads every show's cached TMDB details in one
+    cache round trip (0.210.0); the answer must match get_tv_details."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    def test_cached_shows_match_get_tv_details_and_missing_ones_are_left_out(self):
+        from django.core.cache import cache
+        from tracker.integrations import tmdb
+
+        data = {
+            "id": 99, "status": "Returning Series", "number_of_episodes": 20, "episode_run_time": [42],
+            "last_episode_to_air": {"season_number": 2, "episode_number": 4},
+            "seasons": [{"season_number": 1, "episode_count": 10, "vote_average": 8.1, "poster_path": None, "air_date": "2024-01-01"}],
+        }
+        cache.set(tmdb._cache_key("tv/99", {}), data, 600)
+        with patch("tracker.integrations.tmdb.requests.get") as get:
+            many = tmdb.cached_tv_details_many([99, 100])
+            get.assert_not_called()
+            self.assertEqual(set(many), {99})
+            self.assertEqual(many[99], tmdb.get_tv_details(99))
+            get.assert_not_called()
+
+    def test_nothing_asked_gives_nothing(self):
+        from tracker.integrations import tmdb
+
+        self.assertEqual(tmdb.cached_tv_details_many([]), {})
 
 
 class FillTests(PlannerTestBase):
@@ -48289,3 +48647,475 @@ class ContentWarningsBudgetCacheTests(ContentWarningsTestBase):
         cfg.save()
         self.assertEqual(InstanceConfig.objects.get(pk=cfg.pk).dtdd_month_count, 3)
         self.assertEqual(_cw.usage()["used"], 3)
+
+
+# ---------------------------------------------------------------- 0.210.0 Part 1: notifications
+
+import datetime as _dt210  # noqa: E402
+
+from tracker import list_alerts as _list_alerts  # noqa: E402
+from tracker import notification_prefs as _nprefs  # noqa: E402
+from tracker import season_alerts as _season_alerts  # noqa: E402
+from tracker import streaming_alerts as _streaming  # noqa: E402
+from tracker.models import TitleStreamingCheck  # noqa: E402
+
+
+def _p1_profile(name, push=False, **prefs):
+    user = User.objects.create_user(name.lower(), password="pass12345")
+    profile = Profile.objects.create(user=user, display_name=name, push_notifications_enabled=push, **prefs)
+    if push:
+        profile.set_push_notification_urls("discord://a/b")
+        profile.save(update_fields=["encrypted_push_notification_urls"])
+    return profile
+
+
+class NewNotificationSettingsTests(TestCase):
+    def test_three_new_rows_with_the_asked_defaults(self):
+        rows = {key: (_nprefs.BY_KEY[key].app, _nprefs.BY_KEY[key].push) for key in ("new_season", "now_streaming", "list_additions")}
+        self.assertEqual(rows, {"new_season": (True, True), "now_streaming": (True, True), "list_additions": (True, False)})
+        for kind in ("new_season", "now_streaming", "list_additions"):
+            self.assertIn(kind, push.PUSH_ELIGIBLE_KINDS)
+
+    def test_streaming_row_shows_a_preferences_hint_only_without_services(self):
+        profile = _p1_profile("Hintless")
+        self.client.login(username="hintless", password="pass12345")
+        html = self.client.get(reverse("settings") + "?tab=notifications").content.decode()
+        self.assertIn("New seasons announced", html)
+        self.assertIn("Shared lists", html)
+        self.assertIn("Pick your services in", html)
+        profile.preferred_provider_ids = [8]
+        profile.save(update_fields=["preferred_provider_ids"])
+        html = self.client.get(reverse("settings") + "?tab=notifications").content.decode()
+        self.assertNotIn("Pick your services in", html)
+
+    def test_justwatch_is_credited_in_where_to_watch_and_the_footer(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string("tracker/partials/title_x_providers.html", {"watch_providers": [{"name": "Netflix", "logo_url": None, "kind": "With subscription", "link": ""}]})
+        self.assertIn("Streaming data from", html)
+        self.assertIn("https://www.justwatch.com/", html)
+        _p1_profile("Footer")
+        self.client.login(username="footer", password="pass12345")
+        self.assertContains(self.client.get(reverse("settings")), "https://www.justwatch.com/")
+
+
+class SharedListNotificationTests(TestCase):
+    def setUp(self):
+        self.maja = _p1_profile("Maja")
+        self.owner = _p1_profile("Owner", push=True, notification_prefs={"list_additions": {"push": True}})
+        self.editor = _p1_profile("Editor")
+        self.other = _p1_profile("Other")
+        self.movie_night = WatchList.objects.create(profile=self.owner, name="Movie night", is_shared=True)
+        self.movie_night.editors.add(self.maja, self.editor)
+        self.titles = [Title.objects.create(media_type=MediaType.MOVIE, name=f"Film {i}", year=2020) for i in range(6)]
+        self.client.login(username="maja", password="pass12345")
+
+    def add(self, title):
+        return self.client.post(reverse("add_to_list", args=[self.movie_night.pk]), {"title_id": title.pk})
+
+    def notes(self, profile):
+        return list(Notification.objects.filter(profile=profile, kind=Notification.Kind.LIST_ADDITIONS))
+
+    def test_creator_and_editors_hear_about_it_never_the_adder_or_the_household(self):
+        with patch("tracker.tasks.send_push_notification.delay") as delay:
+            self.add(self.titles[0])
+        self.assertEqual([n.message for n in self.notes(self.owner)], ['Maja added "Film 0" to Movie night'])
+        self.assertEqual(len(self.notes(self.editor)), 1)
+        self.assertEqual(self.notes(self.maja), [])
+        self.assertEqual(self.notes(self.other), [])
+        delay.assert_called_once()  # the owner's push; the editor's push is off by default
+
+    def test_five_titles_in_30_minutes_are_one_notification_and_one_push(self):
+        with patch("tracker.tasks.send_push_notification.delay") as delay:
+            for title in self.titles[:5]:
+                self.add(title)
+            self.add(self.titles[0])  # already on the list: nothing new
+        notes = self.notes(self.owner)
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0].message, "Maja added 5 titles to Movie night")
+        self.assertEqual(notes[0].data["count"], 5)
+        self.assertEqual(delay.call_count, 1)
+
+    def test_a_new_group_starts_after_30_minutes(self):
+        self.add(self.titles[0])
+        Notification.objects.filter(profile=self.owner).update(created_at=_tz.now() - timedelta(minutes=31))
+        self.add(self.titles[1])
+        self.assertEqual(len(self.notes(self.owner)), 2)
+
+    def test_not_for_a_private_list_or_when_nothing_was_added(self):
+        self.movie_night.is_shared = False
+        self.movie_night.save()
+        self.client.login(username="owner", password="pass12345")
+        self.client.post(reverse("add_to_list", args=[self.movie_night.pk]), {"title_id": self.titles[0].pk})
+        self.assertEqual(Notification.objects.filter(kind=Notification.Kind.LIST_ADDITIONS).count(), 0)
+
+    def test_sent_even_when_the_adder_keeps_activity_private(self):
+        self.maja.share_activity = False
+        self.maja.save(update_fields=["share_activity"])
+        self.add(self.titles[0])
+        self.assertEqual(len(self.notes(self.owner)), 1)
+
+    def test_imports_and_automatic_additions_stay_quiet(self):
+        WatchListItem.objects.create(watchlist=self.movie_night, title=self.titles[0])  # what imports/syncs do
+        WatchListItem.objects.get_or_create(watchlist=self.movie_night, title=self.titles[1])
+        self.assertEqual(Notification.objects.filter(kind=Notification.Kind.LIST_ADDITIONS).count(), 0)
+
+    def test_the_discover_list_picker_notifies_too(self):
+        with patch("tracker.views._get_or_create_preview_title", return_value=self.titles[2]):
+            self.client.post(reverse("title_preview_add_to_list", args=["movie", 99, self.movie_night.pk]))
+            self.client.post(reverse("title_preview_add_to_list", args=["movie", 99, self.movie_night.pk]))
+        self.assertEqual([n.message for n in self.notes(self.owner)], ['Maja added "Film 2" to Movie night'])
+
+    def test_a_long_name_falls_back_to_the_count(self):
+        title = Title.objects.create(media_type=MediaType.MOVIE, name="x" * 250, year=2020)
+        _list_alerts.note_added(self.movie_night, self.maja, [title])
+        self.assertEqual(self.notes(self.owner)[0].message, "Maja added a title to Movie night")
+
+
+class NewSeasonNotificationTests(TestCase):
+    def setUp(self):
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Severance", year=2022, external_ids={"tmdb": "95396"})
+        self.ep = Episode.objects.create(title=self.show, season=1, episode=1)
+        self.watcher = _p1_profile("Watcher", push=True)
+        self.dropper = _p1_profile("Dropper")
+        self.planner = _p1_profile("Planner")
+        for profile in (self.watcher, self.dropper):
+            WatchEvent.objects.create(profile=profile, title=self.show, episode=self.ep, watched_at=_tz.now() - timedelta(days=400))
+        WatchProgress.objects.create(profile=self.dropper, title=self.show, status=WatchProgress.Status.DROPPED)
+        WatchProgress.objects.create(profile=self.planner, title=self.show, status=WatchProgress.Status.PLANNED)
+        self.now = _tz.make_aware(_dt210.datetime(2026, 1, 10, 3, 0))
+
+    def details(self, seasons, dates=None):
+        return {"seasons": [(n, 9) for n in seasons], "season_air_dates": dates or {}}
+
+    def notes(self):
+        return list(Notification.objects.filter(kind=Notification.Kind.NEW_SEASON).order_by("profile_id"))
+
+    def test_the_first_look_only_records_then_a_new_season_is_announced(self):
+        self.assertEqual(_season_alerts.check(self.show, self.details([1, 2]), now=self.now), 0)
+        self.show.refresh_from_db()
+        self.assertEqual(self.show.known_season, 2)
+        self.assertEqual(self.notes(), [])
+        with patch("tracker.tasks.send_push_notification.delay") as delay:
+            made = _season_alerts.check(self.show, self.details([1, 2, 3], {3: "2026-03-04"}), now=self.now)
+        self.assertEqual(made, 1)
+        self.assertEqual([(n.profile, n.message) for n in self.notes()], [(self.watcher, "Season 3 of Severance starts Mar 4")])
+        delay.assert_called_once()
+        # once per season and person
+        self.show.known_season = 2
+        self.show.save()
+        self.assertEqual(_season_alerts.check(self.show, self.details([1, 2, 3]), now=self.now), 0)
+
+    def test_without_a_date_it_is_announced_and_specials_never_count(self):
+        _season_alerts.check(self.show, self.details([1]), now=self.now)
+        _season_alerts.check(self.show, {"seasons": [(1, 9), (0, 3)]}, now=self.now)
+        self.assertEqual(self.notes(), [])
+        _season_alerts.check(self.show, self.details([1, 2], {"2": None}), now=self.now)
+        self.assertEqual([n.message for n in self.notes()], ["Season 2 of Severance is announced"])
+
+    def test_the_release_reminder_wins_when_it_starts_within_three_days(self):
+        _season_alerts.check(self.show, self.details([1]), now=self.now)
+        made = _season_alerts.check(self.show, self.details([1, 2], {2: "2026-01-12"}), now=self.now)
+        self.assertEqual(made, 0)
+        self.show.refresh_from_db()
+        self.assertEqual(self.show.known_season, 2)
+
+    def test_runs_inside_the_nightly_release_sync_without_extra_requests(self):
+        self.show.known_season = 1
+        self.show.save()
+        details = {**self.details([1, 2], {2: "2027-05-01"}), "next_episode_to_air": None, "last_episode_to_air": None}
+        with patch("tracker.release_sync.tmdb.get_full_details", return_value=details) as full, \
+                patch("tracker.release_sync.tmdb.get_season_details") as season:
+            release_sync.sync_title_releases(self.show)
+        self.assertEqual(full.call_count, 1)
+        season.assert_not_called()
+        self.assertEqual([n.profile for n in self.notes()], [self.watcher])
+
+    def test_a_failed_sync_changes_nothing(self):
+        self.show.known_season = 1
+        self.show.save()
+        with patch("tracker.release_sync.tmdb.get_full_details", return_value=None):
+            release_sync.sync_title_releases(self.show)
+        self.show.refresh_from_db()
+        self.assertEqual(self.show.known_season, 1)
+
+
+class NowStreamingNotificationTests(TestCase):
+    CATALOG = [{"id": 8, "ids": [8, 1796], "name": "Netflix", "logo_url": None}, {"id": 337, "ids": [337], "name": "Disney Plus", "logo_url": None}]
+
+    def setUp(self):
+        self.viewer = _p1_profile("Viewer", push=True, preferred_provider_ids=[8], preferred_region="US")
+        self.nobody = _p1_profile("Nobody")
+        self.title = Title.objects.create(media_type=MediaType.MOVIE, name="Dune", year=2024, external_ids={"tmdb": "693134"})
+        WatchListItem.objects.create(watchlist=ensure_watchlist(self.viewer), title=self.title)
+        WatchListItem.objects.create(watchlist=ensure_watchlist(self.nobody), title=self.title)
+        WatchListItem.objects.update(added_at=_tz.now() - timedelta(days=90))
+        self.t0 = _tz.now()
+
+    def answer(self, *ids, region="US"):
+        return {"results": {region: {"flatrate": [{"provider_id": i, "provider_name": "x"} for i in ids]}}, "id": 1}
+
+    def run_at(self, days, answer):
+        with patch("tracker.streaming_alerts.tmdb._list_request", return_value=answer) as req, \
+                patch("tracker.streaming_alerts.tmdb.watch_provider_catalog", return_value=self.CATALOG):
+            made, stats = _streaming.run(now=self.t0 + timedelta(days=days), sleep=lambda s: None)
+        return made, stats, req
+
+    def notes(self):
+        return list(Notification.objects.filter(kind=Notification.Kind.NOW_STREAMING))
+
+    def test_first_check_records_only_then_arrival_on_a_picked_service_notifies_once(self):
+        self.assertEqual(self.run_at(0, self.answer())[0], 0)
+        self.assertEqual(self.run_at(1, self.answer(1796))[0], 0)  # checked under 3 days ago: not due
+        with patch("tracker.tasks.send_push_notification.delay") as delay:
+            made, stats, _req = self.run_at(3, self.answer(1796))  # Netflix's other plan, same service
+        self.assertEqual(made, 1)
+        self.assertEqual([(n.profile, n.message) for n in self.notes()], [(self.viewer, "Dune is now on Netflix")])
+        delay.assert_called_once()
+        self.assertEqual(stats["title_requests"], 1)
+        self.assertEqual(self.run_at(6, self.answer(8))[0], 0)  # still there
+
+    def test_already_available_at_the_first_check_is_quiet(self):
+        self.run_at(0, self.answer(8))
+        self.assertEqual(self.run_at(3, self.answer(8))[0], 0)
+        self.assertEqual(self.notes(), [])
+
+    def test_a_failed_request_changes_nothing(self):
+        self.run_at(0, self.answer())
+        check = TitleStreamingCheck.objects.get(title=self.title)
+        self.run_at(3, {"results": [], "total_pages": 0})
+        after = TitleStreamingCheck.objects.get(title=self.title)
+        self.assertEqual((after.checked_at, after.regions), (check.checked_at, check.regions))
+        self.assertEqual(self.run_at(4, self.answer(8))[0], 1)
+
+    def test_leaving_and_coming_back_within_30_days_stays_quiet(self):
+        self.run_at(0, self.answer(8))
+        self.run_at(3, self.answer())
+        self.assertEqual(self.run_at(6, self.answer(8))[0], 0)
+        self.run_at(9, self.answer())
+        self.assertEqual(self.run_at(45, self.answer(8))[0], 1)
+
+    def test_other_services_regions_and_people_without_picks_stay_quiet(self):
+        self.run_at(0, self.answer())
+        self.assertEqual(self.run_at(3, self.answer(337))[0], 0)
+        self.assertEqual(self.run_at(6, self.answer(8, region="GB"))[0], 0)
+        self.assertFalse(Notification.objects.filter(profile=self.nobody).exists())
+
+    def test_added_to_the_watchlist_after_the_last_check_is_quiet(self):
+        self.run_at(0, self.answer())
+        WatchListItem.objects.update(added_at=self.t0 + timedelta(days=1))
+        self.assertEqual(self.run_at(3, self.answer(8))[0], 0)
+
+    def test_nobody_with_services_means_no_requests(self):
+        self.viewer.preferred_provider_ids = []
+        self.viewer.save(update_fields=["preferred_provider_ids"])
+        made, stats, req = self.run_at(0, self.answer(8))
+        req.assert_not_called()
+        self.assertEqual(stats["title_requests"], 0)
+
+    def test_a_big_watchlist_is_spread_over_three_nights(self):
+        for i in range(8):
+            t = Title.objects.create(media_type=MediaType.MOVIE, name=f"T{i}", year=2020, external_ids={"tmdb": str(1000 + i)})
+            WatchListItem.objects.create(watchlist=ensure_watchlist(self.viewer), title=t)
+        pauses = []
+        with patch("tracker.streaming_alerts.tmdb._list_request", return_value=self.answer()), \
+                patch("tracker.streaming_alerts.tmdb.watch_provider_catalog", return_value=self.CATALOG):
+            nights = [_streaming.run(now=self.t0 + timedelta(days=d), sleep=pauses.append)[1]["title_requests"] for d in range(4)]
+        self.assertEqual(nights, [3, 3, 3, 3])
+        self.assertTrue(pauses and all(p == _streaming.PAUSE_SECONDS for p in pauses))
+        self.assertEqual(TitleStreamingCheck.objects.count(), 9)
+
+    def test_the_nightly_task_is_scheduled(self):
+        from django.core.management import call_command
+
+        call_command("bootstrap_periodic_tasks", stdout=io.StringIO())
+        self.assertTrue(PeriodicTask.objects.filter(task="tracker.tasks.check_streaming_availability", enabled=True).exists())
+
+
+# ---------------------------------------------------------------- 0.210.0 Part 2: undo, messages, quiet badges
+
+from django.core import signing as _signing  # noqa: E402
+
+from tracker import badges as _badges  # noqa: E402
+from tracker.models import ProfileBadgeTier, ProfileLevelUp  # noqa: E402
+
+
+class UndoRemoveFromListTests(TestCase):
+    def setUp(self):
+        self.owner = _p1_profile("Owner")
+        self.maja = _p1_profile("Maja")
+        self.lst = WatchList.objects.create(profile=self.owner, name="Movie night", is_shared=True)
+        self.lst.editors.add(self.maja)
+        self.titles = [Title.objects.create(media_type=MediaType.MOVIE, name=f"Film {i}", year=2020) for i in range(3)]
+        self.added_at = _tz.now() - timedelta(days=40)
+        for pos, title in enumerate(self.titles, start=1):
+            WatchListItem.objects.create(watchlist=self.lst, title=title, position=pos, added_by=self.owner)
+        WatchListItem.objects.update(added_at=self.added_at)
+        self.client.login(username="maja", password="pass12345")
+
+    def remove(self, title, target="list-items"):
+        resp = self.client.post(
+            reverse("remove_from_list", args=[self.lst.pk]), {"title_id": title.pk},
+            HTTP_HX_REQUEST="true", HTTP_HX_TARGET=target,
+        )
+        events = json.loads(resp["HX-Trigger"])
+        return resp, events
+
+    def test_removing_answers_with_the_undo_toast_and_undo_restores_everything(self):
+        resp, events = self.remove(self.titles[1])
+        self.assertIn("list-changed", events)  # the stats strip still reloads
+        toast = events["spool:undo-toast"]
+        self.assertEqual(toast["message"], "Removed from Movie night")
+        self.assertFalse(WatchListItem.objects.filter(title=self.titles[1]).exists())
+        before = Notification.objects.count()
+        undo = self.client.post(toast["url"], {"token": toast["token"]})
+        self.assertEqual(undo.json(), {"restored": True})
+        item = WatchListItem.objects.get(watchlist=self.lst, title=self.titles[1])
+        self.assertEqual((item.position, item.added_by, item.added_at), (2, self.owner, self.added_at))
+        self.assertEqual(Notification.objects.count(), before)  # never a shared-list notification
+
+    def test_poster_and_title_page_popovers_get_the_toast_too(self):
+        for target in (f"list-popover-{self.titles[0].pk}", f"list-popover-detail-{self.titles[2].pk}"):
+            title = self.titles[0] if "detail" not in target else self.titles[2]
+            _resp, events = self.remove(title, target=target)
+            self.assertIn("spool:undo-toast", events)
+
+    def test_added_again_meanwhile_changes_nothing(self):
+        _resp, events = self.remove(self.titles[0])
+        self.client.post(reverse("add_to_list", args=[self.lst.pk]), {"title_id": self.titles[0].pk})
+        fresh = WatchListItem.objects.get(watchlist=self.lst, title=self.titles[0])
+        undo = self.client.post(events["spool:undo-toast"]["url"], {"token": events["spool:undo-toast"]["token"]})
+        self.assertEqual(undo.json()["restored"], False)
+        again = WatchListItem.objects.get(watchlist=self.lst, title=self.titles[0])
+        self.assertEqual((again.pk, again.added_by, again.added_at), (fresh.pk, self.maja, fresh.added_at))
+
+    def test_edit_rights_are_checked_again_and_the_token_is_personal(self):
+        _resp, events = self.remove(self.titles[0])
+        toast = events["spool:undo-toast"]
+        self.lst.editors.remove(self.maja)
+        self.assertEqual(self.client.post(toast["url"], {"token": toast["token"]}).status_code, 404)
+        self.lst.editors.add(self.maja)
+        self.client.login(username="owner", password="pass12345")
+        self.assertEqual(self.client.post(toast["url"], {"token": toast["token"]}).status_code, 404)
+        self.assertEqual(self.client.post(toast["url"], {"token": "forged"}).status_code, 400)
+        self.assertFalse(WatchListItem.objects.filter(title=self.titles[0]).exists())
+
+    def test_an_old_token_has_expired(self):
+        _resp, events = self.remove(self.titles[0])
+        toast = events["spool:undo-toast"]
+        with patch("tracker.views.UNDO_MAX_AGE", -1):
+            self.assertEqual(self.client.post(toast["url"], {"token": toast["token"]}).status_code, 400)
+
+    def test_nothing_removed_means_no_toast(self):
+        other = Title.objects.create(media_type=MediaType.MOVIE, name="Elsewhere", year=2020)
+        resp = self.client.post(reverse("remove_from_list", args=[self.lst.pk]), {"title_id": other.pk}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="list-items")
+        self.assertNotIn("spool:undo-toast", resp.get("HX-Trigger", ""))
+
+    def test_the_page_carries_the_toast_template(self):
+        html = self.client.get(reverse("list_detail", args=[self.lst.pk])).content.decode()
+        self.assertIn('id="undo-toast-tpl"', html)
+        self.assertIn("data-toast-undo", html)
+
+
+class RecommendationMessageTests(TestCase):
+    def setUp(self):
+        self.maja = _p1_profile("Maja")
+        self.tom = _p1_profile("Tom")
+        self.other = _p1_profile("Other")
+        self.title = Title.objects.create(media_type=MediaType.MOVIE, name="Dune", year=2021)
+        self.client.login(username="maja", password="pass12345")
+
+    def send(self, message, blind=False):
+        data = {"to_profile_id": self.tom.pk, "message": message}
+        if blind:
+            data["is_blind"] = "on"
+        return self.client.post(reverse("send_recommendation", args=[self.title.pk]), data)
+
+    def test_the_message_is_kept_and_shown_in_the_notification_and_on_the_card(self):
+        self.send("  You'll love\nthe sandworms  ")
+        rec = Recommendation.objects.get()
+        self.assertEqual(rec.message, "You'll love the sandworms")
+        note = Notification.objects.get(profile=self.tom)
+        self.assertEqual(note.message, "Maja recommended: Dune \u201cYou'll love the sandworms\u201d")
+        self.client.login(username="tom", password="pass12345")
+        self.assertContains(self.client.get(reverse("dashboard")), "You&#x27;ll love the sandworms")
+        self.client.login(username="other", password="pass12345")
+        self.assertNotContains(self.client.get(reverse("dashboard")), "sandworms")
+
+    def test_at_most_160_characters_of_plain_text(self):
+        self.send("<b>" + "x" * 300)
+        self.assertEqual(len(Recommendation.objects.get().message), 160)
+        self.client.login(username="tom", password="pass12345")
+        html = self.client.get(reverse("dashboard")).content.decode()
+        self.assertIn("&lt;b&gt;xxx", html)
+
+    def test_a_mystery_hides_it_until_opened(self):
+        self.send("Its the one with the desert", blind=True)
+        note = Notification.objects.get(profile=self.tom)
+        self.assertNotIn("desert", note.message)
+        rec = Recommendation.objects.get()
+        self.client.login(username="tom", password="pass12345")
+        self.assertNotContains(self.client.get(reverse("dashboard")), "desert")
+        self.client.post(reverse("reveal_recommendation", args=[rec.pk]))
+        self.assertContains(self.client.get(reverse("dashboard")), "desert")
+
+    def test_sending_again_while_pending_keeps_the_first_message(self):
+        self.send("first")
+        self.send("second")
+        self.assertEqual(list(Recommendation.objects.values_list("message", flat=True)), ["first"])
+        self.assertEqual(Notification.objects.filter(profile=self.tom).count(), 1)
+
+    def test_the_recommend_controls_carry_the_field(self):
+        html = self.client.post(reverse("send_recommendation", args=[self.title.pk]), {"to_profile_id": self.other.pk, "all": "1"}).content.decode()
+        self.assertIn('id="recommend-message"', html)
+        self.assertIn('maxlength="160"', html)
+        self.assertIn("#recommend-blind-toggle, #recommend-message", html)
+
+
+class QuietOldPlayBadgeTests(TestCase):
+    def setUp(self):
+        self.profile = _p1_profile("Importer")
+        Profile.objects.filter(pk=self.profile.pk).update(badge_level_seen=1)  # past the silent first backfill
+        self.profile.refresh_from_db()
+        self.now = _tz.now()
+
+    def movies(self, n, watched_at, start=0):
+        for i in range(start, start + n):
+            title = Title.objects.create(media_type=MediaType.MOVIE, name=f"M{i}", year=2000)
+            WatchEvent.objects.create(profile=self.profile, title=title, watched_at=watched_at)
+
+    def tier(self):
+        return ProfileBadgeTier.objects.filter(profile=self.profile, badge_key="projectionist", tier=1).first()
+
+    def test_old_imported_plays_award_quietly(self):
+        self.movies(12, self.now - timedelta(days=900))
+        _badges.settle_imported_plays(self.profile, now=self.now)
+        self.profile.refresh_from_db()
+        _badges.ensure_fresh(self.profile)
+        tier = self.tier()
+        self.assertTrue(tier.notified)
+        self.assertIsNone(tier.earned_at)  # no feed post
+        self.assertFalse(ProfileBadgeTier.objects.filter(profile=self.profile, notified=False).exists())
+        self.assertFalse(ProfileLevelUp.objects.filter(profile=self.profile).exists())
+
+    def test_a_play_from_today_still_unlocks_out_loud(self):
+        self.movies(9, self.now - timedelta(days=900))
+        self.movies(1, self.now - timedelta(hours=2), start=9)
+        _badges.settle_imported_plays(self.profile, now=self.now)
+        self.assertIsNone(self.tier())  # the old plays alone don't reach it
+        self.profile.refresh_from_db()
+        _badges.ensure_fresh(self.profile)
+        tier = self.tier()
+        self.assertFalse(tier.notified)
+        self.assertIsNotNone(tier.earned_at)
+
+    def test_a_watch_by_hand_is_unchanged(self):
+        self.movies(10, self.now - timedelta(days=900))
+        _badges.ensure_fresh(self.profile)
+        self.assertFalse(self.tier().notified)
+
+    def test_imports_and_syncs_settle_instead_of_only_marking_stale(self):
+        import inspect
+
+        self.assertIn("badges.settle_imported_plays(profile)", inspect.getsource(import_pipeline))
+        self.assertIn("badges.settle_imported_plays(profile)", inspect.getsource(tasks._run_sync))

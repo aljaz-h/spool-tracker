@@ -38,6 +38,9 @@
               <div class="min-w-0">
                 <div class="s-row-title">{{ setting.label }}</div>
                 <div class="s-row-help">{{ setting.hint }}</div>
+                {% if setting.key == "now_streaming" and not profile.preferred_provider_ids %}
+                  <div class="s-row-help">Pick your services in <a href="{% url 'settings' %}?tab=preferences" @click.prevent="setTab('preferences')" class="link">Preferences</a> to get these.</div>
+                {% endif %}
               </div>
               <label class="set-matrix-cell" aria-label="{{ setting.label }} in the app">
                 <input type="checkbox" name="{{ setting.key }}__app" class="checkbox checkbox-primary checkbox-sm" {% if app_on %}checked{% endif %}>

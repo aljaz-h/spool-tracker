@@ -713,6 +713,84 @@
     });
   }, true);
 
+  // ---------------------------------------------------------------- undo toast
+  // remove_from_list answers with HX-Trigger spool:undo-toast {message, url,
+  // token}: the UI kit toast with Undo for 8 seconds (paused while hovered or
+  // focused). Undo posts the token back; the page then reloads so every list
+  // button, poster and count shows the title back where it was.
+  const UNDO_MS = 8000;
+  const toastStack = () => {
+    let stack = document.getElementById('toast-stack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'toast-stack';
+      stack.setAttribute('aria-live', 'polite');
+      stack.className = 'toast-stack fixed top-[4.5rem] lg:top-[6rem] inset-x-4 sm:inset-x-auto sm:right-4 sm:w-[27rem] z-[100] flex flex-col gap-2.5 pointer-events-none';
+      document.body.appendChild(stack);
+    }
+    return stack;
+  };
+  const showUndoToast = (detail) => {
+    const tpl = document.getElementById('undo-toast-tpl');
+    if (!tpl || !detail || !detail.token) return;
+    const el = tpl.content.firstElementChild.cloneNode(true);
+    el.querySelector('[data-toast-text]').textContent = detail.message || 'Removed';
+    let timer = null;
+    const dismiss = () => {
+      clearTimeout(timer);
+      el.classList.add('spool-toast-leaving');
+      setTimeout(() => el.remove(), 200);
+    };
+    const arm = () => { clearTimeout(timer); timer = setTimeout(dismiss, UNDO_MS); };
+    el.querySelector('.toast-close').addEventListener('click', dismiss);
+    const undo = el.querySelector('[data-toast-undo]');
+    undo.addEventListener('click', () => {
+      undo.disabled = true;
+      clearTimeout(timer);
+      const body = new FormData();
+      body.append('token', detail.token);
+      fetch(detail.url, {
+        method: 'POST', body, credentials: 'same-origin',
+        headers: { 'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '' },
+      }).then((r) => r.json().catch(() => ({}))).then((data) => {
+        if (data && data.restored) { window.location.reload(); return; }
+        el.querySelector('[data-toast-text]').textContent = data && data.reason === 'already' ? 'It is already back on the list' : 'Could not undo that';
+        undo.remove();
+        arm();
+      }).catch(() => { undo.disabled = false; arm(); });
+    });
+    el.addEventListener('mouseenter', () => clearTimeout(timer));
+    el.addEventListener('mouseleave', arm);
+    el.addEventListener('focusin', () => clearTimeout(timer));
+    el.addEventListener('focusout', arm);
+    toastStack().appendChild(el);
+    arm();
+  };
+  document.addEventListener('spool:undo-toast', (e) => showUndoToast(e.detail));
+
+  // ---------------------------------------------------------------- pinned bars
+  // A sticky bar marked data-stick-bg gets .is-stuck while it is pinned, so
+  // it only paints the page colour behind itself then (title page tabs: see
+  // .tl-tabs in app.css). Checked once per frame while scrolling.
+  const trackStuck = () => {
+    const bars = document.querySelectorAll('[data-stick-bg]');
+    if (!bars.length) return;
+    const update = () => bars.forEach((bar) => {
+      const style = getComputedStyle(bar);
+      const pin = parseFloat(style.top) || 0;
+      bar.classList.toggle('is-stuck', style.position === 'sticky' && bar.getBoundingClientRect().top <= pin + 0.5);
+    });
+    let queued = false;
+    const later = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; update(); });
+    };
+    window.addEventListener('scroll', later, { passive: true });
+    window.addEventListener('resize', later, { passive: true });
+    update();
+  };
+  document.addEventListener('DOMContentLoaded', trackStuck);
   // ---------------------------------------------------------------- content warnings
   // The opened content warnings (content_warnings_open.html): group pills,
   // Show all, the three folded groups and Find a topic, all on the tiles
