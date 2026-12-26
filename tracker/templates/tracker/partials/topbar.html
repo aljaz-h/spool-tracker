@@ -173,12 +173,12 @@
   <div
     @click="mobileSearchOpen = false"
     :class="{ 'opacity-100 pointer-events-auto': mobileSearchOpen, 'opacity-0 pointer-events-none': !mobileSearchOpen }"
-    class="fixed inset-0 top-16 bg-black/60 z-40 lg:hidden opacity-0 pointer-events-none transition-opacity duration-150"
+    class="fixed inset-0 top-16 bg-black/60 z-40 lg:hidden opacity-0 pointer-events-none transition-opacity duration-(--motion-menu)"
   ></div>
   <div
     @keydown.escape.window="mobileSearchOpen = false"
     :class="{ 'opacity-100 pointer-events-auto': mobileSearchOpen, 'opacity-0 pointer-events-none': !mobileSearchOpen }"
-    class="fixed inset-x-0 top-16 z-40 bg-base-100 px-3 pb-3 pt-1 lg:hidden opacity-0 pointer-events-none transition-opacity duration-150"
+    class="fixed inset-x-0 top-16 z-40 bg-base-100 px-3 pb-3 pt-1 lg:hidden opacity-0 pointer-events-none transition-opacity duration-(--motion-menu)"
   >
     <form method="get" action="{% url 'search' %}" role="search" class="field h-12 pr-1.5">
       {% icon "search" "w-5 h-5 text-ink-dim flex-none" %}

@@ -1332,7 +1332,7 @@
   /* By type donut. */
   .st-donut { position: relative; width: 8.5rem; height: 8.5rem; margin: 0 auto 1.25rem; }
   .st-donut-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
-  .st-donut-seg { fill: none; transition: stroke-width 150ms ease; cursor: pointer; }
+  .st-donut-seg { fill: none; transition: stroke-width var(--motion-btn) ease; cursor: pointer; }
   .st-donut-mid { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
   .st-legend { display: flex; flex-direction: column; gap: 0.125rem; }
   .st-legend button { display: flex; align-items: center; gap: 0.625rem; min-height: 2.25rem; padding: 0 0.5rem; border-radius: 0.625rem; font-size: 0.875rem; color: var(--color-ink-dim); }
@@ -1556,7 +1556,7 @@
   }
   .set-nav-toggle-chev {
     color: var(--color-ink-dim);
-    transition: transform 0.15s;
+    transition: transform var(--motion-btn);
   }
   .set-version {
     display: flex;
@@ -2987,7 +2987,7 @@
   .set-run-chev {
     flex: none;
     color: var(--color-ink-dim);
-    transition: transform 0.15s;
+    transition: transform var(--motion-btn);
   }
   .set-run-body {
     margin: 0 1rem;
@@ -3893,6 +3893,14 @@
 }
 
 @theme {
+  /* 0.211.0: one set of times for all of Spool. Buttons 120ms, menus and
+     tiles 180ms, sheets and dialogs 220ms. Tailwind's plain `transition`
+     classes use the button time. */
+  --default-transition-duration: 120ms;
+  --motion-btn: 120ms;
+  --motion-menu: 180ms;
+  --motion-sheet: 220ms;
+
   /* Figtree carries the interface, headings included. Bebas Neue is
      kept only for the wordmark and the occasional hero figure
      (font-brand); JetBrains Mono only for codes/times/technical figures. */
@@ -4025,9 +4033,24 @@
     *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
+      transition-duration: 0s !important;
+      transition-delay: 0s !important;
       scroll-behavior: auto !important;
     }
+  }
+  /* The "Interface animations" switch off (the default): nothing fades or
+     moves and nothing waits for one, including Alpine's x-transition and
+     the inline transitions some scripts set. Loading spinners and
+     placeholders keep their own rules. */
+  body[data-animations="off"],
+  body[data-animations="off"] *,
+  body[data-animations="off"] *::before,
+  body[data-animations="off"] *::after {
+    /* 0s, not 0.01ms: every element's transition-property is `all` by
+       default, so any non-zero time would make every property change
+       (heights included) land a moment late. */
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
   }
   ::selection {
     background: color-mix(in oklab, var(--color-primary) 35%, transparent);
@@ -5094,7 +5117,7 @@ svg.ph {
   }
   .media-card-art > .poster img,
   .media-card-art > .backdrop img {
-    transition: filter 200ms ease;
+    transition: filter var(--motion-menu) ease;
   }
   .media-card .media-title {
     display: block;
@@ -5287,10 +5310,10 @@ svg.ph {
 }
 @media (prefers-reduced-motion: no-preference) {
   body[data-animations="on"] .card-actions {
-    transition: opacity 180ms ease-out;
+    transition: opacity var(--motion-menu) ease-out;
   }
   body[data-animations="on"] .media-card-art img {
-    transition: filter 200ms ease, scale 250ms ease-out;
+    transition: filter var(--motion-menu) ease, scale var(--motion-menu) ease-out;
   }
   body[data-animations="on"] .discover-tile:is(.tile-hover, .tile-focus) .media-card-art img {
     scale: 1.02;
@@ -5404,7 +5427,7 @@ svg.ph {
   border-radius: 9999px;
   background: var(--color-track);
   color: var(--color-ink);
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  transition: background-color var(--motion-btn) ease, color var(--motion-btn) ease, transform var(--motion-btn) ease;
 }
 .ep-check:hover {
   background: var(--color-line-strong);
@@ -5510,7 +5533,7 @@ svg.ph {
   font-size: 0.875rem;
   font-weight: 600;
   white-space: nowrap;
-  transition: background-color 0.15s ease;
+  transition: background-color var(--motion-btn) ease;
 }
 .season-pill {
   padding: 0 1rem 0 1.125rem;
@@ -5566,7 +5589,7 @@ svg.ph {
   height: 2.5rem;
   border-radius: 9999px;
   color: var(--color-ink-dim);
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color var(--motion-btn) ease, color var(--motion-btn) ease;
 }
 .season-arrow:hover:not(:disabled) {
   background: var(--color-raised);
@@ -5605,7 +5628,7 @@ svg.ph {
   text-align: left;
   scroll-snap-align: start;
   scroll-margin-inline: 0.5rem;
-  transition: background-color 0.15s ease;
+  transition: background-color var(--motion-menu) ease;
 }
 .season-tile:hover {
   background: color-mix(in oklab, var(--color-raised) 45%, transparent);
@@ -5860,7 +5883,7 @@ select:not(:disabled) {
   border: 2px solid var(--color-base-100);
   box-shadow: 0 1px 3px rgb(var(--shadow-rgb) / 0.5);
   cursor: pointer;
-  transition: box-shadow 0.15s ease;
+  transition: box-shadow var(--motion-btn) ease;
 }
 .dual-range-thumb::-moz-range-thumb {
   pointer-events: auto;
@@ -5871,7 +5894,7 @@ select:not(:disabled) {
   border: 2px solid var(--color-base-100);
   box-shadow: 0 1px 3px rgb(var(--shadow-rgb) / 0.5);
   cursor: pointer;
-  transition: box-shadow 0.15s ease;
+  transition: box-shadow var(--motion-btn) ease;
 }
 .dual-range-thumb:active::-webkit-slider-thumb,
 .dual-range-thumb:focus-visible::-webkit-slider-thumb {
@@ -5980,7 +6003,7 @@ select:not(:disabled) {
    the way) is what makes picking the card up and putting it back down
    feel smooth rather than an instant snap. */
 .list-item-dragging {
-  transition: transform 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
+  transition: transform var(--motion-menu) ease, opacity var(--motion-menu) ease, box-shadow var(--motion-menu) ease;
   opacity: 0.55;
   transform: scale(1.04) rotate(-1.5deg);
   box-shadow: 0 16px 32px rgb(var(--shadow-rgb) / 0.45);
@@ -6006,28 +6029,17 @@ select:not(:disabled) {
    happens instantly without it - the base/end states themselves (opacity,
    visibility, htmx's own swap classes) are always declared unconditionally
    elsewhere, so nothing is hidden or stuck waiting on this media query.
-   The one place a real delay is involved - the swap:/settle: timing
-   htmx needs in order to animate a swap at all - is added server-side
-   per element (see poster_card_watched_button.html and friends), not
-   here, and only when the profile flag is on - so it's simply absent,
-   not present-but-invisible, when animations are off. 150-300ms,
-   ease/ease-out only, opacity/transform only - no bounce, no scale past a
-   couple percent, nothing that calls attention to itself. */
+   No swap waits for a fade (0.211.0): htmx swaps carry no swap:/settle:
+   delay in either state. Times come from three tokens (--motion-btn
+   120ms, --motion-menu 180ms, --motion-sheet 220ms), ease/ease-out only,
+   opacity/transform only - no bounce, no scale past a couple percent,
+   nothing that calls attention to itself. */
 @media (prefers-reduced-motion: no-preference) {
-  /* htmx's documented CSS-transition hook (https://htmx.org/docs/#css_transitions) -
-     only ever applied to elements whose hx-swap carries a swap:/settle:
-     delay, so this never touches the app's many other, un-modified instant
-     swaps. */
-  body[data-animations="on"] .htmx-swapping {
-    opacity: 0;
-    transition: opacity 150ms ease-out;
-  }
-  body[data-animations="on"] .htmx-added {
-    opacity: 0;
-  }
-  body[data-animations="on"] .htmx-settling {
-    opacity: 1;
-    transition: opacity 150ms ease-in;
+  /* 0.211.0: a season or tab change keeps the old content until the new
+     one is there, then fades the new one in (static/js/actions.js adds
+     the class). Nothing waits for it. */
+  body[data-animations="on"] .spool-fade-in {
+    animation: spool-fade-in var(--motion-menu) ease-out;
   }
 
   /* Popovers/panels that show via a plain Alpine boolean bound to the
@@ -6038,17 +6050,17 @@ select:not(:disabled) {
      interactive-free but still painted (fading) for the duration, and the
      way in is instant so the fade-in is visible from frame one. */
   body[data-animations="on"] .spool-popover {
-    transition: opacity 150ms ease, visibility 0s linear 150ms;
+    transition: opacity var(--motion-menu) ease, visibility 0s linear var(--motion-menu);
   }
   body[data-animations="on"] .spool-popover.spool-popover-open {
-    transition: opacity 150ms ease, visibility 0s linear 0s;
+    transition: opacity var(--motion-menu) ease, visibility 0s linear 0s;
   }
 
   /* Bottom sheet's drag-release snap-back (bottom_sheet.html) - toggled on
      just long enough to clear the inline drag transform, so a released-
      but-not-dismissed drag eases back instead of jumping to rest. */
   body[data-animations="on"] .spool-snap-back {
-    transition: transform 200ms ease-out;
+    transition: transform var(--motion-sheet) ease-out;
   }
 
   /* Toast stack (partials/toasts.html) - only the leave transition is
@@ -6056,7 +6068,7 @@ select:not(:disabled) {
      they're dismissed (button click or the 5s auto-dismiss timer) picks
      up a fade+lift instead of vanishing outright. */
   body[data-animations="on"] .spool-toast {
-    transition: opacity 200ms ease-out, transform 200ms ease-out;
+    transition: opacity var(--motion-menu) ease-out, transform var(--motion-menu) ease-out;
   }
   body[data-animations="on"] .spool-toast-leaving {
     transform: translateY(-4px);
@@ -6067,12 +6079,12 @@ select:not(:disabled) {
      tooltip must stop being hit-test-able immediately (pointer-events is
      already none) but stay visible long enough to fade rather than pop. */
   body[data-animations="on"] .spool-tooltip::after {
-    transition: opacity 150ms ease, visibility 0s linear 150ms;
+    transition: opacity var(--motion-menu) ease, visibility 0s linear var(--motion-menu);
   }
   body[data-animations="on"] .spool-tooltip:hover::after,
   body[data-animations="on"] .spool-tooltip:focus-visible::after,
   body[data-animations="on"] .spool-tooltip:focus-within::after {
-    transition: opacity 150ms ease, visibility 0s linear 0s;
+    transition: opacity var(--motion-menu) ease, visibility 0s linear 0s;
   }
 
   /* Notifications panel/full page (notification_row.html) - the dismiss
@@ -6081,10 +6093,10 @@ select:not(:disabled) {
      declared unconditionally in the template, same rule as everything
      else in this file). */
   body[data-animations="on"] .notification-dismiss {
-    transition: opacity 150ms ease;
+    transition: opacity var(--motion-btn) ease;
   }
   body[data-animations="on"] .notification-row {
-    transition: background-color 150ms ease, border-color 150ms ease;
+    transition: background-color var(--motion-menu) ease, border-color var(--motion-menu) ease;
   }
 }
 
@@ -6386,7 +6398,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 }
 @media (prefers-reduced-motion: no-preference) {
   body[data-animations="on"] .dock-tab {
-    transition: background-color 180ms ease, color 180ms ease;
+    transition: background-color var(--motion-menu) ease, color var(--motion-menu) ease;
   }
 }
 
@@ -7456,7 +7468,7 @@ section > .pp-figs {
     position: absolute;
     inset: 0 auto 0 0;
     background: color-mix(in oklab, var(--sprog-c) 62%, var(--color-base-300));
-    transition: width 0.45s ease;
+    transition: width var(--motion-menu) ease;
   }
   .sprog.is-complete .sprog-fill {
     background: color-mix(in oklab, var(--sprog-c) 34%, var(--color-base-300));
@@ -7546,7 +7558,7 @@ section > .pp-figs {
     line-height: 1.1;
     text-align: center;
     cursor: pointer;
-    transition: filter 0.15s, color 0.15s;
+    transition: filter var(--motion-btn), color var(--motion-btn);
   }
   .atile:hover {
     color: var(--color-base-content);
@@ -7695,7 +7707,7 @@ section > .pp-figs {
     font-weight: 600;
     cursor: pointer;
     border: 0;
-    transition: filter 0.15s;
+    transition: filter var(--motion-btn);
   }
   .wp-btn:hover {
     filter: brightness(1.2);
@@ -9139,7 +9151,7 @@ section > .pp-figs {
     gap: 0.375rem;
     font-weight: 600;
     cursor: pointer;
-    transition: filter 0.15s;
+    transition: filter var(--motion-btn);
   }
   .s-btn:hover {
     filter: brightness(1.2);
@@ -9360,7 +9372,7 @@ section > .pp-figs {
     font-weight: 500;
     color: var(--color-ink-dim);
     cursor: pointer;
-    transition: background-color 0.12s, color 0.12s, border-color 0.12s;
+    transition: background-color var(--motion-btn), color var(--motion-btn), border-color var(--motion-btn);
   }
   .s-chip:hover {
     color: var(--color-base-content);
@@ -9393,7 +9405,7 @@ section > .pp-figs {
     border-radius: var(--radius-xl);
     border: 1px dashed var(--color-line-strong);
     background: var(--color-base-200);
-    transition: border-color 0.12s, background-color 0.12s;
+    transition: border-color var(--motion-btn), background-color var(--motion-btn);
   }
   .s-dropzone.is-dragging {
     border-color: var(--color-base-content);
@@ -9543,7 +9555,7 @@ dialog.trailer-modal::backdrop {
   backdrop-filter: blur(6px);
 }
 .trailer-sheet {
-  transition: transform 0.2s ease-out;
+  transition: transform var(--motion-sheet) ease-out;
 }
 .trailer-sheet:focus,
 dialog.trailer-modal:focus {
@@ -9967,7 +9979,7 @@ html[data-theme] {
     align-items: flex-end;
     opacity: 0;
     visibility: hidden;
-    transition: opacity 400ms ease, visibility 400ms;
+    transition: opacity var(--motion-menu) ease, visibility var(--motion-menu);
   }
   .discover-hero-slide[data-active] {
     opacity: 1;
@@ -10158,7 +10170,7 @@ html[data-theme] {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 0.3s;
+    transition: transform var(--motion-menu);
   }
   .shelf-card:hover img {
     transform: scale(1.03);
@@ -11551,7 +11563,7 @@ body:has([data-hero-mark]) #main {
     background: var(--color-base-200);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 120ms ease;
+    transition: opacity var(--motion-menu) ease;
   }
   .dash-tonight .sch-tonight-row:nth-child(1 of .sch-tonight-row:not(.is-done)):has(.sch-watchers) > .flex-col {
     background: var(--color-base-300);
@@ -11732,7 +11744,7 @@ body:has([data-hero-mark]) #main {
   }
   .dash-continue .cw-text {
     padding-bottom: 1.125rem;
-    transition: transform 0.2s ease;
+    transition: transform var(--motion-menu) ease;
   }
   .dash-continue .cw-foot {
     position: absolute;
@@ -11746,7 +11758,7 @@ body:has([data-hero-mark]) #main {
     padding: 0 0.75rem 0.875rem;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.15s ease;
+    transition: opacity var(--motion-menu) ease;
   }
   .dash-continue .cw-card:is(.tile-hover, .tile-focus, .mobile-options-open, :focus-within) .cw-foot {
     opacity: 1;
@@ -11771,7 +11783,7 @@ body:has([data-hero-mark]) #main {
     font-size: 0.8125rem;
     font-weight: 600;
     white-space: nowrap;
-    transition: background-color 0.15s ease, transform 0.1s ease;
+    transition: background-color var(--motion-btn) ease, transform var(--motion-btn) ease;
   }
   .cw-mark:hover {
     background: var(--color-amber-hover);
@@ -11805,7 +11817,7 @@ body:has([data-hero-mark]) #main {
     color: var(--color-on-media);
     font-size: 0.75rem;
     font-weight: 600;
-    transition: background-color 0.15s ease;
+    transition: background-color var(--motion-btn) ease;
   }
   .cw-act:hover {
     background: rgb(var(--scrim-rgb) / 0.9);
@@ -13370,7 +13382,7 @@ html.sq-lock {
   .tl-rate-n {
     min-height: 2.25rem; border-radius: 0.5rem; font-size: 0.875rem; font-weight: 600;
     background: var(--color-base-300); color: var(--color-ink-dim);
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: background-color var(--motion-btn) ease, color var(--motion-btn) ease;
   }
   .tl-rate-n.is-on { background: color-mix(in oklab, var(--color-primary) 22%, transparent); color: var(--color-primary); }
   .tl-rate-n[aria-pressed="true"] { background: var(--color-primary); color: var(--color-primary-content); }
@@ -14574,7 +14586,7 @@ html.sq-lock {
     width: 100%;
     border-radius: 0.375rem;
     background: var(--color-ink-faint);
-    transition: background-color 120ms ease;
+    transition: background-color var(--motion-btn) ease;
   }
   .ta-n {
     position: absolute;
@@ -14637,7 +14649,7 @@ html.sq-lock {
   .ta-eps { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ta-time, .ta-count { font-size: 0.875rem; color: var(--color-ink-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .ta-count { text-align: right; }
-  .ta-caret { display: grid; place-items: center; width: 2.25rem; color: var(--color-ink-dim); transition: transform 150ms ease; }
+  .ta-caret { display: grid; place-items: center; width: 2.25rem; color: var(--color-ink-dim); transition: transform var(--motion-btn) ease; }
   .ta-sit[open] .ta-caret { transform: rotate(180deg); }
   .ta-eplist { display: flex; flex-direction: column; gap: 0.625rem; padding: 0.75rem 0.25rem 0.75rem 5.25rem; }
   .ta-ep { display: flex; align-items: center; gap: 0.875rem; min-width: 0; }
@@ -14829,7 +14841,7 @@ html.sq-lock {
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--color-ink);
-    transition: background-color 120ms ease;
+    transition: background-color var(--motion-btn) ease;
   }
   .tah-rec-btn:hover { background: var(--color-track); }
   .tah-rec-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
@@ -14891,7 +14903,7 @@ html.sq-lock {
   }
   .dd-btn-label { color: var(--color-ink-dim); font-weight: 400; }
   .dd-btn-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dd-caret { flex: none; width: 1rem; height: 1rem; color: var(--color-ink-dim); transition: transform 150ms ease; }
+  .dd-caret { flex: none; width: 1rem; height: 1rem; color: var(--color-ink-dim); transition: transform var(--motion-btn) ease; }
   .dd.is-open .dd-caret { transform: rotate(180deg); }
   .dd-btn.s-select .dd-caret, .dd-btn.select .dd-caret { display: none; }
   .dd-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
@@ -15132,7 +15144,7 @@ html.sq-lock {
     min-height: 2.75rem; padding: 0 1.375rem; border-radius: 999px;
     background: var(--color-raised); color: var(--color-base-content);
     font-weight: 600; white-space: nowrap; flex: none;
-    transition: background-color 0.15s ease;
+    transition: background-color var(--motion-btn) ease;
   }
   .cw-btn:hover { background: var(--color-track); }
   .cw-btn:focus-visible, .cw-link:focus-visible, .cw-icon-btn:focus-visible, .cw-fold summary:focus-visible,
@@ -15223,7 +15235,7 @@ html.sq-lock {
   .cw-fold:hover, .cw-fold.is-open { background: var(--color-track); }
   .cw-fold-name { color: var(--color-base-content); font-weight: 500; margin-right: auto; min-width: 0; }
   .cw-fold-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .cw-fold-chev { transition: transform 0.15s ease; flex: none; }
+  .cw-fold-chev { transition: transform var(--motion-btn) ease; flex: none; }
   .cw-fold.is-open .cw-fold-chev { transform: rotate(180deg); }
   .cw-fold-panel { display: flex; flex-direction: column; gap: 1rem; margin-top: -0.5rem; }
 
@@ -15312,3 +15324,24 @@ html.sq-lock {
 @keyframes spool-working-hide { to { color: transparent; } }
 @keyframes spool-working-show { to { opacity: 1; } }
 @keyframes spool-working-spin { to { rotate: 360deg; } }
+
+/* 0.211.0: season and tab changes. The new content fades in once it is
+   there (.spool-fade-in, gated above), and the old content gets a grey
+   placeholder only when the answer takes longer than 300ms (.is-loading,
+   added by static/js/actions.js). */
+@keyframes spool-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.is-loading {
+  position: relative;
+}
+.is-loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--color-base-200) 78%, transparent);
+  pointer-events: none;
+}

@@ -68,7 +68,11 @@ def animated_swap(base_swap, animations_enabled):
     judged an acceptable, narrow edge case rather than reaching for a
     client-side reduced-motion check per element, which is exactly the
     scattered-JS-toggle pattern this system is trying to avoid."""
-    return f"{base_swap} swap:150ms settle:150ms" if animations_enabled else base_swap
+    # 0.211.0: no swap or settle delay in either state. A click never waits
+    # for a fade: the old content stays until the answer is there and is
+    # replaced at once. Season and tab changes fade the new content in
+    # afterwards (static/js/actions.js, .spool-fade-in in app.css).
+    return base_swap
 
 
 @register.filter

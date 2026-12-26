@@ -121,7 +121,7 @@
       {% if card.state != "announced" %}
       <div
         x-ref="panel"
-        x-show="open" x-cloak x-transition.opacity @click.outside="open = false"
+        x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false"
         class="season-menu fixed z-50 w-72 menu-surface p-2"
         role="dialog" aria-label="Mark episodes"
       >

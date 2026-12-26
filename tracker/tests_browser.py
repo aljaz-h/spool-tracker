@@ -1193,3 +1193,85 @@ class InstantActionsBrowserTests(_LiveCase):
 
 
 
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class CalmTransitionsBrowserTests(_LiveCase):
+    """0.211.0 Part 4: season changes keep the old content, placeholders only after 300ms, and the
+    animations switch and reduced motion stop every transition."""
+
+    SEASONS, PER_SEASON = 3, 4
+
+    WATCH_PANEL = """() => { window.__busyAt = null; window.__faded = false;
+        new MutationObserver((records) => {
+            for (const r of records) {
+                const el = r.target;
+                if (el.id === 'episodes-panel' && el.classList.contains('is-loading') && window.__busyAt === null)
+                    window.__busyAt = performance.now() - window.__t0;
+                if (el.classList && el.classList.contains('spool-fade-in')) window.__faded = true;
+            }
+        }).observe(document.body, {attributes: true, attributeFilter: ['class'], subtree: true}); }"""
+
+    def _season_click(self, page, number):
+        page.evaluate("""(n) => { window.__t0 = performance.now();
+            [...document.querySelectorAll('.season-tile')].find((t) => t.getAttribute('hx-get').endsWith('season=' + n)).click(); }""", number)
+
+    def _durations(self, page, selector):
+        return page.evaluate("""(s) => getComputedStyle(document.querySelector(s)).transitionDuration
+            .split(',').map((d) => parseFloat(d) * (d.trim().endsWith('ms') ? 1 : 1000))""", selector)
+
+    def test_a_slow_season_change_keeps_the_old_season_and_greys_it_only_after_300ms(self):
+        self.profile.animations_enabled = True
+        self.profile.save(update_fields=["animations_enabled"])
+        for width, height in ((1440, 900), (390, 844)):
+            with self.subTest(width=width):
+                page = self._open(f"/titles/{self.show.pk}/", width, height)
+                self._episodes_tab(page)
+                held = []
+                page.route(re.compile(r".*/episodes/\?season=2$"), lambda route: held.append(route))
+                page.evaluate(self.WATCH_PANEL)
+                self._season_click(page, 2)
+                page.wait_for_function("() => window.__busyAt !== null")
+                self.assertGreaterEqual(page.evaluate("window.__busyAt"), 290)
+                # The old season stays until the new one is there.
+                self.assertTrue(page.locator('#episodes-panel [data-episode="1-1"]').count())
+                self.assertEqual(page.locator("#episodes-panel").get_attribute("aria-busy"), "true")
+                self.assertEqual(len(held), 1)
+                held[0].continue_()
+                page.wait_for_selector('#episodes-panel [data-episode="2-1"]', state="attached")
+                page.wait_for_function("() => !document.querySelector('#episodes-panel.is-loading, #episodes-panel[aria-busy]')")
+                self.assertTrue(page.evaluate("window.__faded"), "the new season did not fade in")
+                page.close()
+
+    def test_a_quick_season_change_never_shows_the_placeholder(self):
+        page = self._open(f"/titles/{self.show.pk}/")
+        self._episodes_tab(page)
+        page.evaluate(self.WATCH_PANEL)
+        self._season_click(page, 3)
+        page.wait_for_selector('#episodes-panel [data-episode="3-1"]', state="attached")
+        self.assertIsNone(page.evaluate("window.__busyAt"))
+        # Animations are off by default: nothing fades.
+        self.assertFalse(page.evaluate("window.__faded"))
+
+    def test_the_animations_switch_and_reduced_motion_stop_every_transition(self):
+        for animations, reduced, expected in (("off", False, "none"), ("on", False, "180"), ("on", True, "none")):
+            with self.subTest(animations=animations, reduced=reduced):
+                self.profile.animations_enabled = animations == "on"
+                self.profile.save(update_fields=["animations_enabled"])
+                page = self._page(width=1440, height=900)
+                if reduced:
+                    page.emulate_media(reduced_motion="reduce")
+                page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
+                self._assert_css_loaded(page)
+                self._episodes_tab(page)
+                tile = self._durations(page, ".season-tile")
+                tab = self._durations(page, "#episodes-panel .ep-check")
+                if expected == "none":
+                    self.assertTrue(all(d < 0.1 for d in tile + tab), (tile, tab))
+                else:
+                    self.assertEqual(tile, [180.0])
+                    self.assertTrue(all(d == 120.0 for d in tab), tab)
+                page.close()

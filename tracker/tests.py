@@ -26285,19 +26285,20 @@ class AnimationSystemTests(TestCase):
         resp = self.client.get(reverse("settings"))
         self.assertContains(resp, 'name="animations_enabled" class="toggle toggle-primary" aria-label="Interface animations" checked')
 
-    def test_animated_swap_actually_differs_in_rendered_markup(self):
-        # Step 4 scope check, end to end: the exact same page (Discover's
-        # mark-watched button family) renders a genuinely different
-        # hx-swap attribute depending on the profile setting - not just
-        # the filter unit itself (AnimatedSwapFilterTests), the real
-        # template output.
+    def test_animated_swap_never_makes_a_click_wait_in_either_state(self):
+        # 0.211.0: end to end, the real template output - no hx-swap carries
+        # a swap:/settle: delay with animations off or on. The old content
+        # stays until the answer is there and is replaced at once.
         title = Title.objects.create(media_type=MediaType.MOVIE, name="Animated Movie", year=2020)
         resp_off = self.client.get(reverse("title_detail", args=[title.pk]))
         self.assertContains(resp_off, 'hx-swap="outerHTML"')
+        self.assertNotContains(resp_off, "swap:150ms")
         self.profile.animations_enabled = True
         self.profile.save(update_fields=["animations_enabled"])
         resp_on = self.client.get(reverse("title_detail", args=[title.pk]))
-        self.assertContains(resp_on, 'hx-swap="outerHTML swap:150ms settle:150ms"')
+        self.assertContains(resp_on, 'hx-swap="outerHTML"')
+        self.assertNotContains(resp_on, "swap:150ms")
+        self.assertNotContains(resp_on, "settle:150ms")
 
     def test_popover_classes_present_regardless_of_the_setting(self):
         # The popover fade is gated purely in CSS (see app.css), not a
@@ -26319,10 +26320,12 @@ class AnimatedSwapFilterTests(TestCase):
     the CSS these timings drive (htmx only applies .htmx-swapping/
     .htmx-settling when a swap has an explicit delay)."""
 
-    def test_appends_swap_and_settle_timing_when_enabled(self):
+    def test_adds_no_swap_or_settle_delay_when_enabled(self):
+        # 0.211.0: a click never waits for a fade (season and tab changes
+        # fade in afterwards from static/js/actions.js instead).
         from tracker.templatetags.tracker_extras import animated_swap
 
-        self.assertEqual(animated_swap("outerHTML", True), "outerHTML swap:150ms settle:150ms")
+        self.assertEqual(animated_swap("outerHTML", True), "outerHTML")
 
     def test_leaves_the_base_swap_untouched_when_disabled(self):
         from tracker.templatetags.tracker_extras import animated_swap
@@ -26332,7 +26335,61 @@ class AnimatedSwapFilterTests(TestCase):
     def test_works_with_any_base_swap_value(self):
         from tracker.templatetags.tracker_extras import animated_swap
 
-        self.assertEqual(animated_swap("innerHTML", True), "innerHTML swap:150ms settle:150ms")
+        self.assertEqual(animated_swap("innerHTML", True), "innerHTML")
+
+
+class CalmTransitions0211Tests(TestCase):
+    """0.211.0 Part 4: one set of times, no swap delays, the switch and
+    reduced motion stop every transition."""
+
+    def _css(self):
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parent.parent / "static" / "src" / "app.css").read_text(encoding="utf-8")
+
+    def test_every_transition_time_comes_from_the_three_tokens(self):
+        import re
+
+        css = self._css()
+        for name, value in (("--motion-btn", "120ms"), ("--motion-menu", "180ms"), ("--motion-sheet", "220ms")):
+            self.assertIn(f"{name}: {value};", css)
+        self.assertIn("--default-transition-duration: 120ms;", css)
+        odd = [
+            line.strip()
+            for line in css.splitlines()
+            if re.search(r"transition[a-z-]*\s*:", line) and "0.01ms" not in line and not line.strip().startswith("--")
+            and re.search(r"(?<![\w.-])(?!0m?s\b)\d+(\.\d+)?m?s\b", line.split(":", 1)[1])
+        ]
+        self.assertEqual(odd, [])
+
+    def test_animations_off_and_reduced_motion_stop_transitions_and_their_delays(self):
+        css = self._css()
+        self.assertIn('body[data-animations="off"] *::after {', css)
+        off = css.split('body[data-animations="off"] *::after {', 1)[1].split("}", 1)[0]
+        self.assertIn("transition-duration: 0s !important;", off)
+        self.assertIn("transition-delay: 0s !important;", off)
+        reduced = css.split("@media (prefers-reduced-motion: reduce) {", 1)[1].split("}", 2)[0]
+        self.assertIn("transition-duration: 0s !important;", reduced)
+        self.assertIn("transition-delay: 0s !important;", reduced)
+
+    def test_no_template_waits_for_a_swap_delay(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent / "templates"
+        hits = [str(p) for p in root.rglob("*.html") if "swap:150ms" in p.read_text(encoding="utf-8") or "settle:150ms" in p.read_text(encoding="utf-8")]
+        self.assertEqual(hits, [])
+
+    def test_alpine_transitions_only_fade_at_a_shared_time(self):
+        import re
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent / "templates"
+        bare = []
+        for p in root.rglob("*.html"):
+            text = p.read_text(encoding="utf-8")
+            # a bare x-transition is Alpine's own 150/75ms with a 0.95 scale
+            bare += [f"{p.name}: {m.group(0)}" for m in re.finditer(r"x-transition(\.opacity)?(?=[\s>])", text)]
+        self.assertEqual(bare, [])
 
 
 class IconTagTests(TestCase):

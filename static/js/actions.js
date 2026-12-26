@@ -200,7 +200,7 @@
       clearTimeout(timer);
       pending.length = 0;
       el.classList.add('spool-toast-leaving');
-      setTimeout(() => el.remove(), 200);
+      setTimeout(() => el.remove(), 180);
       if (toast === el) toast = null;
     };
     const arm = () => { clearTimeout(timer); timer = setTimeout(dismiss, 12000); };
@@ -497,6 +497,42 @@
       if (check) rowWatched(rec, ep, Math.max(0, playsOn(check) + delta));
     }
   }
+
+  // 0.211.0 Part 4: season and tab changes keep the old content until the
+  // new one is there, then fade it in (.spool-fade-in, only with the
+  // animations switch on and no reduced motion; the CSS decides). A grey
+  // placeholder (.is-loading) covers the old content only when the answer
+  // takes longer than 300ms.
+  const PANEL_SOURCE = '.season-tile, [role="tab"][hx-get], [role="tablist"] [hx-get], [data-swap-fade]';
+  const panelLoads = new WeakMap();
+  document.addEventListener('htmx:beforeRequest', (e) => {
+    const { elt, target, xhr, requestConfig } = e.detail;
+    if (!xhr || !target || (requestConfig?.verb || 'get').toLowerCase() !== 'get' || !elt?.closest?.(PANEL_SOURCE)) return;
+    const timer = setTimeout(() => {
+      if (!target.isConnected) return;
+      target.classList.add('is-loading');
+      target.setAttribute('aria-busy', 'true');
+    }, 300);
+    panelLoads.set(xhr, target);
+    xhr.addEventListener('loadend', () => {
+      clearTimeout(timer);
+      target.classList.remove('is-loading');
+      target.removeAttribute('aria-busy');
+    }, { once: true });
+  });
+  document.addEventListener('htmx:afterSwap', (e) => {
+    const old = e.detail.xhr && panelLoads.get(e.detail.xhr);
+    if (!old) return;
+    panelLoads.delete(e.detail.xhr);
+    const el = old.isConnected ? old : (old.id && document.getElementById(old.id));
+    if (!el) return;
+    el.classList.remove('is-loading', 'spool-fade-in');
+    el.removeAttribute('aria-busy');
+    if (document.body.dataset.animations !== 'on' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    void el.offsetWidth;
+    el.classList.add('spool-fade-in');
+    el.addEventListener('animationend', () => el.classList.remove('spool-fade-in'), { once: true });
+  });
 
   window.spoolActions = { failed };
 })();

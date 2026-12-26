@@ -27,7 +27,7 @@
   >{% icon "check" "w-5 h-5" %}{% if watch_count > 1 %}<span class="ep-check-count">&times;{{ watch_count }}</span>{% endif %}</button>{% endif %}
   <div
     x-ref="panel"
-    x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
+    x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
     class="fixed z-50 w-56 menu-surface p-2"
   >
     {% include "tracker/partials/episode_watched_menu_panel.html" with title=title season=season episode_number=episode_number watch_count=watch_count id_suffix=id_suffix %}
@@ -61,7 +61,7 @@
   >{% if upcoming %}{% icon "clock" "w-5 h-5" %}<span class="sr-only">Not out yet</span>{% else %}{% icon "check" "w-5 h-5" %}{% endif %}</button>{% endif %}
   <div
     x-ref="panel"
-    x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
+    x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
     class="first-watch-panel fixed z-50 w-56 menu-surface p-2"
   >
     {% if title %}

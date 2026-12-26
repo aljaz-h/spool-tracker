@@ -62,7 +62,7 @@
       <button
         type="button"
         hx-post="{% url 'mark_notification_read' n.pk %}"
-        hx-target="#notifications-panel" hx-swap="outerHTML swap:150ms settle:150ms" data-opt="notif-read"
+        hx-target="#notifications-panel" hx-swap="outerHTML" data-opt="notif-read"
         title="Dismiss"
         aria-label="Dismiss notification"
         class="notification-dismiss"

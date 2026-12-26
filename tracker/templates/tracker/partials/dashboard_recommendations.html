@@ -58,7 +58,7 @@
                 >{% if in_list_ids %}{% icon "check" "ico-sm w-4 h-4" %}<span class="sr-only">On {{ in_list_ids|length }} list{{ in_list_ids|length|pluralize }}</span>{% else %}{% icon "list-checks" "w-4 h-4" %}<span class="sr-only">Add to Watchlist</span>{% endif %}</button>
                 <div
                   x-ref="panel"
-                  x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
+                  x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
                   class="fixed z-50 w-[272px] menu-surface p-2"
                 >
                   <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
@@ -105,7 +105,7 @@
                 >{% icon "message-circle" "w-3.5 h-3.5" %}</button>
                 <div
                   x-ref="panel"
-                  x-show="open" x-cloak x-transition @click.outside="open = false" @keydown.escape.window="open = false"
+                  x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @keydown.escape.window="open = false"
                   class="fixed z-50 w-60 menu-surface p-2.5"
                 >
                   <div class="flex justify-between gap-1">

@@ -58,7 +58,7 @@
               {# Opens upward when the space below (above the phone dock bar) is too short for it. #}
               <div class="relative" x-data="{ open: false, up: false }">
                 <button type="button" class="pf-pill" @click="open = !open; if (open) { const r = $el.getBoundingClientRect(), d = document.querySelector('.dock-bar'), f = d && d.getBoundingClientRect().height ? Math.min(innerHeight, d.getBoundingClientRect().top) : innerHeight; up = f - r.bottom < 300 && r.top > f - r.bottom }" :aria-expanded="open.toString()" aria-haspopup="true">{% icon "plus" "w-4 h-4" %}Add unwatched to a list</button>
-                <div x-show="open" x-cloak x-transition @click.outside="open = false" @keydown.escape.window="open = false" class="menu-surface absolute left-0 z-30 w-64 p-1.5" :class="up ? 'bottom-full mb-2' : 'top-full mt-2'">
+                <div x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @keydown.escape.window="open = false" class="menu-surface absolute left-0 z-30 w-64 p-1.5" :class="up ? 'bottom-full mb-2' : 'top-full mt-2'">
                   <div class="px-2 pt-1 pb-1.5 text-[12.5px] text-ink-dim">Add their {{ unwatched_count }} unwatched credit{{ unwatched_count|pluralize }} to</div>
                   <div class="max-h-56 overflow-y-auto">
                     {% for list in my_lists %}

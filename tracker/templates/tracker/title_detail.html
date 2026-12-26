@@ -111,7 +111,7 @@
                   <div class="relative flex-1 min-w-0" x-data="{ open: false, showCustom: false }" @keydown.escape.window="open = false">
                     <button type="button" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" class="atile atile-next" :class="open && 'atile-open'">{% icon "check" %}<span>Mark watched</span></button>
                     <div
-                      x-show="open" x-cloak x-transition @click.outside="open = false"
+                      x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false"
                       class="absolute z-50 top-full mt-1.5 left-0 w-72 menu-surface p-2"
                     >
                       <form method="post" action="{% url 'title_preview_mark_watched' preview_media_type preview_tmdb_id %}">
@@ -210,7 +210,7 @@
                     <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="atile atile-next" :class="open && 'atile-open'">{% icon "check" %}<span>Mark watched</span></button>
                     <div
                       x-ref="panel"
-                      x-show="open" x-cloak x-transition @click.outside="open = false"
+                      x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false"
                       class="fixed z-50 w-72 menu-surface p-2"
                     >
                       <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
@@ -271,7 +271,7 @@
                     {% endif %}
                     <div
                       x-ref="panel"
-                      x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
+                      x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
                       class="fixed z-50 w-72 menu-surface p-2"
                     >
                       <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
@@ -376,7 +376,7 @@
 
       <div class="tl-panels">
         {% if seasons %}
-          <div x-show="tab === 'episodes'" role="tabpanel" class="tl-stack">
+          <div x-show="tab === 'episodes'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" role="tabpanel" class="tl-stack">
             <div class="dash-tile tl-panel">
               {% include "tracker/partials/title_episodes.html" %}
             </div>
@@ -384,7 +384,7 @@
           </div>
         {% endif %}
 
-        <div x-show="tab === 'overview'" {% if seasons %}x-cloak{% endif %} role="tabpanel" class="tl-stack">
+        <div x-show="tab === 'overview'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" {% if seasons %}x-cloak{% endif %} role="tabpanel" class="tl-stack">
           {% include "tracker/partials/title_x_cast_row.html" with pending=lazy_blocks %}
           {% include "tracker/partials/title_x_collection.html" with pending=lazy_blocks %}
 
@@ -395,13 +395,13 @@
 
         {% include "tracker/partials/title_x_cast_panel.html" with pending=lazy_blocks %}
         {# Media (mockup 07): the trailer and stills, a tab of their own. #}
-        <div x-show="tab === 'media'" x-cloak role="tabpanel" class="dash-tile tl-panel">
+        <div x-show="tab === 'media'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" x-cloak role="tabpanel" class="dash-tile tl-panel">
           {% include "tracker/partials/title_x_gallery.html" with pending=lazy_blocks %}
         </div>
 
         {% if cw or details.age_ratings %}
           {# Content warnings above the age ratings, in one stack so they get the normal gap between tiles (mockup 50). #}
-          <div x-show="tab === 'ages'" x-cloak role="tabpanel" class="tl-stack">
+          <div x-show="tab === 'ages'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" x-cloak role="tabpanel" class="tl-stack">
             {% if cw %}{% include "tracker/partials/content_warnings_tile.html" %}{% endif %}
             {% if details.age_ratings %}
               {# Age ratings: every country's rating from TMDB's release dates, summed up; the full list folded. #}
@@ -437,7 +437,7 @@
           </div>
         {% endif %}
 
-        <div x-show="tab === 'activity'" x-cloak role="tabpanel" class="dash-tile tl-panel">
+        <div x-show="tab === 'activity'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" x-cloak role="tabpanel" class="dash-tile tl-panel">
           {% include "tracker/partials/title_history_card.html" with progress=progress recent_events=recent_events %}
           {% if household_enabled %}
             <section

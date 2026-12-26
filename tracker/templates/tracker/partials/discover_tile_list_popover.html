@@ -23,7 +23,7 @@ now share this shape instead of the old plain chip list.
   >{% icon "list-checks" "w-4 h-4" %}</button>
   <div
     x-ref="panel"
-    x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
+    x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
     class="fixed z-50 w-72 menu-surface p-2"
   >
     <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">

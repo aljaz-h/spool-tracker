@@ -1,7 +1,7 @@
 {% load icons %}{# context: title, play_id, what. The play's "..." menu: exactly what History offers for a play (history_tile.html), Remove from history. Afterwards the card refreshes through spool:changed (static/js/live.js) so the numbers, chart and rows agree. #}
 <div class="relative flex-none" x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.more.focus() }">
   <button type="button" x-ref="more" class="ta-more" @click.prevent="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-label="More for {{ what }}">{% icon "ellipsis" "w-5 h-5" %}</button>
-  <div x-show="open" x-cloak x-transition.opacity class="ta-menu menu-surface">
+  <div x-show="open" x-cloak x-transition.opacity.duration.180ms class="ta-menu menu-surface">
     <button
       type="button"
       hx-delete="/api/history/{{ play_id }}"

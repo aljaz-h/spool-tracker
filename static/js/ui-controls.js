@@ -739,7 +739,7 @@
     const dismiss = () => {
       clearTimeout(timer);
       el.classList.add('spool-toast-leaving');
-      setTimeout(() => el.remove(), 200);
+      setTimeout(() => el.remove(), 180);
     };
     const arm = () => { clearTimeout(timer); timer = setTimeout(dismiss, UNDO_MS); };
     el.querySelector('.toast-close').addEventListener('click', dismiss);
