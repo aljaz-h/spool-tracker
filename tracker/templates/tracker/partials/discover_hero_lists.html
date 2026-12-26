@@ -15,19 +15,14 @@
     <span x-show="!added.length">{% icon "plus" "ico-sm w-4 h-4" %}</span><span x-show="added.length" x-cloak>{% icon "check" "ico-sm w-4 h-4" %}</span>
     <span x-text="added.length ? 'On ' + added.length + (added.length === 1 ? ' list' : ' lists') : 'Add to list'">Add to list</span>
   </button>
-  <div x-ref="panel" x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" class="fixed z-50 w-72 menu-surface p-2" role="menu" aria-label="Add {{ h.name }} to a list">
+  <div x-ref="panel" x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" class="fixed z-50 w-72 menu-surface p-1.5" role="menu" aria-label="Add {{ h.name }} to a list">
     {% for list in my_lists %}
-      <button type="button" role="menuitem"
+      <button type="button" role="menuitemcheckbox" :aria-checked="added.includes({{ list.id }}).toString()" aria-checked="false"
         hx-post="{% url 'title_preview_add_to_list' type_key h.tmdb_id list.id %}" hx-swap="none" hx-disabled-elt="this"
         @htmx:after-request.camel="if ($event.detail.successful && !added.includes({{ list.id }})) added.push({{ list.id }})"
-        class="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full">
-        <span class="w-7 h-7 rounded-md flex items-center justify-center flex-none bg-base-300 text-ink-dim">
-          <span x-show="!added.includes({{ list.id }})">{% icon "list-checks" "w-4 h-4" %}</span><span x-show="added.includes({{ list.id }})" x-cloak class="text-primary">{% icon "check" "w-4 h-4" %}</span>
-        </span>
-        <span class="min-w-0 flex-1">
-          <span class="block text-[13px] font-semibold truncate">{{ list.name }}</span>
-          <span class="block text-[12px] text-ink-faint" x-text="added.includes({{ list.id }}) ? 'Added' : 'Add to this list'">Add to this list</span>
-        </span>
+        class="menu-opt" :class="added.includes({{ list.id }}) && 'is-on'">
+        <span class="menu-opt-text">{{ list.name }}</span>
+        <span x-show="added.includes({{ list.id }})" x-cloak class="flex">{% icon "check" "menu-opt-check" %}</span>
       </button>
     {% endfor %}
   </div>

@@ -20,7 +20,7 @@ from django.test import override_settings
 from django.test.testcases import LiveServerThread
 from django.utils import timezone
 
-from .models import Episode, MediaType, Profile, Title, WatchEvent
+from .models import Episode, MediaType, Profile, Title, TitleFanartCache, WatchEvent, WatchProgress
 
 CSS = Path(settings.BASE_DIR) / "static" / "dist" / "app.css"
 
@@ -375,3 +375,86 @@ class BrowserLayoutTests(StaticLiveServerTestCase):
         movies.tap()
         page.wait_for_timeout(200)
         self.assertEqual(mid.inner_text(), "50%")
+
+    # 0.210.2: opening a hero menu (Watched, Add to list, Rate) raised the whole
+    # hero, and with it the hero's picture, which runs on under the page: the
+    # tabs and the first tiles vanished under it. Only the hero's content may
+    # come forward.
+    _MENU_PROBE = """([btnIndex, heroSel, afterSel]) => {
+        const hero = document.querySelector(heroSel);
+        const after = document.querySelector(afterSel);
+        const btn = btnIndex === null ? null : [...hero.querySelectorAll('[aria-haspopup="true"]')].filter(b => b.offsetParent)[btnIndex];
+        const root = btn && btn.closest('[x-data]');
+        const panel = root && [...root.querySelectorAll('*')].find(el => !el.contains(btn) && ['fixed', 'absolute'].includes(getComputedStyle(el).position)
+            && el.getBoundingClientRect().height > 40 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none');
+        const r = after.getBoundingClientRect(), y = r.top + 10, pr = panel && panel.getBoundingClientRect();
+        const points = [];
+        for (let i = 0; i < 9; i++) {
+            const x = r.left + r.width * (i + 0.5) / 9;
+            const el = document.elementFromPoint(x, y);
+            const underPanel = !!pr && x >= pr.left && x <= pr.right && y >= pr.top && y <= pr.bottom;
+            const ok = underPanel ? !!el && panel.contains(el) : !!el && after.contains(el);
+            points.push({x: Math.round(x), ok, hit: el ? el.tagName + '.' + String(el.className).slice(0, 40) : null});
+        }
+        let panelOnTop = null;
+        if (pr) { const el = document.elementFromPoint(pr.left + pr.width / 2, pr.top + Math.min(pr.height / 2, 30)); panelOnTop = !!el && panel.contains(el); }
+        const b = btn && btn.getBoundingClientRect();
+        return {y, inView: y > 0 && y < innerHeight, points, panel: !!panel, panelOnTop,
+                expanded: btn && btn.getAttribute('aria-expanded'), btn: b && [b.left, b.top, b.width, b.height].map(Math.round)};
+    }"""
+
+    def _check_hero_menus(self, page, path, hero, after, min_menus):
+        page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        page.wait_for_timeout(300)
+        # The band under the hero in view, about two thirds down the screen.
+        page.evaluate("""s => { const r = document.querySelector(s).getBoundingClientRect();
+            window.scrollTo(0, Math.max(0, r.top + scrollY - innerHeight * 0.65)); }""", after)
+        page.wait_for_timeout(300)
+        closed = page.evaluate(self._MENU_PROBE, [None, hero, after])
+        self.assertTrue(closed["inView"], closed)
+        self.assertTrue(all(p["ok"] for p in closed["points"]), ("closed", path, closed["points"]))
+        count = page.evaluate("""s => [...document.querySelector(s).querySelectorAll('[aria-haspopup="true"]')].filter(b => b.offsetParent).length""", hero)
+        self.assertGreaterEqual(count, min_menus, path)
+        for i in range(count):
+            with self.subTest(path=path, menu=i):
+                before = page.evaluate(self._MENU_PROBE, [i, hero, after])["btn"]
+                page.evaluate("""([s, i]) => [...document.querySelector(s).querySelectorAll('[aria-haspopup="true"]')].filter(b => b.offsetParent)[i].click()""", [hero, i])
+                page.wait_for_timeout(400)
+                got = page.evaluate(self._MENU_PROBE, [i, hero, after])
+                self.assertEqual(got["expanded"], "true", got)
+                self.assertTrue(got["panel"], got)
+                self.assertTrue(got["panelOnTop"], got)
+                self.assertTrue(all(p["ok"] for p in got["points"]), got["points"])
+                self.assertEqual(got["btn"], before)  # nothing moves when a menu opens
+                page.keyboard.press("Escape")
+                page.evaluate("""([s, i]) => { const b = [...document.querySelector(s).querySelectorAll('[aria-haspopup="true"]')].filter(b => b.offsetParent)[i];
+                    if (b.getAttribute('aria-expanded') === 'true') b.click(); }""", [hero, i])
+                page.wait_for_timeout(300)
+
+    def test_hero_menus_open_above_the_page_without_hiding_the_tabs(self):
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Harbour Lights", year=2023, runtime_minutes=101)
+        WatchEvent.objects.create(profile=self.profile, title=movie, user_rating=7, watched_at=timezone.now() - timedelta(days=3))
+        ep1 = Episode.objects.create(title=self.show, season=1, episode=1, runtime_minutes=40)
+        Episode.objects.create(title=self.show, season=1, episode=2, runtime_minutes=40)
+        WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep1, watched_at=timezone.now() - timedelta(days=1))
+        for width, height in ((1440, 1000), (390, 1400)):
+            for title in (movie, self.show):
+                with self.subTest(width=width, title=title.name):
+                    page = self._page(width=width, height=height)
+                    # Watched (or Watching), Add to list and Rate.
+                    self._check_hero_menus(page, f"/titles/{title.pk}/", ".tl-hero", ".tl-body", 3)
+
+    def test_home_hero_never_covers_the_first_tile(self):
+        # Home's hero has no menus of its own; its picture must still stay
+        # under the first tile, and the posters' menus open above the page.
+        ep1 = Episode.objects.create(title=self.show, season=1, episode=1, runtime_minutes=40)
+        Episode.objects.create(title=self.show, season=1, episode=2, runtime_minutes=40)
+        WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep1, watched_at=timezone.now() - timedelta(days=1))
+        TitleFanartCache.objects.create(title=self.show, backdrop_url="https://example.invalid/backdrop.jpg", fetch_attempted=True)
+        WatchProgress.objects.create(profile=self.profile, title=self.show, current_episode=ep1, status=WatchProgress.Status.WATCHING,
+                                     last_activity_at=timezone.now() - timedelta(days=1))
+        for width, height in ((1440, 1000), (390, 1400)):
+            with self.subTest(width=width):
+                page = self._page(width=width, height=height)
+                self._check_hero_menus(page, "/", ".dash-hero", "#dash-top ~ :not(script, style)", 0)

@@ -3521,7 +3521,6 @@
   /* 404: big amber number, title, one line, Go home + Search, centred. */
   .err-hero {
     position: relative;
-    isolation: isolate;
     flex: 1;
     display: flex;
     align-items: center;
@@ -3542,7 +3541,7 @@
   .err-art {
     position: fixed;
     inset: 0;
-    z-index: -1;
+    z-index: 0;
     overflow: hidden;
     pointer-events: none;
   }
@@ -4529,6 +4528,64 @@
     border: 1px solid var(--color-line);
     border-radius: 1.25rem;
     box-shadow: 0 18px 48px rgb(var(--shadow-rgb) / 0.55);
+  }
+  /* A row in the Watched, Add to list and Rate menus (title pages, posters,
+     Discover, Home): the dropdown look of mockup 49 (.dd-opt). One line of
+     text, the state as a check on the right, no icon boxes. */
+  .menu-opt {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.375rem 0.75rem;
+    border-radius: 0.75rem;
+    font-size: 0.875rem;
+    text-align: left;
+    color: var(--color-base-content);
+    cursor: pointer;
+  }
+  .menu-opt:hover,
+  .menu-opt:focus-visible {
+    background: var(--color-base-300);
+    outline: none;
+  }
+  .menu-opt:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--color-primary);
+  }
+  .menu-opt.is-on {
+    font-weight: 600;
+  }
+  .menu-opt.is-danger {
+    color: var(--color-error);
+  }
+  .menu-opt:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .menu-opt-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .menu-opt-note {
+    flex: none;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: var(--color-ink-dim);
+  }
+  .menu-opt-check {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    color: var(--color-primary);
+  }
+  @media (max-width: 47.99rem) {
+    .menu-opt {
+      min-height: 3rem;
+    }
   }
 }
 
@@ -9895,7 +9952,6 @@ html[data-theme] {
   .discover-hero-slide {
     position: absolute;
     inset: 0;
-    isolation: isolate;
     display: flex;
     align-items: flex-end;
     opacity: 0;
@@ -9906,22 +9962,28 @@ html[data-theme] {
     opacity: 1;
     visibility: visible;
   }
+  /* A slide fading out (still visible for 400ms) or hidden can't be clicked. */
+  .discover-hero-slide:not([data-active]) {
+    pointer-events: none;
+  }
   /* The backdrop (an <img>, so only the shown one downloads: see
      discover_hero.html's prime), cropped like a cover background. */
   .discover-hero-art {
     position: absolute;
     inset: 0 0 calc(-1 * var(--hero-bleed));
-    z-index: -1;
+    z-index: 0;
     width: 100%;
     height: calc(100% + var(--hero-bleed));
     object-fit: cover;
     object-position: center 20%;
   }
   /* Dark from the left so the text reads over any backdrop, dark at the top
-     for the page title, and fading into the page background below. */
-  .discover-hero-slide::before {
+     for the page title, and fading into the page background below. ::after
+     so it paints over the picture (both z-index 0, in page order). */
+  .discover-hero-slide::after {
     content: "";
     position: absolute;
+    z-index: 0;
     inset: 0 0 calc(-1 * var(--hero-bleed));
     background:
       linear-gradient(to bottom, rgb(var(--scrim-rgb) / 0.45) 0%, rgb(var(--scrim-rgb) / 0) 22%, rgb(var(--scrim-rgb) / 0) 62%, var(--color-base-100) 100%),
@@ -11497,7 +11559,6 @@ body:has([data-hero-mark]) #main {
 @layer components {
   .dash-hero {
     position: relative;
-    isolation: isolate;
     min-height: 43rem;
     padding-top: 7.5rem;
     padding-bottom: 2.5rem;
@@ -11508,7 +11569,7 @@ body:has([data-hero-mark]) #main {
   .dash-hero-art {
     position: absolute;
     inset: 0 0 calc(-1 * var(--hero-bleed));
-    z-index: -1;
+    z-index: 0;
     overflow: hidden;
     background-color: rgb(var(--scrim-rgb));
   }
@@ -12704,27 +12765,28 @@ html.sq-lock {
   margin-top: 0.75rem;
   font-weight: 400;
 }
-/* Menus in a hero. Each hero is its own stacking context (isolation, for
-   its art layers), so a menu inside it, z-index 50 or not, could only stack
-   inside the hero: "Add to list" and "Rate" opened behind the title tabs
-   and the season cards that follow it. While one of its menus is open
-   (its button says aria-expanded="true"), the whole hero rises above the
-   page that follows, still under the header (z 30). Panels stay where
-   they are in the page, so their htmx events, inherited hx-* attributes
-   and the tab order keep working. */
+/* Menus in a hero. A hero is not its own stacking context: its picture
+   (z-index 0) and its content (z-index 1) stack with the page. The picture
+   runs --hero-bleed past the hero, and the page that follows (position:
+   relative, later in the page) draws over that faded part. While a menu
+   in the hero is open (its button says aria-expanded="true"), only the
+   content comes forward, above the tabs and tiles that follow and still
+   under the header (z 30) - never the picture, which would cover the
+   start of the page (0.210.2). Panels stay where they are in the page, so
+   their htmx events, inherited hx-* attributes and the tab order keep
+   working. */
 @layer components {
-  :is(.tl-hero, .dash-hero, .pf-hero, .discover-hero, .err-hero):has([aria-expanded="true"]) {
+  :is(.tl-hero-inner, .dash-hero-inner, .pf-hero-body, .discover-hero-body, .err-hero-inner) {
     position: relative;
-    z-index: 25;
+    z-index: 1;
   }
-  .discover-hero-slide:has([aria-expanded="true"]) {
+  :is(.tl-hero-inner, .dash-hero-inner, .pf-hero-body, .discover-hero-body, .err-hero-inner):has([aria-expanded="true"]) {
     z-index: 25;
   }
 }
 @layer components {
   .tl-hero {
     position: relative;
-    isolation: isolate;
     display: flex;
     align-items: flex-end;
     min-height: 36rem;
@@ -12741,7 +12803,7 @@ html.sq-lock {
   .tl-hero-art {
     position: absolute;
     inset: 0 0 calc(-1 * var(--hero-bleed));
-    z-index: -1;
+    z-index: 0;
     overflow: hidden;
   }
   /* Home, the Movies/TV/Anime pages and title pages: the hero picture runs
@@ -12758,7 +12820,10 @@ html.sq-lock {
       --hero-bleed: 6rem;
     }
   }
-  :where(.dash-hero, .tl-hero, .discover-hero) ~ :where(*) {
+  /* Home's hero sits inside #dash-top; when it is the last thing there (one show in Continue watching), the first tile
+     is #dash-top's next sibling and its top band was under the picture's bleed (0.210.2). */
+  :where(.dash-hero, .tl-hero, .discover-hero) ~ :where(*),
+  :where(#dash-top:has(> .dash-hero)) ~ :where(*) {
     position: relative;
   }
   .tl-hero-art.is-plain {
@@ -13561,7 +13626,6 @@ html.sq-lock {
    Overrides the older person page rules above. */
 @layer components {
   .pf-hero {
-    isolation: isolate;
     display: flex;
     align-items: flex-end;
     min-height: 30rem;
@@ -13581,7 +13645,7 @@ html.sq-lock {
     }
   }
   .pf-hero-art {
-    z-index: -1;
+    z-index: 0;
   }
   .pf-hero-art img {
     opacity: 0.4;

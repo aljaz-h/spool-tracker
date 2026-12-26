@@ -15,13 +15,8 @@
     hx-vals='{"when": "now", "id_suffix": "{{ id_suffix|default:"" }}"}'
     hx-target="closest div.relative"
     hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-  >
-    <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "check" "w-4 h-4" %}</span>
-    <span class="min-w-0">
-      <span class="block text-[13px] font-semibold">Watched now</span>
-      <span class="block text-[12px] text-ink-faint">Log it at the current date and time</span>
-    </span>
+    class="menu-opt"
+  ><span class="menu-opt-text">Watched now</span>
   </button>
 
   <button
@@ -30,25 +25,15 @@
     hx-vals='{"when": "release", "id_suffix": "{{ id_suffix|default:"" }}"}'
     hx-target="closest div.relative"
     hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-  >
-    <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "calendar-days" "w-4 h-4" %}</span>
-    <span class="min-w-0">
-      <span class="block text-[13px] font-semibold">On release date</span>
-      <span class="block text-[12px] text-ink-faint">Log it on the day it came out</span>
-    </span>
+    class="menu-opt"
+  ><span class="menu-opt-text">On release date</span>
   </button>
 
   <button
     type="button"
     @click="showCustom = true"
-    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-  >
-    <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "clock" "w-4 h-4" %}</span>
-    <span class="min-w-0">
-      <span class="block text-[13px] font-semibold">Other date</span>
-      <span class="block text-[12px] text-ink-faint">Pick a custom date and time</span>
-    </span>
+    class="menu-opt"
+  ><span class="menu-opt-text">Other date</span>
   </button>
 </div>
 

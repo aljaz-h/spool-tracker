@@ -12,6 +12,22 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.210.2] - 2026-12-26
+
+### Fixed
+- Opening Watched, Add to list or Rate on a title page no longer hides the
+  tabs and the top of the tiles under the hero picture. Only the hero's
+  text and buttons come forward while a menu is open. The same goes for
+  the Home, Movies, TV, Anime, person and error page heroes.
+- The top of Home's first tile is no longer under the hero picture when
+  only one title is in Continue watching.
+
+### Changed
+- The Watched, Add to list and Rate menus (title pages, posters, Discover
+  and Home) have a simpler look: one line per option, no icon boxes. Add to
+  list shows each list's name with a check when the title is on it.
+- Clear rating only shows when there is a rating to clear.
+
 ## [0.210.1] - 2026-12-26
 
 ### Fixed

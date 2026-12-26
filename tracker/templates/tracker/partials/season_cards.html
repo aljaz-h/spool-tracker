@@ -137,26 +137,16 @@
         hx-post="{{ mark_season_url }}"
         hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
         hx-confirm="Mark every episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched?" data-confirm-label="Mark watched" data-confirm-tone="neutral"
-        class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-      >
-        <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "eye" "w-4 h-4" %}</span>
-        <span class="min-w-0">
-          <span class="block text-[13px] font-semibold">Mark season watched</span>
-          <span class="block text-[12px] text-ink-faint">Every episode of Season {{ card.number }}</span>
-        </span>
+        class="menu-opt"
+      ><span class="menu-opt-text">Mark season watched</span>
       </button>
       {% if title.media_type == "anime" or preview_media_type == "anime" %}
         <button type="button"
           hx-post="{{ mark_season_url }}" hx-vals='{"canon_only": "1"}'
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
           hx-confirm="Mark every canon episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched, skipping filler/recap?" data-confirm-label="Mark canon watched" data-confirm-tone="neutral"
-          class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-        >
-          <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "eye" "w-4 h-4" %}</span>
-          <span class="min-w-0">
-            <span class="block text-[13px] font-semibold">Season watched, canon only</span>
-            <span class="block text-[12px] text-ink-faint">Skips filler and recap episodes</span>
-          </span>
+          class="menu-opt"
+        ><span class="menu-opt-text">Season watched, canon only</span>
         </button>
       {% endif %}
 
@@ -167,39 +157,24 @@
           hx-post="{% url 'title_unmark_all_seasons_watched' title.pk %}"
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
           hx-confirm="Remove every watched mark for every season of “{{ episodes_title_name }}”? This can't be undone." data-confirm-label="Unmark"
-          class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-        >
-          <span class="w-7 h-7 rounded-md bg-error/15 flex items-center justify-center flex-none text-error">{% icon "trash-2" "w-4 h-4" %}</span>
-          <span class="min-w-0">
-            <span class="block text-[13px] font-semibold">Unmark all watched</span>
-            <span class="block text-[12px] text-ink-faint">Remove every episode play</span>
-          </span>
+          class="menu-opt is-danger"
+        ><span class="menu-opt-text">Unmark all watched</span>
         </button>
       {% else %}
         <button type="button"
           hx-post="{{ mark_all_url }}"
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
           hx-confirm="Mark every episode of every season of “{{ episodes_title_name }}” as watched? This can take a moment for shows with many seasons." data-confirm-label="Mark watched" data-confirm-tone="neutral"
-          class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-        >
-          <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "check" "w-4 h-4" %}</span>
-          <span class="min-w-0">
-            <span class="block text-[13px] font-semibold">Mark all watched</span>
-            <span class="block text-[12px] text-ink-faint">Every episode, every season</span>
-          </span>
+          class="menu-opt"
+        ><span class="menu-opt-text">Mark all watched</span>
         </button>
         {% if title.media_type == "anime" or preview_media_type == "anime" %}
           <button type="button"
             hx-post="{{ mark_all_url }}" hx-vals='{"canon_only": "1"}'
             hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
             hx-confirm="Mark every canon episode of every season of “{{ episodes_title_name }}” as watched, skipping filler/recap? This can take a moment for shows with many seasons." data-confirm-label="Mark canon watched" data-confirm-tone="neutral"
-            class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-          >
-            <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "check" "w-4 h-4" %}</span>
-            <span class="min-w-0">
-              <span class="block text-[13px] font-semibold">All watched, canon only</span>
-              <span class="block text-[12px] text-ink-faint">Skips filler and recap episodes</span>
-            </span>
+            class="menu-opt"
+          ><span class="menu-opt-text">All watched, canon only</span>
           </button>
         {% endif %}
       {% endif %}
@@ -212,14 +187,8 @@
             hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
             hx-confirm="Remove every watched mark for Season {{ card.number }} of “{{ episodes_title_name }}”? This can't be undone." data-confirm-label="Unmark"
           {% else %}disabled{% endif %}
-          class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-default"
-        >
-          <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "rotate-ccw" "w-4 h-4" %}</span>
-          <span class="min-w-0">
-            <span class="block text-[13px] font-semibold">Reset season progress</span>
-            <span class="block text-[12px] text-ink-faint">Unmark every episode of Season {{ card.number }}</span>
-          </span>
-        </button>
+          class="menu-opt is-danger"
+        ><span class="menu-opt-text">Reset season progress</span></button>
       {% endif %}
       </div>
       {% endif %}

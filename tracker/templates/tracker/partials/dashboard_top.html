@@ -10,7 +10,7 @@
     {% with title=hero.title item=hero.item %}
       <section class="dash-hero bleed" aria-labelledby="dash-hero-title">
         <div class="dash-hero-art">{% hero_img hero.art %}</div>
-        <div class="page w-full">
+        <div class="page w-full dash-hero-inner">
           <div class="dash-hero-body">
             <p class="dash-hero-eyebrow">{{ hero.eyebrow }}</p>
             <h1 id="dash-hero-title" class="dash-hero-title"><a href="{% url 'title_detail' title.pk %}">{{ title.name }}</a></h1>

@@ -8,12 +8,7 @@
   <button type="button" @click="open = false" title="Close" aria-label="Close" class="text-ink-faint hover:text-base-content leading-none p-0.5 flex-none">{% icon "x" "w-4 h-4" %}</button>
 </div>
 
-<a href="{% url 'history' %}?title={{ title.pk }}" class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300">
-  <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "history" "w-4 h-4" %}</span>
-  <span class="min-w-0">
-    <span class="block text-[13px] font-semibold">View history plays</span>
-    <span class="block text-[12px] text-ink-faint">See all your past watches</span>
-  </span>
+<a href="{% url 'history' %}?title={{ title.pk }}" class="menu-opt"><span class="menu-opt-text">View history plays</span>
 </a>
 
 {% comment %} 0.208.2: the show's status and Drop / Resume, moved here from the Activity tab. {% endcomment %}
@@ -22,25 +17,15 @@
     hx-post="{% url 'title_drop' title.pk %}"
     hx-target="#history-card" hx-swap="outerHTML"
     hx-confirm="Mark &quot;{{ title.name }}&quot; as dropped? Your watch history stays intact - you can resume any time." data-confirm-label="Drop this show"
-    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-  >
-    <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "circle-x" "w-4 h-4" %}</span>
-    <span class="min-w-0">
-      <span class="block text-[13px] font-semibold">Drop this show</span>
-      <span class="block text-[12px] text-ink-faint">Status: Watching. Your history stays</span>
-    </span>
+    class="menu-opt"
+  ><span class="menu-opt-text">Drop this show</span>
   </button>
 {% elif progress.status == "dropped" %}
   <button type="button"
     hx-post="{% url 'title_resume_watching' title.pk %}"
     hx-target="#history-card" hx-swap="outerHTML"
-    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-  >
-    <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "rotate-ccw" "w-4 h-4" %}</span>
-    <span class="min-w-0">
-      <span class="block text-[13px] font-semibold">Resume watching</span>
-      <span class="block text-[12px] text-ink-faint">Status: Dropped</span>
-    </span>
+    class="menu-opt"
+  ><span class="menu-opt-text">Resume watching</span>
   </button>
 {% endif %}
 
@@ -49,38 +34,23 @@
     hx-post="{% url 'title_rewatch_all_seasons' title.pk %}"
     hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
     hx-confirm="Log a fresh watch of every episode of every season of “{{ title.name }}”? This can take a moment for shows with many seasons." data-confirm-label="Log rewatch" data-confirm-tone="neutral"
-    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-  >
-    <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "eye" "w-4 h-4" %}</span>
-    <span class="min-w-0">
-      <span class="block text-[13px] font-semibold">Watch all seasons again</span>
-      <span class="block text-[12px] text-ink-faint">Add another play to every episode</span>
-    </span>
+    class="menu-opt"
+  ><span class="menu-opt-text">Watch all seasons again</span>
   </button>
   <button type="button"
     hx-post="{% url 'title_unmark_all_seasons_watched' title.pk %}"
     hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
     hx-confirm="Remove every watched mark for every season of “{{ title.name }}”? This can't be undone." data-confirm-label="Unmark"
-    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-  >
-    <span class="w-7 h-7 rounded-md bg-error/15 flex items-center justify-center flex-none text-error">{% icon "trash-2" "w-4 h-4" %}</span>
-    <span class="min-w-0">
-      <span class="block text-[13px] font-semibold">Unmark all seasons watched</span>
-      <span class="block text-[12px] text-ink-faint">Remove every episode play</span>
-    </span>
+    class="menu-opt is-danger"
+  ><span class="menu-opt-text">Unmark all seasons watched</span>
   </button>
 {% else %}
   <button type="button"
     hx-post="{% url 'title_mark_all_seasons_watched' title.pk %}"
     hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
     hx-confirm="Mark every episode of every season of “{{ title.name }}” as watched? This can take a moment for shows with many seasons." data-confirm-label="Mark watched" data-confirm-tone="neutral"
-    class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-  >
-    <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "check" "w-4 h-4" %}</span>
-    <span class="min-w-0">
-      <span class="block text-[13px] font-semibold">Mark all seasons watched</span>
-      <span class="block text-[12px] text-ink-faint">Every episode, every season</span>
-    </span>
+    class="menu-opt"
+  ><span class="menu-opt-text">Mark all seasons watched</span>
   </button>
 {% endif %}
 

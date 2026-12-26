@@ -8,9 +8,9 @@ confined to the card's own box has nowhere to render but on top of the
 poster art. Fixed positioning escapes the card (and the carousel's
 overflow-x-auto scroll clipping) entirely and floats above the page.
 
-Same header+icon-row layout as watched_menu_panel.html (title/close bar,
-each row an icon circle + label + status line) instead of the old plain
-chip list, so the two popovers read as the same component family.
+Same header and rows as watched_menu_panel.html (title/close bar, then
+.menu-opt rows: the list name, a check on the right when the title is on
+it - the dropdown look of mockup 49), so the menus read as one family.
 {% endcomment %}
 <div class="relative flex-1" id="list-popover-{{ title.pk }}-{{ uid }}" x-data="{
   open: false,
@@ -49,13 +49,11 @@ chip list, so the two popovers read as the same component family.
           hx-vals='{"title_id": "{{ title.pk }}"}'
           hx-target="closest div[id^='list-popover-']"
           hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          class="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
+          aria-pressed="{% if list.id in in_list_ids %}true{% else %}false{% endif %}"
+          class="menu-opt{% if list.id in in_list_ids %} is-on{% endif %}"
         >
-          <span class="w-7 h-7 rounded-md flex items-center justify-center flex-none {% if list.id in in_list_ids %}bg-primary/15 text-primary{% else %}bg-base-300 text-ink-dim{% endif %}">{% if list.id in in_list_ids %}{% icon "check" "w-4 h-4" %}{% else %}{% icon "list-checks" "w-4 h-4" %}{% endif %}</span>
-          <span class="min-w-0 flex-1">
-            <span class="block text-[13px] font-semibold truncate">{{ list.name }}</span>
-            <span class="block text-[12px] text-ink-faint">{% if list.id in in_list_ids %}In this list. Tap to remove{% else %}Add to this list{% endif %}</span>
-          </span>
+          <span class="menu-opt-text">{{ list.name }}</span>
+          {% if list.id in in_list_ids %}{% icon "check" "menu-opt-check" %}{% endif %}
         </button>
       {% empty %}
         <div class="text-[12px] text-ink-faint px-2 py-1.5">No lists yet.</div>

@@ -73,12 +73,9 @@
                       <form hx-post="{% if list.id in in_list_ids %}{% url 'remove_from_list' list.id %}{% else %}{% url 'add_to_list' list.id %}{% endif %}" hx-target="#recommendations-block" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}">
                         {% csrf_token %}
                         <input type="hidden" name="title_id" value="{{ rec.title.pk }}">
-                        <button type="submit" class="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full">
-                          <span class="w-7 h-7 rounded-md flex items-center justify-center flex-none {% if list.id in in_list_ids %}bg-selected text-white{% else %}bg-base-300 text-ink-dim{% endif %}">{% if list.id in in_list_ids %}{% icon "check" "w-4 h-4" %}{% else %}{% icon "list-checks" "w-4 h-4" %}{% endif %}</span>
-                          <span class="min-w-0 flex-1">
-                            <span class="block text-[13px] font-semibold truncate">{{ list.name }}</span>
-                            <span class="block text-[12px] text-ink-faint">{% if list.id in in_list_ids %}In this list. Tap to remove{% else %}Add to this list{% endif %}</span>
-                          </span>
+                        <button type="submit" aria-pressed="{% if list.id in in_list_ids %}true{% else %}false{% endif %}" class="menu-opt{% if list.id in in_list_ids %} is-on{% endif %}">
+                          <span class="menu-opt-text">{{ list.name }}</span>
+                          {% if list.id in in_list_ids %}{% icon "check" "menu-opt-check" %}{% endif %}
                         </button>
                       </form>
                     {% empty %}

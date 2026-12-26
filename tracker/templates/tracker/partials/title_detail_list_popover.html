@@ -44,13 +44,12 @@ one, after a click - see views._render_title_detail_list_popover.
           hx-vals='{"title_id": "{{ title.pk }}"}'
           hx-target="#list-popover-detail-{{ title.pk }}"
           hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          class="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
+          aria-pressed="{% if list.id in in_list_ids %}true{% else %}false{% endif %}"
+          class="menu-opt{% if list.id in in_list_ids %} is-on{% endif %}"
         >
-          <span class="w-7 h-7 rounded-md flex items-center justify-center flex-none {% if list.id in in_list_ids %}bg-primary/15 text-primary{% else %}bg-base-300 text-ink-dim{% endif %}">{% if list.id in in_list_ids %}{% icon "check" "w-4 h-4" %}{% else %}{% icon "list-checks" "w-4 h-4" %}{% endif %}</span>
-          <span class="min-w-0 flex-1">
-            <span class="block text-[13px] font-semibold truncate">{{ list.name }}</span>
-            <span class="block text-[12px] text-ink-faint">{% if active_profile and list.profile_id != active_profile.pk %}{{ list.profile.display_name }}'s list. {% endif %}{% if list.id in in_list_ids %}In this list. Tap to remove{% else %}Add to this list{% endif %}</span>
-          </span>
+          <span class="menu-opt-text">{{ list.name }}</span>
+          {% if active_profile and list.profile_id != active_profile.pk %}<span class="menu-opt-note">{{ list.profile.display_name }}'s list</span>{% endif %}
+          {% if list.id in in_list_ids %}{% icon "check" "menu-opt-check" %}{% endif %}
         </button>
       {% empty %}
         <div class="text-[12px] text-ink-faint px-2 py-1.5">No lists yet.</div>
