@@ -11,7 +11,7 @@
 <div x-show="!showCustom">
   <button
     type="button"
-    hx-post="{{ mark_watched_url }}"
+    hx-post="{{ mark_watched_url }}" data-opt="mark"
     hx-vals='{"when": "now", "id_suffix": "{{ id_suffix|default:"" }}"}'
     hx-target="closest div.relative"
     hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
@@ -21,7 +21,7 @@
 
   <button
     type="button"
-    hx-post="{{ mark_watched_url }}"
+    hx-post="{{ mark_watched_url }}" data-opt="mark"
     hx-vals='{"when": "release", "id_suffix": "{{ id_suffix|default:"" }}"}'
     hx-target="closest div.relative"
     hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
@@ -44,7 +44,7 @@
     <button type="button" @click="showCustom = false" class="btn btn-xs btn-soft flex-1">Back</button>
     <button
       type="button"
-      hx-post="{{ mark_watched_url }}"
+      hx-post="{{ mark_watched_url }}" data-opt="mark"
       hx-vals='{"when": "custom", "id_suffix": "{{ id_suffix|default:"" }}"}'
       hx-include="closest .first-watch-panel"
       hx-target="closest div.relative"

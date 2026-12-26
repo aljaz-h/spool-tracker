@@ -67,7 +67,7 @@
     <a href="{{ changelog_url }}" target="_blank" rel="noopener" class="btn btn-soft min-h-10 flex-none max-sm:hidden">What's new</a>
   {% endif %}
   {% if not n.read %}
-    <form method="post" action="{% url 'mark_notification_read' n.pk %}" class="flex-none" hx-post="{% url 'mark_notification_read' n.pk %}" hx-swap="none">
+    <form method="post" action="{% url 'mark_notification_read' n.pk %}" class="flex-none" hx-post="{% url 'mark_notification_read' n.pk %}" hx-swap="none" data-opt="notif-read">
       {% csrf_token %}
       <input type="hidden" name="next" value="{{ request.get_full_path }}">
       <button type="submit" title="Mark read" aria-label="Mark notification read" class="ntf-dismiss">{% icon "check" "w-4 h-4" %}</button>

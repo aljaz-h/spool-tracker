@@ -13,7 +13,7 @@
 
 <button
   type="button"
-  hx-post="{% url 'episode_mark_watched' title.pk season episode_number %}"
+  hx-post="{% url 'episode_mark_watched' title.pk season episode_number %}" data-opt="again"
   hx-target="closest div.relative"
   hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
   hx-vals='{"id_suffix": "{{ id_suffix }}"}'
@@ -23,7 +23,7 @@
 
 <button
   type="button"
-  hx-post="{% url 'episode_unmark_last_watched' title.pk season episode_number %}"
+  hx-post="{% url 'episode_unmark_last_watched' title.pk season episode_number %}" data-opt="remove-last"
   hx-target="closest div.relative"
   hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
   hx-vals='{"id_suffix": "{{ id_suffix }}"}'

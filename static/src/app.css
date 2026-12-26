@@ -15280,3 +15280,35 @@ html.sq-lock {
     .cw-pick-foot { flex-wrap: wrap; }
   }
 }
+
+
+/* 0.211.0: a change that is not shown at once (whole seasons, deletes, bulk actions, imports, settings)
+   keeps its button's size and shows a small spinner in its place while it saves - only after 150 ms,
+   so a quick answer never flickers (static/js/actions.js adds .is-working). */
+@layer components {
+  .is-working {
+    position: relative;
+    cursor: progress;
+    animation: spool-working-hide 0s 150ms forwards;
+  }
+  .is-working::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 9999px;
+    border: 2px solid color-mix(in srgb, var(--color-base-content) 80%, transparent);
+    border-right-color: transparent;
+    opacity: 0;
+    animation: spool-working-show 0s 150ms forwards, spool-working-spin 0.8s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .is-working::after { animation: spool-working-show 0s 150ms forwards; }
+  }
+  body[data-animations="off"] .is-working::after { animation: spool-working-show 0s 150ms forwards; }
+}
+@keyframes spool-working-hide { to { color: transparent; } }
+@keyframes spool-working-show { to { opacity: 1; } }
+@keyframes spool-working-spin { to { rotate: 360deg; } }

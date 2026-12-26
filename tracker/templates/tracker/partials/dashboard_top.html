@@ -43,12 +43,12 @@
               {% if item.season %}
                 <button type="button" class="btn btn-primary min-h-11"
                   hx-post="{% url 'episode_mark_watched' title.pk item.season item.episode_number %}"
-                  hx-vals='{"when": "now", "id_suffix": "-hero", "oob": "0"}' hx-swap="none"
+                  hx-vals='{"when": "now", "id_suffix": "-hero", "oob": "0"}' hx-swap="none" data-opt="mark"
                   aria-label="Mark {% epcode item.season item.episode_number plain=True %} of {{ title.name }} watched">{% icon "check" "ico-sm w-4 h-4" %}Mark watched</button>
                 <a href="{% url 'title_detail' title.pk %}?season={{ item.season }}" class="btn btn-soft min-h-11">All episodes</a>
               {% elif hero.is_movie %}
                 <button type="button" class="btn btn-primary min-h-11"
-                  hx-post="{% url 'title_mark_watched' title.pk %}" hx-swap="none"
+                  hx-post="{% url 'title_mark_watched' title.pk %}" hx-swap="none" data-opt="mark"
                   aria-label="Mark {{ title.name }} watched">{% icon "check" "ico-sm w-4 h-4" %}Mark watched</button>
                 <a href="{% url 'title_detail' title.pk %}" class="btn btn-soft min-h-11">Details</a>
               {% else %}

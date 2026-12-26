@@ -11,14 +11,23 @@ from a fresh copy of the page. The cookie lets a page that comes back from the
 browser's memory (Back) see that something changed while it was away.
 
 Kinds: "watch" (plays, progress, drop/resume), "rating", "list", "notif".
+
+Saved once: a click sends X-Spool-Key (static/js/actions.js), and "Try again" sends the same
+key. A key already used by a successful answer is not run again: the answer then only says
+that something changed, so the page shows what was saved the first time.
 """
 
 import functools
 import json
 import time
 
+from django.core.cache import cache
+from django.http import HttpResponse
+
 REV_COOKIE = "spool_rev"
 EVENT = "spool:changed"
+KEY_HEADER = "X-Spool-Key"
+KEY_SECONDS = 10 * 60
 
 
 def add_trigger(response, name, detail):
@@ -61,18 +70,53 @@ def changes(*kinds, title_from="pk"):
     def wrap(view):
         @functools.wraps(view)
         def inner(request, *args, **kwargs):
-            response = view(request, *args, **kwargs)
             if callable(title_from):
                 title = title_from(request, kwargs)
             elif title_from:
                 title = kwargs.get(title_from)
             else:
                 title = None
+            once = _once_key(request)
+            if once and not _first_time(once):
+                # The same click again (a double send, or Try again after an answer that got lost).
+                return changed(HttpResponse(status=200, headers={"HX-Reswap": "none"}), title=title, kinds=kinds)
+            try:
+                response = view(request, *args, **kwargs)
+            except Exception:
+                if once:
+                    _forget(once)
+                raise
+            if once and (response is None or response.status_code >= 400):
+                _forget(once)  # nothing was saved: Try again must run it
             return changed(response, title=title, kinds=kinds)
 
         return inner
 
     return wrap
+
+
+def _forget(once):
+    try:
+        cache.delete(once)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _first_time(once):
+    try:
+        return cache.add(once, 1, KEY_SECONDS)
+    except Exception:  # noqa: BLE001 - no cache (Redis down): save as before, without the check
+        return True
+
+
+def _once_key(request):
+    key = request.headers.get(KEY_HEADER, "")
+    user = getattr(request, "user", None)
+    if not key or request.method != "POST" or not getattr(user, "is_authenticated", False):
+        return None
+    if len(key) > 64 or not all(c.isalnum() or c == "-" for c in key):
+        return None
+    return f"spool:once:{user.pk}:{key}"
 
 
 def title_from_post(request, kwargs):

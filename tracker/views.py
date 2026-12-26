@@ -51,9 +51,10 @@ from django.views import View
 from django.views.decorators.http import require_GET, require_POST
 from itsdangerous import URLSafeTimedSerializer
 
+from .formatting import episode_code
 from .templatetags.tracker_extras import media_label, runtime_hm
 from .redact import redact as redact_secrets
-from . import live
+from . import live, undo_play
 from . import (
     badges,
     completion,
@@ -3724,7 +3725,9 @@ def title_unmark_last_watched(request, pk):
         .order_by("-watched_at")
         .first()
     )
+    undo = None
     if last is not None:
+        undo = undo_play.token_for(last)
         last.delete()
     watch_count = selectors.plain_watch_count(profile, title)
     if request.headers.get("HX-Request"):
@@ -3732,7 +3735,7 @@ def title_unmark_last_watched(request, pk):
         if template == "tracker/partials/title_detail_watched_button.html" and not watch_count and (
             body := _unreleased_movie_unmarked_oob(request, profile, title)
         ) is not None:
-            return HttpResponse(body + _history_card_oob(request, profile, title))
+            return _with_play_undo(request, HttpResponse(body + _history_card_oob(request, profile, title)), undo, title.name)
         response = render(
             request,
             template,
@@ -3740,7 +3743,7 @@ def title_unmark_last_watched(request, pk):
         )
         if template == "tracker/partials/title_detail_watched_button.html":
             response.write(_history_card_oob(request, profile, title))
-        return response
+        return _with_play_undo(request, response, undo, title.name)
     return redirect("title_detail", pk=pk)
 
 
@@ -3872,10 +3875,42 @@ def episode_unmark_last_watched(request, pk, season, episode_number):
         .order_by("-watched_at")
         .first()
     )
+    undo = None
     if last is not None:
+        undo = undo_play.token_for(last)
         last.delete()
     completion.sync_show_completion(profile, title)
-    return _episode_watched_button_response(request, profile, title, season, episode_number)
+    response = _episode_watched_button_response(request, profile, title, season, episode_number)
+    return _with_play_undo(request, response, undo, f"{title.name} {episode_code(season, episode_number)}")
+
+
+def _with_play_undo(request, response, token, name):
+    """0.211.0: the toast after "Remove last watched", with Undo (undo_play.py)."""
+    if token and request.headers.get("HX-Request") and response.status_code < 400:
+        _add_trigger(response, "spool:undo-toast", {
+            "message": f"Removed the last play of {name}",
+            "url": reverse("restore_play"),
+            "token": token,
+        })
+    return response
+
+
+@login_required
+@require_POST
+def restore_play(request):
+    """The Undo on that toast: the same play back (undo_play.restore). Only your own play."""
+    profile = Profile.objects.filter(user=request.user).first()
+    try:
+        event = undo_play.restore(request.POST.get("token", ""), profile)
+    except undo_play.Refused as exc:
+        mine = str(exc) != "not yours"
+        return JsonResponse({"restored": False, "reason": "expired" if mine else "not yours"}, status=400 if mine else 403)
+    if event.episode_id:
+        completion.sync_show_completion(profile, event.title)
+    return live.changed(
+        JsonResponse({"restored": True, "title": event.title_id, "kinds": ["watch"], "message": "Play restored"}),
+        title=event.title_id, kinds=("watch",),
+    )
 
 
 @login_required

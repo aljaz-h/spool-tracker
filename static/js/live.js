@@ -32,11 +32,16 @@
     const verb = (e.detail?.requestConfig?.verb || e.detail?.verb || '').toLowerCase();
     return verb && verb !== 'get';
   };
-  document.addEventListener('htmx:beforeRequest', (e) => { if (isChange(e)) { inflight += 1; lastSource = e.detail.elt; } });
-  document.addEventListener('htmx:afterRequest', (e) => {
+  document.addEventListener('htmx:beforeRequest', (e) => {
     if (!isChange(e)) return;
-    inflight = Math.max(0, inflight - 1);
-    if (!inflight && pending) schedule();
+    inflight += 1;
+    lastSource = e.detail.elt;
+    // On the request itself: htmx's own afterRequest does not reach the page when the control was
+    // removed meanwhile and the request failed.
+    e.detail.xhr.addEventListener('loadend', () => {
+      inflight = Math.max(0, inflight - 1);
+      if (!inflight && pending) schedule();
+    }, { once: true });
   });
 
   function note(detail) {

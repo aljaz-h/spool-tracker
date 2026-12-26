@@ -84,7 +84,7 @@
                 {% if best.next_episode %}
                   <button type="button" class="btn btn-primary min-h-11"
                     hx-post="{% url 'episode_mark_watched' best.title.pk best.next_episode.season best.next_episode.episode %}"
-                    hx-vals='{"when": "now", "id_suffix": "-best", "oob": "0"}' hx-swap="none" hx-disabled-elt="this">{% icon "check" "ico-sm w-4 h-4" %}Mark {% epcode best.next_episode.season best.next_episode.episode plain=True %} watched</button>
+                    hx-vals='{"when": "now", "id_suffix": "-best", "oob": "0"}' hx-swap="none" hx-disabled-elt="this" data-opt="mark">{% icon "check" "ico-sm w-4 h-4" %}Mark {% epcode best.next_episode.season best.next_episode.episode plain=True %} watched</button>
                   <a href="{{ best.url }}?season={{ best.next_episode.season }}" class="btn btn-soft min-h-11">All episodes</a>
                 {% else %}
                   <a href="{{ best.url }}" class="btn {% if best.title %}btn-soft{% else %}btn-primary{% endif %} min-h-11">View details</a>

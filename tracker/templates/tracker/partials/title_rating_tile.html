@@ -36,7 +36,7 @@
       <button type="button" @click="open = false" title="Close" aria-label="Close" class="text-ink-faint hover:text-base-content leading-none p-0.5 flex-none">{% icon "x" "w-4 h-4" %}</button>
     </div>
 
-    <form method="post" action="{% url 'title_rate' title.pk %}" class="px-1" hx-post="{% url 'title_rate' title.pk %}" hx-swap="none">
+    <form method="post" action="{% url 'title_rate' title.pk %}" class="px-1" hx-post="{% url 'title_rate' title.pk %}" hx-swap="none" hx-sync="this:queue last" data-opt="rate">
       {% csrf_token %}
       <input type="hidden" name="open_rating" value="1">
       <div class="flex items-center justify-between gap-2">
@@ -59,7 +59,7 @@
 
     {# Only when there is a rating to clear (0.210.2). #}
     {% if latest_rating %}
-      <form method="post" action="{% url 'title_clear_rating' title.pk %}" class="mt-2" hx-post="{% url 'title_clear_rating' title.pk %}" hx-swap="none">
+      <form method="post" action="{% url 'title_clear_rating' title.pk %}" class="mt-2" hx-post="{% url 'title_clear_rating' title.pk %}" hx-swap="none" data-opt="rate-clear">
         {% csrf_token %}
         <input type="hidden" name="open_rating" value="1">
         <button type="submit" class="menu-opt" aria-label="Clear your rating for this {% if title.media_type == "movie" %}movie{% else %}show{% endif %}"><span class="menu-opt-text">Clear rating</span></button>
@@ -78,7 +78,7 @@
                   {% if row.rating %}{% icon "star" "atile-star w-3.5 h-3.5" %}{{ row.rating }}{% else %}Rate{% endif %}
                 </button>
               </div>
-              <form method="post" action="{% url 'title_season_rate' title.pk row.number %}" x-show="season === {{ row.number }}" x-cloak class="mt-1.5 flex items-center justify-between gap-2" hx-post="{% url 'title_season_rate' title.pk row.number %}" hx-swap="none">
+              <form method="post" action="{% url 'title_season_rate' title.pk row.number %}" x-show="season === {{ row.number }}" x-cloak class="mt-1.5 flex items-center justify-between gap-2" hx-post="{% url 'title_season_rate' title.pk row.number %}" hx-swap="none" hx-sync="this:queue last" data-opt="rate">
                 {% csrf_token %}
                 <input type="hidden" name="open_rating" value="1">
                 <div class="flex items-center">

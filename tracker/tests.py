@@ -37491,6 +37491,148 @@ class LiveChanges0211Tests(TitleTilesBase):
         self.assertNotIn("window.location.reload()", js)  # list Undo
 
 
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "instant-0211"}})
+class InstantActions0211Tests(TitleTilesBase):
+    """0.211.0 Part 2: a change is saved once even when it is sent twice (X-Spool-Key, tracker/live.py),
+    "Remove last watched" offers Undo with the same play (tracker/undo_play.py), and the controls that
+    show their result at the click are marked for static/js/actions.js."""
+
+    HX = {"HTTP_HX_REQUEST": "true"}
+
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        for target, value in (("get_full_details", self.details("tv")), ("get_season_details", None)):
+            patcher = patch(f"tracker.integrations.tmdb.{target}", return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def plays(self, **filters):
+        return WatchEvent.objects.filter(profile=self.profile, **filters).count()
+
+    def test_the_same_key_twice_saves_one_play_and_still_says_what_changed(self):
+        url = reverse("episode_mark_watched", args=[self.show.pk, 1, 1])
+        first = self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="k-1", **self.HX)
+        again = self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="k-1", **self.HX)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(self.plays(title=self.show), 1)
+        self.assertEqual(again["HX-Reswap"], "none")
+        self.assertEqual(json.loads(again["HX-Trigger"])["spool:changed"], {"title": self.show.pk, "kinds": ["watch"]})
+        # A new click (a new key) is a new play.
+        self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="k-2", **self.HX)
+        self.assertEqual(self.plays(title=self.show), 2)
+        # Without a key nothing changes from before.
+        self.client.post(url, {"when": "now"}, **self.HX)
+        self.assertEqual(self.plays(title=self.show), 3)
+
+    def test_a_key_is_free_again_when_nothing_was_saved(self):
+        url = reverse("episode_mark_watched", args=[999999, 1, 1])
+        self.assertEqual(self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="k-404", **self.HX).status_code, 404)
+        good = reverse("episode_mark_watched", args=[self.show.pk, 1, 1])
+        # The same key on a change that works runs it (only a successful answer uses a key up).
+        from django.core.cache import cache
+
+        self.assertIsNone(cache.get(f"spool:once:{self.profile.user.pk}:k-404"))
+        self.client.post(good, {"when": "now"}, HTTP_X_SPOOL_KEY="k-404", **self.HX)
+        self.assertEqual(self.plays(title=self.show), 1)
+
+    def test_keys_are_per_user_and_odd_keys_are_ignored(self):
+        url = reverse("title_mark_watched", args=[self.movie.pk])
+        self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="same", **self.HX)
+        other = User.objects.create_user("other-key", password="pass12345")
+        Profile.objects.create(user=other, display_name="Other")
+        self.client.force_login(other)
+        self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY="same", **self.HX)
+        self.assertEqual(WatchEvent.objects.filter(title=self.movie).count(), 2)
+        for odd in ("x" * 65, "a b", "<k>"):
+            self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY=odd, **self.HX)
+            self.client.post(url, {"when": "now"}, HTTP_X_SPOOL_KEY=odd, **self.HX)
+        self.assertEqual(WatchEvent.objects.filter(title=self.movie).count(), 8)
+
+    def _remove_last(self, name, args):
+        resp = self.client.post(reverse(name, args=args), {}, **self.HX)
+        self.assertEqual(resp.status_code, 200)
+        toast = json.loads(resp["HX-Trigger"])["spool:undo-toast"]
+        self.assertEqual(toast["url"], reverse("restore_play"))
+        return resp, toast
+
+    def test_undo_after_remove_last_brings_back_the_same_play(self):
+        from .models import PushRecord
+
+        ep, _ = Episode.objects.get_or_create(title=self.show, season=1, episode=2)
+        when = timezone.now() - timedelta(days=40, hours=3)
+        older = WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=when - timedelta(days=1))
+        last = WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=when,
+                                         is_rewatch=True, user_rating=7, source=WatchEvent.Source.choices[0][0])
+        PushRecord.objects.create(profile=self.profile, provider="wetrakr", watch_event=last, status="sent", detail="ok", attempts=1)
+        resp, toast = self._remove_last("episode_unmark_last_watched", [self.show.pk, 1, 2])
+        self.assertIn("Silo S1E2", toast["message"])
+        self.assertFalse(WatchEvent.objects.filter(pk=last.pk).exists())
+        self.assertTrue(WatchEvent.objects.filter(pk=older.pk).exists())
+
+        undo = self.client.post(toast["url"], {"token": toast["token"]})
+        self.assertEqual(undo.status_code, 200)
+        self.assertEqual(undo.json(), {"restored": True, "title": self.show.pk, "kinds": ["watch"], "message": "Play restored"})
+        self.assertEqual(json.loads(undo["HX-Trigger"])["spool:changed"], {"title": self.show.pk, "kinds": ["watch"]})
+        back = WatchEvent.objects.get(pk=last.pk)
+        self.assertEqual((back.episode_id, back.watched_at, back.is_rewatch, back.user_rating, back.source, back.profile_id),
+                         (ep.pk, when, True, 7, last.source, self.profile.pk))
+        push = PushRecord.objects.get(watch_event=back)
+        self.assertEqual((push.provider, push.status, push.detail, push.attempts), ("wetrakr", "sent", "ok", 1))
+        # Undo twice: still one copy.
+        self.assertEqual(self.client.post(toast["url"], {"token": toast["token"]}).status_code, 200)
+        self.assertEqual(self.plays(episode=ep), 2)
+
+    def test_undo_for_a_movie_play(self):
+        when = timezone.now() - timedelta(days=3)
+        event = WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=when, user_rating=9)
+        _, toast = self._remove_last("title_unmark_last_watched", [self.movie.pk])
+        self.assertEqual(toast["message"], "Removed the last play of Heat")
+        self.assertEqual(self.plays(title=self.movie), 0)
+        self.client.post(toast["url"], {"token": toast["token"]})
+        back = WatchEvent.objects.get(pk=event.pk)
+        self.assertEqual((back.watched_at, back.user_rating), (when, 9))
+
+    def test_undo_only_restores_your_own_play(self):
+        event = WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=timezone.now())
+        _, toast = self._remove_last("title_unmark_last_watched", [self.movie.pk])
+        other = User.objects.create_user("other-undo", password="pass12345")
+        Profile.objects.create(user=other, display_name="Other")
+        self.client.force_login(other)
+        resp = self.client.post(toast["url"], {"token": toast["token"]})
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["restored"], False)
+        self.assertFalse(WatchEvent.objects.filter(pk=event.pk).exists())
+        # A changed token is refused too.
+        self.client.force_login(self.profile.user)
+        bad = self.client.post(toast["url"], {"token": toast["token"][:-2] + "xx"})
+        self.assertEqual(bad.status_code, 400)
+        self.assertFalse(WatchEvent.objects.filter(pk=event.pk).exists())
+
+    def test_nothing_to_remove_offers_no_undo(self):
+        resp = self.client.post(reverse("title_unmark_last_watched", args=[self.movie.pk]), {}, **self.HX)
+        self.assertNotIn("spool:undo-toast", json.loads(resp["HX-Trigger"]))
+        # A plain form (no HTMX) has no toast to show it in.
+        WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=timezone.now())
+        resp = self.client.post(reverse("title_unmark_last_watched", args=[self.movie.pk]), {})
+        self.assertEqual(resp.status_code, 302)
+        self.assertNotIn("spool:undo-toast", resp.get("HX-Trigger", ""))
+
+    def test_instant_controls_are_marked_and_every_page_has_the_failure_toast(self):
+        self.watch(self.movie)
+        html = self.get(self.movie)
+        for marker in ('data-opt="again"', 'data-opt="remove-last"', 'data-opt="rate"', 'data-opt="list"',
+                       'id="failed-toast-tpl"', "Couldn't save that", "Try again", "js/actions."):
+            self.assertIn(marker, html)
+        self.assertIn('hx-sync="this:queue last" data-opt="rate"', html)
+        show = self.get(self.show)
+        self.assertIn('data-opt="mark"', show)
+
+
 class UnreleasedMovieUnmark0210_4Tests(TitleTilesBase):
     """0.210.4: unmarking a watched movie that isn't out yet goes straight back to "Add to list", no reload."""
 

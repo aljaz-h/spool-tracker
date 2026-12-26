@@ -167,6 +167,7 @@ urlpatterns = [
         name="title_preview_send_recommendation",
     ),
     path("history/", views.history, name="history"),
+    path("plays/restore/", views.restore_play, name="restore_play"),
     path("profile/<int:profile_id>/history/", views.history, name="member_history"),
     path("history/bulk-delete/", views.history_bulk_delete, name="history_bulk_delete"),
     path("history/delete-episode/<int:event_id>/", views.history_delete_episode, name="history_delete_episode"),

@@ -36,10 +36,10 @@
           {% if watch_count %}
             <span class="atile atile-green">{% icon "check" %}<span>Watched{% if watch_count > 1 %} &times;{{ watch_count }}{% endif %}</span></span>
             <button type="button" class="atile"
-              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this">{% icon "rotate-ccw" %}<span>Watch again</span></button>
+              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this" data-opt="again">{% icon "rotate-ccw" %}<span>Watch again</span></button>
           {% else %}
             <button type="button" class="atile atile-next"
-              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this">{% icon "check" %}<span>Mark watched</span></button>
+              hx-post="{% url 'episode_mark_watched' title.pk season ep.episode_number %}" hx-vals='{"when": "now", "oob": "0"}' hx-swap="none" hx-disabled-elt="this" data-opt="mark">{% icon "check" %}<span>Mark watched</span></button>
           {% endif %}
           <a class="atile" href="{% url 'title_detail' title.pk %}?season={{ season }}#episode-{{ season }}-{{ ep.episode_number }}">{% icon "list" %}<span>All episodes</span></a>
         </div>

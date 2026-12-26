@@ -110,6 +110,7 @@
   {% endcomment %}
   <script defer src="{% static 'js/ui-controls.js' %}"></script>
   <script defer src="{% static 'js/live.js' %}"></script>
+  <script defer src="{% static 'js/actions.js' %}"></script>
   <script defer src="{% static 'vendor/alpine-focus.js' %}"></script>
   <script defer src="{% static 'vendor/alpinejs.js' %}"></script>
   <script>
@@ -623,6 +624,8 @@
 
   {% include "tracker/partials/toasts.html" %}
   {# The Undo toast after removing a title from a list (ui-controls.js, spool:undo-toast). #}
+  {# 0.211.0: a change that could not be saved (static/js/actions.js). #}
+  <template id="failed-toast-tpl"><div data-toast role="alert" class="spool-toast ui-toast"><span class="toast-icon text-error" aria-hidden="true">{% icon "triangle-alert" "w-6 h-6" %}</span><div class="toast-body">Couldn't save that</div><button type="button" class="ui-toast-action" data-toast-retry>Try again</button><button type="button" class="toast-close" aria-label="Dismiss">{% icon "x" "ico-sm w-4 h-4" %}</button></div></template>
   <template id="undo-toast-tpl"><div data-toast role="status" class="spool-toast ui-toast"><span class="toast-icon text-ink-dim" aria-hidden="true">{% icon "check" "w-6 h-6" %}</span><div class="toast-body" data-toast-text></div><button type="button" class="ui-toast-action" data-toast-undo>Undo</button><button type="button" class="toast-close" aria-label="Dismiss">{% icon "x" "ico-sm w-4 h-4" %}</button></div></template>
   {% if active_profile %}{% include "tracker/partials/search_overlay.html" %}{% endif %}
 

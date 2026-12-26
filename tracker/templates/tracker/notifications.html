@@ -122,7 +122,7 @@
                 {% endif %}
                 {% if not n.read %}
                   <span class="sr-only">Unread.</span>
-                  <form method="post" action="{% url 'mark_notification_read' n.pk %}" hx-post="{% url 'mark_notification_read' n.pk %}" hx-swap="none">
+                  <form method="post" action="{% url 'mark_notification_read' n.pk %}" hx-post="{% url 'mark_notification_read' n.pk %}" hx-swap="none" data-opt="notif-read">
                     {% csrf_token %}
                     <input type="hidden" name="next" value="{{ request.get_full_path }}">
                     <button type="submit" title="Dismiss" aria-label="Dismiss notification" class="ntf-dismiss is-small">{% icon "x" "w-3.5 h-3.5" %}</button>

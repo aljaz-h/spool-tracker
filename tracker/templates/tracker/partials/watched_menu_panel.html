@@ -13,7 +13,7 @@
 
 <button
   type="button"
-  hx-post="{% url 'title_mark_watched' title.pk %}"
+  hx-post="{% url 'title_mark_watched' title.pk %}" data-opt="again"
   hx-target="closest div.relative"
   hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
   class="menu-opt"
@@ -22,7 +22,7 @@
 
 <button
   type="button"
-  hx-post="{% url 'title_unmark_last_watched' title.pk %}"
+  hx-post="{% url 'title_unmark_last_watched' title.pk %}" data-opt="remove-last"
   hx-target="closest div.relative"
   hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
   class="menu-opt is-danger"

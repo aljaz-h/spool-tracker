@@ -11,5 +11,5 @@
   hx-post="{% url 'episode_mark_watched' title.pk next_ep.season next_ep.episode %}"
   hx-vals='{"when": "now", "id_suffix": "-hero"}'
   hx-swap="none"
-  hx-disabled-elt="this"
+  hx-disabled-elt="this" data-opt="mark"
 >{% icon "check" %}<span>Mark {% epcode next_ep.season next_ep.episode plain=True %} watched</span></button></span>{% endif %}</span>
