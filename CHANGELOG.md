@@ -8,6 +8,35 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+## [0.210.0] - 2026-12-26
+
+### Added
+- New notifications, each with its own switch in Settings, Notifications:
+  a new season of a show you watch ("Season 3 of X starts Mar 4"), a title
+  on your watchlist now on one of your streaming services ("X is now on
+  Netflix", subscription services only, checked every 3 days), and titles
+  someone added to a shared list you're on (grouped over 30 minutes).
+  Streaming data comes from JustWatch through TMDB, credited on the title
+  page and in the footer.
+- Undo after removing a title from a list: the toast stays 8 seconds and
+  puts the title back in its old place, with its old date and who added it.
+- A short message (up to 160 characters) with a recommendation. A mystery
+  recommendation keeps it hidden until it is opened.
+- My schedule accepts free time past midnight, such as 22:00 to 01:00, for
+  the usual window and for single days. The time belongs to the evening it
+  starts on, everywhere: the week, Tonight, Tonight at home, the finish
+  line and Who's watching tonight.
+- Exact air times for anime that only had a date, from AniList's airing
+  schedule (once a night, no key, matched by MyAnimeList id only).
+
+### Changed
+- Home, Movies/TV/Anime and title page heroes are a little taller, and the
+  picture fades into the page instead of stopping at an edge.
+- Badges no longer pop up for old plays brought in by an import or a sync
+  (older than 48 hours); they are counted quietly.
+- Home loads faster with a big history (Continue watching reads the saved
+  show details in one go).
+
 ## [0.209.1] - 2026-12-26
 
 ### Changed
