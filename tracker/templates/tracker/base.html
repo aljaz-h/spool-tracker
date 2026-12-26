@@ -1,4 +1,4 @@
-{% load static badges_ui ui %}
+{% load static badges_ui ui icons %}
 <!doctype html>
 <html lang="en" data-theme="spool">
 <head>
@@ -618,6 +618,8 @@
   </dialog>
 
   {% include "tracker/partials/toasts.html" %}
+  {# The Undo toast after removing a title from a list (ui-controls.js, spool:undo-toast). #}
+  <template id="undo-toast-tpl"><div data-toast role="status" class="spool-toast ui-toast"><span class="toast-icon text-ink-dim" aria-hidden="true">{% icon "check" "w-6 h-6" %}</span><div class="toast-body" data-toast-text></div><button type="button" class="ui-toast-action" data-toast-undo>Undo</button><button type="button" class="toast-close" aria-label="Dismiss">{% icon "x" "ico-sm w-4 h-4" %}</button></div></template>
   {% if active_profile %}{% include "tracker/partials/search_overlay.html" %}{% endif %}
 
   {# Badge detail popup (opened from the Badges page, a toast or a profile card) and the unlock toasts / level-up popup. #}

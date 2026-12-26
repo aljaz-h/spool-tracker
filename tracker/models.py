@@ -1269,6 +1269,9 @@ class Recommendation(models.Model):
     # icon on an opened blind rec). Irrelevant once is_blind is False.
     is_blind = models.BooleanField(default=False)
     revealed = models.BooleanField(default=False)
+    # The sender's optional note ("Add a message"), plain text. Only the
+    # sender and the recipient see it; hidden on a mystery one until opened.
+    message = models.CharField(max_length=160, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     # A reply is deliberately independent of status - "interested!" doesn't
     # mean watched yet, and the recipient not getting around to it for a

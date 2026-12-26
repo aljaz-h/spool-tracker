@@ -8,7 +8,15 @@ from . import notifications
 from .models import Notification, Recommendation, WatchEvent
 
 
-def send(from_profile, to_profile, title, is_blind=False):
+MESSAGE_MAX = 160
+
+
+def clean_message(raw):
+    """The optional note: one line of plain text, at most MESSAGE_MAX."""
+    return " ".join(str(raw or "").split())[:MESSAGE_MAX]
+
+
+def send(from_profile, to_profile, title, is_blind=False, message=""):
     """The 'Recommend to' card's one write action - shared by the real
     title_detail page (send_recommendation) and the not-yet-tracked
     preview page (title_preview_send_recommendation), so both notify the
@@ -27,8 +35,14 @@ def send(from_profile, to_profile, title, is_blind=False):
     straight to the title page whenever a notification carries a title,
     which would give it away instantly otherwise.
 
+    message: the optional "Add a message" note (clean_message). Sending again
+    while one is pending never changes the first one's message, and a
+    mystery recommendation's notification leaves it out (it can give the
+    title away) - the card shows it once opened.
+
     Returns "already_watched" when nothing was sent because a recipient who
     shares their activity has watched it (Q14), else "sent"."""
+    message = clean_message(message)
     if WatchEvent.objects.filter(profile=to_profile, title=title).exists():
         if not to_profile.share_activity:
             # A recipient who keeps their activity private must look the
@@ -45,6 +59,7 @@ def send(from_profile, to_profile, title, is_blind=False):
                     title=title,
                     status=Recommendation.Status.WATCHED,
                     is_blind=is_blind,
+                    message=message,
                 )
             # Looks like any other send to the sender (no watch state leaks).
             return "sent"
@@ -56,7 +71,7 @@ def send(from_profile, to_profile, title, is_blind=False):
         to_profile=to_profile,
         title=title,
         status=Recommendation.Status.PENDING,
-        defaults={"is_blind": is_blind},
+        defaults={"is_blind": is_blind, "message": message},
     )
     if not created:
         return "sent"
@@ -72,9 +87,16 @@ def send(from_profile, to_profile, title, is_blind=False):
                 to_profile,
                 Notification.Kind.RECOMMENDATION_RECEIVED,
                 title=title,
-                message=f"{from_profile.display_name} recommended: {title.name}",
+                message=_with_note(f"{from_profile.display_name} recommended: {title.name}", message),
             )
     return "sent"
+
+
+def _with_note(text, message):
+    if not message:
+        return text
+    full = f"{text} \u201c{message}\u201d"
+    return full if len(full) <= 255 else full[:254] + "\u2026\u201d"
 
 
 def mark_title_watched(profile, title):

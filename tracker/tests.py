@@ -48575,3 +48575,192 @@ class NowStreamingNotificationTests(TestCase):
 
         call_command("bootstrap_periodic_tasks", stdout=io.StringIO())
         self.assertTrue(PeriodicTask.objects.filter(task="tracker.tasks.check_streaming_availability", enabled=True).exists())
+
+
+# ---------------------------------------------------------------- 0.210.0 Part 2: undo, messages, quiet badges
+
+from django.core import signing as _signing  # noqa: E402
+
+from tracker import badges as _badges  # noqa: E402
+from tracker.models import ProfileBadgeTier, ProfileLevelUp  # noqa: E402
+
+
+class UndoRemoveFromListTests(TestCase):
+    def setUp(self):
+        self.owner = _p1_profile("Owner")
+        self.maja = _p1_profile("Maja")
+        self.lst = WatchList.objects.create(profile=self.owner, name="Movie night", is_shared=True)
+        self.lst.editors.add(self.maja)
+        self.titles = [Title.objects.create(media_type=MediaType.MOVIE, name=f"Film {i}", year=2020) for i in range(3)]
+        self.added_at = _tz.now() - timedelta(days=40)
+        for pos, title in enumerate(self.titles, start=1):
+            WatchListItem.objects.create(watchlist=self.lst, title=title, position=pos, added_by=self.owner)
+        WatchListItem.objects.update(added_at=self.added_at)
+        self.client.login(username="maja", password="pass12345")
+
+    def remove(self, title, target="list-items"):
+        resp = self.client.post(
+            reverse("remove_from_list", args=[self.lst.pk]), {"title_id": title.pk},
+            HTTP_HX_REQUEST="true", HTTP_HX_TARGET=target,
+        )
+        events = json.loads(resp["HX-Trigger"])
+        return resp, events
+
+    def test_removing_answers_with_the_undo_toast_and_undo_restores_everything(self):
+        resp, events = self.remove(self.titles[1])
+        self.assertIn("list-changed", events)  # the stats strip still reloads
+        toast = events["spool:undo-toast"]
+        self.assertEqual(toast["message"], "Removed from Movie night")
+        self.assertFalse(WatchListItem.objects.filter(title=self.titles[1]).exists())
+        before = Notification.objects.count()
+        undo = self.client.post(toast["url"], {"token": toast["token"]})
+        self.assertEqual(undo.json(), {"restored": True})
+        item = WatchListItem.objects.get(watchlist=self.lst, title=self.titles[1])
+        self.assertEqual((item.position, item.added_by, item.added_at), (2, self.owner, self.added_at))
+        self.assertEqual(Notification.objects.count(), before)  # never a shared-list notification
+
+    def test_poster_and_title_page_popovers_get_the_toast_too(self):
+        for target in (f"list-popover-{self.titles[0].pk}", f"list-popover-detail-{self.titles[2].pk}"):
+            title = self.titles[0] if "detail" not in target else self.titles[2]
+            _resp, events = self.remove(title, target=target)
+            self.assertIn("spool:undo-toast", events)
+
+    def test_added_again_meanwhile_changes_nothing(self):
+        _resp, events = self.remove(self.titles[0])
+        self.client.post(reverse("add_to_list", args=[self.lst.pk]), {"title_id": self.titles[0].pk})
+        fresh = WatchListItem.objects.get(watchlist=self.lst, title=self.titles[0])
+        undo = self.client.post(events["spool:undo-toast"]["url"], {"token": events["spool:undo-toast"]["token"]})
+        self.assertEqual(undo.json()["restored"], False)
+        again = WatchListItem.objects.get(watchlist=self.lst, title=self.titles[0])
+        self.assertEqual((again.pk, again.added_by, again.added_at), (fresh.pk, self.maja, fresh.added_at))
+
+    def test_edit_rights_are_checked_again_and_the_token_is_personal(self):
+        _resp, events = self.remove(self.titles[0])
+        toast = events["spool:undo-toast"]
+        self.lst.editors.remove(self.maja)
+        self.assertEqual(self.client.post(toast["url"], {"token": toast["token"]}).status_code, 404)
+        self.lst.editors.add(self.maja)
+        self.client.login(username="owner", password="pass12345")
+        self.assertEqual(self.client.post(toast["url"], {"token": toast["token"]}).status_code, 404)
+        self.assertEqual(self.client.post(toast["url"], {"token": "forged"}).status_code, 400)
+        self.assertFalse(WatchListItem.objects.filter(title=self.titles[0]).exists())
+
+    def test_an_old_token_has_expired(self):
+        _resp, events = self.remove(self.titles[0])
+        toast = events["spool:undo-toast"]
+        with patch("tracker.views.UNDO_MAX_AGE", -1):
+            self.assertEqual(self.client.post(toast["url"], {"token": toast["token"]}).status_code, 400)
+
+    def test_nothing_removed_means_no_toast(self):
+        other = Title.objects.create(media_type=MediaType.MOVIE, name="Elsewhere", year=2020)
+        resp = self.client.post(reverse("remove_from_list", args=[self.lst.pk]), {"title_id": other.pk}, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="list-items")
+        self.assertNotIn("spool:undo-toast", resp.get("HX-Trigger", ""))
+
+    def test_the_page_carries_the_toast_template(self):
+        html = self.client.get(reverse("list_detail", args=[self.lst.pk])).content.decode()
+        self.assertIn('id="undo-toast-tpl"', html)
+        self.assertIn("data-toast-undo", html)
+
+
+class RecommendationMessageTests(TestCase):
+    def setUp(self):
+        self.maja = _p1_profile("Maja")
+        self.tom = _p1_profile("Tom")
+        self.other = _p1_profile("Other")
+        self.title = Title.objects.create(media_type=MediaType.MOVIE, name="Dune", year=2021)
+        self.client.login(username="maja", password="pass12345")
+
+    def send(self, message, blind=False):
+        data = {"to_profile_id": self.tom.pk, "message": message}
+        if blind:
+            data["is_blind"] = "on"
+        return self.client.post(reverse("send_recommendation", args=[self.title.pk]), data)
+
+    def test_the_message_is_kept_and_shown_in_the_notification_and_on_the_card(self):
+        self.send("  You'll love\nthe sandworms  ")
+        rec = Recommendation.objects.get()
+        self.assertEqual(rec.message, "You'll love the sandworms")
+        note = Notification.objects.get(profile=self.tom)
+        self.assertEqual(note.message, "Maja recommended: Dune \u201cYou'll love the sandworms\u201d")
+        self.client.login(username="tom", password="pass12345")
+        self.assertContains(self.client.get(reverse("dashboard")), "You&#x27;ll love the sandworms")
+        self.client.login(username="other", password="pass12345")
+        self.assertNotContains(self.client.get(reverse("dashboard")), "sandworms")
+
+    def test_at_most_160_characters_of_plain_text(self):
+        self.send("<b>" + "x" * 300)
+        self.assertEqual(len(Recommendation.objects.get().message), 160)
+        self.client.login(username="tom", password="pass12345")
+        html = self.client.get(reverse("dashboard")).content.decode()
+        self.assertIn("&lt;b&gt;xxx", html)
+
+    def test_a_mystery_hides_it_until_opened(self):
+        self.send("Its the one with the desert", blind=True)
+        note = Notification.objects.get(profile=self.tom)
+        self.assertNotIn("desert", note.message)
+        rec = Recommendation.objects.get()
+        self.client.login(username="tom", password="pass12345")
+        self.assertNotContains(self.client.get(reverse("dashboard")), "desert")
+        self.client.post(reverse("reveal_recommendation", args=[rec.pk]))
+        self.assertContains(self.client.get(reverse("dashboard")), "desert")
+
+    def test_sending_again_while_pending_keeps_the_first_message(self):
+        self.send("first")
+        self.send("second")
+        self.assertEqual(list(Recommendation.objects.values_list("message", flat=True)), ["first"])
+        self.assertEqual(Notification.objects.filter(profile=self.tom).count(), 1)
+
+    def test_the_recommend_controls_carry_the_field(self):
+        html = self.client.post(reverse("send_recommendation", args=[self.title.pk]), {"to_profile_id": self.other.pk, "all": "1"}).content.decode()
+        self.assertIn('id="recommend-message"', html)
+        self.assertIn('maxlength="160"', html)
+        self.assertIn("#recommend-blind-toggle, #recommend-message", html)
+
+
+class QuietOldPlayBadgeTests(TestCase):
+    def setUp(self):
+        self.profile = _p1_profile("Importer")
+        Profile.objects.filter(pk=self.profile.pk).update(badge_level_seen=1)  # past the silent first backfill
+        self.profile.refresh_from_db()
+        self.now = _tz.now()
+
+    def movies(self, n, watched_at, start=0):
+        for i in range(start, start + n):
+            title = Title.objects.create(media_type=MediaType.MOVIE, name=f"M{i}", year=2000)
+            WatchEvent.objects.create(profile=self.profile, title=title, watched_at=watched_at)
+
+    def tier(self):
+        return ProfileBadgeTier.objects.filter(profile=self.profile, badge_key="projectionist", tier=1).first()
+
+    def test_old_imported_plays_award_quietly(self):
+        self.movies(12, self.now - timedelta(days=900))
+        _badges.settle_imported_plays(self.profile, now=self.now)
+        self.profile.refresh_from_db()
+        _badges.ensure_fresh(self.profile)
+        tier = self.tier()
+        self.assertTrue(tier.notified)
+        self.assertIsNone(tier.earned_at)  # no feed post
+        self.assertFalse(ProfileBadgeTier.objects.filter(profile=self.profile, notified=False).exists())
+        self.assertFalse(ProfileLevelUp.objects.filter(profile=self.profile).exists())
+
+    def test_a_play_from_today_still_unlocks_out_loud(self):
+        self.movies(9, self.now - timedelta(days=900))
+        self.movies(1, self.now - timedelta(hours=2), start=9)
+        _badges.settle_imported_plays(self.profile, now=self.now)
+        self.assertIsNone(self.tier())  # the old plays alone don't reach it
+        self.profile.refresh_from_db()
+        _badges.ensure_fresh(self.profile)
+        tier = self.tier()
+        self.assertFalse(tier.notified)
+        self.assertIsNotNone(tier.earned_at)
+
+    def test_a_watch_by_hand_is_unchanged(self):
+        self.movies(10, self.now - timedelta(days=900))
+        _badges.ensure_fresh(self.profile)
+        self.assertFalse(self.tier().notified)
+
+    def test_imports_and_syncs_settle_instead_of_only_marking_stale(self):
+        import inspect
+
+        self.assertIn("badges.settle_imported_plays(profile)", inspect.getsource(import_pipeline))
+        self.assertIn("badges.settle_imported_plays(profile)", inspect.getsource(tasks._run_sync))

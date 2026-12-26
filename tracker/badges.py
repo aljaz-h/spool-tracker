@@ -258,13 +258,17 @@ TitleInfo = namedtuple("TitleInfo", "kind runtime year studio country directors 
 class Counts:
     """Every counter for one profile, computed from the history loaded once."""
 
-    def __init__(self, profile):
+    def __init__(self, profile, before=None):
         self.profile = profile
         self.tz = selectors.profile_zoneinfo(profile)
+        self.before = before  # only plays watched before this (settle_imported_plays)
 
     @cached_property
     def rows(self):
-        raw = WatchEvent.objects.filter(profile=self.profile).values_list(
+        events = WatchEvent.objects.filter(profile=self.profile)
+        if self.before is not None:
+            events = events.filter(watched_at__lt=self.before)
+        raw = events.values_list(
             "title_id", "title__media_type", "episode_id", "episode__season", "watched_at", "user_rating"
         )
         return [Row(t, k, e, s, at.astimezone(self.tz), r) for t, k, e, s, at, r in raw]
@@ -446,9 +450,10 @@ class Counts:
         return {badge.key: int(getattr(self, badge.key)()) for badge in BADGES}
 
 
-def compute_counts(profile):
-    """{badge key: running count} for a profile's whole history."""
-    return Counts(profile).all()
+def compute_counts(profile, before=None):
+    """{badge key: running count} for a profile's whole history (or only the
+    plays watched before `before`)."""
+    return Counts(profile, before=before).all()
 
 
 # --- rarity -----------------------------------------------------------------
@@ -522,12 +527,13 @@ def refresh_all():
     return rebuilt
 
 
-def rebuild(profile, quiet=False):
+def rebuild(profile, quiet=False, before=None):
     """Recount the history and award every tier newly reached. Never removes
     one. The first rebuild of a profile backfills silently, and so does a
-    quiet one (refresh_all)."""
+    quiet one (refresh_all, settle_imported_plays). before: count only the
+    plays watched before then."""
     silent = profile.badge_level_seen == 0 or quiet
-    counts = compute_counts(profile)
+    counts = compute_counts(profile, before=before)
     size = household_size()
     holders = tier_holders()
     have = set(ProfileBadgeTier.objects.filter(profile=profile).values_list("badge_key", "tier"))
@@ -560,6 +566,24 @@ def rebuild(profile, quiet=False):
     profile.badge_xp, profile.badges_stale, profile.badges_checked_at = total_xp, False, now
     profile.badge_level_seen = after
     return RebuildResult(new_tiers, before, after, silent)
+
+
+# An imported or synced play older than this was not "earned today".
+OLD_PLAY_AGE = datetime.timedelta(hours=48)
+
+
+def settle_imported_plays(profile, now=None):
+    """After an import or a sync (import_pipeline, tasks._run_sync): whatever
+    the plays older than OLD_PLAY_AGE reach is awarded quietly now - no
+    unlock pop-up, feed post or level-up - and the profile is marked stale so
+    the next page's normal rebuild shows only what the newer plays add on
+    top. Never raises."""
+    now = now or timezone.now()
+    try:
+        rebuild(profile, quiet=True, before=now - OLD_PLAY_AGE)
+    except Exception:
+        logger.exception("Settling imported plays for profile %s failed", profile.pk)
+    mark_stale(profile.pk)
 
 
 def needs_rebuild(profile):

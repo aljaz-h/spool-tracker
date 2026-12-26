@@ -146,7 +146,7 @@ def _run_sync(profile, provider, fetch_and_upsert, direction="pull"):
     if created:
         from . import badges
 
-        badges.mark_stale(profile.pk)
+        badges.settle_imported_plays(profile)
     return created
 
 
