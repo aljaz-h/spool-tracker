@@ -39872,6 +39872,16 @@ class ScheduleStripTests(PlannerTestBase):
             profile=self.profile, title=title, start=start, end=start + timedelta(minutes=minutes), status=status
         )
 
+    def setUp(self):
+        super().setUp()
+        # A fixed Wednesday afternoon: the 23:00 slots below are "tonight"
+        # whatever the real clock says (they used to be yesterday's after
+        # midnight, and today's in UTC but not local time).
+        frozen = _dt.datetime(2026, 10, 28, 15, 0, tzinfo=self.tz)
+        clock = patch("django.utils.timezone.now", return_value=frozen)
+        clock.start()
+        self.addCleanup(clock.stop)
+
     def test_the_strip_shows_real_tonight_and_week_figures_and_no_cards(self):
         from django.utils import timezone as _tz
 
