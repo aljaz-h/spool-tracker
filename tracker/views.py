@@ -3577,6 +3577,10 @@ def title_unmark_watched(request, pk):
     WatchEvent.objects.filter(profile=profile, title=title, episode__isnull=True).delete()
     if request.headers.get("HX-Request"):
         template = _watched_button_template(request)
+        if template == "tracker/partials/title_detail_watched_button.html" and (
+            body := _unreleased_movie_unmarked_oob(request, profile, title)
+        ) is not None:
+            return HttpResponse(body + _history_card_oob(request, profile, title))
         response = render(
             request, template, {"title": title, "watched": selectors.title_watched(profile, title), "watch_count": 0}
         )
@@ -3718,6 +3722,10 @@ def title_unmark_last_watched(request, pk):
     watch_count = selectors.plain_watch_count(profile, title)
     if request.headers.get("HX-Request"):
         template = _watched_button_template(request)
+        if template == "tracker/partials/title_detail_watched_button.html" and not watch_count and (
+            body := _unreleased_movie_unmarked_oob(request, profile, title)
+        ) is not None:
+            return HttpResponse(body + _history_card_oob(request, profile, title))
         response = render(
             request,
             template,
@@ -6030,11 +6038,7 @@ def _render_poster_actions(request, profile, title):
     )
 
 
-def _render_title_detail_list_popover(request, profile, title):
-    """Same fragment as _render_poster_actions, just the title detail
-    page's own pill-styled popover (title_detail_list_popover.html) - see
-    that template's docstring for why it needs a separate id prefix/
-    dispatch instead of reusing the grid one directly."""
+def _title_detail_list_popover_context(profile, title):
     my_lists = selectors.addable_lists(profile)
     in_list_ids = set(
         WatchListItem.objects.filter(watchlist__in=[wl.pk for wl in my_lists], title=title).values_list("watchlist_id", flat=True)
@@ -6047,10 +6051,33 @@ def _render_title_detail_list_popover(request, profile, title):
         except Exception:
             details = None
         list_main = _awaiting_release(True, details, 0)
-    return render(
-        request,
-        "tracker/partials/title_detail_list_popover.html",
-        {"title": title, "my_lists": my_lists, "in_list_ids": in_list_ids, "list_main": list_main},
+    return {"title": title, "my_lists": my_lists, "in_list_ids": in_list_ids, "list_main": list_main}
+
+
+def _render_title_detail_list_popover(request, profile, title):
+    """Same fragment as _render_poster_actions, just the title detail
+    page's own pill-styled popover (title_detail_list_popover.html) - see
+    that template's docstring for why it needs a separate id prefix/
+    dispatch instead of reusing the grid one directly."""
+    return render(request, "tracker/partials/title_detail_list_popover.html", _title_detail_list_popover_context(profile, title))
+
+
+def _unreleased_movie_unmarked_oob(request, profile, title):
+    """After the last plain watch of a movie that isn't out yet is removed
+    on its own page, the page goes back to the not-out-yet buttons
+    (views._awaiting_release, mockup 52) without a reload: an empty,
+    hidden stand-in for the Watched button, "Add to list" as the main
+    pill (an out-of-band swap) and no rating button. None when that is
+    not the case, so the caller renders the normal Mark watched button."""
+    if title.media_type != MediaType.MOVIE or selectors.plain_watch_count(profile, title):
+        return None
+    context = _title_detail_list_popover_context(profile, title)
+    if not context["list_main"]:
+        return None
+    return (
+        f'<div class="hidden" id="watched-btn-detail-{title.pk}"></div>'
+        + render_to_string("tracker/partials/title_detail_list_popover.html", {**context, "oob": True}, request=request)
+        + f'<div id="rating-tile-{title.pk}" hx-swap-oob="delete"></div>'
     )
 
 
@@ -7448,7 +7475,10 @@ def _settings_tab_alias_redirect(request):
     params["tab"] = tab
     if logs_tab:
         params["logs_tab"] = logs_tab
-    url = f"{request.path}?{params.urlencode()}"
+    # Built from the settings route, never from request.path (CodeQL #21).
+    # /profile/ and /admin-dashboard/ render the same settings page, and the
+    # ?tab= in the address picks the tab, so they all land in the same place.
+    url = f"{reverse('settings')}?{params.urlencode()}"
     return redirect(url + (f"#{fragment}" if fragment else ""))
 
 

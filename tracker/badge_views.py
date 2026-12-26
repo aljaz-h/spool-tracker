@@ -171,7 +171,9 @@ def badges_page(request):
             "hidden_title": f"{target.display_name} keeps their badges private.",
             "data": data,
             "filters": [{"label": label, "url": link(filter=key), "active": key == flt} for key, label in FILTERS],
-            "sorts": [{"label": label, "url": link(sort=key), "active": key == sort} for key, label in SORTS],
+            # The sort menu carries plain sort names; the page builds the address
+            # itself (CodeQL #26), and the view above still accepts only SORTS.
+            "sorts": [{"label": label, "key": key, "active": key == sort} for key, label in SORTS],
             "filter": flt,
             "household": Profile.objects.order_by("display_name"),
             "vh": viewing.header(request, "badges", me, target),

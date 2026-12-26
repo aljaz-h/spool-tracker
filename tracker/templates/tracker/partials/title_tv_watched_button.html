@@ -54,7 +54,7 @@ once show_completed is actually true.
     aria-haspopup="true"
     class="atile tl-status {% if progress.status == "dropped" %}is-dropped{% elif watch_count == 0 %}is-idle{% elif done %}atile-green{% else %}atile-primary{% endif %}"
     :class="open && 'ring-2 ring-white/40'"
-  >{% if progress.status == "dropped" %}{% icon "x" %}<span>Dropped</span>{% elif watch_count == 0 %}<span>Not started</span>{% elif done %}{% icon "check" %}<span>{% if progress_state == "caught_up" %}Caught up{% else %}Finished{% endif %}</span>{% else %}{% icon "play-fill" %}<span>Watching</span>{% endif %}{% icon "chevron-down" "tl-chev" %}</button>
+  >{% if progress.status == "dropped" %}{% icon "x" %}<span>Dropped</span>{% elif watch_count == 0 %}<span>Not started</span>{% elif done %}{% icon "check" %}<span>{% if progress_state == "caught_up" %}Caught up{% else %}Finished{% if watch_count > 1 %}<span class="tl-times"> {{ watch_count }} times</span>{% endif %}{% endif %}</span>{% else %}{% icon "play-fill" %}<span>Watching</span>{% endif %}{% icon "chevron-down" "tl-chev" %}</button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"

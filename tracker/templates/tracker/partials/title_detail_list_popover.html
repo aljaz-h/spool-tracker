@@ -1,5 +1,5 @@
 {% load icons tracker_extras %}
-{# context: title (Title), my_lists (list of WatchList), in_list_ids (set of watchlist pk), list_main (bool: a movie not out yet and not watched, views._awaiting_release - then this is the main button, an amber "Add to list" pill, grey "On 1 list" once it is on one) #}
+{# context: title (Title), my_lists (list of WatchList), in_list_ids (set of watchlist pk), oob (bool, optional - appended to another response as an hx-swap-oob fragment, see views._unreleased_movie_unmarked_oob), list_main (bool: a movie not out yet and not watched, views._awaiting_release - then this is the main button, an amber "Add to list" pill, grey "On 1 list" once it is on one) #}
 {# 0.210.3 (mockup 52): otherwise a round 44px icon button, amber when the title is on a list, named by aria-label and a tooltip. #}
 {% comment %}
 Same fixed/getBoundingClientRect() popover as poster_card_list_popover.html
@@ -10,7 +10,7 @@ one. "list-popover-detail-" (not "list-popover-") is its own id prefix so
 views.add_to_list/remove_from_list re-render this template, not the grid
 one, after a click - see views._render_title_detail_list_popover.
 {% endcomment %}
-<div class="relative flex-1 min-w-0" id="list-popover-detail-{{ title.pk }}" x-data="{
+<div class="relative flex-1 min-w-0" id="list-popover-detail-{{ title.pk }}"{% if oob %} hx-swap-oob="outerHTML"{% endif %} x-data="{
   open: false,
   togglePanel(button) {
     this.open = !this.open;
