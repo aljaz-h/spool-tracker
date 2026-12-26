@@ -25,6 +25,9 @@ COPY requirements.txt .
 # Downloads stay in a build cache, so a change to requirements.txt only
 # fetches what is new instead of every package again.
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
+# Test image only: lets the parallel runner report a failing test's
+# traceback instead of aborting the whole run on the first failure.
+RUN --mount=type=cache,target=/root/.cache/pip pip install tblib==3.1.0
 COPY . .
 COPY --from=css /app/static/dist/app.css ./static/dist/app.css
 RUN DJANGO_SECRET_KEY=build-only python manage.py collectstatic --noinput -v 0

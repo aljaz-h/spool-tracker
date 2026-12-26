@@ -16,8 +16,8 @@
       <button type="button" class="cw-btn" hx-post="{% url 'content_warnings_retry' cw.kind cw.tmdb_id %}">Try again</button>
     </div>
   {% else %}
-    <div class="cw-skel" aria-hidden="true">
-      {% for i in "123" %}<div class="cw-skel-row"><span></span><span></span><span></span><span></span></div>{% endfor %}
+    <div class="cw-open cw-skel" aria-hidden="true">
+      <div class="cw-tiles">{% for i in "123456" %}<div class="cw-tile"><span></span><span></span></div>{% endfor %}</div>
     </div>
     <span class="sr-only" role="status">Getting the warnings</span>
     {% if polling %}<div hx-get="{% url 'content_warnings_view' cw.kind cw.tmdb_id %}?poll={{ poll_next }}" hx-trigger="load delay:{{ poll_every }}s" hx-target="#cw-tile" hx-swap="outerHTML"></div>{% endif %}

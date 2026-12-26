@@ -1957,11 +1957,30 @@ def _air_day(details):
     return day.strftime("%A") + "s"
 
 
-def _age_summary(details):
-    """The Age ratings tab's summary strip: the US rating ("Where you are"),
-    the rating in the movie's first production country ("Original"), the
-    rating most countries give with its share, a distribution bar of every
-    rating, and how many countries rated it. None when TMDB has no ratings."""
+# Ratings without a number that certainly mean every age. Anything else
+# without a number counts as "Other" rather than a guess.
+_ALL_AGES_RATINGS = {"G", "U", "TP", "ATP", "AL", "L", "LIVRE", "BTL", "TOUS PUBLICS", "ALL", "ALLE"}
+_AGE_NUMBER = re.compile(r"\d+")
+
+
+def _age_group(rating):
+    """The age a rating stands for: 12, 12+, 12A and K-12 are all 12; 0 and
+    the certain all-ages ratings (G, U, TP, ATP...) are "all"; anything else
+    without a number is "other"."""
+    text = (rating or "").strip()
+    found = _AGE_NUMBER.search(text)
+    if found:
+        age = int(found.group())
+        return "all" if age == 0 else age
+    return "all" if text.upper() in _ALL_AGES_RATINGS else "other"
+
+
+def _age_summary(details, region=None):
+    """The Age ratings tab's summary strip: the rating in the person's own
+    region from Preferences ("Where you are", left out when that country has
+    none), the rating in the movie's first production country ("Original"),
+    and what most countries say, grouped by age - one bar per age with its
+    amount, low to high, the biggest amber. None when TMDB has no ratings."""
     rows = (details or {}).get("age_ratings") or []
     if not rows:
         return None
@@ -1972,15 +1991,22 @@ def _age_summary(details):
     )
     counts = {}
     for r in rows:
-        counts[r["rating"]] = counts.get(r["rating"], 0) + 1
-    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        group = _age_group(r["rating"])
+        counts[group] = counts.get(group, 0) + 1
+    order = lambda group: (0, 0) if group == "all" else (2, 0) if group == "other" else (1, group)
+    ages = sorted(counts, key=order)
+    top = max(ages, key=lambda group: (counts[group], group == "all", -order(group)[1]))
+    label = lambda group: "All" if group == "all" else "Other" if group == "other" else f"{group}+"
     total = len(rows)
     return {
-        "here": by_code.get("US"),
+        "here": by_code.get((region or "").upper()) if region else None,
         "origin": origin,
-        "top": ordered[0][0],
-        "top_pct": round(ordered[0][1] * 100 / total),
-        "bars": [{"rating": k, "count": v, "pct": v * 100 / total} for k, v in ordered],
+        "top": "All ages" if top == "all" else "Other ratings" if top == "other" else f"{top} and up",
+        "top_pct": round(counts[top] * 100 / total),
+        "bars": [
+            {"label": label(group), "count": counts[group], "pct": counts[group] * 100 / total, "top": group == top}
+            for group in ages
+        ],
         "countries": total,
     }
 
@@ -2830,7 +2856,7 @@ def title_detail(request, pk):
         "status_badge": tmdb.status_badge(details["status"]) if details else None,
         "release_info": _release_info(details),
         "air_day": _air_day(details),
-        "age_summary": _age_summary(details),
+        "age_summary": _age_summary(details, region=profile.preferred_region if profile else None),
         "tmdb_pill": _tmdb_pill(details),
         "is_preview": False,
         "preview_media_type": None,
@@ -11014,7 +11040,17 @@ def _cw_render(request, kind, tmdb_id, state, row=None, poll=0, slow=False):
         "attribution": doesthedogdie.ATTRIBUTION,
     }
     if state == "ok" and row is not None:
-        context["groups"] = content_warnings.grouped(row, profile)
+        tiles = content_warnings.tiles(row, profile)
+        context["tiles"] = tiles
+        context["folds"] = [
+            {"key": key, "label": label, "tiles": tiles[field]}
+            for key, label, field in (
+                ("mixed", "Viewers disagree", "mixed"),
+                ("no", "Viewers said no", "said_no"),
+                ("too_few", "Too few answers", "too_few"),
+            )
+            if tiles[field]
+        ]
         context["saved_label"] = content_warnings.saved_label(row)
     elif state == "not_found" and row is not None:
         context["look_again_on"] = content_warnings.look_again_on(row)

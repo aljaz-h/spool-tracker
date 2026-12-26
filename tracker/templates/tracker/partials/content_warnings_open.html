@@ -1,52 +1,82 @@
-{% load icons %}{# The opened warnings (mockup 50). Your topics first, then Yes and Mixed by number of yes answers, then the two closed groups. "Find a topic" only filters what is already on the page. #}
-<div class="cw-open" x-data="{ q: '' }">
+{% load icons %}{# The opened warnings as tiles (mockup 50). Your topics first, then "Viewers said yes" with the group pills, then three folded buttons. Pills, Show all, the folds and Find a topic all work on what is already in the page (window.cwOpen in ui-controls.js): 0 requests. #}
+<div class="cw-open" x-data="cwOpen({{ tiles.limit }}, {{ tiles.phone_limit }})">
   <div class="cw-head">
     <h2 class="cw-title">Content warnings</h2>
-    <label class="cw-find">{% icon "search" "w-4 h-4" %}<input type="search" x-model="q" placeholder="Find a topic" aria-label="Find a topic" autocomplete="off"></label>
+    <label class="cw-find max-sm:hidden">{% icon "search" "w-4 h-4" %}<input type="search" x-model="q" placeholder="Find a topic" aria-label="Find a topic" autocomplete="off"></label>
     <button type="button" class="cw-btn" hx-get="{% url 'content_warnings_view' cw.kind cw.tmdb_id %}?view=closed"><span class="max-sm:hidden">Hide warnings</span><span class="sm:hidden">Hide</span></button>
   </div>
+  <label class="cw-find is-wide sm:hidden">{% icon "search" "w-4 h-4" %}<input type="search" x-model="q" placeholder="Find a topic" aria-label="Find a topic" autocomplete="off"></label>
 
-  <section class="cw-sec">
+  {# Find a topic: every topic, also folded and not yet shown ones, as one set of tiles with the word. #}
+  <section class="cw-sec" x-show="searching" x-cloak aria-live="polite">
     <div class="cw-sec-head">
-      <h3 class="cw-sec-title">Your topics</h3>
-      {% if groups.has_topics %}<span class="cw-sec-note">{{ groups.yours_flagged }} flagged in this {% if cw.is_show %}show{% else %}movie{% endif %}</span>{% endif %}
-      <button type="button" class="cw-link" hx-get="{% url 'content_warnings_topics' cw.kind cw.tmdb_id %}?open=1">{% if groups.has_topics %}Change{% else %}Choose{% endif %}</button>
+      <h3 class="cw-sec-title">Matching topics</h3>
+      <span class="cw-sec-note" x-text="hits === 1 ? '1 topic' : hits + ' topics'"></span>
     </div>
-    {% if groups.yours %}
-      <ul class="cw-list">{% for t in groups.yours %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
-    {% elif groups.has_topics %}
-      <p class="cw-empty">Nobody has answered about your topics {% if cw.is_show %}in this show{% else %}in this movie{% endif %} yet.</p>
-    {% else %}
-      <p class="cw-empty">Choose the topics you care about and they show first, in every movie and show. Only you can see them.</p>
-    {% endif %}
+    <ul class="cw-tiles" data-list="all">
+      {% for t in tiles.yours %}{% include "tracker/partials/content_warnings_row.html" with word=True %}{% endfor %}
+      {% for t in tiles.yes %}{% include "tracker/partials/content_warnings_row.html" with word=True %}{% endfor %}
+      {% for t in tiles.mixed %}{% include "tracker/partials/content_warnings_row.html" with word=True %}{% endfor %}
+      {% for t in tiles.said_no %}{% include "tracker/partials/content_warnings_row.html" with word=True %}{% endfor %}
+      {% for t in tiles.too_few %}{% include "tracker/partials/content_warnings_row.html" with word=True %}{% endfor %}
+    </ul>
+    <p class="cw-empty" x-show="hits === 0">No topic matches "<span x-text="q.trim()"></span>".</p>
   </section>
 
-  {% if groups.also %}
-    <section class="cw-sec">
-      <div class="cw-sec-head">
-        <h3 class="cw-sec-title">{% if groups.has_topics %}Also flagged{% else %}Flagged{% endif %}</h3>
-        <span class="cw-sec-note">{{ groups.also|length }} topic{{ groups.also|length|pluralize }}</span>
+  <div class="cw-open-body" x-show="!searching">
+    {% if tiles.has_topics %}
+      <section class="cw-sec">
+        <div class="cw-sec-head">
+          <h3 class="cw-sec-title">Your topics</h3>
+          <span class="cw-sec-note">{{ tiles.yours_flagged }} flagged in this {% if cw.is_show %}show{% else %}movie{% endif %}</span>
+          <button type="button" class="cw-link" hx-get="{% url 'content_warnings_topics' cw.kind cw.tmdb_id %}?open=1">Change</button>
+        </div>
+        {% if tiles.yours %}
+          <ul class="cw-tiles">{% for t in tiles.yours %}{% include "tracker/partials/content_warnings_row.html" with word=True %}{% endfor %}</ul>
+        {% else %}
+          <p class="cw-empty">Nobody has answered about your topics {% if cw.is_show %}in this show{% else %}in this movie{% endif %} yet.</p>
+        {% endif %}
+      </section>
+    {% else %}
+      <div class="cw-choose">
+        <p>Pick the topics you care about and they'll show first.</p>
+        <button type="button" class="cw-btn" hx-get="{% url 'content_warnings_topics' cw.kind cw.tmdb_id %}?open=1">Choose topics</button>
       </div>
-      <ul class="cw-list">{% for t in groups.also %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
-    </section>
-  {% endif %}
+    {% endif %}
 
-  {% if groups.said_no or groups.too_few %}
-    <div class="cw-folds">
-      {% if groups.said_no %}
-        <details class="cw-fold">
-          <summary>{% icon "check" "w-4 h-4" %}<span class="cw-fold-name">Viewers said no</span><span class="cw-fold-count">{{ groups.said_no|length }} topic{{ groups.said_no|length|pluralize }}</span>{% icon "chevron-down" "w-4 h-4 cw-fold-chev" %}</summary>
-          <ul class="cw-list">{% for t in groups.said_no %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
-        </details>
-      {% endif %}
-      {% if groups.too_few %}
-        <details class="cw-fold">
-          <summary>{% icon "users" "w-4 h-4" %}<span class="cw-fold-name">Too few answers to say</span><span class="cw-fold-count">{{ groups.too_few|length }} topic{{ groups.too_few|length|pluralize }}</span>{% icon "chevron-down" "w-4 h-4 cw-fold-chev" %}</summary>
-          <ul class="cw-list">{% for t in groups.too_few %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
-        </details>
-      {% endif %}
-    </div>
-  {% endif %}
+    {% if tiles.yes %}
+      <section class="cw-sec">
+        <div class="cw-sec-head">
+          <h3 class="cw-sec-title">Viewers said yes</h3>
+          <span class="cw-sec-note">{{ tiles.yes|length }} topic{{ tiles.yes|length|pluralize }}</span>
+        </div>
+        {% if tiles.groups %}
+          <div class="cw-pills" role="group" aria-label="Topic groups">
+            <button type="button" class="cw-pill" data-group="" :class="{ 'is-on': group === '' }" :aria-pressed="(group === '').toString()" @click="pick('')">All <span class="cw-pill-n">{{ tiles.yes|length }}</span></button>
+            {% for name, count in tiles.groups %}
+              <button type="button" class="cw-pill" data-group="{{ name }}" :class="{ 'is-on': group === $el.dataset.group }" :aria-pressed="(group === $el.dataset.group).toString()" @click="pick($el.dataset.group)">{{ name }} <span class="cw-pill-n">{{ count }}</span></button>
+            {% endfor %}
+          </div>
+        {% endif %}
+        <ul class="cw-tiles" data-list="yes">{% for t in tiles.yes %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
+        <div class="cw-more-row" x-show="!more.yes && counts.yes > phoneLimit" x-cloak :class="{ 'is-phone-only': counts.yes <= limit }"><button type="button" class="cw-btn" @click="more.yes = true">Show all <span x-text="counts.yes">{{ tiles.yes|length }}</span></button></div>
+      </section>
+    {% endif %}
+
+    {% if folds %}
+      <div class="cw-folds">
+        {% for fold in folds %}
+          <button type="button" class="cw-fold" data-fold="{{ fold.key }}" :class="{ 'is-open': fold === $el.dataset.fold }" :aria-expanded="(fold === $el.dataset.fold).toString()" aria-controls="cw-fold-{{ fold.key }}" @click="toggle($el.dataset.fold)"><span class="cw-fold-name">{{ fold.label }}</span><span class="cw-fold-count">{{ fold.tiles|length }}</span>{% icon "chevron-down" "w-4 h-4 cw-fold-chev" %}</button>
+        {% endfor %}
+      </div>
+      {% for fold in folds %}
+        <div id="cw-fold-{{ fold.key }}" class="cw-fold-panel is-{{ fold.key }}" data-fold="{{ fold.key }}" x-show="fold === $el.dataset.fold" x-cloak>
+          <ul class="cw-tiles" data-list="{{ fold.key }}">{% for t in fold.tiles %}{% include "tracker/partials/content_warnings_row.html" %}{% endfor %}</ul>
+          <div class="cw-more-row" x-show="!more[$el.parentElement.dataset.fold] && counts[$el.parentElement.dataset.fold] > phoneLimit" :class="{ 'is-phone-only': counts[$el.parentElement.dataset.fold] <= limit }"><button type="button" class="cw-btn" @click="more[$el.closest('[data-fold]').dataset.fold] = true">Show all {{ fold.tiles|length }}</button></div>
+        </div>
+      {% endfor %}
+    {% endif %}
+  </div>
 
   <div class="cw-foot">
     <div class="cw-foot-text">
