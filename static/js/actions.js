@@ -432,14 +432,14 @@
     // the episode page's Mark watched, Search's best match.
     mark(rec, elt, cfg) {
       const { wrap, button } = menuOf(elt);
+      const ep = episodeOf(cfg.path);
+      const r = ep && row(ep);
+      const check = r && r.querySelector('.ep-check');
+      // Counted before anything changes: the clicked button may be this row's own check.
+      const before = check ? playsOn(check) : 0;
       closeMenu(wrap);
       showDone(rec, button || elt);
-      const ep = episodeOf(cfg.path);
-      if (ep) {
-        const r = row(ep);
-        const check = r && r.querySelector('.ep-check');
-        rowWatched(rec, ep, (check ? playsOn(check) : 0) + 1);
-      }
+      if (ep) rowWatched(rec, ep, before + 1);
     },
     // Watch again (+1) and Remove last watched (-1), from a watched menu or the episode page.
     again(rec, elt, cfg) { plays(rec, elt, cfg, 1); },

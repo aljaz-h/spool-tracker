@@ -1020,6 +1020,8 @@ class InstantActionsBrowserTests(_LiveCase):
                 page.wait_for_function("() => true")
                 # Before any answer: the row, its check and the season count.
                 self.assertEqual(self._state(page, 1, 3), {"state": "watched", "done": True, "watched": "2"})
+                # A first play shows no "×N" count.
+                self.assertEqual(page.locator('#episodes-panel [data-episode="1-3"] .ep-check-count').count(), 0)
                 self.assertEqual(len(held), 1)
                 self.assertEqual(self._plays(1, 3), 0)
                 held[0].continue_()
