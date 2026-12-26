@@ -53,6 +53,9 @@ class Command(BaseCommand):
         scheduling.ensure_watchlist_stale_task()
         self.stdout.write(self.style.SUCCESS("Confirmed the nightly watchlist time-capsule task."))
 
+        scheduling.ensure_streaming_check_task()
+        self.stdout.write(self.style.SUCCESS("Confirmed the nightly streaming-availability task."))
+
         scheduling.ensure_wrapped_task()
         self.stdout.write(self.style.SUCCESS("Confirmed the daily Wrapped recap task."))
 

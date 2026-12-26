@@ -1137,6 +1137,25 @@ def generate_watchlist_stale_notifications():
 
 
 @shared_task
+def check_streaming_availability():
+    """Nightly beat job: "X is now on Netflix" - see streaming_alerts.py for
+    which titles, how often and who hears about it."""
+    from . import streaming_alerts
+
+    labels = []
+    created, stats = streaming_alerts.run(labels_out=labels)
+    logger.info(
+        "check_streaming_availability: %d notification(s), %d title(s), %d title + %d catalog request(s), %d failed",
+        created, stats["titles"], stats["title_requests"], stats["catalog_requests"], stats["failed"],
+    )
+    _log_system_datalog(
+        DataLog.Action.STREAMING_CHECK, created, labels,
+        detail=f"{stats['titles']} titles checked, {stats['title_requests'] + stats['catalog_requests']} TMDB lookups",
+    )
+    return created
+
+
+@shared_task
 def generate_wrapped_recaps():
     """Daily beat job: makes whichever Wrapped recaps have come due - the
     month and year that just ended, for every profile with Wrapped on. Safe

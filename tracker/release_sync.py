@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 
 from django.utils import timezone
 
+from . import season_alerts
 from .integrations import tmdb, tvmaze
 from .models import Episode, ReleaseSchedule, TitleTvmazeCache
 
@@ -275,6 +276,10 @@ def sync_title_releases(title, skip_tvmaze=False):
             return 0
         if media_type == "movie":
             return _sync_movie_release(title, details)
+        try:
+            season_alerts.check(title, details)
+        except Exception:
+            logger.warning("release_sync: new-season check failed for title=%s", title.pk, exc_info=True)
         return _sync_tv_release(title, tmdb_id, details, skip_tvmaze=skip_tvmaze)
     except Exception:
         logger.warning("release_sync: failed for title=%s", title.pk, exc_info=True)

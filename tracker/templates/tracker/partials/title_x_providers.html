@@ -34,7 +34,8 @@
           <span class="min-w-0 flex-1"><span class="block truncate">{{ p.name }}</span>{% if p.kind %}<span class="block text-[0.8125rem] text-ink-dim">{{ p.kind }}</span>{% endif %}</span>
         {% if p.link %}{% icon "chevron-right" "w-4 h-4 text-ink-dim flex-none" %}<span class="sr-only">(opens TMDB's offers page)</span></a>{% else %}</div>{% endif %}
       {% endfor %}
-    </div>{% endif %}
+    </div>
+    <p class="tl-providers-credit">Streaming data from <a href="https://www.justwatch.com/" target="_blank" rel="noopener">JustWatch</a></p>{% endif %}
   </section>
 {% endif %}
 </div>

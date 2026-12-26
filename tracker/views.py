@@ -62,6 +62,7 @@ from . import (
     list_stats,
     instance_config,
     letterboxd_import,
+    list_alerts,
     notification_prefs,
     notifications,
     planner,
@@ -4664,6 +4665,7 @@ def person_add_unwatched(request, person_id):
     on_list = set(WatchListItem.objects.filter(watchlist=watchlist).values_list("title_id", flat=True))
     position = (WatchListItem.objects.filter(watchlist=watchlist).aggregate(Max("position"))["position__max"] or 0)
     added = 0
+    added_titles = []
     looked_up = 0
     left_over = 0
     for item in unwatched:
@@ -4682,6 +4684,8 @@ def person_add_unwatched(request, person_id):
         WatchListItem.objects.create(watchlist=watchlist, title=title, position=position, added_by=profile)
         on_list.add(title.pk)
         added += 1
+        added_titles.append(title)
+    list_alerts.note_added(watchlist, profile, added_titles)
     if added:
         message = f"Added {added} title{'s' if added != 1 else ''} to {watchlist.name}."
         if left_over:
@@ -4905,7 +4909,9 @@ def title_preview_add_to_list(request, media_type, tmdb_id, list_id):
     title = _get_or_create_preview_title(media_type, tmdb_id)
     if title is None:
         raise Http404
-    WatchListItem.objects.get_or_create(watchlist=watchlist, title=title, defaults={"added_by": profile})
+    _item, created = WatchListItem.objects.get_or_create(watchlist=watchlist, title=title, defaults={"added_by": profile})
+    if created:
+        list_alerts.note_added(watchlist, profile, [title])
     if not request.headers.get("HX-Request"):
         return redirect("title_detail", pk=title.pk)
     return _render_poster_actions(request, profile, title)
@@ -6027,6 +6033,7 @@ def _add_to_list(request, list_id):
     if not request._spool_already_on_list:
         next_position = (WatchListItem.objects.filter(watchlist=watchlist).aggregate(Max("position"))["position__max"] or 0) + 1
         WatchListItem.objects.create(watchlist=watchlist, title=title, position=next_position, added_by=profile)
+        list_alerts.note_added(watchlist, profile, [title])
     hx_target = request.headers.get("HX-Target") or ""
     if hx_target == "recommendations-block":
         return render(request, "tracker/partials/dashboard_recommendations.html", _recommendations_context(profile))

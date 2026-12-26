@@ -1603,6 +1603,15 @@ def get_full_details(media_type, tmdb_id, api_key=None):
             for sn in data.get("seasons") or []
             if sn.get("season_number")
         ],
+        # tv only - {season_number: "YYYY-MM-DD" or None}, specials left out:
+        # season_alerts says "Season 3 starts Mar 4" from it. A separate key
+        # so the (number, count) tuples above keep their shape; read it with
+        # .get(), a details dict cached before this existed has none.
+        "season_air_dates": {} if is_movie else {
+            sn["season_number"]: sn.get("air_date") or None
+            for sn in data.get("seasons") or []
+            if sn.get("season_number")
+        },
         "episode_runtime": None if is_movie else next((m for m in data.get("episode_run_time") or [] if m), None),
         "backdrop_url": f"{BACKDROP_BASE}{backdrop_path}" if backdrop_path else None,
         "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,

@@ -46,6 +46,16 @@ SETTINGS = (
         GROUP_RELEASES, ("upcoming_release",),
     ),
     Setting(
+        "new_season", "New seasons announced",
+        "A show you've watched gets a new season.",
+        GROUP_RELEASES, ("new_season",),
+    ),
+    Setting(
+        "now_streaming", "Now streaming",
+        "A title on your Watchlist arrives on one of your streaming services.",
+        GROUP_RELEASES, ("now_streaming",),
+    ),
+    Setting(
         "digital_release", "Digital releases",
         "A movie on your watchlist becomes available to buy, rent or stream at home.",
         GROUP_RELEASES, ("digital_release",), app=False, push=False,
@@ -54,6 +64,11 @@ SETTINGS = (
         "recommendations", "Recommendations",
         "A housemate recommends something, watches or replies to one of yours.",
         GROUP_SOCIAL, ("recommendation_received", "recommendation_watched", "recommendation_replied"),
+    ),
+    Setting(
+        "list_additions", "Shared lists",
+        "Someone adds titles to a shared list you made or edit.",
+        GROUP_LIBRARY, ("list_additions",), push=False,
     ),
     Setting(
         "watchlist_stale", "Watchlist time capsule",

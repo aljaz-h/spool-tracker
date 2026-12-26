@@ -18333,7 +18333,9 @@ class ActivityViewTemplateTests(TestCase):
         other_user = User.objects.create_user("activityother", password="pass12345")
         Profile.objects.create(user=other_user, display_name="ActivityOther")
         self.show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
-        self.now = timezone.now()
+        # Yesterday at noon: plays minutes apart stay on one day whatever the
+        # real clock says (they split across midnight just after it).
+        self.now = timezone.localtime().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
         self.client.login(username="activityviewer", password="pass12345")
 
     def test_no_expand_chevron_or_alpine_state_on_a_group(self):
@@ -29081,7 +29083,8 @@ class HistoryGroupTileDropdownTests(TestCase):
         user = User.objects.create_user("tiledropdown", password="pass12345")
         self.profile = Profile.objects.create(user=user, display_name="TileDropdown")
         self.show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
-        now = timezone.now()
+        # Yesterday at noon - see ActivityViewTemplateTests.
+        now = timezone.localtime().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
         self.events = []
         for i, epnum in enumerate([1, 2, 3]):
             ep = Episode.objects.create(title=self.show, season=1, episode=epnum)
@@ -48289,3 +48292,286 @@ class ContentWarningsBudgetCacheTests(ContentWarningsTestBase):
         cfg.save()
         self.assertEqual(InstanceConfig.objects.get(pk=cfg.pk).dtdd_month_count, 3)
         self.assertEqual(_cw.usage()["used"], 3)
+
+
+# ---------------------------------------------------------------- 0.210.0 Part 1: notifications
+
+import datetime as _dt210  # noqa: E402
+
+from tracker import list_alerts as _list_alerts  # noqa: E402
+from tracker import notification_prefs as _nprefs  # noqa: E402
+from tracker import season_alerts as _season_alerts  # noqa: E402
+from tracker import streaming_alerts as _streaming  # noqa: E402
+from tracker.models import TitleStreamingCheck  # noqa: E402
+
+
+def _p1_profile(name, push=False, **prefs):
+    user = User.objects.create_user(name.lower(), password="pass12345")
+    profile = Profile.objects.create(user=user, display_name=name, push_notifications_enabled=push, **prefs)
+    if push:
+        profile.set_push_notification_urls("discord://a/b")
+        profile.save(update_fields=["encrypted_push_notification_urls"])
+    return profile
+
+
+class NewNotificationSettingsTests(TestCase):
+    def test_three_new_rows_with_the_asked_defaults(self):
+        rows = {key: (_nprefs.BY_KEY[key].app, _nprefs.BY_KEY[key].push) for key in ("new_season", "now_streaming", "list_additions")}
+        self.assertEqual(rows, {"new_season": (True, True), "now_streaming": (True, True), "list_additions": (True, False)})
+        for kind in ("new_season", "now_streaming", "list_additions"):
+            self.assertIn(kind, push.PUSH_ELIGIBLE_KINDS)
+
+    def test_streaming_row_shows_a_preferences_hint_only_without_services(self):
+        profile = _p1_profile("Hintless")
+        self.client.login(username="hintless", password="pass12345")
+        html = self.client.get(reverse("settings") + "?tab=notifications").content.decode()
+        self.assertIn("New seasons announced", html)
+        self.assertIn("Shared lists", html)
+        self.assertIn("Pick your services in", html)
+        profile.preferred_provider_ids = [8]
+        profile.save(update_fields=["preferred_provider_ids"])
+        html = self.client.get(reverse("settings") + "?tab=notifications").content.decode()
+        self.assertNotIn("Pick your services in", html)
+
+    def test_justwatch_is_credited_in_where_to_watch_and_the_footer(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string("tracker/partials/title_x_providers.html", {"watch_providers": [{"name": "Netflix", "logo_url": None, "kind": "With subscription", "link": ""}]})
+        self.assertIn("Streaming data from", html)
+        self.assertIn("https://www.justwatch.com/", html)
+        _p1_profile("Footer")
+        self.client.login(username="footer", password="pass12345")
+        self.assertContains(self.client.get(reverse("settings")), "https://www.justwatch.com/")
+
+
+class SharedListNotificationTests(TestCase):
+    def setUp(self):
+        self.maja = _p1_profile("Maja")
+        self.owner = _p1_profile("Owner", push=True, notification_prefs={"list_additions": {"push": True}})
+        self.editor = _p1_profile("Editor")
+        self.other = _p1_profile("Other")
+        self.movie_night = WatchList.objects.create(profile=self.owner, name="Movie night", is_shared=True)
+        self.movie_night.editors.add(self.maja, self.editor)
+        self.titles = [Title.objects.create(media_type=MediaType.MOVIE, name=f"Film {i}", year=2020) for i in range(6)]
+        self.client.login(username="maja", password="pass12345")
+
+    def add(self, title):
+        return self.client.post(reverse("add_to_list", args=[self.movie_night.pk]), {"title_id": title.pk})
+
+    def notes(self, profile):
+        return list(Notification.objects.filter(profile=profile, kind=Notification.Kind.LIST_ADDITIONS))
+
+    def test_creator_and_editors_hear_about_it_never_the_adder_or_the_household(self):
+        with patch("tracker.tasks.send_push_notification.delay") as delay:
+            self.add(self.titles[0])
+        self.assertEqual([n.message for n in self.notes(self.owner)], ['Maja added "Film 0" to Movie night'])
+        self.assertEqual(len(self.notes(self.editor)), 1)
+        self.assertEqual(self.notes(self.maja), [])
+        self.assertEqual(self.notes(self.other), [])
+        delay.assert_called_once()  # the owner's push; the editor's push is off by default
+
+    def test_five_titles_in_30_minutes_are_one_notification_and_one_push(self):
+        with patch("tracker.tasks.send_push_notification.delay") as delay:
+            for title in self.titles[:5]:
+                self.add(title)
+            self.add(self.titles[0])  # already on the list: nothing new
+        notes = self.notes(self.owner)
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0].message, "Maja added 5 titles to Movie night")
+        self.assertEqual(notes[0].data["count"], 5)
+        self.assertEqual(delay.call_count, 1)
+
+    def test_a_new_group_starts_after_30_minutes(self):
+        self.add(self.titles[0])
+        Notification.objects.filter(profile=self.owner).update(created_at=_tz.now() - timedelta(minutes=31))
+        self.add(self.titles[1])
+        self.assertEqual(len(self.notes(self.owner)), 2)
+
+    def test_not_for_a_private_list_or_when_nothing_was_added(self):
+        self.movie_night.is_shared = False
+        self.movie_night.save()
+        self.client.login(username="owner", password="pass12345")
+        self.client.post(reverse("add_to_list", args=[self.movie_night.pk]), {"title_id": self.titles[0].pk})
+        self.assertEqual(Notification.objects.filter(kind=Notification.Kind.LIST_ADDITIONS).count(), 0)
+
+    def test_sent_even_when_the_adder_keeps_activity_private(self):
+        self.maja.share_activity = False
+        self.maja.save(update_fields=["share_activity"])
+        self.add(self.titles[0])
+        self.assertEqual(len(self.notes(self.owner)), 1)
+
+    def test_imports_and_automatic_additions_stay_quiet(self):
+        WatchListItem.objects.create(watchlist=self.movie_night, title=self.titles[0])  # what imports/syncs do
+        WatchListItem.objects.get_or_create(watchlist=self.movie_night, title=self.titles[1])
+        self.assertEqual(Notification.objects.filter(kind=Notification.Kind.LIST_ADDITIONS).count(), 0)
+
+    def test_the_discover_list_picker_notifies_too(self):
+        with patch("tracker.views._get_or_create_preview_title", return_value=self.titles[2]):
+            self.client.post(reverse("title_preview_add_to_list", args=["movie", 99, self.movie_night.pk]))
+            self.client.post(reverse("title_preview_add_to_list", args=["movie", 99, self.movie_night.pk]))
+        self.assertEqual([n.message for n in self.notes(self.owner)], ['Maja added "Film 2" to Movie night'])
+
+    def test_a_long_name_falls_back_to_the_count(self):
+        title = Title.objects.create(media_type=MediaType.MOVIE, name="x" * 250, year=2020)
+        _list_alerts.note_added(self.movie_night, self.maja, [title])
+        self.assertEqual(self.notes(self.owner)[0].message, "Maja added a title to Movie night")
+
+
+class NewSeasonNotificationTests(TestCase):
+    def setUp(self):
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Severance", year=2022, external_ids={"tmdb": "95396"})
+        self.ep = Episode.objects.create(title=self.show, season=1, episode=1)
+        self.watcher = _p1_profile("Watcher", push=True)
+        self.dropper = _p1_profile("Dropper")
+        self.planner = _p1_profile("Planner")
+        for profile in (self.watcher, self.dropper):
+            WatchEvent.objects.create(profile=profile, title=self.show, episode=self.ep, watched_at=_tz.now() - timedelta(days=400))
+        WatchProgress.objects.create(profile=self.dropper, title=self.show, status=WatchProgress.Status.DROPPED)
+        WatchProgress.objects.create(profile=self.planner, title=self.show, status=WatchProgress.Status.PLANNED)
+        self.now = _tz.make_aware(_dt210.datetime(2026, 1, 10, 3, 0))
+
+    def details(self, seasons, dates=None):
+        return {"seasons": [(n, 9) for n in seasons], "season_air_dates": dates or {}}
+
+    def notes(self):
+        return list(Notification.objects.filter(kind=Notification.Kind.NEW_SEASON).order_by("profile_id"))
+
+    def test_the_first_look_only_records_then_a_new_season_is_announced(self):
+        self.assertEqual(_season_alerts.check(self.show, self.details([1, 2]), now=self.now), 0)
+        self.show.refresh_from_db()
+        self.assertEqual(self.show.known_season, 2)
+        self.assertEqual(self.notes(), [])
+        with patch("tracker.tasks.send_push_notification.delay") as delay:
+            made = _season_alerts.check(self.show, self.details([1, 2, 3], {3: "2026-03-04"}), now=self.now)
+        self.assertEqual(made, 1)
+        self.assertEqual([(n.profile, n.message) for n in self.notes()], [(self.watcher, "Season 3 of Severance starts Mar 4")])
+        delay.assert_called_once()
+        # once per season and person
+        self.show.known_season = 2
+        self.show.save()
+        self.assertEqual(_season_alerts.check(self.show, self.details([1, 2, 3]), now=self.now), 0)
+
+    def test_without_a_date_it_is_announced_and_specials_never_count(self):
+        _season_alerts.check(self.show, self.details([1]), now=self.now)
+        _season_alerts.check(self.show, {"seasons": [(1, 9), (0, 3)]}, now=self.now)
+        self.assertEqual(self.notes(), [])
+        _season_alerts.check(self.show, self.details([1, 2], {"2": None}), now=self.now)
+        self.assertEqual([n.message for n in self.notes()], ["Season 2 of Severance is announced"])
+
+    def test_the_release_reminder_wins_when_it_starts_within_three_days(self):
+        _season_alerts.check(self.show, self.details([1]), now=self.now)
+        made = _season_alerts.check(self.show, self.details([1, 2], {2: "2026-01-12"}), now=self.now)
+        self.assertEqual(made, 0)
+        self.show.refresh_from_db()
+        self.assertEqual(self.show.known_season, 2)
+
+    def test_runs_inside_the_nightly_release_sync_without_extra_requests(self):
+        self.show.known_season = 1
+        self.show.save()
+        details = {**self.details([1, 2], {2: "2027-05-01"}), "next_episode_to_air": None, "last_episode_to_air": None}
+        with patch("tracker.release_sync.tmdb.get_full_details", return_value=details) as full, \
+                patch("tracker.release_sync.tmdb.get_season_details") as season:
+            release_sync.sync_title_releases(self.show)
+        self.assertEqual(full.call_count, 1)
+        season.assert_not_called()
+        self.assertEqual([n.profile for n in self.notes()], [self.watcher])
+
+    def test_a_failed_sync_changes_nothing(self):
+        self.show.known_season = 1
+        self.show.save()
+        with patch("tracker.release_sync.tmdb.get_full_details", return_value=None):
+            release_sync.sync_title_releases(self.show)
+        self.show.refresh_from_db()
+        self.assertEqual(self.show.known_season, 1)
+
+
+class NowStreamingNotificationTests(TestCase):
+    CATALOG = [{"id": 8, "ids": [8, 1796], "name": "Netflix", "logo_url": None}, {"id": 337, "ids": [337], "name": "Disney Plus", "logo_url": None}]
+
+    def setUp(self):
+        self.viewer = _p1_profile("Viewer", push=True, preferred_provider_ids=[8], preferred_region="US")
+        self.nobody = _p1_profile("Nobody")
+        self.title = Title.objects.create(media_type=MediaType.MOVIE, name="Dune", year=2024, external_ids={"tmdb": "693134"})
+        WatchListItem.objects.create(watchlist=ensure_watchlist(self.viewer), title=self.title)
+        WatchListItem.objects.create(watchlist=ensure_watchlist(self.nobody), title=self.title)
+        WatchListItem.objects.update(added_at=_tz.now() - timedelta(days=90))
+        self.t0 = _tz.now()
+
+    def answer(self, *ids, region="US"):
+        return {"results": {region: {"flatrate": [{"provider_id": i, "provider_name": "x"} for i in ids]}}, "id": 1}
+
+    def run_at(self, days, answer):
+        with patch("tracker.streaming_alerts.tmdb._list_request", return_value=answer) as req, \
+                patch("tracker.streaming_alerts.tmdb.watch_provider_catalog", return_value=self.CATALOG):
+            made, stats = _streaming.run(now=self.t0 + timedelta(days=days), sleep=lambda s: None)
+        return made, stats, req
+
+    def notes(self):
+        return list(Notification.objects.filter(kind=Notification.Kind.NOW_STREAMING))
+
+    def test_first_check_records_only_then_arrival_on_a_picked_service_notifies_once(self):
+        self.assertEqual(self.run_at(0, self.answer())[0], 0)
+        self.assertEqual(self.run_at(1, self.answer(1796))[0], 0)  # checked under 3 days ago: not due
+        with patch("tracker.tasks.send_push_notification.delay") as delay:
+            made, stats, _req = self.run_at(3, self.answer(1796))  # Netflix's other plan, same service
+        self.assertEqual(made, 1)
+        self.assertEqual([(n.profile, n.message) for n in self.notes()], [(self.viewer, "Dune is now on Netflix")])
+        delay.assert_called_once()
+        self.assertEqual(stats["title_requests"], 1)
+        self.assertEqual(self.run_at(6, self.answer(8))[0], 0)  # still there
+
+    def test_already_available_at_the_first_check_is_quiet(self):
+        self.run_at(0, self.answer(8))
+        self.assertEqual(self.run_at(3, self.answer(8))[0], 0)
+        self.assertEqual(self.notes(), [])
+
+    def test_a_failed_request_changes_nothing(self):
+        self.run_at(0, self.answer())
+        check = TitleStreamingCheck.objects.get(title=self.title)
+        self.run_at(3, {"results": [], "total_pages": 0})
+        after = TitleStreamingCheck.objects.get(title=self.title)
+        self.assertEqual((after.checked_at, after.regions), (check.checked_at, check.regions))
+        self.assertEqual(self.run_at(4, self.answer(8))[0], 1)
+
+    def test_leaving_and_coming_back_within_30_days_stays_quiet(self):
+        self.run_at(0, self.answer(8))
+        self.run_at(3, self.answer())
+        self.assertEqual(self.run_at(6, self.answer(8))[0], 0)
+        self.run_at(9, self.answer())
+        self.assertEqual(self.run_at(45, self.answer(8))[0], 1)
+
+    def test_other_services_regions_and_people_without_picks_stay_quiet(self):
+        self.run_at(0, self.answer())
+        self.assertEqual(self.run_at(3, self.answer(337))[0], 0)
+        self.assertEqual(self.run_at(6, self.answer(8, region="GB"))[0], 0)
+        self.assertFalse(Notification.objects.filter(profile=self.nobody).exists())
+
+    def test_added_to_the_watchlist_after_the_last_check_is_quiet(self):
+        self.run_at(0, self.answer())
+        WatchListItem.objects.update(added_at=self.t0 + timedelta(days=1))
+        self.assertEqual(self.run_at(3, self.answer(8))[0], 0)
+
+    def test_nobody_with_services_means_no_requests(self):
+        self.viewer.preferred_provider_ids = []
+        self.viewer.save(update_fields=["preferred_provider_ids"])
+        made, stats, req = self.run_at(0, self.answer(8))
+        req.assert_not_called()
+        self.assertEqual(stats["title_requests"], 0)
+
+    def test_a_big_watchlist_is_spread_over_three_nights(self):
+        for i in range(8):
+            t = Title.objects.create(media_type=MediaType.MOVIE, name=f"T{i}", year=2020, external_ids={"tmdb": str(1000 + i)})
+            WatchListItem.objects.create(watchlist=ensure_watchlist(self.viewer), title=t)
+        pauses = []
+        with patch("tracker.streaming_alerts.tmdb._list_request", return_value=self.answer()), \
+                patch("tracker.streaming_alerts.tmdb.watch_provider_catalog", return_value=self.CATALOG):
+            nights = [_streaming.run(now=self.t0 + timedelta(days=d), sleep=pauses.append)[1]["title_requests"] for d in range(4)]
+        self.assertEqual(nights, [3, 3, 3, 3])
+        self.assertTrue(pauses and all(p == _streaming.PAUSE_SECONDS for p in pauses))
+        self.assertEqual(TitleStreamingCheck.objects.count(), 9)
+
+    def test_the_nightly_task_is_scheduled(self):
+        from django.core.management import call_command
+
+        call_command("bootstrap_periodic_tasks", stdout=io.StringIO())
+        self.assertTrue(PeriodicTask.objects.filter(task="tracker.tasks.check_streaming_availability", enabled=True).exists())

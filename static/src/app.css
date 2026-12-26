@@ -13134,6 +13134,10 @@ html.sq-lock {
     gap: 0.875rem;
     font-size: 0.9375rem;
   }
+  /* JustWatch asks for credit wherever its availability data is shown. */
+  .tl-providers-credit { margin-top: 1rem; font-size: 0.8125rem; color: var(--color-ink-dim); }
+  .tl-providers-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .tl-providers-credit a:hover { color: var(--color-white); }
   /* Cast under the episodes (mockup 07). */
   .tl-cast-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem 1.25rem; }
   @media (max-width: 1023px) { .tl-cast-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
