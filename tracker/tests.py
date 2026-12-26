@@ -37191,7 +37191,7 @@ class TitleRatingTileTests(TitleTilesBase):
     def test_the_popup_has_everything_the_design_asks_for(self):
         self.watch(self.show, rating=7)
         body = self.get(self.show)
-        for text in ("Your rating", "Silo", "Click the left half of a star for half points", "Clear rating", "Remove your score for this show", "By season"):
+        for text in ("Your rating", "Silo", "Click the left half of a star for half points", "Clear rating", "Clear your rating for this show", "By season"):
             self.assertIn(text, body)
         self.assertEqual(body.count('class="rate-star spool-tooltip"'), 5)  # five stars
         self.assertIn('name="rating" value="1"', body)  # half-star steps: 1..10
@@ -37200,9 +37200,10 @@ class TitleRatingTileTests(TitleTilesBase):
         self.assertIn(":class=\"open && 'atile-open'\"", body)  # highlighted while open
 
     def test_a_movie_popup_has_no_by_season_list(self):
+        self.watch(self.movie, rating=6)
         body = self.get(self.movie)
         self.assertNotIn("By season", body)
-        self.assertIn("Remove your score for this movie", body)
+        self.assertIn("Clear your rating for this movie", body)
 
     def test_the_popup_stays_open_after_one_of_its_own_actions(self):
         self.assertIn("open: false", self.get(self.movie))
@@ -37211,14 +37212,17 @@ class TitleRatingTileTests(TitleTilesBase):
     def test_the_old_deep_link_opens_the_popup(self):
         self.assertIn("open-rating", self.get(self.movie))
 
-    def test_clear_is_disabled_until_there_is_a_rating(self):
-        def clear_button(body):
-            at = body.index(reverse("title_clear_rating", args=[self.movie.pk]))
-            return body[at : at + 400]
-
-        self.assertIn('type="submit" disabled', clear_button(self.get(self.movie)))
+    def test_clear_only_shows_when_there_is_a_rating(self):
+        clear_url = reverse("title_clear_rating", args=[self.movie.pk])
+        body = self.get(self.movie)
+        self.assertNotIn(clear_url, body)
+        self.assertNotIn("Clear rating", body)
         self.watch(self.movie, rating=6)
-        self.assertNotIn('type="submit" disabled', clear_button(self.get(self.movie)))
+        body = self.get(self.movie)
+        self.assertIn(clear_url, body)
+        at = body.index(clear_url)
+        self.assertIn("Clear rating", body[at : at + 600])
+        self.assertNotIn("disabled", body[at : at + 600])
 
     def test_the_preview_page_cannot_rate_until_tracked(self):
         with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("movie")),                 patch("tracker.views._media_gallery_context", return_value={"trailer": None, "gallery_items": [], "gallery_image_urls": []}):
@@ -46696,7 +46700,7 @@ class ListsMockup09And10Tests(TestCase):
             HTTP_HX_REQUEST="true", HTTP_HX_TARGET=f"list-popover-detail-{title.pk}",
         )
         self.assertContains(resp, "Their editable")
-        self.assertContains(resp, "Other's list.")
+        self.assertContains(resp, "Other's list")
         self.assertContains(resp, "On 1 list")
         self.assertTrue(WatchListItem.objects.filter(watchlist=editable, title=title).exists())
 

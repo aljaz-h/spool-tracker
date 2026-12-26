@@ -218,13 +218,8 @@
                         hx-post="{% url 'title_preview_mark_all_seasons_watched' preview_media_type preview_tmdb_id %}"
                         hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
                         hx-confirm="Mark every episode of every season of “{{ details.name }}” as watched? This can take a moment for shows with many seasons." data-confirm-label="Mark watched" data-confirm-tone="neutral"
-                        class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
-                      >
-                        <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "check" "w-4 h-4" %}</span>
-                        <span class="min-w-0">
-                          <span class="block text-[13px] font-semibold">Mark all seasons watched</span>
-                          <span class="block text-[12px] text-ink-faint">Every episode, every season</span>
-                        </span>
+                        class="menu-opt"
+                      ><span class="menu-opt-text">Mark all seasons watched</span>
                       </button>
                       {% if season_cards|length > 1 %}
                         <div class="mt-2">
@@ -281,13 +276,7 @@
                         {% for list in my_lists %}
                           <form method="post" action="{% url 'title_preview_add_to_list' preview_media_type preview_tmdb_id list.id %}">
                             {% csrf_token %}
-                            <button type="submit" class="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full">
-                              <span class="w-7 h-7 rounded-md flex items-center justify-center flex-none bg-base-300 text-ink-dim">{% icon "list-checks" "w-4 h-4" %}</span>
-                              <span class="min-w-0 flex-1">
-                                <span class="block text-[13px] font-semibold truncate">{{ list.name }}</span>
-                                <span class="block text-[12px] text-ink-faint">Add to this list</span>
-                              </span>
-                            </button>
+                            <button type="submit" class="menu-opt"><span class="menu-opt-text">{{ list.name }}</span></button>
                           </form>
                         {% empty %}
                           <div class="text-[12px] text-ink-faint px-2 py-1.5">No lists yet.</div>

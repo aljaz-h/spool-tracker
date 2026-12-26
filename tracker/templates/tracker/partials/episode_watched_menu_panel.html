@@ -8,12 +8,7 @@
   <button type="button" @click="open = false" title="Close" aria-label="Close" class="text-ink-faint hover:text-base-content leading-none p-0.5 flex-none">{% icon "x" "w-4 h-4" %}</button>
 </div>
 
-<a href="{% url 'history' %}?title={{ title.pk }}" class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300">
-  <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "history" "w-4 h-4" %}</span>
-  <span class="min-w-0">
-    <span class="block text-[13px] font-semibold">View history plays</span>
-    <span class="block text-[12px] text-ink-faint">See all your past watches</span>
-  </span>
+<a href="{% url 'history' %}?title={{ title.pk }}" class="menu-opt"><span class="menu-opt-text">View history plays</span>
 </a>
 
 <button
@@ -22,13 +17,8 @@
   hx-target="closest div.relative"
   hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
   hx-vals='{"id_suffix": "{{ id_suffix }}"}'
-  class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
->
-  <span class="w-7 h-7 rounded-md bg-base-300 flex items-center justify-center flex-none text-ink-dim">{% icon "eye" "w-4 h-4" %}</span>
-  <span class="min-w-0">
-    <span class="block text-[13px] font-semibold">Watch again</span>
-    <span class="block text-[12px] text-ink-faint">Add another play to the history</span>
-  </span>
+  class="menu-opt"
+><span class="menu-opt-text">Watch again</span>
 </button>
 
 <button
@@ -37,13 +27,8 @@
   hx-target="closest div.relative"
   hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
   hx-vals='{"id_suffix": "{{ id_suffix }}"}'
-  class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
->
-  <span class="w-7 h-7 rounded-md bg-error/15 flex items-center justify-center flex-none text-error">{% icon "eye-off" "w-4 h-4" %}</span>
-  <span class="min-w-0">
-    <span class="block text-[13px] font-semibold">Remove last watched</span>
-    <span class="block text-[12px] text-ink-faint">Undo the most recent play</span>
-  </span>
+  class="menu-opt is-danger"
+><span class="menu-opt-text">Remove last watched</span>
 </button>
 
 <button
@@ -53,11 +38,6 @@
   hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
   hx-vals='{"id_suffix": "{{ id_suffix }}"}'
   hx-confirm="Remove all watched history for {% epcode season episode_number plain=True %} of “{{ title.name }}”? This can't be undone." data-confirm-label="Remove from history"
-  class="flex items-start gap-2.5 px-2 py-2 rounded-lg hover:bg-base-300 text-left w-full"
->
-  <span class="w-7 h-7 rounded-md bg-error/15 flex items-center justify-center flex-none text-error">{% icon "trash-2" "w-4 h-4" %}</span>
-  <span class="min-w-0">
-    <span class="block text-[13px] font-semibold">Remove all watched history</span>
-    <span class="block text-[12px] text-ink-faint">Delete every play of this episode</span>
-  </span>
+  class="menu-opt is-danger"
+><span class="menu-opt-text">Remove all watched history</span>
 </button>
