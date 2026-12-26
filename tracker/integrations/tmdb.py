@@ -279,7 +279,33 @@ def get_tv_details(tmdb_id, api_key=None):
     must resolve it once and pass it through, same reason discover()'s
     own parallel page fetches do, so worker threads never hit
     InstanceConfig.load() concurrently/independently."""
-    data = _list_request(f"tv/{tmdb_id}", api_key=api_key)
+    return _shape_tv_details(_list_request(f"tv/{tmdb_id}", api_key=api_key))
+
+
+def cached_tv_details_many(tmdb_ids):
+    """{tmdb_id: get_tv_details(tmdb_id)} for the shows whose TMDB answer is
+    already cached, read in one cache round trip (the Home page's Continue
+    watching row reads one per show in progress - over a hundred for a big
+    history). Shows not in the cache are left out, for get_tv_details."""
+    from django.core.cache import cache
+
+    keys = {_cache_key(f"tv/{tmdb_id}", {}): tmdb_id for tmdb_id in tmdb_ids}
+    if not keys:
+        return {}
+    try:
+        found = cache.get_many(list(keys))
+    except Exception:
+        logger.debug("TMDB tv details cache read failed", exc_info=True)
+        return {}
+    out = {}
+    for key, data in found.items():
+        shaped = _shape_tv_details(data)
+        if shaped is not None:
+            out[keys[key]] = shaped
+    return out
+
+
+def _shape_tv_details(data):
     if not data or data.get("id") is None:
         return None
     episode_run_times = data.get("episode_run_time") or []

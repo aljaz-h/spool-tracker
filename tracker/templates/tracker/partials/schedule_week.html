@@ -26,7 +26,7 @@
     <div class="sch-body" style="height: {{ week.grid_height }}px">
       <div class="sch-axis">
         {% for h in week.hours %}
-          <div class="sch-hour-label" style="top: {{ h.top }}px">{{ h.hour }}:00</div>
+          <div class="sch-hour-label" style="top: {{ h.top }}px">{{ h.label }}:00</div>
         {% endfor %}
       </div>
       {% for col in week.columns %}
@@ -40,7 +40,7 @@
           {% else %}
             <div class="sch-out" style="top: 0; bottom: 0"><span>Out</span></div>
           {% endif %}
-          {% if col.is_today and week.now_top is not None %}<div class="sch-now" style="top: {{ week.now_top }}px"></div>{% endif %}
+          {% if col.date == week.now_column and week.now_top is not None %}<div class="sch-now" style="top: {{ week.now_top }}px"></div>{% endif %}
           {% for slot in col.slots %}
             <div
               class="sch-slot {% if slot.status == 'done' %}is-done{% elif slot.status == 'moved' %}is-moved{% endif %} {% if slot.is_next %}is-next{% endif %}"

@@ -121,7 +121,7 @@ def _decorate_tonight(tonight):
     live = [s for s in tonight["slots"] if s["status"] != ScheduledSlot.Status.MOVED]
     minutes = [(s["kind"], int((s["end"] - s["start"]).total_seconds() // 60)) for s in live]
     window = tonight.get("window")
-    span = (window[1].hour * 60 + window[1].minute) - (window[0].hour * 60 + window[0].minute) if window else 0
+    span = planner.window_minutes(window) if window else 0
     total = max(span, sum(m for _kind, m in minutes), 1)
     tonight["titles"] = len({s["title"].pk for s in live})
     tonight["bar"] = [{"kind": kind, "pct": round(m / total * 100, 1)} for kind, m in minutes if m > 0]
@@ -221,12 +221,14 @@ def _parse_settings(plan, post, profile):
         plan.focus_title = allowed.get(post.get("focus_title"))  # blank or unknown clears it
     plan.free_days = sorted({int(d) for d in post.getlist("free_days") if d in {str(i) for i in range(7)}})
     start, end = planner.parse_time(post.get("window_start")), planner.parse_time(post.get("window_end"))
-    if start and end and end > start:
+    # An end before the start runs past midnight (22:00 to 01:00); the same
+    # time twice is no window and keeps the old one.
+    if planner.valid_window(start, end):
         plan.window_start, plan.window_end = start, end
     overrides = {}
     for index in range(7):
         a, b = planner.parse_time(post.get(f"day_start_{index}")), planner.parse_time(post.get(f"day_end_{index}"))
-        if a and b and b > a and (a, b) != (plan.window_start, plan.window_end):
+        if planner.valid_window(a, b) and (a, b) != (plan.window_start, plan.window_end):
             # A day on the usual window needs no times of its own.
             overrides[str(index)] = [a.strftime("%H:%M"), b.strftime("%H:%M")]
     plan.day_windows = overrides

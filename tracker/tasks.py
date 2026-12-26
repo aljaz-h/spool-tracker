@@ -1137,6 +1137,21 @@ def generate_watchlist_stale_notifications():
 
 
 @shared_task
+def apply_anilist_air_times():
+    """Nightly beat job, after the release sync: exact air times from AniList
+    for anime rows that only have a date - see anilist_times.py."""
+    from . import anilist_times
+
+    stats = anilist_times.run()
+    logger.info("apply_anilist_air_times: %(timed)d of %(rows)d row(s) timed, %(requests)d request(s)", stats)
+    _log_system_datalog(
+        DataLog.Action.RELEASE_SYNC, stats["timed"],
+        detail=f"AniList air times: {stats['timed']} of {stats['rows']} anime releases, {stats['requests']} request(s)",
+    )
+    return stats["timed"]
+
+
+@shared_task
 def check_streaming_availability():
     """Nightly beat job: "X is now on Netflix" - see streaming_alerts.py for
     which titles, how often and who hears about it."""

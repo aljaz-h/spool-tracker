@@ -34930,9 +34930,294 @@ class WindowTests(PlannerTestBase):
         self.plan.day_windows = {"5": ["14:00", "23:00"]}
         self.assertEqual(_planner.window_for(self.plan, 5), (_dt.time(14, 0), _dt.time(23, 0)))
 
-    def test_a_backwards_window_is_no_window(self):
-        self.plan.window_start, self.plan.window_end = _dt.time(22, 0), _dt.time(20, 0)
+    def test_an_end_before_the_start_runs_past_midnight(self):
+        # 0.210.0: this used to be refused as backwards; now it is 22:00 to 01:00.
+        self.plan.window_start, self.plan.window_end = _dt.time(22, 0), _dt.time(1, 0)
+        self.assertEqual(_planner.window_for(self.plan, 0), (_dt.time(22, 0), _dt.time(1, 0)))
+        self.assertEqual(_planner.window_minutes((_dt.time(22, 0), _dt.time(1, 0))), 180)
+
+    def test_the_same_start_and_end_is_no_window(self):
+        self.plan.window_start, self.plan.window_end = _dt.time(22, 0), _dt.time(22, 0)
         self.assertIsNone(_planner.window_for(self.plan, 0))
+        self.assertFalse(_planner.valid_window(_dt.time(22, 0), _dt.time(22, 0)))
+
+
+class OvernightWindowTests(PlannerTestBase):
+    """Free time past midnight (0.210.0): 22:00 to 01:00 belongs to the day
+    it starts on."""
+
+    def setUp(self):
+        super().setUp()
+        self.plan.window_start, self.plan.window_end = _dt.time(22, 0), _dt.time(1, 0)
+        self.plan.free_days = [0, 1, 2, 3, 4, 5, 6]
+        self.plan.save()
+
+    def local(self, moment):
+        return moment.astimezone(self.tz)
+
+    def test_the_bounds_end_on_the_next_day(self):
+        start, end = _planner.window_bounds(_dt.date(2026, 10, 26), (_dt.time(22, 0), _dt.time(1, 0)), self.tz)
+        self.assertEqual(self.local(start), _dt.datetime(2026, 10, 26, 22, 0, tzinfo=self.tz))
+        self.assertEqual(self.local(end), _dt.datetime(2026, 10, 27, 1, 0, tzinfo=self.tz))
+
+    def test_the_bounds_are_real_hours_across_the_clock_change(self):
+        # Europe's clocks go back at 03:00 on Sunday 25 Oct 2026: 23:00 to 04:00
+        # that night is six real hours, not five.
+        tz = _ZoneInfo("Europe/Ljubljana")
+        start, end = _planner.window_bounds(_dt.date(2026, 10, 24), (_dt.time(23, 0), _dt.time(4, 0)), tz)
+        self.assertEqual(end - start, timedelta(hours=6))
+        # And spring forward on 29 Mar 2026: four real hours.
+        start, end = _planner.window_bounds(_dt.date(2026, 3, 28), (_dt.time(23, 0), _dt.time(4, 0)), tz)
+        self.assertEqual(end - start, timedelta(hours=4))
+
+    def test_fill_plans_past_midnight_without_overlaps(self):
+        self.add_show("Andor", 1, self.eps(30, runtime=50))
+        self.start_tmdb()
+        _planner.fill(self.profile, self.plan, self.now)
+        slots = self.slots()
+        self.assertTrue(slots)
+        for earlier, later in zip(slots, slots[1:]):
+            self.assertLessEqual(earlier.end, later.start)
+        for s in slots:
+            start = self.local(s.start)
+            evening = start.date() if start.hour >= 22 else start.date() - timedelta(days=1)
+            low, high = _planner.window_bounds(evening, (_dt.time(22, 0), _dt.time(1, 0)), self.tz)
+            self.assertGreaterEqual(s.start, low)
+            self.assertLessEqual(s.end, high)
+        # 50-minute episodes in three hours: some blocks run past midnight.
+        self.assertTrue(any(self.local(s.end).date() > self.local(s.start).date() or self.local(s.start).hour < 2 for s in slots))
+
+    def test_at_half_past_midnight_last_evenings_window_is_still_used(self):
+        self.add_show("Andor", 1, self.eps(30, runtime=20))
+        self.start_tmdb()
+        now = _dt.datetime(2026, 10, 27, 0, 30, tzinfo=self.tz)
+        _planner.fill(self.profile, self.plan, now)
+        first = self.slots()[0]
+        self.assertEqual(self.local(first.start), _dt.datetime(2026, 10, 27, 0, 30, tzinfo=self.tz))
+        self.assertLessEqual(self.local(first.end), _dt.datetime(2026, 10, 27, 1, 0, tzinfo=self.tz))
+
+    def test_two_windows_never_overlap(self):
+        # Monday 20:00 to 02:00 and Tuesday's own 01:00 to 03:00: Tuesday's
+        # starts where Monday's ends.
+        self.plan.window_start, self.plan.window_end = _dt.time(1, 0), _dt.time(3, 0)
+        self.plan.day_windows = {"0": ["20:00", "02:00"]}
+        windows = _planner.free_windows(self.plan, _dt.date(2026, 10, 26), 2, self.tz)
+        self.assertEqual(len(windows), 2)
+        self.assertEqual(windows[0][2], windows[1][1])
+        self.assertEqual(self.local(windows[1][1]), _dt.datetime(2026, 10, 27, 2, 0, tzinfo=self.tz))
+
+    def test_hours_a_week_and_the_finish_date_count_the_time_after_midnight(self):
+        self.assertEqual(_planner.evening_hours(self.plan), 3.0)  # the average free evening
+        # 3 hours a night at the packing rate: 150 minutes fit tonight.
+        minutes = int(170 * _planner.PACKING_EFFICIENCY)
+        self.assertEqual(_planner.finish_date(self.plan, minutes, self.now, self.tz), _dt.date(2026, 10, 26))
+
+    def test_tonight_at_half_past_midnight_is_last_evening(self):
+        self.add_show("Andor", 1, self.eps(30, runtime=20))
+        self.start_tmdb()
+        now = _dt.datetime(2026, 10, 27, 0, 30, tzinfo=self.tz)
+        _planner.fill(self.profile, self.plan, now)
+        tonight = _planner.tonight_context(self.profile, self.plan, now)
+        self.assertEqual(tonight["day"], _dt.date(2026, 10, 26))
+        self.assertTrue(tonight["is_today"])
+        self.assertEqual(tonight["window"], (_dt.time(22, 0), _dt.time(1, 0)))
+
+    def test_the_week_grid_draws_after_midnight_under_the_evening(self):
+        self.add_show("Andor", 1, self.eps(30, runtime=50))
+        self.start_tmdb()
+        _planner.fill(self.profile, self.plan, self.now)
+        week = _planner.week_context(self.profile, self.plan, _dt.date(2026, 10, 26), 7, self.now)
+        monday = week["columns"][0]
+        self.assertEqual(monday["window_height"], round(3 * _planner.PIXELS_PER_HOUR, 1))
+        self.assertTrue(all(v["column"] == _dt.date(2026, 10, 26) for v in monday["slots"]))
+        self.assertTrue(any(v["end"].date() == _dt.date(2026, 10, 27) for v in monday["slots"]))
+        self.assertTrue(all(v["end_minutes"] <= 25 * 60 for v in monday["slots"]))
+        self.assertEqual(week["hours"][-1]["label"], 1)
+        self.assertEqual(week["hours"][-1]["hour"], 25)
+
+    def test_free_evening_for_watching_together_counts_past_midnight(self):
+        from tracker import watch_together
+
+        evening = watch_together.free_evening(self.profile, self.plan, self.now)
+        self.assertEqual(evening["day"], _dt.date(2026, 10, 26))
+        self.assertEqual(evening["minutes"], 180)
+
+
+class OvernightWindowSaveTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user("nightowl", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Night")
+        self.client.login(username="nightowl", password="pass12345")
+
+    def save(self, **fields):
+        data = {"from": "settings", "enabled": "1", "free_days": ["0", "5"], "mode": "auto", "media": "all", "order": "list"}
+        data.update(fields)
+        self.client.post(reverse("schedule_save"), data)
+        plan = _planner.get_plan(self.profile)
+        plan.refresh_from_db()
+        return plan
+
+    def test_a_usual_window_past_midnight_is_saved(self):
+        plan = self.save(window_start="22:00", window_end="01:00")
+        self.assertEqual((plan.window_start, plan.window_end), (_dt.time(22, 0), _dt.time(1, 0)))
+
+    def test_a_single_day_past_midnight_is_saved(self):
+        plan = self.save(window_start="19:00", window_end="22:30", day_start_5="22:00", day_end_5="01:00")
+        self.assertEqual(plan.day_windows, {"5": ["22:00", "01:00"]})
+
+    def test_the_same_start_and_end_is_refused(self):
+        plan = self.save(window_start="22:00", window_end="22:00", day_start_5="20:00", day_end_5="20:00")
+        self.assertEqual((plan.window_start, plan.window_end), (_dt.time(19, 0), _dt.time(22, 30)))
+        self.assertEqual(plan.day_windows, {})
+
+    def test_the_week_shows_it_as_22_to_01(self):
+        self.save(window_start="22:00", window_end="01:00")
+        html = self.client.get(reverse("schedule_pane")).content.decode()
+        # The profile's default 12-hour clock: 22:00 to 01:00.
+        self.assertIn("10:00 PM to 1:00 AM", html)
+
+
+class AnilistAirTimesTests(TestCase):
+    """Exact anime times from AniList (0.210.0): id match only, within 24 h of
+    the TMDB date, never a new row. AniList itself is never called here."""
+
+    def setUp(self):
+        from tracker import anilist_times
+
+        self.mod = anilist_times
+        self.now = _dt.datetime(2026, 10, 26, 10, 0, tzinfo=_dt.UTC)
+        self.calls = []
+
+    def anime(self, name, mal=None, media=MediaType.ANIME):
+        ids = {"tmdb": "1", "tmdb_kind": "tv"}
+        if mal:
+            ids["mal"] = str(mal)
+        return Title.objects.create(media_type=media, name=name, year=2026, external_ids=ids)
+
+    def row(self, title, day, exact=False):
+        return ReleaseSchedule.objects.create(
+            title=title, release_type=ReleaseSchedule.ReleaseType.EPISODE,
+            release_date=_dt.datetime(2026, 10, day, 0, 0, tzinfo=_dt.UTC), has_exact_time=exact,
+        )
+
+    def fake(self, answer):
+        def fetch(ids):
+            self.calls.append(list(ids))
+            return {k: list(v) for k, v in answer.items() if k == "__stop__" or int(k) in ids}
+        return fetch
+
+    def test_one_airing_within_a_day_sets_the_time(self):
+        row = self.row(self.anime("Frieren", mal=52991), 28)
+        aired = _dt.datetime(2026, 10, 28, 14, 30, tzinfo=_dt.UTC)
+        stats = self.mod.run(self.now, self.fake({"52991": [aired, aired + timedelta(days=7)]}))
+        row.refresh_from_db()
+        self.assertEqual(row.release_date, aired)
+        self.assertTrue(row.has_exact_time)
+        self.assertEqual(stats, {"requests": 1, "rows": 1, "timed": 1})
+
+    def test_no_match_or_two_matches_keeps_the_date(self):
+        far = self.row(self.anime("Far", mal=1), 28)
+        two = self.row(self.anime("Two", mal=2), 28)
+        stats = self.mod.run(self.now, self.fake({
+            "1": [_dt.datetime(2026, 10, 30, 12, 0, tzinfo=_dt.UTC)],  # two days off
+            "2": [_dt.datetime(2026, 10, 27, 23, 0, tzinfo=_dt.UTC), _dt.datetime(2026, 10, 28, 9, 0, tzinfo=_dt.UTC)],
+        }))
+        for row in (far, two):
+            row.refresh_from_db()
+            self.assertFalse(row.has_exact_time)
+            self.assertEqual(row.release_date, _dt.datetime(2026, 10, 28, 0, 0, tzinfo=_dt.UTC))
+        self.assertEqual(stats["timed"], 0)
+
+    def test_without_a_mal_id_nothing_is_asked_or_guessed(self):
+        row = self.row(self.anime("No id"), 28)
+        stats = self.mod.run(self.now, self.fake({}))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(stats, {"requests": 0, "rows": 0, "timed": 0})
+        row.refresh_from_db()
+        self.assertFalse(row.has_exact_time)
+
+    def test_only_anime_rows_without_a_time_are_asked_and_nothing_is_created(self):
+        self.row(self.anime("Timed", mal=3), 28, exact=True)
+        self.row(self.anime("A show", mal=4, media=MediaType.TV), 28)
+        self.row(self.anime("Old", mal=5), 20)  # already aired
+        before = ReleaseSchedule.objects.count()
+        self.mod.run(self.now, self.fake({}))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(ReleaseSchedule.objects.count(), before)
+
+    def test_many_titles_go_in_one_request(self):
+        for mal in range(10, 15):
+            self.row(self.anime(f"A{mal}", mal=mal), 28)
+        stats = self.mod.run(self.now, self.fake({}))
+        self.assertEqual(stats["requests"], 1)
+        self.assertEqual(sorted(self.calls[0]), [10, 11, 12, 13, 14])
+
+    def test_it_stops_when_anilist_is_out_of_requests(self):
+        for mal in (20, 21, 22):
+            self.row(self.anime(f"B{mal}", mal=mal), 28)
+        with patch.object(self.mod, "PER_REQUEST", 1):
+            stats = self.mod.run(self.now, self.fake({"__stop__": []}))
+        self.assertEqual(stats["requests"], 1)
+
+        def limited(ids):
+            self.calls.append(ids)
+            raise self.mod.RateLimited
+
+        self.calls = []
+        with patch.object(self.mod, "PER_REQUEST", 1):
+            stats = self.mod.run(self.now, limited)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_fetch_reads_the_answer_and_the_rate_limit_headers(self):
+        class Resp:
+            def __init__(self, status, body=None, headers=None):
+                self.status_code, self._body, self.headers = status, body, headers or {}
+
+            def json(self):
+                return self._body
+
+        body = {"data": {"Page": {"media": [{"idMal": 7, "airingSchedule": {"nodes": [{"airingAt": 1793190600, "episode": 4}]}}]}}}
+        with patch("tracker.anilist_times.requests.post", return_value=Resp(200, body, {"X-RateLimit-Remaining": "0"})):
+            out = self.mod.fetch_airing([7])
+        self.assertEqual(out["7"], [_dt.datetime.fromtimestamp(1793190600, tz=_dt.UTC)])
+        self.assertIn("__stop__", out)
+        with patch("tracker.anilist_times.requests.post", return_value=Resp(429)):
+            with self.assertRaises(self.mod.RateLimited):
+                self.mod.fetch_airing([7])
+
+
+@override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+class CachedTvDetailsManyTests(TestCase):
+    """Home's Continue watching reads every show's cached TMDB details in one
+    cache round trip (0.210.0); the answer must match get_tv_details."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    def test_cached_shows_match_get_tv_details_and_missing_ones_are_left_out(self):
+        from django.core.cache import cache
+        from tracker.integrations import tmdb
+
+        data = {
+            "id": 99, "status": "Returning Series", "number_of_episodes": 20, "episode_run_time": [42],
+            "last_episode_to_air": {"season_number": 2, "episode_number": 4},
+            "seasons": [{"season_number": 1, "episode_count": 10, "vote_average": 8.1, "poster_path": None, "air_date": "2024-01-01"}],
+        }
+        cache.set(tmdb._cache_key("tv/99", {}), data, 600)
+        with patch("tracker.integrations.tmdb.requests.get") as get:
+            many = tmdb.cached_tv_details_many([99, 100])
+            get.assert_not_called()
+            self.assertEqual(set(many), {99})
+            self.assertEqual(many[99], tmdb.get_tv_details(99))
+            get.assert_not_called()
+
+    def test_nothing_asked_gives_nothing(self):
+        from tracker.integrations import tmdb
+
+        self.assertEqual(tmdb.cached_tv_details_many([]), {})
 
 
 class FillTests(PlannerTestBase):

@@ -380,15 +380,25 @@ def _continue_watching(profile, media_types=None, limit=8, title_id=None):
         # independently (InstanceConfig.load() isn't safe to hit
         # concurrently - confirmed by a real "database table is locked"
         # error under SQLite before this fix).
-        api_key = instance_config.get_tmdb_api_key()
-        with ThreadPoolExecutor(max_workers=len(tmdb_id_by_title_id)) as executor:
-            future_to_title_id = {
-                # copy_context: tmdb.cache_only() (the Dashboard) must reach the workers.
-                executor.submit(contextvars.copy_context().run, tmdb.get_tv_details, tmdb_id, api_key): title_id
-                for title_id, tmdb_id in tmdb_id_by_title_id.items()
-            }
-            for future, title_id in future_to_title_id.items():
-                show_details_cache[title_id] = future.result()
+        # Already-cached shows in one cache round trip (a big history has a
+        # hundred or more in progress); only the rest go to the thread pool.
+        cached = tmdb.cached_tv_details_many(set(tmdb_id_by_title_id.values()))
+        missing = {}
+        for title_id, tmdb_id in tmdb_id_by_title_id.items():
+            if tmdb_id in cached:
+                show_details_cache[title_id] = cached[tmdb_id]
+            else:
+                missing[title_id] = tmdb_id
+        if missing:
+            api_key = instance_config.get_tmdb_api_key()
+            with ThreadPoolExecutor(max_workers=len(missing)) as executor:
+                future_to_title_id = {
+                    # copy_context: tmdb.cache_only() (the Dashboard) must reach the workers.
+                    executor.submit(contextvars.copy_context().run, tmdb.get_tv_details, tmdb_id, api_key): title_id
+                    for title_id, tmdb_id in missing.items()
+                }
+                for future, title_id in future_to_title_id.items():
+                    show_details_cache[title_id] = future.result()
         # The next-episode walk below reads season lists one at a time;
         # fetch the ones it will need from the cache in one round trip
         # (an anime's every season, for its absolute numbers, else the

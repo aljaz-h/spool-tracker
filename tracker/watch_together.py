@@ -48,14 +48,9 @@ def free_evening(profile, plan, now):
     tz = selectors.profile_zoneinfo(profile)
     local_now = now.astimezone(tz)
     today = local_now.date()
-    for offset in range(planner.HORIZON_DAYS):
-        day = today + timedelta(days=offset)
-        window = planner.window_for(plan, day.weekday())
-        if not window:
-            continue
-        start, end = planner._at(day, window[0], tz), planner._at(day, window[1], tz)
-        if offset == 0:
-            start = max(start, local_now)
+    # From yesterday: at 00:30 last evening's 22:00 to 01:00 is still open.
+    for day, start, end in planner.free_windows(plan, today - timedelta(days=1), planner.HORIZON_DAYS + 1, tz):
+        start = max(start, now)
         if end <= start:
             continue
         planned = 0
@@ -63,7 +58,7 @@ def free_evening(profile, plan, now):
             profile=profile, status=ScheduledSlot.Status.PLANNED, end__gt=start, start__lt=end
         ):
             planned += planner._minutes(min(slot.end, end) - max(slot.start, start))
-        return {"day": day, "is_today": offset == 0, "minutes": max(0, planner._minutes(end - start) - planned)}
+        return {"day": day, "is_today": day <= today, "minutes": max(0, planner._minutes(end - start) - planned)}
     return None
 
 
