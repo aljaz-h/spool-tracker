@@ -1,5 +1,5 @@
 {# context: title, progress (WatchProgress or None), history_status ({label, tone} or None), timeline (sittings.build_timeline() dict or None), household_enabled (bool), oob (bool, optional - true when this is being sent as an hx-swap-oob fragment alongside some other response, e.g. episode_mark_watched). recent_events is still in the context for callers but the card now renders `timeline`. #}
-<section id="history-card" class="tl-{% firstof title.media_type preview_media_type %}-c" {% if oob %}hx-swap-oob="true"{% endif %} {% if household_enabled %}x-show="view === 'you'"{% endif %}>
+<section id="history-card" class="tl-{% firstof title.media_type preview_media_type %}-c" {% if oob %}hx-swap-oob="true"{% endif %}{% if title.pk %} data-live="watch rating" data-live-title="{{ title.pk }}"{% endif %} {% if household_enabled %}x-show="view === 'you'"{% endif %}>
   <div class="flex items-center justify-between gap-3 mb-3">
     <h2 class="section-title section-title-sm">Your activity</h2>
     {% if household_enabled %}{% include "tracker/partials/title_activity_seg.html" %}{% endif %}

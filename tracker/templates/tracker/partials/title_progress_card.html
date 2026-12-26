@@ -1,6 +1,6 @@
 {% load icons tracker_extras %}
 {# context: title, show_progress (show_progress.build() dict or None), oob (bool, optional - sent as an hx-swap-oob fragment after a watch change so it never goes stale). The card under the action tiles: share of the RELEASED episodes watched, time watched, time left, episode counts. state: start (nothing watched yet), watching, caught_up (still airing) or finished (the show has ended or been cancelled - from TMDB's status). The wrapper is always rendered so an out-of-band swap always has something to replace. #}
-<div id="show-progress" class="mt-3" {% if oob %}hx-swap-oob="true"{% endif %}>
+<div id="show-progress" class="mt-3" {% if oob %}hx-swap-oob="true"{% endif %}{% if title.pk %} data-live="watch" data-live-title="{{ title.pk }}"{% endif %}>
   {% if show_progress %}
     <div
       class="sprog is-{{ show_progress.state|cut:"_" }}{% if show_progress.complete %} is-complete{% endif %}" data-kind="{{ title.media_type }}"

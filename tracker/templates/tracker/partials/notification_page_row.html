@@ -56,7 +56,7 @@
   {% elif n.action.kind == "start_season" %}
     <a href="{% url 'episode_detail' n.title_id n.action.season 1 %}" class="btn btn-soft min-h-10 flex-none max-sm:hidden">Start season {{ n.action.season }}</a>
   {% elif n.action.kind == "add_watchlist" and watchlist_pk %}
-    <form method="post" action="{% url 'add_to_list' watchlist_pk %}" class="flex-none max-sm:hidden">
+    <form method="post" action="{% url 'add_to_list' watchlist_pk %}" class="flex-none max-sm:hidden" hx-post="{% url 'add_to_list' watchlist_pk %}" hx-swap="none">
       {% csrf_token %}
       <input type="hidden" name="title_id" value="{{ n.title_id }}">
       <input type="hidden" name="next" value="{{ request.get_full_path }}">
@@ -67,13 +67,13 @@
     <a href="{{ changelog_url }}" target="_blank" rel="noopener" class="btn btn-soft min-h-10 flex-none max-sm:hidden">What's new</a>
   {% endif %}
   {% if not n.read %}
-    <form method="post" action="{% url 'mark_notification_read' n.pk %}" class="flex-none">
+    <form method="post" action="{% url 'mark_notification_read' n.pk %}" class="flex-none" hx-post="{% url 'mark_notification_read' n.pk %}" hx-swap="none">
       {% csrf_token %}
       <input type="hidden" name="next" value="{{ request.get_full_path }}">
       <button type="submit" title="Mark read" aria-label="Mark notification read" class="ntf-dismiss">{% icon "check" "w-4 h-4" %}</button>
     </form>
   {% endif %}
-  <form method="post" action="{% url 'remove_notification' n.pk %}" class="flex-none">
+  <form method="post" action="{% url 'remove_notification' n.pk %}" class="flex-none" hx-post="{% url 'remove_notification' n.pk %}" hx-swap="none">
     {% csrf_token %}
     <input type="hidden" name="next" value="{{ request.get_full_path }}">
     <button type="submit" title="Remove" aria-label="Remove notification" class="ntf-dismiss">{% icon "trash-2" "w-4 h-4" %}</button>

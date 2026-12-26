@@ -5072,25 +5072,28 @@ class NotificationsListViewTests(TestCase):
         resp2 = self.client.get(reverse("notifications_list") + "?page=2")
         self.assertContains(resp2, "Page 2 of 2")
 
-    def test_dismiss_is_a_plain_form_not_htmx(self):
+    def test_dismiss_posts_in_the_background_and_keeps_its_form_as_a_fallback(self):
+        # 0.211.0: no page reload; the page refreshes its own list (static/js/live.js). Was a plain form.
         n = Notification.objects.create(profile=self.profile, kind=Notification.Kind.SYNC_FAILED, message="Dismiss me")
         resp = self.client.get(reverse("notifications_list"))
         content = resp.content.decode()
-        self.assertIn(f'action="{reverse("mark_notification_read", args=[n.pk])}"', content)
-        self.assertNotIn(f'hx-post="{reverse("mark_notification_read", args=[n.pk])}"', content)
+        url = reverse("mark_notification_read", args=[n.pk])
+        self.assertIn(f'action="{url}" class="flex-none" hx-post="{url}" hx-swap="none"', content)
+        self.assertIn('id="ntf-page" class="ntf-page" data-live="notif watch list"', content)
 
     def test_empty_state_reads_all_caught_up(self):
         resp = self.client.get(reverse("notifications_list"))
         self.assertContains(resp, "caught up")
 
-    def test_mark_all_read_and_clear_all_are_plain_forms_with_text_labels(self):
+    def test_mark_all_read_posts_in_the_background_and_clear_all_is_a_plain_form_with_text_labels(self):
         # Unlike the dropdown's icon-only buttons, this page's own
         # actions carry a visible text label alongside the icon.
+        # 0.211.0: Mark all read no longer reloads the page; Clear all (it asks first) still does.
         Notification.objects.create(profile=self.profile, kind=Notification.Kind.SYNC_FAILED, message="x")
         resp = self.client.get(reverse("notifications_list"))
         content = resp.content.decode()
-        self.assertIn(f'action="{reverse("mark_all_notifications_read")}"', content)
-        self.assertNotIn(f'hx-post="{reverse("mark_all_notifications_read")}"', content)
+        url = reverse("mark_all_notifications_read")
+        self.assertIn(f'action="{url}" hx-post="{url}" hx-swap="none"', content)
         self.assertIn(f'action="{reverse("clear_all_notifications")}"', content)
         self.assertNotIn(f'hx-post="{reverse("clear_all_notifications")}"', content)
         self.assertContains(resp, "Mark all read")
@@ -26542,7 +26545,10 @@ class ListStatsTests(TestCase):
     def test_adding_or_removing_an_item_tells_the_strip_to_reload(self):
         title = self._title("Reload me", add=False)
         resp = self.client.post(reverse("add_to_list", args=[self.wl.id]), {"title_id": title.pk}, HTTP_HX_REQUEST="true")
-        self.assertEqual(resp["HX-Trigger"], "list-changed")
+        # 0.211.0: next to spool:changed (tracker/live.py), which the rest of the page listens for.
+        events = json.loads(resp["HX-Trigger"])
+        self.assertIn("list-changed", events)
+        self.assertEqual(events["spool:changed"], {"title": title.pk, "kinds": ["list"]})
 
 
 class ListDetailFiltersTests(TestCase):
@@ -37380,6 +37386,111 @@ class TitleButtons0210_3Tests(TitleTilesBase):
         self.assertEqual(html.count('class="menu-opt-sub"'), 2)
 
 
+class LiveChanges0211Tests(TitleTilesBase):
+    """0.211.0 Part 1: every change answers with one spool:changed event and the spool_rev cookie (tracker/live.py),
+    and the blocks that show the data refresh themselves (static/js/live.js)."""
+
+    def events(self, resp):
+        return json.loads(resp["HX-Trigger"])
+
+    def assert_changed(self, resp, title, kinds):
+        self.assertLess(resp.status_code, 400)
+        self.assertEqual(self.events(resp)["spool:changed"], {"title": title, "kinds": kinds})
+        self.assertTrue(resp.cookies["spool_rev"].value.isdigit())
+
+    def test_every_watch_action_says_what_changed(self):
+        hx = {"HTTP_HX_REQUEST": "true"}
+        movie, show = self.movie, self.show
+        cases = [
+            ("title_mark_watched", [movie.pk], {"when": "now"}),
+            ("title_unmark_last_watched", [movie.pk], {}),
+            ("title_unmark_watched", [movie.pk], {}),
+            ("episode_mark_watched", [show.pk, 1, 1], {"when": "now"}),
+            ("episode_unmark_last_watched", [show.pk, 1, 1], {}),
+            ("episode_unmark_all_watched", [show.pk, 1, 1], {}),
+            ("title_drop", [show.pk], {}),
+            ("title_resume_watching", [show.pk], {}),
+        ]
+        for name, args, data in cases:
+            with self.subTest(name), patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("tv")), \
+                    patch("tracker.integrations.tmdb.get_season_details", return_value=None):
+                resp = self.client.post(reverse(name, args=args), data, **hx)
+                self.assert_changed(resp, args[0], ["watch"])
+
+    def test_rating_answers_without_a_reload_when_htmx_asks(self):
+        self.watch(self.movie)
+        resp = self.client.post(reverse("title_rate", args=[self.movie.pk]), {"rating": "8"}, HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.content, b"")
+        self.assert_changed(resp, self.movie.pk, ["rating", "watch"])
+        resp = self.client.post(reverse("title_clear_rating", args=[self.movie.pk]), HTTP_HX_REQUEST="true")
+        self.assert_changed(resp, self.movie.pk, ["rating", "watch"])
+        # A plain form (no script) still goes back to the page.
+        resp = self.client.post(reverse("title_rate", args=[self.movie.pk]), {"rating": "7"})
+        self.assertRedirects(resp, reverse("title_detail", args=[self.movie.pk]), fetch_redirect_response=False)
+        self.assertIn("spool_rev", resp.cookies)
+
+    def test_lists_and_notifications_say_so_too(self):
+        wl = ensure_watchlist(self.profile)
+        resp = self.client.post(reverse("add_to_list", args=[wl.id]), {"title_id": self.movie.pk}, HTTP_HX_REQUEST="true")
+        self.assert_changed(resp, self.movie.pk, ["list"])
+        n = Notification.objects.create(profile=self.profile, kind=Notification.Kind.SYNC_FAILED, message="x")
+        resp = self.client.post(reverse("mark_notification_read", args=[n.pk]), HTTP_HX_REQUEST="true")
+        self.assert_changed(resp, None, ["notif"])
+
+    def test_the_api_deletes_say_so_too(self):
+        play = self.watch(self.movie)
+        resp = self.client.delete(f"/api/history/{play.pk}")
+        self.assert_changed(resp, self.movie.pk, ["watch"])
+
+    def test_a_failed_or_refused_request_says_nothing(self):
+        resp = self.client.post(reverse("title_rate", args=[self.movie.pk]), {"rating": "11"}, HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 404)
+        self.assertNotIn("spool_rev", resp.cookies)
+        self.client.logout()
+        resp = self.client.post(reverse("title_mark_watched", args=[self.movie.pk]), HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 302)  # to sign in
+        self.assertNotIn("spool_rev", resp.cookies)
+
+    def test_existing_events_are_kept_next_to_it(self):
+        from django.http import HttpResponse
+
+        from tracker import live
+
+        resp = HttpResponse()
+        resp["HX-Trigger"] = "list-changed"
+        live.changed(resp, title=5, kinds=("list",))
+        live.changed(resp, title=5, kinds=("watch",))
+        self.assertEqual(json.loads(resp["HX-Trigger"]), {"list-changed": None, "spool:changed": {"title": 5, "kinds": ["list", "watch"]}})
+        live.changed(resp, title=6, kinds=("watch",))
+        self.assertIsNone(json.loads(resp["HX-Trigger"])["spool:changed"]["title"])  # two titles: refresh anything
+
+    def test_the_title_page_marks_its_blocks(self):
+        body = self.get(self.show)
+        for block in ('id="tl-acts-live" class="live-slot contents" data-live="watch rating list" data-live-title="%d"',
+                      'id="history-card"', 'id="show-progress"', 'id="tl-rate-tile"'):
+            self.assertIn(block.replace("%d", str(self.show.pk)) if "%d" in block else block, body)
+        # The Household parts only show with more than one profile (TitlePageMockup07Tests covers the rail's id).
+        self.assertIn('<meta name="spool-rev" content="">', body)
+        self.client.cookies["spool_rev"] = "123"
+        self.assertIn('<meta name="spool-rev" content="123">', self.get(self.show))
+
+    def test_the_episode_list_refreshes_on_the_season_it_shows(self):
+        with patch("tracker.integrations.tmdb.get_full_details", return_value=self.details("tv")), \
+                patch("tracker.integrations.tmdb.get_season_details", return_value={"episodes": []}):
+            body = self.client.get(reverse("title_episodes", args=[self.show.pk]), {"season": 1}, HTTP_HX_REQUEST="true").content.decode()
+        self.assertIn(f'data-live-url="{reverse("title_episodes", args=[self.show.pk])}?season=1"', body)
+
+    def test_no_page_reloads_itself_after_marking(self):
+        for path in ("tracker/episode_detail.html", "tracker/search.html", "tracker/partials/title_next_ep_button.html",
+                     "tracker/partials/dashboard_top.html", "tracker/partials/title_activity_more.html"):
+            source = Path(django_settings.BASE_DIR, "tracker", "templates", path).read_text(encoding="utf-8")
+            self.assertNotIn("location.reload", source, path)
+            self.assertNotIn("htmx.ajax", source, path)
+        js = Path(django_settings.BASE_DIR, "static", "js", "ui-controls.js").read_text(encoding="utf-8")
+        self.assertNotIn("window.location.reload()", js)  # list Undo
+
+
 class UnreleasedMovieUnmark0210_4Tests(TitleTilesBase):
     """0.210.4: unmarking a watched movie that isn't out yet goes straight back to "Add to list", no reload."""
 
@@ -44271,9 +44382,9 @@ class NextEpisodeFromTmdbTests(TestCase):
         resp = self.client.post(reverse("episode_unmark_all_watched", args=[self.title.pk, 4, 16]),
                                 HTTP_HX_REQUEST="true", HTTP_HX_CURRENT_URL=page)
         self.assertEqual(_json.loads(resp["HX-Trigger"])["spool:next-episode"]["key"], "4-16")
-        # From anywhere else (no episode list there) the header is not sent.
+        # From anywhere else (no episode list there) the event is not sent (0.211.0: only spool:changed is).
         resp = self.client.post(reverse("episode_mark_watched", args=[self.title.pk, 4, 16]), HTTP_HX_REQUEST="true")
-        self.assertNotIn("HX-Trigger", resp)
+        self.assertEqual(list(_json.loads(resp["HX-Trigger"])), ["spool:changed"])
 
     def test_row_avatars_show_only_profiles_that_share_their_activity(self):
         self._watched_to(1, 2)
@@ -46552,7 +46663,7 @@ class TitlePageMockup07Tests(TitleDetailViewTests):
         with patch("tracker.integrations.tmdb.get_full_details", return_value=self._details()):
             page = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
         # The tile renders with the page (no request of its own after first paint).
-        tile = page.split('<section class="dash-tile tl-card" aria-label="Household">', 1)[1].split("</section>", 1)[0]
+        tile = page.split('<section id="tl-household-rail" class="dash-tile tl-card" aria-label="Household"', 1)[1].split("</section>", 1)[0]
         self.assertIn("Buddy07", tile)
         self.assertNotIn("Hidden07", tile)
         rail = self.client.get(reverse("title_household", args=[self.title.pk]), {"rail": "1"}).content.decode()
@@ -49324,7 +49435,7 @@ class UndoRemoveFromListTests(TestCase):
         self.assertFalse(WatchListItem.objects.filter(title=self.titles[1]).exists())
         before = Notification.objects.count()
         undo = self.client.post(toast["url"], {"token": toast["token"]})
-        self.assertEqual(undo.json(), {"restored": True})
+        self.assertEqual(undo.json(), {"restored": True, "title": self.titles[1].pk})  # 0.211.0: the title, for the page's refresh
         item = WatchListItem.objects.get(watchlist=self.lst, title=self.titles[1])
         self.assertEqual((item.position, item.added_by, item.added_at), (2, self.owner, self.added_at))
         self.assertEqual(Notification.objects.count(), before)  # never a shared-list notification

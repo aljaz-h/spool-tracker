@@ -753,7 +753,15 @@
         method: 'POST', body, credentials: 'same-origin',
         headers: { 'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '' },
       }).then((r) => r.json().catch(() => ({}))).then((data) => {
-        if (data && data.restored) { window.location.reload(); return; }
+        if (data && data.restored) {
+          // 0.211.0: no reload - the blocks that show lists refresh themselves (static/js/live.js).
+          document.body.dispatchEvent(new CustomEvent('list-changed', { bubbles: true }));
+          window.spoolLive?.changed({ title: data.title ?? null, kinds: ['list'] });
+          el.querySelector('[data-toast-text]').textContent = 'Back on the list';
+          undo.remove();
+          arm();
+          return;
+        }
         el.querySelector('[data-toast-text]').textContent = data && data.reason === 'already' ? 'It is already back on the list' : 'Could not undo that';
         undo.remove();
         arm();

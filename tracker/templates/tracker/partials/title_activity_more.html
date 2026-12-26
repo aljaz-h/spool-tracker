@@ -1,4 +1,4 @@
-{% load icons %}{# context: title, play_id, what. The play's "..." menu: exactly what History offers for a play (history_tile.html), Remove from history. Afterwards the whole card is fetched again so the numbers, chart and rows agree. #}
+{% load icons %}{# context: title, play_id, what. The play's "..." menu: exactly what History offers for a play (history_tile.html), Remove from history. Afterwards the card refreshes through spool:changed (static/js/live.js) so the numbers, chart and rows agree. #}
 <div class="relative flex-none" x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.more.focus() }">
   <button type="button" x-ref="more" class="ta-more" @click.prevent="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-label="More for {{ what }}">{% icon "ellipsis" "w-5 h-5" %}</button>
   <div x-show="open" x-cloak x-transition.opacity class="ta-menu menu-surface">
@@ -7,7 +7,6 @@
       hx-delete="/api/history/{{ play_id }}"
       hx-confirm="Remove {{ what }} of &quot;{{ title.name }}&quot; from your watch history? This can't be undone." data-confirm-label="Remove from history"
       hx-swap="none"
-      hx-on::after-request="if (event.detail.successful) htmx.ajax('GET', '{% url 'title_activity_you' title.pk %}', { target: '#history-card', swap: 'outerHTML' })"
       class="menu-row menu-row-danger w-full"
     >{% icon "trash-2" "ico-menu w-5 h-5" %}<span class="menu-row-label">Remove from history</span></button>
   </div>

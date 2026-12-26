@@ -74,6 +74,8 @@
   <link rel="stylesheet" href="{% static 'dist/app.css' %}">
   {# htmx keeps page snapshots for the back button in localStorage by default; a snapshot of a page with Alpine state in it restores badly, and this one holds household data. A boosted back/forward navigation refetches the page instead (HtmxFullPageMiddleware serves it whole). #}
   <meta name="htmx-config" content='{"historyCacheSize": 0}'>
+  {# 0.211.0: the last change this page knows about (tracker/live.py). A page shown again from the browser's cache with an older one refreshes its data (static/js/live.js). #}
+  <meta name="spool-rev" content="{{ request.COOKIES.spool_rev|default:'' }}">
   <script>
     // Hero pages (partials/hero_mark.html): the header floats over the artwork, then takes the
     // page colour once the hero has scrolled up under it. Looked up afresh every time, because
@@ -107,6 +109,7 @@
     plugin's <script> tag ahead of alpinejs.js's own, not after.
   {% endcomment %}
   <script defer src="{% static 'js/ui-controls.js' %}"></script>
+  <script defer src="{% static 'js/live.js' %}"></script>
   <script defer src="{% static 'vendor/alpine-focus.js' %}"></script>
   <script defer src="{% static 'vendor/alpinejs.js' %}"></script>
   <script>

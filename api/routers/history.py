@@ -3,7 +3,7 @@ from django.shortcuts import get_object_or_404
 from ninja import Router
 from ninja.security import django_auth
 
-from tracker import completion
+from tracker import completion, live
 from tracker.models import Profile, WatchEvent
 
 router = Router(auth=django_auth)
@@ -28,4 +28,4 @@ def delete_history_event(request, event_id: int):
     title = event.title
     event.delete()
     completion.sync_show_completion(profile, title)
-    return HttpResponse(status=200)
+    return live.changed(HttpResponse(status=200), title=title)

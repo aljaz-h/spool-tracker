@@ -1,7 +1,7 @@
 {% load activity_ui icons tracker_extras %}
 {# context: heatmap_year, heatmap_years, heatmap_weeks, heatmap_months, heatmap_active_days, heatmap_base_url. request.GET.variant == "history" draws History's header (mockup 11: "2026  N of your plays", Hide heatmap); otherwise Stats' "Every day of 2026" (mockup 12). One cell per day, weeks as columns, Monday on top; brighter amber = more plays. #}
 {% with variant=request.GET.variant|default:"stats" %}
-<div id="heatmap-panel" class="heat-panel">
+<div id="heatmap-panel" class="heat-panel" data-live="watch" data-live-url="{{ request.get_full_path }}">
   <div class="heat-head">
     {% if variant == "history" %}
       <div class="flex items-baseline gap-3 min-w-0">

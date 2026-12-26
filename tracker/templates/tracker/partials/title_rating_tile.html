@@ -24,7 +24,7 @@
     class="atile tl-ibtn tl-tip{% if latest_rating %} is-on has-num{% endif %}" :class="open && 'atile-open'"
   >{% if latest_rating %}{% icon "star-fill" %}<span class="tl-ibtn-num" aria-hidden="true">{{ latest_rating }}</span>{% else %}{% icon "star" %}{% endif %}</button>
   <div
-    x-ref="panel"
+    x-ref="panel" data-live-keep
     x-show="open" x-cloak x-transition @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
     class="fixed z-50 w-80 menu-surface p-3"
   >
@@ -36,7 +36,7 @@
       <button type="button" @click="open = false" title="Close" aria-label="Close" class="text-ink-faint hover:text-base-content leading-none p-0.5 flex-none">{% icon "x" "w-4 h-4" %}</button>
     </div>
 
-    <form method="post" action="{% url 'title_rate' title.pk %}" class="px-1">
+    <form method="post" action="{% url 'title_rate' title.pk %}" class="px-1" hx-post="{% url 'title_rate' title.pk %}" hx-swap="none">
       {% csrf_token %}
       <input type="hidden" name="open_rating" value="1">
       <div class="flex items-center justify-between gap-2">
@@ -59,7 +59,7 @@
 
     {# Only when there is a rating to clear (0.210.2). #}
     {% if latest_rating %}
-      <form method="post" action="{% url 'title_clear_rating' title.pk %}" class="mt-2">
+      <form method="post" action="{% url 'title_clear_rating' title.pk %}" class="mt-2" hx-post="{% url 'title_clear_rating' title.pk %}" hx-swap="none">
         {% csrf_token %}
         <input type="hidden" name="open_rating" value="1">
         <button type="submit" class="menu-opt" aria-label="Clear your rating for this {% if title.media_type == "movie" %}movie{% else %}show{% endif %}"><span class="menu-opt-text">Clear rating</span></button>
@@ -78,7 +78,7 @@
                   {% if row.rating %}{% icon "star" "atile-star w-3.5 h-3.5" %}{{ row.rating }}{% else %}Rate{% endif %}
                 </button>
               </div>
-              <form method="post" action="{% url 'title_season_rate' title.pk row.number %}" x-show="season === {{ row.number }}" x-cloak class="mt-1.5 flex items-center justify-between gap-2">
+              <form method="post" action="{% url 'title_season_rate' title.pk row.number %}" x-show="season === {{ row.number }}" x-cloak class="mt-1.5 flex items-center justify-between gap-2" hx-post="{% url 'title_season_rate' title.pk row.number %}" hx-swap="none">
                 {% csrf_token %}
                 <input type="hidden" name="open_rating" value="1">
                 <div class="flex items-center">

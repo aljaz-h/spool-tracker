@@ -1,7 +1,7 @@
 {% load tracker_extras %}
 {# context: recently_watched (selectors.recently_watched()). The Dashboard's Recently watched tile; nothing at all when there is no history, so the tile goes away. #}
 {% if recently_watched %}
-  <section class="dash-tile dash-wide" aria-labelledby="dash-recent">
+  <section id="dash-recent-tile" class="dash-tile dash-wide" aria-labelledby="dash-recent" data-live="watch rating" data-live-url="{% url 'dashboard_recently_watched' %}">
     <div class="dash-tile-head">
       <h2 id="dash-recent" class="dash-tile-title">Recently watched</h2>
       <a href="{% url 'history' %}" class="dash-tile-link">History</a>

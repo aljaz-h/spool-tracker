@@ -1,9 +1,9 @@
 {% load ui %}{% load icons %}
 {% comment %}
   context: title (a tracked show), next_ep ({season, episode} or None, views._title_next_episode), oob.
-  The title hero's main button for a show you are watching (mockup 07): logs the next episode now, then
-  reloads the episode list on the season it belongs to. Sent again out of band by
-  views._hero_watched_button_oob after every watch change, so it always names the right episode.
+  The title hero's main button for a show you are watching (mockup 07): logs the next episode now. The
+  episode list and the rest of the page follow through the spool:changed refresh (static/js/live.js),
+  on the season that is open.
   display:contents wrapper: the button stays an item of the action row.
 {% endcomment %}
 <span id="tl-next-ep" class="contents" {% if oob %}hx-swap-oob="true"{% endif %}>{% if next_ep %}<span class="tl-next-ep"><button
@@ -12,5 +12,4 @@
   hx-vals='{"when": "now", "id_suffix": "-hero"}'
   hx-swap="none"
   hx-disabled-elt="this"
-  hx-on::after-request="if (event.detail.successful && document.getElementById('episodes-panel')) htmx.ajax('GET', '{% url 'title_episodes' title.pk %}?season={{ next_ep.season }}', {target: '#episodes-panel', swap: 'outerHTML'})"
 >{% icon "check" %}<span>Mark {% epcode next_ep.season next_ep.episode plain=True %} watched</span></button></span>{% endif %}</span>

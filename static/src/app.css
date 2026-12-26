@@ -12769,7 +12769,8 @@ html.sq-lock {
 /* Outside the layer on purpose: these elements carry Tailwind utilities
    (flex-1/min-w-0 on the action wrappers, text sizes on the heading) or
    older unlayered rules (.hero-fact), which beat @layer components. */
-.tl-hero .atile-row > * {
+.tl-hero .atile-row > *,
+.tl-hero .atile-row > .live-slot > * {
   flex: 0 0 auto;
 }
 .tl-head > h1:not(.sr-only) {

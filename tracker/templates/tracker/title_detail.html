@@ -87,6 +87,8 @@
               trailer.
             {% endcomment %}
             <div class="atile-row" role="group" aria-label="Actions">
+              {# 0.211.0: the buttons refresh as one block after any change (tracker/live.py); the trailer stays outside, it loads on its own. #}
+              <div id="tl-acts-live" class="live-slot contents"{% if not is_preview %} data-live="watch rating list" data-live-title="{{ title.pk }}"{% endif %}>
                 {% if not is_preview and title.media_type != "movie" %}
                   {% include "tracker/partials/title_next_ep_button.html" %}
                 {% endif %}
@@ -297,6 +299,7 @@
                     <div class="flex-1 min-w-0"><button type="button" class="atile tl-ibtn tl-tip" aria-disabled="true" aria-label="Add it first to rate it" data-tip="Add it first to rate it">{% icon "star" %}</button></div>
                   {% endif %}
                 {% endif %}
+              </div>
                 {% include "tracker/partials/title_x_trailer_tile.html" with pending=lazy_blocks %}
             </div>
             {% if not is_preview and title.media_type != "movie" %}
@@ -446,6 +449,7 @@
                 hx-get="{% url 'title_household' title.pk %}"
                 hx-trigger="intersect once"
                 hx-swap="innerHTML"
+                data-live="watch rating" data-live-title="{{ title.pk }}" data-live-url="{% url 'title_household' title.pk %}" data-live-swap="inner"
               {% endif %}
             >
               <div class="flex items-center justify-between gap-3 mb-3">
@@ -465,11 +469,11 @@
     </div>
 
     <aside class="tl-rail min-w-0" :class="tab === 'overview' ? '' : 'max-lg:hidden'">
-      <section class="dash-tile tl-card" aria-labelledby="tl-scores-h">
+      <section id="tl-rate-tile" class="dash-tile tl-card" aria-labelledby="tl-scores-h"{% if not is_preview %} data-live="rating" data-live-title="{{ title.pk }}"{% endif %}>
         {% if not is_preview %}
           {# Mockup 07: your rating as 1 to 10 (the same whole points the stars save), then the scores. #}
           <div class="dash-tile-head"><h2 id="tl-scores-h" class="dash-tile-title">Your rating</h2>{% if latest_rating %}<span class="tl-rate-now tabular-nums">{{ latest_rating }}</span>{% endif %}</div>
-          <form method="post" action="{% url 'title_rate' title.pk %}" class="tl-rate-row" role="group" aria-label="Rate {{ title.name }} from 1 to 10">
+          <form method="post" action="{% url 'title_rate' title.pk %}" class="tl-rate-row" role="group" aria-label="Rate {{ title.name }} from 1 to 10" hx-post="{% url 'title_rate' title.pk %}" hx-swap="none">
             {% csrf_token %}
             {% for _ in "0123456789" %}
               <button type="submit" name="rating" value="{{ forloop.counter }}" class="tl-rate-n{% if latest_rating and forloop.counter <= latest_rating %} is-on{% endif %}" aria-label="Rate {{ forloop.counter }} out of 10" aria-pressed="{% if latest_rating == forloop.counter %}true{% else %}false{% endif %}">{{ forloop.counter }}</button>
@@ -484,7 +488,7 @@
 
       {% if household_enabled and not is_preview %}
         {# Household (mockup 07): the short version here; the Activity tab keeps the full one. #}
-        <section class="dash-tile tl-card" aria-label="Household">
+        <section id="tl-household-rail" class="dash-tile tl-card" aria-label="Household" data-live="watch rating" data-live-title="{{ title.pk }}">
           {% include "tracker/partials/title_household_rail.html" with household=household_rail %}
         </section>
       {% endif %}
