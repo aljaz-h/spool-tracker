@@ -885,14 +885,12 @@ class LiveUpdateBrowserTests(_LiveCase):
         for width in (1440, 390):
             with self.subTest(width=width):
                 page = self._open("/history/", width=width)
-                page.get_by_role("button", name=f"More for {self.show.name}").first.click()
-                page.once("dialog", lambda d: d.accept())
+                # 0.212.0: the group's episodes are in its panel, and one is removed without a question.
+                page.locator("[data-group-toggle]").first.click()
+                page.wait_for_selector("#hist-group-panel .hgp-ep", state="visible")
 
                 def remove():
-                    page.locator("[aria-label^='Remove S01E03'], [aria-label^='Remove 1x3'], [aria-label^='Remove S1E3']").first.click()
-                    confirm = page.locator("#confirm-modal-confirm-btn")
-                    confirm.wait_for(state="visible")
-                    confirm.click()
+                    page.locator("#hist-group-panel [aria-label^='Remove S1E3']").first.click()
                 state = self._after(page, remove)
                 self._assert_same_as_refresh(page, state)
                 self._play(1, 3, days=3)
@@ -1298,3 +1296,412 @@ class CalmTransitionsBrowserTests(_LiveCase):
                     self.assertEqual(tile, [180.0])
                     self.assertTrue(all(d == 120.0 for d in tab), tab)
                 page.close()
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class HistoryGroupsBrowserTests(_LiveCase):
+    """0.212.0: History's episode groups (mockup 53) - the panel below its row, one at a time,
+    the keyboard, select mode, removing with Undo and a failed save."""
+
+    SEASONS, PER_SEASON = 2, 13
+
+    # Where the open panel sits: below every card of its tile's row, above every card after it.
+    PLACED = """() => {
+      const p = document.getElementById('hist-group-panel');
+      if (!p) return null;
+      const grid = p.parentElement;
+      const owner = document.querySelector('[data-group-toggle][aria-expanded="true"]').closest('.hist-card');
+      const cards = [...grid.children].filter((c) => c.classList.contains('hist-card') && !c.hidden);
+      const idx = [...grid.children].indexOf(p);
+      const before = cards.filter((c) => [...grid.children].indexOf(c) < idx);
+      const after = cards.filter((c) => [...grid.children].indexOf(c) > idx);
+      const top = (el) => Math.round(el.getBoundingClientRect().top);
+      const ownerRow = top(owner);
+      const lastRowBefore = before.length ? Math.max(...before.map(top)) : null;
+      return {
+        sameRowBefore: lastRowBefore === ownerRow,
+        belowOwner: p.getBoundingClientRect().top >= owner.getBoundingClientRect().bottom - 1,
+        afterBelowPanel: after.every((c) => c.getBoundingClientRect().top >= p.getBoundingClientRect().bottom - 1),
+        nothingLaterInRow: after.every((c) => top(c) !== ownerRow),
+        fullWidth: Math.abs(p.getBoundingClientRect().width - grid.getBoundingClientRect().width) < 2,
+        cols: new Set([...p.querySelectorAll('.hgp-ep')].filter((e) => !e.hidden).slice(0, 4).map((e) => Math.round(e.getBoundingClientRect().left))).size,
+      };
+    }"""
+
+    def setUp(self):
+        super().setUp()
+        self.day = timezone.localtime().replace(hour=21, minute=0, second=0, microsecond=0) - timedelta(days=1)
+
+    step = 10  # minutes between plays
+
+    def _day(self, layout):
+        """layout: newest first; an int is a group of that many episodes of the show, "m" a movie.
+        Returns the group WatchEvent lists, in layout order."""
+        WatchEvent.objects.filter(profile=self.profile).delete()
+        groups, at, ep = [], self.day, 1
+        for item in layout:
+            if item == "m":
+                movie = Title.objects.create(media_type=MediaType.MOVIE, name=f"Film {at:%H%M}", year=2020)
+                WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=at)
+                at -= timedelta(minutes=10)
+                continue
+            # Watched in episode order: the earliest play is the lowest episode.
+            times = [at - timedelta(minutes=self.step * i) for i in range(item)][::-1]
+            run = []
+            for when in times:
+                season, number = divmod(ep - 1, self.PER_SEASON)
+                run.append(self._play_at(season + 1, number + 1, when))
+                ep += 1
+            at -= timedelta(minutes=self.step * item + 10)
+            groups.append(run)
+        return groups
+
+    def _play_at(self, season, number, at):
+        ep, _ = Episode.objects.get_or_create(title=self.show, season=season, episode=number, defaults={"runtime_minutes": 40})
+        return WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=at, source="trakt")
+
+    def _history(self, width=1440, height=900):
+        page = self._open("/history/", width=width, height=height)
+        page.evaluate("() => { window.__hr = 0; document.addEventListener('spool:history-refreshed', () => { window.__hr += 1; }); }")
+        return page
+
+    def _hold(self, page, pattern):
+        """Answers to requests matching pattern wait until the test releases them."""
+        held = []
+        page.route(pattern, lambda route: held.append(route))
+        return held
+
+    def _toggle(self, page, n=0):
+        return page.locator("[data-group-toggle]").nth(n)
+
+    def _open_group(self, page, n=0):
+        self._toggle(page, n).click()
+        page.wait_for_selector("#hist-group-panel .hgp-ep", state="visible")
+
+    def _refreshed(self, page, before):
+        page.wait_for_function("n => window.__hr > n", arg=before)
+
+    def test_the_panel_opens_below_its_row_at_every_width_and_after_a_resize(self):
+        # Group second in the day (first row) and last (last row) of a day with many titles.
+        middle = ["m"] * 9 + [4] + ["m"] * 10  # a day with 20 titles, the group in a middle row
+        for layout, n in ((["m", 4, "m", "m", "m", "m", "m", "m", "m"], 0), (middle, 0), (["m", "m", "m", "m", "m", "m", "m", "m", 4], 0)):
+            self._day(layout)
+            for width, cols in ((1440, 4), (820, 3), (390, 1), (360, 1)):
+                with self.subTest(layout=layout.index(4), width=width):
+                    page = self._history(width=width)
+                    self._open_group(page, n)
+                    if layout is middle and width == 1440:
+                        rows = page.evaluate("() => new Set([...document.querySelectorAll('.hist-card')].map((c) => Math.round(c.getBoundingClientRect().top))).size")
+                        self.assertGreaterEqual(rows, 3)
+                        self.assertNotEqual(page.locator(".hist-group").evaluate("(g) => g.getBoundingClientRect().top"),
+                                            page.locator(".hist-card").last.evaluate("(g) => g.getBoundingClientRect().top"))
+                    placed = page.evaluate(self.PLACED)
+                    self.assertEqual(placed, {"sameRowBefore": True, "belowOwner": True, "afterBelowPanel": True,
+                                              "nothingLaterInRow": True, "fullWidth": True, "cols": cols}, placed)
+                    # Another width: the panel follows its row.
+                    page.set_viewport_size({"width": 1100 if width < 1100 else 600, "height": 900})
+                    page.wait_for_function(f"() => ({self.PLACED})().nothingLaterInRow && ({self.PLACED})().sameRowBefore")
+                    page.context.close()
+
+    def test_one_panel_at_a_time_and_the_clicked_button_stays_put(self):
+        self._day([3, "m", "m", "m", "m", "m", "m", 5])
+        page = self._history(width=1440, height=700)
+        self._open_group(page, 0)
+        second = self._toggle(page, 1)
+        second.evaluate("(b) => b.scrollIntoView({block: 'center', behavior: 'instant'})")
+        top = second.evaluate("(b) => b.getBoundingClientRect().top")
+        second.click()
+        page.wait_for_function("() => document.querySelectorAll('#hist-group-panel .hgp-ep').length === 5")
+        self.assertEqual(page.locator("#hist-group-panel").count(), 1)
+        self.assertEqual(self._toggle(page, 0).get_attribute("aria-expanded"), "false")
+        self.assertEqual(second.get_attribute("aria-expanded"), "true")
+        self.assertLess(abs(second.evaluate("(b) => b.getBoundingClientRect().top") - top), 1.5)
+
+    def test_twelve_show_eight_then_four_more_and_reopening_doesnt_load_again(self):
+        self._day([12])
+        page = self._history()
+        loads = []
+        page.on("request", lambda r: loads.append(r) if r.url.endswith("/history/group/") else None)
+        self._open_group(page)
+        self.assertEqual(page.locator("#hist-group-panel .hgp-ep").count(), 8)
+        self.assertEqual(page.locator("#hist-group-panel .hgp-ep").first.locator(".hgp-name").inner_text(), "Part 1.1")
+        page.get_by_role("button", name="Show 4 more").click()
+        page.wait_for_function("() => document.querySelectorAll('#hist-group-panel .hgp-ep').length === 12")
+        self.assertEqual(page.locator("[data-more]").count(), 0)
+        page.get_by_role("button", name="Close Kestrel Point episodes").click()
+        count = len(loads)
+        self._toggle(page).click()
+        self.assertEqual(page.locator("#hist-group-panel .hgp-ep").count(), 12)
+        self.assertEqual(len(loads), count)
+
+    def test_a_whole_show_loads_forty_at_a_time(self):
+        self.step = 0  # a whole show marked at once
+        self._day([300])
+        page = self._history()
+        self.assertEqual(self._toggle(page).inner_text().strip(), "300 episodes")
+        # The dashes stay inside the tile.
+        self.assertTrue(page.evaluate("() => { const s = document.querySelector('.hist-group .hist-strip'); return s.scrollWidth <= s.clientWidth + 1; }"))
+        self._open_group(page)
+        self.assertEqual(page.locator("#hist-group-panel .hgp-ep").count(), 8)
+        page.get_by_role("button", name="Show 40 more").click()
+        page.wait_for_function("() => document.querySelectorAll('#hist-group-panel .hgp-ep').length === 48")
+        self.assertEqual(page.locator("[data-more]").inner_text(), "Show 40 more")
+        page.locator("[data-remove-all]").click()
+        page.wait_for_selector("#confirm_modal[open]")
+        self.assertIn("can't be undone", page.locator("#confirm_modal").inner_text())
+        page.locator("#confirm-modal-cancel-btn").click()
+        self.assertEqual(WatchEvent.objects.filter(title=self.show).count(), 300)
+
+    def test_keyboard_escape_names_and_touch_targets(self):
+        self._day([4, "m"])
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                page = self._history(width=width)
+                toggle = self._toggle(page)
+                self.assertEqual(toggle.get_attribute("aria-controls"), "hist-group-panel")
+                toggle.focus()
+                page.keyboard.press("Enter")
+                page.wait_for_selector("#hist-group-panel .hgp-ep", state="visible")
+                self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+                page.locator("#hist-group-panel [data-remove]").first.focus()
+                self.assertEqual(page.locator("#hist-group-panel [data-remove]").first.get_attribute("aria-label"), "Remove S1E1, Part 1.1")
+                sizes = page.evaluate("""() => [...document.querySelectorAll('#hist-group-panel button, #hist-group-panel a')].filter((b) => b.getClientRects().length)
+                    .map((b) => { const r = b.getBoundingClientRect(); return [b.className, Math.round(r.width), Math.round(r.height)]; })""")
+                for name, w, h in sizes:
+                    self.assertGreaterEqual(h, 44, name)
+                    if name != "hgp-name":  # the name is as wide as its text, and 44px tall
+                        self.assertGreaterEqual(w, 44, name)
+                # The small pill's hit area reaches 44px tall.
+                reach = toggle.evaluate("""(b) => { const r = b.getBoundingClientRect(); const x = r.left + r.width / 2;
+                    return [document.elementFromPoint(x, r.top - 7)?.closest('[data-group-toggle]') === b,
+                            document.elementFromPoint(x, r.bottom + 7)?.closest('[data-group-toggle]') === b]; }""")
+                self.assertEqual(reach, [True, True])
+                page.keyboard.press("Escape")
+                page.wait_for_selector("#hist-group-panel", state="detached")
+                self.assertTrue(toggle.evaluate("(b) => document.activeElement === b"))
+                self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+                page.context.close()
+
+    def test_select_mode_selects_the_group_and_the_button_does_nothing(self):
+        (group,) = self._day([4, "m"])
+        page = self._history()
+        page.get_by_role("button", name="Select", exact=True).first.click()
+        self.assertEqual(self._toggle(page).get_attribute("aria-disabled"), "true")
+        self._toggle(page).click(force=True)  # a real click; Playwright otherwise waits for it to be enabled
+        page.wait_for_timeout(300)
+        self.assertEqual(page.locator("#hist-group-panel").count(), 0)
+        page.locator(".hist-group .hist-select input").check()
+        page.wait_for_function("() => document.querySelector('.hist-bulkbar')?.textContent.includes('4 selected')")
+
+    def test_remove_one_at_once_then_undo_puts_it_back_in_place(self):
+        (group,) = self._day([4, "m"])
+        page = self._history()
+        self._open_group(page)
+        held = self._hold(page, "**/history/group/remove/")
+        gone = group[1]
+        before = page.evaluate("() => window.__hr")
+        page.locator(f'#hist-group-panel [data-event-id="{gone.pk}"] [data-remove]').click()
+        # At once, before the answer: the row, the dash and the count.
+        self.assertFalse(page.locator(f'#hist-group-panel [data-event-id="{gone.pk}"]').is_visible())
+        self.assertEqual(self._toggle(page).inner_text().strip(), "3 episodes")
+        self.assertEqual(page.locator(".hist-group .hist-strip span:visible").count(), 3)
+        self.assertIn("Remove all 3", page.locator("[data-remove-all]").inner_text())
+        self.assertTrue(WatchEvent.objects.filter(pk=gone.pk).exists())
+        held[0].continue_()
+        self._refreshed(page, before)
+        self.assertFalse(WatchEvent.objects.filter(pk=gone.pk).exists())
+        self.assertIn("3 episodes", page.locator(".hist-day-tile .dash-tile-head").inner_text())
+        self.assertTrue(page.locator(".hist-group .hist-group-meta").inner_text().startswith("S1E1, E3, E4, "))
+        self.assertEqual(page.locator("#hist-group-panel").count(), 1, "the panel stays open")
+        self.assertEqual(self._toggle(page).get_attribute("aria-expanded"), "true")
+        toast = page.locator(".spool-toast", has_text="Removed S1E2 from your history")
+        self.assertTrue(toast.is_visible())
+        before = page.evaluate("() => window.__hr")
+        toast.get_by_role("button", name="Undo").click()
+        self._refreshed(page, before)
+        self.assertTrue(WatchEvent.objects.filter(pk=gone.pk, watched_at=gone.watched_at, source="trakt").exists())
+        order = page.evaluate("() => [...document.querySelectorAll('#hist-group-panel .hgp-ep')].filter((e) => !e.hidden).map((e) => +e.dataset.eventId)")
+        self.assertEqual(order, [e.pk for e in group])
+        self.assertEqual(self._toggle(page).inner_text().strip(), "4 episodes")
+        self.assertIn("1 movie, 4 episodes", page.locator(".hist-day-tile .dash-tile-head").inner_text())
+        self.assertEqual(self._toggle(page).get_attribute("aria-expanded"), "true")
+
+    def test_down_to_one_becomes_a_single_tile_and_undo_brings_the_group_back(self):
+        (group,) = self._day([2, "m"])
+        page = self._history()
+        self._open_group(page)
+        before = page.evaluate("() => window.__hr")
+        page.locator(f'#hist-group-panel [data-event-id="{group[0].pk}"] [data-remove]').click()
+        page.wait_for_selector("#hist-group-panel", state="detached")
+        self._refreshed(page, before)
+        self.assertEqual(page.locator("[data-group-toggle]").count(), 0)
+        self.assertEqual(page.locator(f"#hist-item-{group[1].pk}").count(), 1)
+        before = page.evaluate("() => window.__hr")
+        page.locator(".spool-toast").get_by_role("button", name="Undo").click()
+        self._refreshed(page, before)
+        self.assertEqual(self._toggle(page).inner_text().strip(), "2 episodes")
+        page.wait_for_selector("#hist-group-panel .hgp-ep", state="visible")
+
+    def test_remove_all_asks_then_undo_brings_all_of_them_and_the_day_back(self):
+        older = self._day([5])
+        # A second, older day so the page has something left.
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Older Film", year=2019)
+        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.day - timedelta(days=2))
+        page = self._history()
+        self.assertEqual(page.locator("section.hist-day").count(), 2)
+        self._open_group(page)
+        page.locator("[data-remove-all]").click()
+        page.wait_for_selector("#confirm_modal[open]")
+        self.assertNotIn("can't be undone", page.locator("#confirm-modal-message").inner_text() + page.locator("#confirm-modal-title").inner_text())
+        before = page.evaluate("() => window.__hr")
+        page.locator("#confirm-modal-confirm-btn").click()
+        self._refreshed(page, before)
+        self.assertEqual(page.locator("section.hist-day").count(), 1)
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile, title=self.show).count(), 0)
+        toast = page.locator(".spool-toast", has_text="Removed 5 plays of Kestrel Point")
+        before = page.evaluate("() => window.__hr")
+        toast.get_by_role("button", name="Undo").click()
+        self._refreshed(page, before)
+        self.assertEqual(page.locator("section.hist-day").count(), 2)
+        self.assertEqual(self._toggle(page).inner_text().strip(), "5 episodes")
+        self.assertEqual(sorted(WatchEvent.objects.filter(title=self.show).values_list("pk", flat=True)), sorted(e.pk for e in older[0]))
+
+    HEAT = "() => document.querySelector('#heatmap-panel')?.textContent.replace(/\\s+/g, ' ') || ''"
+
+    def _heat(self, page):
+        page.wait_for_selector("#heatmap-panel")
+        return re.search(r"(\d+) of your plays", page.evaluate(self.HEAT))[1]
+
+    def test_the_heatmap_and_month_follow_a_remove_and_its_undo(self):
+        (group,) = self._day([4, "m"])
+        page = self._history()
+        start = self._heat(page)
+        self._open_group(page)
+        page.locator(f'#hist-group-panel [data-event-id="{group[0].pk}"] [data-remove]').click()
+        page.wait_for_function(f"() => !({self.HEAT})().includes('{start} of your plays')")
+        self.assertEqual(int(self._heat(page)), int(start) - 1)
+        month = page.evaluate(self.HEAT)
+        self.assertIn(f"{int(start) - 1} play", month.split("of your plays", 1)[1])
+        page.locator(".spool-toast").get_by_role("button", name="Undo").click()
+        page.wait_for_function(f"() => ({self.HEAT})().includes('{start} of your plays')")
+
+    def test_two_removes_on_their_way_and_both_failing_put_all_four_back(self):
+        (group,) = self._day([4, "m"])
+        page = self._history()
+        self._open_group(page)
+        held = self._hold(page, "**/history/group/remove/")
+        for event in (group[1], group[2]):
+            page.locator(f'#hist-group-panel [data-event-id="{event.pk}"] [data-remove]').click()
+        self.assertEqual(page.locator(".hist-group .hist-strip span:visible").count(), 2)
+        self.assertEqual(self._toggle(page).inner_text().strip(), "2 episodes")
+        self.assertEqual(len(held), 2)
+        for route in held:
+            route.abort()
+        page.wait_for_selector(".spool-toast:has-text(\"Couldn't save that\")")
+        page.wait_for_function("() => document.querySelectorAll('.hist-group .hist-strip span:not([hidden])').length === 4")
+        self.assertEqual(self._toggle(page).inner_text().strip(), "4 episodes")
+        self.assertEqual(page.locator("#hist-group-panel .hgp-ep:visible").count(), 4)
+        self.assertEqual(page.locator(".hist-group [name=event_ids]").get_attribute("value"), ",".join(str(e.pk) for e in group))
+        # Try again saves both, once each.
+        page.unroute("**/history/group/remove/")
+        before = page.evaluate("() => window.__hr")
+        page.locator(".spool-toast").get_by_role("button", name="Try again").click()
+        self._refreshed(page, before)
+        self.assertEqual(sorted(WatchEvent.objects.filter(title=self.show).values_list("pk", flat=True)), [group[0].pk, group[3].pk])
+        self.assertEqual(self._toggle(page).inner_text().strip(), "2 episodes")
+
+    def test_failed_remove_all_and_failed_down_to_one_put_everything_back(self):
+        (group,) = self._day([2, "m"])
+        page = self._history()
+        self._open_group(page)
+        page.route("**/history/group/remove/", lambda route: route.fulfill(status=502, body="Bad gateway"))
+        page.locator(f'#hist-group-panel [data-event-id="{group[0].pk}"] [data-remove]').click()
+        page.wait_for_selector(".spool-toast:has-text(\"Couldn't save that\")")
+        page.wait_for_selector("#hist-group-panel .hgp-ep", state="visible")  # opened again
+        self.assertEqual(page.locator("#hist-group-panel .hgp-ep:visible").count(), 2)
+        self.assertEqual(self._toggle(page).inner_text().strip(), "2 episodes")
+        page.locator(".spool-toast .toast-close").first.click()
+        page.locator("[data-remove-all]").click()
+        page.locator("#confirm-modal-confirm-btn").click()
+        page.wait_for_selector(".spool-toast:has-text(\"Couldn't save that\")")
+        page.wait_for_function("() => !document.querySelector('.hist-group').hidden && !document.querySelector('.hist-day').hidden")
+        self.assertEqual(WatchEvent.objects.filter(title=self.show).count(), 2)
+
+    def test_back_from_an_episode_finds_a_working_page(self):
+        self._day([4, "m"])
+        page = self._history()
+        self._open_group(page)
+        page.locator("#hist-group-panel .hgp-name").first.click()
+        page.wait_for_url(re.compile(r"/titles/\d+/"))
+        page.go_back(wait_until="networkidle")
+        page.wait_for_selector("[data-group-toggle]")
+        if page.locator("#hist-group-panel").count():
+            page.locator("[data-panel-close]").click()
+            page.wait_for_selector("#hist-group-panel", state="detached")
+        self._toggle(page).click()
+        page.wait_for_selector("#hist-group-panel .hgp-ep", state="visible")
+        self.assertEqual(page.locator("#hist-group-panel").count(), 1)
+        # A boosted link away and Back: no panel left over, and the button works.
+        page.locator("a[href='/calendar/']").first.click()
+        page.wait_for_url(re.compile(r"/calendar/"))
+        page.go_back()
+        page.wait_for_selector("[data-group-toggle]")
+        self.assertEqual(page.locator("#hist-group-panel").count(), 0)
+        self._toggle(page).click()
+        page.wait_for_selector("#hist-group-panel .hgp-ep", state="visible")
+        self.assertEqual(page.locator("#hist-group-panel").count(), 1)
+
+    def test_a_single_tile_that_empties_its_day_brings_up_the_next_date(self):
+        WatchEvent.objects.filter(profile=self.profile).delete()
+        for d in range(11):
+            movie = Title.objects.create(media_type=MediaType.MOVIE, name=f"Film {d}", year=2020)
+            WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.day - timedelta(days=d))
+        page = self._history()
+        self.assertEqual(page.locator("section.hist-day").count(), 10)
+        before = page.evaluate("() => window.__hr")
+        page.locator(".hist-card .hist-more").first.click()
+        page.get_by_role("button", name="Remove from history").first.click()
+        page.locator("#confirm-modal-confirm-btn").click()
+        self._refreshed(page, before)
+        self.assertEqual(page.locator("section.hist-day").count(), 10)
+        self.assertIn("10 days", page.locator(".hist-pager").inner_text())
+
+    def test_a_failed_remove_puts_everything_back(self):
+        (group,) = self._day([4, "m"])
+        page = self._history()
+        self._open_group(page)
+        page.route("**/history/group/remove/", lambda route: route.abort())
+        page.locator(f'#hist-group-panel [data-event-id="{group[2].pk}"] [data-remove]').click()
+        page.wait_for_selector(".spool-toast:has-text(\"Couldn't save that\")")
+        self.assertTrue(page.locator(f'#hist-group-panel [data-event-id="{group[2].pk}"]').is_visible())
+        self.assertEqual(self._toggle(page).inner_text().strip(), "4 episodes")
+        self.assertEqual(page.locator(".hist-group .hist-strip span:visible").count(), 4)
+        self.assertIn("Remove all 4", page.locator("[data-remove-all]").inner_text())
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile, title=self.show).count(), 4)
+
+    def test_someone_elses_history_has_no_remove_buttons(self):
+        (group,) = self._day([3])
+        viewer = User.objects.create_user("groupviewer", password="pass12345")
+        Profile.objects.create(user=viewer, display_name="Viewer")
+        self.profile.share_activity = True
+        self.profile.save(update_fields=["share_activity"])
+        self.client.force_login(viewer)
+        page = self._open(f"/profile/{self.profile.pk}/history/")
+        self._open_group(page)
+        self.assertEqual(page.locator("#hist-group-panel [data-remove], #hist-group-panel [data-remove-all]").count(), 0)
+        self.assertEqual(page.locator("#hist-group-panel .hgp-ep").count(), 3)
+
+    def test_opening_fades_in_only_with_animations_on(self):
+        self._day([4])
+        for on, expected in ((False, "0s"), (True, "0.18s")):
+            with self.subTest(animations=on):
+                self.profile.animations_enabled = on
+                self.profile.save(update_fields=["animations_enabled"])
+                page = self._history()
+                self._open_group(page)
+                self.assertEqual(page.evaluate("() => getComputedStyle(document.getElementById('hist-group-panel')).transitionDuration"), expected)
+                self.assertEqual(page.evaluate("() => getComputedStyle(document.getElementById('hist-group-panel')).transitionProperty"), "opacity")
+                page.context.close()

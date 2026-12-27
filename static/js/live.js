@@ -182,9 +182,12 @@
   document.addEventListener('spool:changed', (e) => note(e.detail));
   // History: a day whose last play was just removed goes too, instead of an empty heading.
   document.addEventListener('htmx:afterSettle', () => {
+    let gone = false;
     document.querySelectorAll('.hist-day').forEach((day) => {
-      if (!day.querySelector('.hist-card')) day.remove();
+      if (!day.querySelector('.hist-card')) { day.remove(); gone = true; }
     });
+    // History pages by date: the page fetches its days again (static/js/history-groups.js).
+    if (gone) document.dispatchEvent(new CustomEvent('spool:history-day-removed'));
   });
   window.addEventListener('pageshow', () => {
     // A fresh page, a copy from the HTTP cache or one restored from the back/forward cache: if a change

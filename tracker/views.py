@@ -3653,20 +3653,20 @@ def title_drop(request, pk):
 
 @login_required
 def title_activity_you(request, pk):
-    """The Activity tab's "You" view (0.208.2, mockups 47/48). ?offset=N is
-    a "Show more" page: the next rows plus their own "Show more"; without
+    """The Activity tab's "You" view (0.208.2, mockups 47/48). ?after=<time>~<id>
+    (the last row shown; 0.212.0, was ?offset=N, which skipped a play after a
+    delete) is a "Show more" page: the next rows plus their own "Show more"; without
     it, the whole "Your history" card, fetched again after a play is
     removed from history so the numbers, chart and rows agree."""
     title = get_object_or_404(Title, pk=pk)
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None:
         raise Http404
-    try:
-        offset = max(0, int(request.GET.get("offset") or 0))
-    except ValueError:
-        offset = 0
-    if offset:
-        activity = selectors.title_activity_you(profile, title, offset=offset)
+    from . import title_activity
+
+    after = title_activity.parse_cursor(request.GET.get("after"))
+    if after is not None:
+        activity = selectors.title_activity_you(profile, title, after=after)
         if activity is None:
             return HttpResponse("")
         return render(request, "tracker/partials/title_activity_rows.html", {"title": title, "activity": activity})
@@ -3923,18 +3923,25 @@ def _with_play_undo(request, response, token, name):
 @login_required
 @require_POST
 def restore_play(request):
-    """The Undo on that toast: the same play back (undo_play.restore). Only your own play."""
+    """The Undo on that toast: the same play back (undo_play.restore). Only your own play.
+    0.212.0: also History's group panel, where one token can hold up to 100 plays."""
     profile = Profile.objects.filter(user=request.user).first()
     try:
-        event = undo_play.restore(request.POST.get("token", ""), profile)
+        events = undo_play.restore_any(request.POST.get("token", ""), profile)
     except undo_play.Refused as exc:
         mine = str(exc) != "not yours"
         return JsonResponse({"restored": False, "reason": "expired" if mine else "not yours"}, status=400 if mine else 403)
-    if event.episode_id:
-        completion.sync_show_completion(profile, event.title)
+    titles = {e.title_id: e.title for e in events if e.episode_id}
+    for title in titles.values():
+        completion.sync_show_completion(profile, title)
+    title_ids = {e.title_id for e in events}
+    title_id = next(iter(title_ids)) if len(title_ids) == 1 else None
     return live.changed(
-        JsonResponse({"restored": True, "title": event.title_id, "kinds": ["watch"], "message": "Play restored"}),
-        title=event.title_id, kinds=("watch",),
+        JsonResponse({
+            "restored": True, "title": title_id, "kinds": ["watch"],
+            "message": "Play restored" if len(events) == 1 else f"{len(events)} plays restored",
+        }),
+        title=title_id, kinds=("watch",),
     )
 
 
@@ -5079,6 +5086,41 @@ def title_preview_add_to_list(request, media_type, tmdb_id, list_id):
     return _render_poster_actions(request, profile, title)
 
 
+def _season_lengths(details):
+    """{season: episode count} from TMDB's show details, for telling whether
+    a run that crosses into the next season skipped anything."""
+    return {s["season_number"]: s.get("episode_count") for s in (details or {}).get("seasons") or [] if s.get("season_number") is not None}
+
+
+def group_episodes_label(codes, season_lengths):
+    """The closed group tile's line under the title (0.212.0, mockup 53).
+
+    codes: the group's distinct (season, episode) pairs. A range ("S1E4 to
+    E7", "S1E12 to S2E2") only when every episode in it is in the group;
+    across seasons that needs the season's length, so without it the
+    episodes are named instead: "S1E4, E6, E9", "S1E4, E6, E9 and 2 more"."""
+    codes = sorted(set(codes))
+    if not codes:
+        return ""
+    if len(codes) == 1:
+        return episode_code(*codes[0])
+
+    def follows(a, b):
+        if a[0] == b[0]:
+            return b[1] == a[1] + 1
+        return b[0] == a[0] + 1 and b[1] == 1 and season_lengths.get(a[0]) == a[1]
+
+    (s1, e1), (s2, e2) = codes[0], codes[-1]
+    if all(follows(a, b) for a, b in zip(codes, codes[1:])):
+        return f"S{s1}E{e1} to E{e2}" if s1 == s2 else f"S{s1}E{e1} to S{s2}E{e2}"
+    named, season = [], None
+    for s, e in codes[:3]:
+        named.append(f"E{e}" if s == season else f"S{s}E{e}")
+        season = s
+    label = ", ".join(named)
+    return f"{label} and {len(codes) - 3} more" if len(codes) > 3 else label
+
+
 def _build_episode_group(title, run):
     """The group-card dict shape shared by _group_consecutive_episodes
     (a fresh grouping of a day's events) and history_delete_episode
@@ -5100,28 +5142,33 @@ def _build_episode_group(title, run):
     # real finale rather than "is the show fully watched right now" -
     # the latter used to retroactively mark every past History entry for
     # a show "Series Completed" the moment it was eventually finished.
+    tmdb_id = (title.external_ids or {}).get("tmdb")
+    details = tmdb.get_tv_details(tmdb_id) if tmdb_id else None
     total_episodes, completed_season, completed_series = selectors.episode_totals_for_group(
-        title, (last_by_ep.season, last_by_ep.episode)
+        title, (last_by_ep.season, last_by_ep.episode), details=details or {}  # {}: never a second lookup
     )
-    # The tile's "remove one episode" buttons each post the group's other
-    # ids. Built here once rather than by a nested template loop, which was
-    # quadratic in the group size (a long binge rendered thousands of tags).
-    ids = [str(e.id) for e in run]
-    for e in run:
-        e.remaining_ids = ",".join(i for i in ids if i != str(e.id))
+    # Watched order, ties by id (a bulk mark gives every play one time): the
+    # panel lists them in this order (0.212.0).
+    timeline = sorted(run, key=lambda e: (e.watched_at, e.id))
+    codes = [(e.season, e.episode) for e in episodes]
+    distinct = len(set(codes))
+    count = len(run)
     return {
         "is_group": True,
-        "event_ids": ",".join(ids),
+        "event_ids": ",".join(str(e.id) for e in timeline),
         "title": title,
-        "count": len(run),
+        "count": count,
         "range_label": f"S{first_by_ep.season}E{first_by_ep.episode}–S{last_by_ep.season}E{last_by_ep.episode}",
+        "episodes_label": group_episodes_label(codes, _season_lengths(details)),
+        # "4 episodes", or "4 plays" when one episode is in it twice.
+        "button_label": f"{count} episodes" if distinct == count else f"{count} plays",
         "total_duration": selectors.format_duration(total_minutes) if total_minutes else None,
         "total_episodes": total_episodes,
         "season": last_by_ep.season,
         "completed_season": completed_season,
         "completed_series": completed_series,
         "events": run,
-        "timeline_events": sorted(run, key=lambda e: e.watched_at),
+        "timeline_events": timeline,
         # A sync writes a whole session's episodes in one batch, so in
         # practice a group is either all-one-source or none - a set (not
         # "does the group have a single common source") just means a
@@ -5214,7 +5261,7 @@ def _paginate_history_by_day(events, page_number, descending):
     page_events = (
         events.filter(watched_at__date__in=page_dates)
         .select_related("title", "episode")
-        .order_by(f"{order_prefix}watched_at")
+        .order_by(f"{order_prefix}watched_at", f"{order_prefix}id")
     )
     return date_page, _group_history_by_day(list(page_events))
 
@@ -5383,6 +5430,8 @@ def history_bulk_delete(request):
         WatchEvent.objects.filter(profile=profile, pk__in=event_ids).delete()
         _resync_completion_after_history_delete(profile, touched_title_ids)
     context = _history_context(request, profile)
+    # Always your own: the group panels need the remove URL (0.212.0).
+    context["is_own_history"] = True
     return render(request, "tracker/partials/history_content.html", context)
 
 
@@ -5445,6 +5494,160 @@ def history_delete_group(request):
         WatchEvent.objects.filter(profile=profile, pk__in=event_ids).delete()
         _resync_completion_after_history_delete(profile, touched_title_ids)
     return HttpResponse(status=200)
+
+
+HISTORY_PANEL_FIRST = 8  # 0.212.0: a group panel shows 8 episodes, then "Show N more"
+HISTORY_PANEL_STEP = 40  # and very big groups load 40 at a time
+
+
+def _ids_in_order(raw, limit=5000):
+    ids, seen = [], set()
+    for part in (raw or "").split(","):
+        part = part.strip()
+        if part.isdigit() and int(part) not in seen:
+            seen.add(int(part))
+            ids.append(int(part))
+            if len(ids) >= limit:
+                break
+    return ids
+
+
+def _group_panel_rows(events, title, viewer, is_own, network=False):
+    """One row per play for History's group panel (0.212.0): the episode's
+    picture, name and code. Names and pictures come from the Episode row and
+    TMDB's cached season data; network=True (the panel's second request) may
+    ask TMDB for what isn't cached. Returns (rows, missing)."""
+    tmdb_id = (title.external_ids or {}).get("tmdb")
+    seasons = sorted({e.episode.season for e in events if e.episode_id})
+    eps, backdrop = {}, None
+    missing = False
+    if tmdb_id:
+        def lookup():
+            nonlocal backdrop
+            for s in seasons:
+                for ep in (tmdb.get_season_details(tmdb_id, s) or {}).get("episodes") or []:
+                    eps[(s, ep.get("episode_number"))] = ep
+            backdrop = (tmdb.get_tv_details(tmdb_id) or {}).get("backdrop_url")
+
+        if network:
+            lookup()
+        else:
+            with tmdb.cache_only() as misses:
+                lookup()
+            missing = bool(misses)
+    if not backdrop:
+        backdrop = TitleFanartCache.objects.filter(title=title).exclude(backdrop_url="").values_list("backdrop_url", flat=True).first() or None
+    unwatched = set()
+    if not is_own and viewer is not None:
+        ep_ids = {e.episode_id for e in events if e.episode_id}
+        seen = set(WatchEvent.objects.filter(profile=viewer, episode_id__in=ep_ids).values_list("episode_id", flat=True))
+        unwatched = ep_ids - seen
+    rows = []
+    for e in events:
+        ep = e.episode
+        tmdb_ep = eps.get((ep.season, ep.episode)) or {}
+        code = episode_code(ep.season, ep.episode)
+        name = ep.name or tmdb_ep.get("name") or ""
+        still = tmdb_ep.get("still_url")
+        rows.append({
+            "event": e,
+            "code": code,
+            "name": name or f"Episode {ep.episode}",
+            "still": still,
+            "backdrop": None if still else backdrop,
+            "blur": bool(still) and ep.pk in unwatched,
+            "season": ep.season,
+            "episode": ep.episode,
+        })
+    return rows, missing
+
+
+@login_required
+@require_POST
+def history_group_panel(request, profile_id=None):
+    """History's group panel (0.212.0, mockup 53), loaded when it opens.
+    POST ids=<the plays, in watched order>: the head and the first 8 rows.
+    part=rows: only the rows for these ids ("Show N more", 40 at a time).
+    fill=1: the same rows again, with what TMDB's cache didn't have yet.
+    A POST because a whole show marked at once is hundreds of ids, too long
+    for a URL; nothing is changed. Another profile's plays: read-only."""
+    target, is_own = _resolve_stats_profile(request, profile_id)
+    if target is None:
+        raise Http404
+    ids = _ids_in_order(request.POST.get("ids"))
+    part = request.POST.get("part", "")
+    fill = request.POST.get("fill") == "1"
+    found = {
+        e.pk: e
+        for e in WatchEvent.objects.filter(profile=target, pk__in=ids, episode__isnull=False).select_related("title", "episode")
+    }
+    events = [found[i] for i in ids if i in found]
+    if not events:
+        return HttpResponse("")
+    title = events[0].title
+    events = [e for e in events if e.title_id == title.pk]
+    shown = events if part == "rows" or fill else events[:HISTORY_PANEL_FIRST]
+    viewer = target if is_own else Profile.objects.filter(user=request.user).first()
+    rows, missing = _group_panel_rows(shown[:HISTORY_PANEL_STEP] if part == "rows" else shown, title, viewer, is_own, network=fill)
+    context = {
+        "title": title,
+        "rows": rows,
+        "is_own_history": is_own,
+        "time_format_str": _time_format_str(target),
+        "missing": missing and not fill,
+    }
+    if part == "rows" or fill:
+        response = render(request, "tracker/partials/history_group_rows.html", context)
+        if missing and not fill:
+            response["X-Spool-Missing"] = "1"
+        return response
+    times = sorted(e.watched_at for e in events)
+    rest = len(events) - len(shown)
+    context.update({
+        "count": len(events),
+        "first_time": times[0],
+        "last_time": times[-1],
+        "rest": rest,
+        "more": min(rest, HISTORY_PANEL_STEP),
+        "can_undo_all": len(events) <= undo_play.MAX_MANY,
+    })
+    return render(request, "tracker/partials/history_group_panel.html", context)
+
+
+@login_required
+@require_POST
+@live.changes("watch", title_from=None)
+def history_group_remove(request):
+    """Removes plays from History's group panel (0.212.0): one (no question
+    first) or the whole group ("Remove all", asked first). Answers with the
+    toast and, for up to 100 plays, an Undo token (in the body: a header
+    that long is not safe behind a proxy). The page then fetches History
+    again for the tile, the day and the rail."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    ids = _ids_in_order(request.POST.get("ids"))
+    events = list(
+        WatchEvent.objects.filter(profile=profile, pk__in=ids).select_related("title", "episode").prefetch_related("push_records")
+    )
+    if not events:
+        return JsonResponse({"removed": 0, "message": "", "undo": None})
+    token = undo_play.token_for_many(events)
+    titles = {e.title_id: e.title for e in events}
+    WatchEvent.objects.filter(pk__in=[e.pk for e in events]).delete()
+    _resync_completion_after_history_delete(profile, list(titles))
+    if len(events) == 1:
+        e = events[0]
+        what = episode_code(e.episode.season, e.episode.episode) if e.episode_id else e.title.name
+        message = f"Removed {what} from your history"
+    else:
+        name = events[0].title.name if len(titles) == 1 else "these titles"
+        message = f"Removed {len(events)} plays of {name} from your history"
+    return JsonResponse({
+        "removed": len(events),
+        "message": message,
+        "undo": {"url": reverse("restore_play"), "token": token} if token else None,
+    })
 
 
 CALENDAR_TYPES = {"movie": MediaType.MOVIE, "tv": MediaType.TV, "anime": MediaType.ANIME}

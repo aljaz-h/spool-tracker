@@ -24,6 +24,38 @@ MAX_LABELS = 7
 PAGE = 10
 
 
+def _key(when, play_id):
+    """Newest-first order with a tie-break: plays with the exact same time
+    keep one fixed order (by id), so a page boundary can't fall between them
+    differently from one request to the next."""
+    return (when, play_id)
+
+
+def cursor(when, play_id):
+    """"Show more" asks for what comes after the last row shown, by its time
+    and id (0.212.0) - not by position, which shifted by one after a delete
+    and skipped a play."""
+    return f"{when.isoformat()}~{play_id}"
+
+
+def parse_cursor(raw):
+    when, _, play_id = (raw or "").rpartition("~")
+    try:
+        return _key(datetime.fromisoformat(when), int(play_id))
+    except (TypeError, ValueError):
+        return None
+
+
+def _start(keys_newest_first, after):
+    """Index of the first row older than the cursor."""
+    if after is None:
+        return 0
+    for i, k in enumerate(keys_newest_first):
+        if k < after:
+            return i
+    return len(keys_newest_first)
+
+
 @dataclass
 class APlay:
     """One play: the WatchEvent's id (for "Remove from history"), when, and
@@ -242,11 +274,12 @@ def sitting_rows(sittings, offset, limit, h24, today, month_totals):
     return rows
 
 
-def build_tv(plays, total, h24, first_weekday, today, offset=0, limit=PAGE):
-    """plays: [APlay], any order, already in the profile's zone."""
+def build_tv(plays, total, h24, first_weekday, today, offset=0, limit=PAGE, after=None):
+    """plays: [APlay], any order, already in the profile's zone. after: a
+    parse_cursor() key; the rows start at the first sitting older than it."""
     if not plays:
         return None
-    plays = sorted(plays, key=lambda p: p.watched_at)
+    plays = sorted(plays, key=lambda p: _key(p.watched_at, p.id))
     sittings = group_sittings(plays, SITTING_GAP)
     distinct = len({(p.season, p.episode) for p in plays if p.episode is not None})
     minutes = sum(p.runtime or 0 for p in plays)
@@ -273,7 +306,11 @@ def build_tv(plays, total, h24, first_weekday, today, offset=0, limit=PAGE):
     for p in plays:
         key = (p.watched_at.year, p.watched_at.month)
         month_totals[key] = month_totals.get(key, 0) + 1
+    if after is not None:
+        offset = _start([_key(s["start"], s["plays"][0].id) for s in reversed(sittings)], after)
     rows = sitting_rows(sittings, offset, limit, h24, today, month_totals)
+    end = min(offset + limit, len(sittings))
+    last = list(reversed(sittings))[end - 1] if end else None
     return {
         "kind": "tv",
         "stats": stats,
@@ -282,16 +319,16 @@ def build_tv(plays, total, h24, first_weekday, today, offset=0, limit=PAGE):
         "chart_title": {"week": "Episodes per week", "month": "Episodes per month", "year": "Episodes per year"}[unit],
         "bars": chart_buckets(plays, span, unit, first_weekday, today),
         "rows": rows,
-        "shown": min(offset + limit, len(sittings)),
+        "shown": end,
         "sittings_total": len(sittings),
-        "next_offset": offset + limit if offset + limit < len(sittings) else None,
+        "next_after": cursor(last["start"], last["plays"][0].id) if last and end < len(sittings) else None,
     }
 
 
-def build_movie(plays, runtime, h24, today, offset=0, limit=PAGE):
+def build_movie(plays, runtime, h24, today, offset=0, limit=PAGE, after=None):
     if not plays:
         return None
-    plays = sorted(plays, key=lambda p: p.watched_at)
+    plays = sorted(plays, key=lambda p: _key(p.watched_at, p.id))
     n = len(plays)
     first, last = plays[0].watched_at, plays[-1].watched_at
     now = datetime.combine(today, time(23, 59)).replace(tzinfo=last.tzinfo)
@@ -324,6 +361,8 @@ def build_movie(plays, runtime, h24, today, offset=0, limit=PAGE):
                  for y in years if (y - y0) % step == 0]
         line = {"dots": dots, "ticks": ticks}
     newest = list(reversed(plays))
+    if after is not None:
+        offset = _start([_key(p.watched_at, p.id) for p in newest], after)
     rows = []
     for idx in range(offset, min(offset + limit, n)):
         p = newest[idx]
@@ -343,5 +382,5 @@ def build_movie(plays, runtime, h24, today, offset=0, limit=PAGE):
         "rows": rows,
         "shown": min(offset + limit, n),
         "total": n,
-        "next_offset": offset + limit if offset + limit < n else None,
+        "next_after": cursor(newest[offset + limit - 1].watched_at, newest[offset + limit - 1].id) if offset + limit < n else None,
     }

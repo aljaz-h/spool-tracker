@@ -1,18 +1,18 @@
 {% load ui icons tracker_extras activity_ui %}
-{# context: group (dict: title, count, range_label, total_duration, events, timeline_events - same-title/same-day episode watches) - one binge session on a History day tile (mockup 11): one card for the whole run with "N×" on the poster, one amber dash per episode, the "..." menu (remove all, or one episode at a time), then title, "S1E12–S1E13, 2/12 episodes, 48m", "Series finished" or "Season N finished" when it ended one, and the time it started. #}
+{# context: group (dict from views._build_episode_group - same-title/same-day episode plays) - one binge session on a History day tile (mockups 11 and 53): the poster with its source marks, one amber dash per play, the title, "S1E4 to E7, 1h 36m", "Series finished" or "Season N finished" when it ended one, and the "4 episodes" button that opens the group panel below its row (static/js/history-groups.js; the panel is loaded when it opens). #}
 {% comment %}
   Deep-links to whichever episode was watched LAST in this binge
   session (timeline_events' own actual-watched-order, not group.events'
   page sort) - "where this session ended" is the one worth landing on,
   same idea as Continue Watching's own current_episode.
 {% endcomment %}
-{% with last_event=group.timeline_events|last first_event=group.timeline_events|first %}
+{% with last_event=group.timeline_events|last %}
 {% if last_event.episode %}
   {% episode_detail_url group.title.pk last_event.episode.season last_event.episode.episode as detail_url %}
 {% else %}
   {% url 'title_detail' group.title.pk as detail_url %}
 {% endif %}
-<div class="hist-card group" data-history-tile>
+<div class="hist-card hist-group group" data-history-tile data-group-ids="{{ group.event_ids }}">
   <label
     x-show="selecting" x-cloak
     class="hist-select"
@@ -26,77 +26,40 @@
       One marker per third-party source this group's episodes were
       actually synced from (see WatchEvent.Source and _build_episode_
       group) - rows logged directly in Spool leave source blank and get
-      no marker at all.
+      no marker at all. No play count here (0.212.0): "4x" read like one
+      thing watched four times; the button below says it.
     {% endcomment %}
-    <span class="hist-poster-chips">
-      {% for source in group.sync_sources %}
-        <span class="hist-src" title="{% if source == "webhook" %}Added via the Scrobble API{% else %}Added by {{ source|title }} sync{% endif %}">{% if source == "webhook" %}W{% elif source == "nuvio" %}N{% elif source == "simkl" %}S{% elif source == "trakt" %}T{% endif %}</span>
-      {% endfor %}
-      <span class="hist-count tabular-nums" title="{{ group.count }} episodes">{{ group.count }}&times;</span>
-    </span>
+    {% if group.sync_sources %}
+      <span class="hist-poster-chips">
+        {% for source in group.sync_sources %}
+          <span class="hist-src" title="{% if source == "webhook" %}Added via the Scrobble API{% else %}Added by {{ source|title }} sync{% endif %}">{% if source == "webhook" %}W{% elif source == "nuvio" %}N{% elif source == "simkl" %}S{% elif source == "trakt" %}T{% endif %}</span>
+        {% endfor %}
+      </span>
+    {% endif %}
   </a>
 
   {% comment %}
-    One dash per episode, in the order they were actually watched
+    One dash per play, in the order they were actually watched
     (group.timeline_events, not the page's own newest/oldest sort) - a
-    small session strip; hover a dash for its time.
+    small session strip; hover a dash for its time. Long runs shrink the
+    dashes (see .hist-strip in app.css).
   {% endcomment %}
-  <div class="hist-strip" aria-hidden="true">
+  <div class="hist-strip{% if group.count > 48 %} is-solid{% elif group.count > 16 %} is-dense{% endif %}" aria-hidden="true">
     {% for event in group.timeline_events %}
       <span class="is-on" title="{{ event.episode|epcode_text }}, {{ event.watched_at|time:time_format_str }}"></span>
     {% endfor %}
   </div>
 
-  <div class="hist-card-row">
-    <span></span>
-    {% if is_own_history != False %}
-      <div class="relative" x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.more.focus() }">
-        <button type="button" x-ref="more" class="hist-more" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-label="More for {{ group.title.name }}">{% icon "ellipsis" "w-5 h-5" %}</button>
-        <div x-show="open" x-cloak x-transition.opacity.duration.180ms class="hist-menu menu-surface">
-          <button
-            type="button"
-            hx-post="{% url 'history_delete_group' %}"
-            hx-vals='{"event_ids": "{{ group.event_ids }}"}'
-            hx-confirm="Remove all {{ group.count }} plays of &quot;{{ group.title.name }}&quot; from your watch history? This can't be undone." data-confirm-label="Remove from history"
-            hx-target="closest [data-history-tile]"
-            hx-swap="outerHTML"
-            title="Remove all {{ group.count }} plays"
-            class="menu-row menu-row-danger w-full"
-          >{% icon "trash-2" "ico-menu w-5 h-5" %}<span class="menu-row-label">Remove all {{ group.count }} plays</span></button>
-          <div class="menu-sep"></div>
-          <div class="hist-menu-note">Remove one episode</div>
-          <div class="hist-menu-list">
-            {% for event in group.timeline_events %}
-              <div class="hist-menu-ep">
-                <span class="tabular-nums">{% epcode event.episode.season event.episode.episode plain=True %} <span class="text-ink-dim">{{ event.watched_at|time:time_format_str }}</span></span>
-                <button
-                  type="button"
-                  hx-post="{% url 'history_delete_episode' event.id %}"
-                  hx-vals='{"remaining_ids": "{{ event.remaining_ids }}"}'
-                  hx-target="closest [data-history-tile]"
-                  hx-swap="outerHTML"
-                  hx-confirm="Remove {{ event.episode|epcode_text }} from your watch history?" data-confirm-label="Remove from history"
-                  title="Remove this episode"
-                  aria-label="Remove {{ event.episode|epcode_text }}"
-                  class="hist-menu-x"
-                >{% icon "x" "ico-sm w-4 h-4" %}</button>
-              </div>
-            {% endfor %}
-          </div>
-        </div>
-      </div>
-    {% endif %}
-  </div>
-  <a href="{{ detail_url }}" class="hist-card-title" @click="if (selecting) $event.preventDefault()">{{ group.title.name }}</a>
+  <a href="{{ detail_url }}" class="hist-card-title hist-group-title" @click="if (selecting) $event.preventDefault()">{{ group.title.name }}</a>
   {% comment %}
     Same "did this run end on the show's own last known episode (or
     just its own season)" check the Activity feed's watched_group
     surfaces (see views._build_episode_group).
   {% endcomment %}
-  <div class="hist-card-meta">{{ group.range_label }}, {{ group.count }}{% if group.total_episodes %}/{{ group.total_episodes }}{% endif %} episodes{% if group.total_duration %}, {{ group.total_duration }}{% endif %}</div>
+  <div class="hist-card-meta hist-group-meta">{{ group.episodes_label }}{% if group.total_duration %}, {{ group.total_duration }}{% endif %}</div>
   {% if group.completed_series %}<div class="hist-card-meta text-success">Series finished</div>{% elif group.completed_season %}<div class="hist-card-meta text-success">Season {{ group.season }} finished</div>{% endif %}
   <div class="hist-card-foot">
-    <span class="hist-time">{% icon "check" "ico-sm w-4 h-4" %}{{ first_event.watched_at|time:time_format_str }}</span>
+    <button type="button" class="hist-group-btn" data-group-toggle aria-expanded="false" aria-controls="hist-group-panel" :aria-disabled="selecting ? 'true' : 'false'"><span>{{ group.button_label }}</span>{% icon "chevron-down" "hist-group-chev w-4 h-4" %}</button>
   </div>
 </div>
 {% endwith %}

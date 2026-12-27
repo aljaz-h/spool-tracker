@@ -26,24 +26,64 @@ def _fields(model, obj, skip=()):
     }
 
 
-def token_for(event):
-    data = {
+# 0.212.0: History's "Remove all" in a group panel brings back at most this many plays at once.
+MAX_MANY = 100
+
+
+def _pack(event):
+    return {
         "event": _fields(WatchEvent, event),
         "pushes": [_fields(PushRecord, r, skip=("id", "watch_event_id", "updated_at")) for r in event.push_records.all()],
     }
+
+
+def _sign(data):
     return signing.dumps(json.loads(json.dumps(data, cls=DjangoJSONEncoder)), salt=SALT, compress=True)
+
+
+def token_for(event):
+    return _sign(_pack(event))
+
+
+def token_for_many(events):
+    """One token for several plays (History's group panel, 0.212.0). None above MAX_MANY:
+    that many plays don't fit a token that is safe to send back. Prefetch push_records."""
+    events = list(events)
+    if not events or len(events) > MAX_MANY:
+        return None
+    return _sign({"plays": [_pack(e) for e in events]})
 
 
 class Refused(Exception):
     pass
 
 
-def restore(token, profile):
-    """Puts the play back. Returns the WatchEvent; raises Refused for a bad, old or someone else's token."""
+def _load(token):
     try:
-        data = signing.loads(token, salt=SALT, max_age=MAX_AGE)
+        return signing.loads(token, salt=SALT, max_age=MAX_AGE)
     except signing.BadSignature as exc:  # includes SignatureExpired
         raise Refused("bad") from exc
+
+
+def restore(token, profile):
+    """Puts the play back. Returns the WatchEvent; raises Refused for a bad, old or someone else's token."""
+    data = _load(token)
+    if "plays" in data:
+        raise Refused("bad")
+    return _restore_one(data, profile)
+
+
+def restore_any(token, profile):
+    """restore() for a token_for() or a token_for_many(): the plays back, all or none. Returns a list."""
+    data = _load(token)
+    plays = data.get("plays") if "plays" in data else [data]
+    if not plays or len(plays) > MAX_MANY:
+        raise Refused("bad")
+    with transaction.atomic():
+        return [_restore_one(p, profile) for p in plays]
+
+
+def _restore_one(data, profile):
     fields = dict(data.get("event") or {})
     if profile is None or fields.get("profile_id") != profile.pk:
         raise Refused("not yours")

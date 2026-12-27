@@ -1,0 +1,19 @@
+{% load icons tracker_extras %}
+{# context: title, rows (views._group_panel_rows), is_own_history - one item per play in History's group panel: picture (the episode's still, else the show's wide picture, else the poster colour), name ("Episode 4" without one), "S1E4, 13:44" and, in your own history, its remove button. No spoiler blur in your own history: every episode here is watched. #}
+{% for row in rows %}
+  {% episode_detail_url title.pk row.season row.episode as ep_url %}
+  <li class="hgp-ep" data-event-id="{{ row.event.id }}">
+    <a href="{{ ep_url }}" class="hgp-art{% if not row.still and not row.backdrop %} {{ title.pk|gradient_class }}{% endif %}" tabindex="-1" aria-hidden="true">
+      {% if row.still %}<img src="{{ row.still|poster_size:"w342" }}" alt="" loading="lazy" class="{% if row.blur %}spoiler-still{% endif %}">
+      {% elif row.backdrop %}<img src="{{ row.backdrop|poster_size:"w342" }}" alt="" loading="lazy">{% endif %}
+    </a>
+    <div class="hgp-text">
+      <a href="{{ ep_url }}" class="hgp-name">{{ row.name }}</a>
+      <span class="hgp-meta tabular-nums">{{ row.code }}<span class="hgp-when-inline">, {{ row.event.watched_at|time:time_format_str }}</span></span>
+    </div>
+    <span class="hgp-when tabular-nums" aria-hidden="true">{{ row.event.watched_at|time:time_format_str }}</span>
+    {% if is_own_history %}
+      <button type="button" class="hgp-x" data-remove aria-label="Remove {{ row.code }}, {{ row.name }}">{% icon "x" "w-4 h-4" %}</button>
+    {% endif %}
+  </li>
+{% endfor %}

@@ -3670,16 +3670,17 @@ def _title_timeline(profile, title, events, progress):
     )
 
 
-def title_activity_you(profile, title, events=None, offset=0):
+def title_activity_you(profile, title, events=None, offset=0, after=None):
     """The Activity tab's "You" view (title_activity.py, mockups 47/48).
     events: the profile's WatchEvents for the title with their episode
     (title_watch_history_context already has them); fetched when None.
-    offset > 0 is a "Show more" page: only its rows are rendered."""
+    offset > 0 or after (a title_activity.parse_cursor key) is a "Show more"
+    page: only its rows are rendered."""
     from . import title_activity
 
     if events is None:
         events = list(
-            WatchEvent.objects.filter(profile=profile, title=title).select_related("episode").order_by("-watched_at")
+            WatchEvent.objects.filter(profile=profile, title=title).select_related("episode").order_by("-watched_at", "-id")
         )
     if not events:
         return None
@@ -3688,7 +3689,7 @@ def title_activity_you(profile, title, events=None, offset=0):
     today = timezone.now().astimezone(tz).date()
     if title.media_type == MediaType.MOVIE:
         plays = [title_activity.APlay(e.id, e.watched_at.astimezone(tz), None, None, is_rewatch=e.is_rewatch) for e in events]
-        return title_activity.build_movie(plays, title.runtime_minutes, h24, today, offset=offset)
+        return title_activity.build_movie(plays, title.runtime_minutes, h24, today, offset=offset, after=after)
     plays = [
         title_activity.APlay(
             e.id,
@@ -3703,7 +3704,7 @@ def title_activity_you(profile, title, events=None, offset=0):
     ]
     from . import show_progress
 
-    data = title_activity.build_tv(plays, show_progress.released_total(title, cached_only=True), h24, 0, today, offset=offset)
+    data = title_activity.build_tv(plays, show_progress.released_total(title, cached_only=True), h24, 0, today, offset=offset, after=after)
     # Pictures and missing names for the episodes on this page only, from
     # TMDB's cached season data (never a network call while rendering).
     seasons = {i["season"] for r in data["rows"] for i in r["items"] if i["season"] is not None}
