@@ -4,7 +4,7 @@
 # ordered so a code change only re-copies the code: the Python and Node
 # packages are reused until requirements.txt or package-lock.json change.
 # Never pushed, never used to run the app. No Playwright browser: the
-# browser tests skip here and run on Windows instead.
+# browser tests (tagged "browser") are left out here and run on Windows instead.
 
 FROM node:20-slim AS css
 WORKDIR /app

@@ -18,7 +18,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.servers.basehttp import ThreadedWSGIServer
-from django.test import override_settings
+from django.test import override_settings, tag
 from django.test.testcases import LiveServerThread
 from django.utils import timezone
 
@@ -34,7 +34,7 @@ class _OneViewAtATime(ThreadedWSGIServer):
     # but only one request runs the app at a time. A real server has a
     # database connection per request.
     def set_app(self, application):
-        lock = threading.Lock()
+        lock = self.view_lock = threading.Lock()
 
         def one_at_a_time(environ, start_response):
             with lock:
@@ -68,6 +68,9 @@ def _skip_reason():
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 })
+# Tagged "browser": scripts/test.ps1 leaves these out of its Docker run (no Chromium there, so they
+# would only show up as skipped) and runs them on Windows instead.
+@tag("browser")
 class _BrowserCase(StaticLiveServerTestCase):
     """Chromium for the whole class, and a signed-in page per test (self.client's session)."""
 
@@ -97,6 +100,15 @@ class _BrowserCase(StaticLiveServerTestCase):
             os.environ.pop("DJANGO_ALLOW_ASYNC_UNSAFE", None)
         else:
             os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = cls._async_unsafe
+
+    def _fixture_teardown(self):
+        # A request the page still had on its way (a refresh after the last click) shares the tests'
+        # one SQLite connection: the flush waits for it instead of failing with "table is locked".
+        lock = getattr(getattr(self.server_thread, "httpd", None), "view_lock", None)
+        if lock is None:
+            return super()._fixture_teardown()
+        with lock:
+            return super()._fixture_teardown()
 
     def _page(self, width=1440, height=900, **options):
         context = self.browser.new_context(viewport={"width": width, "height": height}, **options)
@@ -1664,10 +1676,163 @@ class HistoryGroupsBrowserTests(_LiveCase):
         before = page.evaluate("() => window.__hr")
         page.locator(".hist-card .hist-more").first.click()
         page.get_by_role("button", name="Remove from history").first.click()
-        page.locator("#confirm-modal-confirm-btn").click()
         self._refreshed(page, before)
         self.assertEqual(page.locator("section.hist-day").count(), 10)
         self.assertIn("10 days", page.locator(".hist-pager").inner_text())
+
+    # 0.212.1: single tiles next to a group (mockup 53).
+    def _mixed_day(self):
+        """A group of 4, a single episode of another show and a movie, newest first; long 12-hour times, rated."""
+        (group,) = self._day([4])
+        other = Title.objects.create(media_type=MediaType.TV, name="Crystal Depths", year=2024)
+        ep = Episode.objects.create(title=other, season=1, episode=9, name="Low Ceiling")
+        single = WatchEvent.objects.create(profile=self.profile, title=other, episode=ep,
+                                           watched_at=self.day.replace(hour=11, minute=2), source="simkl", user_rating=8)
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Harbour Light", year=2021, runtime_minutes=107)
+        film = WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.day.replace(hour=10, minute=48), source="trakt", user_rating=10)
+        return group, single, film
+
+    TILES = """() => [...document.querySelectorAll('.hist-card')].map((c) => {
+      const box = (sel) => c.querySelector(sel)?.getBoundingClientRect();
+      const more = box('.hist-card-foot .hist-more');
+      return {
+        top: Math.round(c.getBoundingClientRect().top),
+        title: Math.round(box('.hist-card-title').top),
+        foot: Math.round(box('.hist-card-foot').top),
+        moreRightOfTime: more ? more.left >= box('.hist-time').right : null,
+        moreInFootRow: more ? Math.abs((more.top + more.bottom) / 2 - (box('.hist-time').top + box('.hist-time').bottom) / 2) < 2 : null,
+        moreHit: more ? Math.min(more.width, more.height) : null,
+        timeOneLine: !c.querySelector('.hist-time') || box('.hist-time').height < 34,
+        fits: !c.querySelector('.hist-time') || box('.hist-time').right <= c.getBoundingClientRect().right,
+        // The "..." button's hit area may reach into the gap; its dots stay inside the tile.
+        dotsInside: !more || c.querySelector('.hist-more svg').getBoundingClientRect().right <= c.getBoundingClientRect().right + 1,
+        ratingOnPoster: !c.querySelector('.hist-poster-rating') || (() => {
+          const r = box('.hist-poster-rating'), p = box('.hist-poster');
+          return r.left >= p.left && r.right <= p.right && r.bottom <= p.bottom && r.top >= p.top;
+        })(),
+      };
+    })"""
+
+    def test_single_tiles_line_up_with_a_group_and_keep_their_menu_by_the_time(self):
+        self._mixed_day()
+        for width in (1440, 820, 390, 360):
+            with self.subTest(width=width):
+                page = self._history(width=width)
+                tiles = page.evaluate(self.TILES)
+                self.assertEqual(len(tiles), 3)
+                rows = {}
+                for t in tiles:
+                    rows.setdefault(t["top"], []).append(t)
+                for row in rows.values():
+                    self.assertEqual(len({t["title"] for t in row}), 1, row)
+                    self.assertEqual(len({t["foot"] for t in row}), 1, row)
+                singles = tiles[1:]
+                self.assertTrue(all(t["moreRightOfTime"] and t["moreInFootRow"] for t in singles), singles)
+                self.assertTrue(all(t["moreHit"] >= 44 for t in singles), singles)
+                # "11:02 AM" (12-hour, the default) stays on one line next to the "...", even at 360 px.
+                self.assertTrue(all(t["timeOneLine"] and t["fits"] and t["dotsInside"] and t["ratingOnPoster"] for t in tiles), tiles)
+                self.assertEqual(page.locator(".hist-poster-rating").count(), 2)
+                if width <= 390:
+                    # The movie sits in the left column (or alone): its menu stays on the screen.
+                    page.locator(".hist-card", has_text="Harbour Light").locator(".hist-more").click()
+                    menu = page.locator(".hist-card", has_text="Harbour Light").locator(".hist-menu")
+                    menu.wait_for(state="visible")
+                    box = menu.bounding_box()
+                    self.assertGreaterEqual(box["x"], 0)
+                    self.assertLessEqual(box["x"] + box["width"], width)
+                    self.assertGreaterEqual(box["height"], 44)
+                self.assertEqual(page.locator(".hist-card .hist-strip.is-blank span").count(), 0)
+                page.context.close()
+
+    def test_removing_a_single_tile_asks_nothing_and_undo_brings_the_same_play_back(self):
+        group, single, film = self._mixed_day()
+        page = self._history()
+        for event, message in ((single, "Removed S1E9 from your history"), (film, "Removed Harbour Light from your history")):
+            with self.subTest(message=message):
+                held = self._hold(page, "**/history/group/remove/")
+                before = page.evaluate("() => window.__hr")
+                page.locator(f"#hist-item-{event.pk} .hist-more").click()
+                page.locator(f"#hist-item-{event.pk}").get_by_role("button", name="Remove from history").click()
+                # At once, before the answer, and no question.
+                page.wait_for_selector(f"#hist-item-{event.pk}", state="hidden")
+                self.assertEqual(page.locator("#confirm_modal[open]").count(), 0)
+                self.assertTrue(WatchEvent.objects.filter(pk=event.pk).exists())
+                held[0].continue_()
+                page.unroute("**/history/group/remove/")
+                self._refreshed(page, before)
+                self.assertFalse(WatchEvent.objects.filter(pk=event.pk).exists())
+                toast = page.locator(".spool-toast", has_text=message)
+                before = page.evaluate("() => window.__hr")
+                toast.get_by_role("button", name="Undo").click()
+                self._refreshed(page, before)
+                back = WatchEvent.objects.get(profile=self.profile, title=event.title)
+                self.assertEqual((back.pk, back.watched_at, back.source), (event.pk, event.watched_at, event.source))
+                self.assertTrue(page.locator(f"#hist-item-{event.pk}").is_visible())
+                page.locator(".spool-toast .toast-close").evaluate_all("(xs) => xs.forEach((x) => x.click())")
+        self.assertIn("1 movie, 5 episodes", page.locator(".hist-day-tile .dash-tile-head").inner_text())
+
+    def test_a_single_tile_between_two_groups_with_a_panel_open(self):
+        # Removing the movie joins the two runs into one group; its Undo splits them again. The open
+        # panel follows: its rows always match its head.
+        self._day([3, "m", 5])
+        movie = WatchEvent.objects.get(profile=self.profile, title__media_type=MediaType.MOVIE)
+        page = self._history()
+        self._open_group(page, 0)
+        rows = "() => [...document.querySelectorAll('#hist-group-panel .hgp-ep')].filter((e) => !e.hidden).length"
+        head = "() => +(document.querySelector('#hist-group-panel [data-remove-all]')?.textContent.match(/\\d+/) || [0])[0]"
+        before = page.evaluate("() => window.__hr")
+        page.locator(f"#hist-item-{movie.pk} .hist-more").click()
+        page.locator(f"#hist-item-{movie.pk}").get_by_role("button", name="Remove from history").click()
+        self._refreshed(page, before)
+        self.assertEqual(page.locator("[data-group-toggle]").count(), 1, "the two runs joined")
+        page.wait_for_function(f"() => ({head})() === 8 && document.querySelectorAll('#hist-group-panel .hgp-ep').length > 0")
+        self.assertEqual(page.evaluate(head), int(self._toggle(page).inner_text().split()[0]))
+        self.assertEqual(page.evaluate(rows), min(8, page.evaluate(head)))
+        before = page.evaluate("() => window.__hr")
+        page.locator(".spool-toast").get_by_role("button", name="Undo").click()
+        self._refreshed(page, before)
+        self.assertEqual(page.locator("[data-group-toggle]").count(), 2)
+        page.wait_for_function(f"() => ({head})() > 0 && document.querySelectorAll('#hist-group-panel .hgp-ep').length > 0")
+        owner = page.locator('[data-group-toggle][aria-expanded="true"]')
+        self.assertEqual(owner.count(), 1)
+        self.assertEqual(page.evaluate(head), int(owner.inner_text().split()[0]))
+        self.assertEqual(page.evaluate(rows), page.evaluate(head))
+        self.assertTrue(page.evaluate(self.PLACED)["sameRowBefore"])
+
+    def test_removing_a_tile_low_on_a_long_day_does_not_scroll_the_page(self):
+        self._day(["m"] * 20)
+        page = self._history(width=1440, height=700)
+        last = page.locator(".hist-card").last
+        last.evaluate("(c) => c.scrollIntoView({block: 'center', behavior: 'instant'})")
+        y = page.evaluate("() => window.scrollY")
+        self.assertGreater(y, 200)
+        before = page.evaluate("() => window.__hr")
+        last.locator(".hist-more").click()
+        last.get_by_role("button", name="Remove from history").click()
+        self._refreshed(page, before)
+        self.assertLess(abs(page.evaluate("() => window.scrollY") - y), 40)
+        self.assertEqual(page.evaluate("() => document.activeElement.classList.contains('hist-card-title')"), True)
+
+    def test_a_failed_single_remove_puts_the_tile_back(self):
+        group, single, film = self._mixed_day()
+        page = self._history()
+        page.route("**/history/group/remove/", lambda route: route.abort())
+        page.locator(f"#hist-item-{film.pk} .hist-more").click()
+        page.locator(f"#hist-item-{film.pk}").get_by_role("button", name="Remove from history").click()
+        page.wait_for_selector(".spool-toast:has-text(\"Couldn't save that\")")
+        self.assertTrue(page.locator(f"#hist-item-{film.pk}").is_visible())
+        self.assertTrue(WatchEvent.objects.filter(pk=film.pk).exists())
+
+    def test_someone_elses_history_has_no_menu_on_single_tiles(self):
+        self._mixed_day()
+        viewer = User.objects.create_user("singleviewer", password="pass12345")
+        Profile.objects.create(user=viewer, display_name="SingleViewer")
+        self.profile.share_activity = True
+        self.profile.save(update_fields=["share_activity"])
+        self.client.force_login(viewer)
+        page = self._open(f"/profile/{self.profile.pk}/history/")
+        self.assertEqual(page.locator(".hist-card").count(), 3)
+        self.assertEqual(page.locator(".hist-more, [data-single-remove]").count(), 0)
 
     def test_a_failed_remove_puts_everything_back(self):
         (group,) = self._day([4, "m"])
