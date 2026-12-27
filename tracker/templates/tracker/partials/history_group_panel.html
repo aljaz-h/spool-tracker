@@ -1,0 +1,14 @@
+{% load icons %}
+{# context: title, rows, count, first_time, last_time, rest, more, can_undo_all, is_own_history, missing - the content of History's group panel (0.212.0, mockup 53), loaded by static/js/history-groups.js when the "4 episodes" button opens it. #}
+<div class="hgp-head">
+  <h3 class="hgp-title" id="hist-group-panel-title">{{ title.name }}</h3>
+  <span class="hgp-span tabular-nums">{% if first_time == last_time %}{{ first_time|time:time_format_str }}{% else %}{{ first_time|time:time_format_str }} to {{ last_time|time:time_format_str }}{% endif %}</span>
+</div>
+{% if is_own_history %}
+  <button type="button" class="hgp-remove-all" data-remove-all data-count="{{ count }}" data-undo="{{ can_undo_all|yesno:"1,0" }}">{% icon "trash-2" "w-4 h-4" %}<span>Remove all {{ count }}</span></button>
+{% endif %}
+<button type="button" class="hgp-close" data-panel-close aria-label="Close {{ title.name }} episodes">{% icon "x" "w-5 h-5" %}</button>
+<ul class="hgp-rows" data-rows data-total="{{ count }}"{% if missing %} data-fill{% endif %}>
+  {% include "tracker/partials/history_group_rows.html" %}
+</ul>
+{% if rest %}<button type="button" class="hgp-more" data-more>Show {{ more }} more</button>{% endif %}

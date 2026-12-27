@@ -46,11 +46,11 @@
     </div>
   {% endfor %}
 {% endif %}
-{% if activity.next_offset is not None %}
+{% if activity.next_after %}
   <div class="ta-foot">
     <span>Showing {{ activity.shown }} of {% if activity.kind == "tv" %}{{ activity.sittings_total }} sitting{{ activity.sittings_total|pluralize }}{% else %}{{ activity.total }} viewing{{ activity.total|pluralize }}{% endif %}</span>
     <button type="button" class="btn btn-soft btn-sm rounded-full ta-more-btn"
-      hx-get="{{ you_url }}?offset={{ activity.next_offset }}" hx-target="closest .ta-foot" hx-swap="outerHTML"
+      hx-get="{{ you_url }}?after={{ activity.next_after|urlencode }}" hx-target="closest .ta-foot" hx-swap="outerHTML"
     >Show more</button>
   </div>
 {% endif %}

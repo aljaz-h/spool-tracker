@@ -761,6 +761,8 @@
           const kinds = data.kinds || ['list'];
           if (kinds.includes('list')) document.body.dispatchEvent(new CustomEvent('list-changed', { bubbles: true }));
           window.spoolLive?.changed({ title: data.title ?? null, kinds });
+          // 0.212.0: History's group panel puts the play back at its old place itself.
+          if (typeof detail.onRestored === 'function') detail.onRestored(data);
           el.querySelector('[data-toast-text]').textContent = data.message || 'Back on the list';
           undo.remove();
           arm();

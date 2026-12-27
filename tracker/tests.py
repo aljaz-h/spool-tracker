@@ -27434,7 +27434,7 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
         resp = self.client.get(reverse("history"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "3 episodes")
-        self.assertContains(resp, "S1E1–S1E3")
+        self.assertContains(resp, "S1E1 to E3")  # 0.212.0: was "S1E1–S1E3, 3 episodes"
 
     def test_history_page_shows_series_completed_badge_and_episode_total(self):
         from django.utils import timezone
@@ -27455,7 +27455,8 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
         with patch("tracker.integrations.tmdb.get_tv_details", return_value=tv_details):
             resp = self.client.get(reverse("history"))
         self.assertContains(resp, "Series finished")
-        self.assertContains(resp, "3/3 episodes")
+        # 0.212.0: the tile no longer says "3/3 episodes" (mockup 53: "S1E1 to E3, 1h 36m").
+        self.assertContains(resp, "S1E1 to E3")
         # Without TMDB's total, three local rows don't make a finished show.
         with patch("tracker.integrations.tmdb.get_tv_details", return_value=None):
             resp = self.client.get(reverse("history"))
@@ -27482,7 +27483,8 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
         with patch("tracker.integrations.tmdb.get_tv_details", return_value=tv_details):
             resp = self.client.get(reverse("history"))
         self.assertNotContains(resp, "Series finished")
-        self.assertContains(resp, "2/3 episodes")
+        self.assertContains(resp, "S1E1 to E2")  # 0.212.0: was "2/3 episodes"
+        self.assertContains(resp, "2 episodes")
 
     def test_group_lists_the_source_when_every_event_came_from_the_same_sync(self):
         events = [
@@ -28111,9 +28113,13 @@ class HistoryTileDeleteButtonsTests(TestCase):
         for i in range(1, 6):
             ep = Episode.objects.create(title=show, season=1, episode=i)
             WatchEvent.objects.create(profile=self.profile, title=show, episode=ep, watched_at=self.now - timedelta(minutes=i))
+        # 0.212.0: "Remove all" lives in the group panel, loaded when it opens.
         resp = self.client.get(reverse("history"))
-        self.assertContains(resp, "Remove all 5 plays of &quot;Bleach&quot;")
-        self.assertContains(resp, reverse("history_delete_group"))
+        self.assertContains(resp, reverse("history_group_remove"))
+        ids = WatchEvent.objects.filter(profile=self.profile).order_by("watched_at", "id").values_list("pk", flat=True)
+        panel = self.client.post(reverse("history_group_panel"), {"ids": ",".join(map(str, ids))})
+        self.assertContains(panel, "Remove all 5")
+        self.assertContains(panel, 'data-count="5"')
 
     def test_group_tile_delete_button_not_hover_gated_either(self):
         show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
@@ -28125,8 +28131,10 @@ class HistoryTileDeleteButtonsTests(TestCase):
         # button_is_not_hover_gated's comment for why a whole-page check
         # no longer works now that topbar.html's mobile search bar has
         # its own legitimate, unrelated opacity-0.
+        ids = WatchEvent.objects.filter(profile=self.profile).order_by("watched_at", "id").values_list("pk", flat=True)
+        resp = self.client.post(reverse("history_group_panel"), {"ids": ",".join(map(str, ids))})  # 0.212.0: the panel
         content = resp.content.decode()
-        button_start = content.index('title="Remove all 2 plays"')
+        button_start = content.index("data-remove-all")
         button_markup = content[button_start : content.index(">", button_start)]
         self.assertNotIn("opacity-0", button_markup)
 
@@ -29175,24 +29183,21 @@ class HistoryGroupTileDropdownTests(TestCase):
             )
         self.client.login(username="tiledropdown", password="pass12345")
 
+    # 0.212.0: the "..." dropdown became the group panel (mockup 53); these
+    # two tests check the same things there.
     def test_lists_every_episode_with_its_own_delete_action(self):
         resp = self.client.get(reverse("history"))
+        self.assertContains(resp, f'data-group-ids="{",".join(str(e.pk) for e in self.events)}"')
+        panel = self.client.post(reverse("history_group_panel"), {"ids": ",".join(str(e.pk) for e in self.events)})
         for event in self.events:
-            self.assertContains(resp, reverse("history_delete_episode", args=[event.pk]))
+            self.assertContains(panel, f'data-event-id="{event.pk}"')
+        self.assertContains(panel, 'aria-label="Remove S1E1, Episode 1"')
 
     def test_remaining_ids_exclude_the_events_own_id(self):
-        import re
-
-        resp = self.client.get(reverse("history"))
-        body = resp.content.decode()
+        # Removing one sends only that play; the others stay.
         e1, e2, e3 = self.events
-        # e2's own delete button should list e1 and e3 as remaining, not itself.
-        marker = f'history/delete-episode/{e2.pk}/'
-        chunk_start = body.index(marker)
-        chunk = body[chunk_start:chunk_start + 400]
-        match = re.search(r'"remaining_ids":\s*"([^"]*)"', chunk)
-        remaining = {int(part) for part in match.group(1).split(",") if part.strip().isdigit()}
-        self.assertEqual(remaining, {e1.pk, e3.pk})
+        self.client.post(reverse("history_group_remove"), {"ids": str(e2.pk)})
+        self.assertEqual(set(WatchEvent.objects.filter(profile=self.profile).values_list("pk", flat=True)), {e1.pk, e3.pk})
 
     def test_renders_on_the_poster_grid(self):
         # History is a day-grouped poster wall (the classic Trakt history
@@ -33679,7 +33684,7 @@ class TitleActivityBuildTests(SimpleTestCase):
         self.assertEqual(len(data["bars"]), 1)
         self.assertTrue(data["bars"][0]["peak"])
         self.assertEqual(len(data["rows"]), 1)
-        self.assertIsNone(data["next_offset"])
+        self.assertIsNone(data["next_after"])
 
     def test_the_first_bar_names_the_month_of_the_first_play(self):
         # Sun Nov 1 sits in the week of Mon Oct 26; the axis says Nov, not Oct.
@@ -33727,10 +33732,12 @@ class TitleActivityBuildTests(SimpleTestCase):
         plays = [self.ep(i, self.at(2026, 1, 1) + _td(days=i)) for i in range(1, 26)]
         first = _ta.build_tv(plays, None, False, 0, self.today)
         self.assertEqual(len(first["rows"]), 10)
-        self.assertEqual(first["next_offset"], 10)
-        last = _ta.build_tv(plays, None, False, 0, self.today, offset=20)
+        self.assertIsNotNone(first["next_after"])
+        second = _ta.build_tv(plays, None, False, 0, self.today, after=_ta.parse_cursor(first["next_after"]))
+        self.assertEqual(len(second["rows"]), 10)
+        last = _ta.build_tv(plays, None, False, 0, self.today, after=_ta.parse_cursor(second["next_after"]))
         self.assertEqual(len(last["rows"]), 5)
-        self.assertIsNone(last["next_offset"])
+        self.assertIsNone(last["next_after"])
         # A page that starts mid-month repeats no heading.
         mid = _ta.build_tv(plays, None, False, 0, self.today, offset=10)
         self.assertIsNone(mid["rows"][0]["heading"])
@@ -33760,7 +33767,24 @@ class TitleActivityBuildTests(SimpleTestCase):
         self.assertEqual(len(data["line"]["dots"]), 2)
         self.assertEqual(data["line"]["dots"][1]["count"], 12)
         self.assertEqual(len(data["rows"]), 10)
-        self.assertEqual(data["next_offset"], 10)
+        self.assertIsNotNone(data["next_after"])
+        rest = _ta.build_movie(plays, 100, False, self.today, after=_ta.parse_cursor(data["next_after"]))
+        self.assertEqual([r["number"] for r in rest["rows"]], [3, 2, 1])
+        self.assertIsNone(rest["next_after"])
+
+    def test_show_more_skips_and_repeats_nothing_when_plays_share_a_time(self):
+        # 0.212.0: thirteen viewings logged at the exact same minute. The
+        # page boundary falls between them; the id breaks the tie.
+        when = self.at(2026, 3, 1)
+        plays = [_ta.APlay(i, when) for i in range(1, 14)]
+        first = _ta.build_movie(plays, 100, False, self.today)
+        rest = _ta.build_movie(plays, 100, False, self.today, after=_ta.parse_cursor(first["next_after"]))
+        ids = [r["id"] for r in first["rows"] + rest["rows"]]
+        self.assertEqual(ids, list(range(13, 0, -1)))
+
+    def test_a_cursor_that_is_not_one_is_ignored(self):
+        for raw in (None, "", "x", "2026-01-01T00:00:00~x", "nope~3"):
+            self.assertIsNone(_ta.parse_cursor(raw))
 
 
 class TitleActivityViewTests(_HouseholdBase):
@@ -33778,11 +33802,36 @@ class TitleActivityViewTests(_HouseholdBase):
         url = reverse("title_activity_you", args=[self.show.pk])
         page = self.client.get(url)
         self.assertContains(page, 'id="history-card"')
-        self.assertContains(page, f"{url}?offset=10")
-        more = self.client.get(url, {"offset": 10})
+        self.assertContains(page, f"{url}?after=")
+        more = self.client.get(url, {"after": page.context["activity"]["next_after"]})
         self.assertEqual(more.content.decode().count('class="ta-day"'), 2)
         self.assertNotContains(more, "Show more")
         self.assertNotContains(more, 'id="history-card"')
+
+    def test_show_more_after_a_delete_skips_no_play(self):
+        # 0.212.0: "Show more" was ?offset=10; removing a play from the first
+        # page moved every later play up one, and the 11th was never shown.
+        for i in range(12):
+            self.watch("you", self.movie, days_ago=i + 1)
+        url = reverse("title_activity_you", args=[self.movie.pk])
+        page = self.client.get(url)
+        shown = [r["id"] for r in page.context["activity"]["rows"]]
+        WatchEvent.objects.filter(pk=shown[0]).delete()
+        more = self.client.get(url, {"after": page.context["activity"]["next_after"]})
+        rest = [r["id"] for r in more.context["activity"]["rows"]]
+        everything = list(WatchEvent.objects.filter(profile=self.profiles["you"], title=self.movie).order_by("-watched_at").values_list("pk", flat=True))
+        self.assertEqual(shown[1:] + rest, everything)
+
+    def test_plays_at_the_same_time_page_without_a_gap(self):
+        when = _djtz.now() - _td(days=2)
+        for _ in range(13):
+            WatchEvent.objects.create(profile=self.profiles["you"], title=self.movie, watched_at=when)
+        url = reverse("title_activity_you", args=[self.movie.pk])
+        page = self.client.get(url)
+        more = self.client.get(url, {"after": page.context["activity"]["next_after"]})
+        ids = [r["id"] for r in page.context["activity"]["rows"] + more.context["activity"]["rows"]]
+        self.assertEqual(sorted(ids), sorted(WatchEvent.objects.filter(title=self.movie).values_list("pk", flat=True)))
+        self.assertEqual(len(ids), 13)
 
     def test_a_movie_keeps_log_another_viewing(self):
         for d in (900, 400, 3):
@@ -44341,8 +44390,8 @@ class OldVsNewSpeedFixTests(TestCase):
             group = views._build_episode_group(title, run)
         ids = [str(e.id) for e in run]
         self.assertEqual(group["event_ids"], ",".join(ids))
-        self.assertEqual(run[0].remaining_ids, ",".join(ids[1:]))
-        self.assertEqual(run[2].remaining_ids, ",".join(ids[:2]))
+        # 0.212.0: no per-play "other ids" any more (the panel posts one id).
+        self.assertFalse(hasattr(run[0], "remaining_ids"))
 
     @override_settings(DEBUG=False)
     def test_icons_are_read_from_disk_once(self):
@@ -49829,3 +49878,303 @@ class QuietOldPlayBadgeTests(TestCase):
 
         self.assertIn("badges.settle_imported_plays(profile)", inspect.getsource(import_pipeline))
         self.assertIn("badges.settle_imported_plays(profile)", inspect.getsource(tasks._run_sync))
+
+
+class HistoryEpisodeGroups0212Tests(TestCase):
+    """0.212.0: episode groups in History (mockup 53) - the closed tile's
+    label and button, the group panel loaded when it opens, removing with
+    Undo, and History's order for plays with the exact same time."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.user = User.objects.create_user("groups0212", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Groups", time_format=Profile.TimeFormat.H24)
+        self.client.force_login(self.user)
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Cobalt Flats", year=2024)
+        self.noon = _djtz.localtime().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
+
+    def plays(self, codes, start=None, step=10, profile=None, title=None, source=""):
+        start = start or self.noon
+        title = title or self.show
+        out = []
+        for i, (s, e) in enumerate(codes):
+            ep, _ = Episode.objects.get_or_create(title=title, season=s, episode=e)
+            out.append(WatchEvent.objects.create(profile=profile or self.profile, title=title, episode=ep,
+                                                 watched_at=start + timedelta(minutes=i * step), source=source))
+        return out
+
+    def ids(self, events):
+        return ",".join(str(e.pk) for e in events)
+
+    def panel(self, events, **extra):
+        return self.client.post(reverse("history_group_panel"), {"ids": self.ids(events), **extra})
+
+    # -- the closed tile --------------------------------------------------
+    def test_label_is_a_range_only_when_nothing_is_missing(self):
+        from tracker.views import group_episodes_label as label
+
+        self.assertEqual(label([(1, 4), (1, 5), (1, 6), (1, 7)], {}), "S1E4 to E7")
+        self.assertEqual(label([(1, 4), (1, 6), (1, 9)], {}), "S1E4, E6, E9")
+        self.assertEqual(label([(1, 4), (1, 6), (1, 9), (1, 11), (1, 12)], {}), "S1E4, E6, E9 and 2 more")
+        self.assertEqual(label([(1, 12), (2, 1), (2, 2)], {1: 12}), "S1E12 to S2E2")
+        # Season 1 has 13: E13 is missing, so no range.
+        self.assertEqual(label([(1, 12), (2, 1), (2, 2)], {1: 13}), "S1E12, S2E1, E2")
+        # Without the season's length a range across seasons can't be known.
+        self.assertEqual(label([(1, 12), (2, 1)], {}), "S1E12, S2E1")
+        self.assertEqual(label([(1, 4), (1, 4)], {}), "S1E4")
+        self.assertEqual(label([(1, 7), (1, 4), (1, 5), (1, 6)], {}), "S1E4 to E7")
+
+    def test_the_tile_has_a_button_not_a_count_on_the_poster(self):
+        self.plays([(1, 4), (1, 5), (1, 6), (1, 7)], source="trakt")
+        resp = self.client.get(reverse("history"))
+        self.assertContains(resp, "S1E4 to E7")
+        self.assertContains(resp, "<span>4 episodes</span>")
+        self.assertContains(resp, 'aria-expanded="false" aria-controls="hist-group-panel"')
+        self.assertNotContains(resp, "hist-count")
+        self.assertNotContains(resp, "4&times;")
+        self.assertContains(resp, 'title="Added by Trakt sync">T<')
+        # The panel isn't part of the page: no episode names, no remove buttons.
+        self.assertNotContains(resp, "hgp-ep")
+        self.assertNotContains(resp, "Remove all")
+
+    def test_the_same_episode_twice_counts_plays(self):
+        self.plays([(1, 4), (1, 5), (1, 4)])
+        resp = self.client.get(reverse("history"))
+        self.assertContains(resp, "<span>3 plays</span>")
+        self.assertContains(resp, "S1E4 to E5")
+
+    def test_gaps_and_two_seasons_on_the_page(self):
+        self.plays([(1, 4), (1, 6), (1, 9), (1, 11)])
+        other = Title.objects.create(media_type=MediaType.TV, name="Crimson Canopy", year=2023,
+                                     external_ids={"tmdb": "77", "tmdb_kind": "tv"})
+        self.plays([(1, 12), (2, 1), (2, 2)], start=self.noon + timedelta(hours=2), title=other)
+        tv = {"number_of_episodes": 24, "seasons": [{"season_number": 1, "episode_count": 12}, {"season_number": 2, "episode_count": 12}]}
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value=tv):
+            resp = self.client.get(reverse("history"))
+        self.assertContains(resp, "S1E4, E6, E9 and 1 more")
+        self.assertContains(resp, "S1E12 to S2E2")
+
+    def test_plays_at_the_same_time_keep_one_order(self):
+        # A bulk mark gives every play one time: the order (dashes, panel) is by id.
+        events = self.plays([(1, 3), (1, 1), (1, 2)], step=0)
+        resp = self.client.get(reverse("history"))
+        self.assertContains(resp, f'data-group-ids="{self.ids(events)}"')
+
+    def test_the_page_does_not_grow_with_the_group(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.plays([(1, n) for n in range(1, 5)])
+        self.client.get(reverse("history"))  # badges for the new plays are worked out on the first view
+        with CaptureQueriesContext(connection) as small:
+            self.client.get(reverse("history"))
+        self.plays([(2, n) for n in range(1, 301)], start=self.noon + timedelta(hours=3), step=0)
+        self.client.get(reverse("history"))
+        with CaptureQueriesContext(connection) as big:
+            resp = self.client.get(reverse("history"))
+        self.assertEqual(len(small.captured_queries), len(big.captured_queries))
+        self.assertContains(resp, "<span>304 episodes</span>")
+        self.assertContains(resp, "hist-strip is-solid")
+
+    # -- the panel ---------------------------------------------------------
+    def test_the_panel_shows_eight_then_show_more(self):
+        events = self.plays([(1, n) for n in range(1, 13)])
+        resp = self.panel(events)
+        self.assertEqual(resp.content.decode().count('class="hgp-ep"'), 8)
+        self.assertContains(resp, "Show 4 more")
+        self.assertContains(resp, "12:00 to 13:50")
+        self.assertContains(resp, "Remove all 12")
+        self.assertContains(resp, 'data-undo="1"')
+        rest = self.panel(events[8:], part="rows")
+        self.assertEqual(rest.content.decode().count('class="hgp-ep"'), 4)
+        self.assertNotContains(rest, "Remove all")
+
+    def test_one_time_when_every_play_has_it(self):
+        resp = self.panel(self.plays([(1, 1), (1, 2)], step=0))
+        self.assertContains(resp, '<span class="hgp-span tabular-nums">12:00</span>')
+
+    def test_a_whole_show_loads_forty_at_a_time_and_remove_all_cant_be_undone(self):
+        events = self.plays([(1 + n // 50, n % 50 + 1) for n in range(300)], step=0)
+        resp = self.panel(events)
+        self.assertEqual(resp.content.decode().count('class="hgp-ep"'), 8)
+        self.assertContains(resp, "Show 40 more")
+        self.assertContains(resp, 'data-undo="0"')
+        rows = self.panel(events[8:200], part="rows")
+        self.assertEqual(rows.content.decode().count('class="hgp-ep"'), 40)
+
+    def test_names_and_pictures_come_from_the_cache_and_what_is_missing_after(self):
+        self.show.external_ids = {"tmdb": "55", "tmdb_kind": "tv"}
+        self.show.save()
+        events = self.plays([(1, 4), (1, 5)])
+        Episode.objects.filter(title=self.show, season=1, episode=4).update(name="Salt Line")
+        season = {"episodes": [{"episode_number": 5, "name": "The Long Fence", "still_url": "https://image.tmdb.org/t/p/w500/a.jpg"}]}
+        # Nothing cached: never a call to TMDB while showing the list.
+        with patch("tracker.integrations.tmdb.requests.get") as net:
+            first = self.panel(events)
+            net.assert_not_called()
+        self.assertContains(first, "Salt Line")
+        self.assertContains(first, "Episode 5")
+        self.assertContains(first, "data-fill")
+        self.assertContains(first, 'aria-label="Remove S1E5, Episode 5"')
+        with patch("tracker.integrations.tmdb.get_season_details", return_value=season), \
+                patch("tracker.integrations.tmdb.get_tv_details", return_value={"backdrop_url": "https://image.tmdb.org/t/p/w500/wide.jpg"}):
+            filled = self.panel(events, fill="1")
+        self.assertContains(filled, "The Long Fence")
+        self.assertContains(filled, "/t/p/w342/a.jpg")
+        # E4 has no still of its own: the show's wide picture.
+        self.assertContains(filled, "/t/p/w342/wide.jpg")
+        self.assertNotContains(filled, "data-fill")
+
+    def test_no_picture_at_all_is_the_poster_colour(self):
+        from tracker.templatetags.tracker_extras import gradient_class
+
+        resp = self.panel(self.plays([(1, 1), (1, 2)]))
+        self.assertContains(resp, f'class="hgp-art {gradient_class(self.show.pk)}"')
+        self.assertNotContains(resp, "spoiler-still")
+
+    def test_episode_links_open_the_episode_page(self):
+        resp = self.panel(self.plays([(1, 4), (1, 5)]))
+        self.assertContains(resp, f'href="/titles/{self.show.pk}/?season=1#episode-1-4"')
+
+    def test_someone_elses_history_is_read_only_and_blurs_what_you_havent_seen(self):
+        other_user = User.objects.create_user("groups0212b", password="pass12345")
+        other = Profile.objects.create(user=other_user, display_name="Other", share_activity=True)
+        self.show.external_ids = {"tmdb": "55", "tmdb_kind": "tv"}
+        self.show.save()
+        events = self.plays([(1, 1), (1, 2)], profile=other)
+        self.plays([(1, 1)], start=self.noon - timedelta(days=3))  # you've seen E1
+        season = {"episodes": [{"episode_number": n, "name": f"N{n}", "still_url": f"https://image.tmdb.org/t/p/w500/{n}.jpg"} for n in (1, 2)]}
+        with patch("tracker.integrations.tmdb.get_season_details", return_value=season):
+            resp = self.client.post(reverse("member_history_group_panel", args=[other.pk]), {"ids": self.ids(events)})
+        self.assertNotContains(resp, "data-remove")
+        html = resp.content.decode()
+        self.assertIn('w342/1.jpg" alt="" loading="lazy" class=""', html)
+        self.assertIn('w342/2.jpg" alt="" loading="lazy" class="spoiler-still"', html)
+        page = self.client.get(reverse("member_history", args=[other.pk]))
+        self.assertNotContains(page, "data-group-remove-url")
+        # Your own panel can't read their plays.
+        self.assertEqual(self.panel(events).content, b"")
+        other.share_activity = False
+        other.save()
+        self.assertEqual(self.client.post(reverse("member_history_group_panel", args=[other.pk]), {"ids": self.ids(events)}).status_code, 404)
+
+    # -- removing ----------------------------------------------------------
+    def test_remove_one_then_undo_brings_back_the_same_play(self):
+        events = self.plays([(1, 4), (1, 5), (1, 6)], source="nuvio")
+        gone = events[1]
+        resp = self.client.post(reverse("history_group_remove"), {"ids": str(gone.pk)})
+        data = resp.json()
+        self.assertEqual(data["message"], "Removed S1E5 from your history")
+        self.assertFalse(WatchEvent.objects.filter(pk=gone.pk).exists())
+        back = self.client.post(reverse("restore_play"), {"token": data["undo"]["token"]}).json()
+        self.assertTrue(back["restored"])
+        again = WatchEvent.objects.get(pk=gone.pk)
+        self.assertEqual((again.watched_at, again.source, again.episode_id), (gone.watched_at, "nuvio", gone.episode_id))
+        page = self.client.get(reverse("history"))
+        self.assertContains(page, f'data-group-ids="{self.ids(events)}"')
+
+    def test_down_to_one_is_a_single_tile_and_down_to_none_an_empty_day(self):
+        a, b = self.plays([(1, 4), (1, 5)])
+        self.client.post(reverse("history_group_remove"), {"ids": str(b.pk)})
+        page = self.client.get(reverse("history"))
+        self.assertNotContains(page, "data-group-ids")
+        self.assertContains(page, f'id="hist-item-{a.pk}"')
+        self.client.post(reverse("history_group_remove"), {"ids": str(a.pk)})
+        self.assertNotContains(self.client.get(reverse("history")), "hist-day-tile")
+
+    def test_remove_all_then_undo_all(self):
+        events = self.plays([(1, n) for n in range(1, 13)])
+        with patch("tracker.views.completion.sync_show_completion") as sync:
+            data = self.client.post(reverse("history_group_remove"), {"ids": self.ids(events)}).json()
+            self.assertEqual(sync.call_count, 1)
+            self.assertEqual(data["message"], "Removed 12 plays of Cobalt Flats from your history")
+            self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 0)
+            back = self.client.post(reverse("restore_play"), {"token": data["undo"]["token"]}).json()
+            self.assertEqual(sync.call_count, 2)  # once per title, not per play
+        self.assertEqual(back["message"], "12 plays restored")
+        self.assertEqual(sorted(WatchEvent.objects.filter(profile=self.profile).values_list("pk", flat=True)), [e.pk for e in events])
+
+    def test_remove_all_keeps_watch_progress_as_it_was(self):
+        from tracker import completion
+
+        self.show.external_ids = {"tmdb": "55", "tmdb_kind": "tv"}
+        self.show.save()
+        events = self.plays([(1, 1), (1, 2), (1, 3)])
+        tv = {"number_of_episodes": 3, "episode_run_time": 30, "status": "Ended",
+              "seasons": [{"season_number": 1, "episode_count": 3}], "last_episode_to_air": {"season_number": 1, "episode_number": 3}}
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value=tv), \
+                patch("tracker.completion._backfill_episode_runtimes", return_value=None):
+            completion.sync_show_completion(self.profile, self.show, ensure_watching=True)
+            before = WatchProgress.objects.get(profile=self.profile, title=self.show).status
+            data = self.client.post(reverse("history_group_remove"), {"ids": self.ids(events)}).json()
+            self.assertNotEqual(WatchProgress.objects.filter(profile=self.profile, title=self.show).values_list("status", flat=True).first(), before)
+            self.client.post(reverse("restore_play"), {"token": data["undo"]["token"]})
+        self.assertEqual(WatchProgress.objects.get(profile=self.profile, title=self.show).status, before)
+
+    def test_above_a_hundred_there_is_no_undo(self):
+        events = self.plays([(1, n) for n in range(1, 102)], step=0)
+        data = self.client.post(reverse("history_group_remove"), {"ids": self.ids(events)}).json()
+        self.assertEqual(data["removed"], 101)
+        self.assertIsNone(data["undo"])
+
+    def test_only_your_own_plays_are_removed_and_restored(self):
+        other_user = User.objects.create_user("groups0212c", password="pass12345")
+        other = Profile.objects.create(user=other_user, display_name="Other")
+        theirs = self.plays([(1, 1), (1, 2)], profile=other)
+        data = self.client.post(reverse("history_group_remove"), {"ids": self.ids(theirs)}).json()
+        self.assertEqual(data["removed"], 0)
+        self.assertEqual(WatchEvent.objects.filter(profile=other).count(), 2)
+        mine = self.plays([(1, 1), (1, 2)])
+        token = self.client.post(reverse("history_group_remove"), {"ids": self.ids(mine)}).json()["undo"]["token"]
+        self.client.force_login(other_user)
+        self.assertEqual(self.client.post(reverse("restore_play"), {"token": token}).status_code, 403)
+        self.assertFalse(WatchEvent.objects.filter(pk__in=[e.pk for e in mine]).exists())
+
+    def test_a_tampered_token_restores_nothing(self):
+        events = self.plays([(1, 1), (1, 2)])
+        token = self.client.post(reverse("history_group_remove"), {"ids": self.ids(events)}).json()["undo"]["token"]
+        resp = self.client.post(reverse("restore_play"), {"token": token[:-2] + "xx"})
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 0)
+
+    def test_the_old_single_play_restore_still_refuses_a_group_token(self):
+        from tracker import undo_play
+
+        events = list(WatchEvent.objects.filter(pk__in=[e.pk for e in self.plays([(1, 1), (1, 2)])]).prefetch_related("push_records"))
+        with self.assertRaises(undo_play.Refused):
+            undo_play.restore(undo_play.token_for_many(events), self.profile)
+
+    def test_removing_needs_a_post_and_your_profile(self):
+        self.assertEqual(self.client.get(reverse("history_group_remove")).status_code, 405)
+        self.assertEqual(self.client.get(reverse("history_group_panel")).status_code, 405)
+        self.client.logout()
+        self.assertEqual(self.client.post(reverse("history_group_remove"), {"ids": "1"}).status_code, 302)
+
+    def test_after_delete_selected_the_groups_can_still_remove(self):
+        events = self.plays([(1, 1), (1, 2), (1, 3)])
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Fathom", year=2020)
+        film = WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=self.noon - timedelta(hours=1))
+        resp = self.client.post(reverse("history_bulk_delete"), {"event_ids": str(film.pk)})
+        self.assertContains(resp, f'data-group-remove-url="{reverse("history_group_remove")}"')
+        self.assertContains(resp, f'data-group-ids="{self.ids(events)}"')
+
+    def test_no_tmdb_answer_is_asked_for_once_per_group(self):
+        self.show.external_ids = {"tmdb": "55", "tmdb_kind": "tv"}
+        self.show.save()
+        self.plays([(1, 1), (1, 2)])
+        with patch("tracker.integrations.tmdb.get_tv_details", return_value=None) as details:
+            self.client.get(reverse("history"))
+        self.assertEqual(details.call_count, 1)
+
+    def test_a_day_that_empties_lets_the_next_page_day_move_up(self):
+        # History pages by date: removing a page's whole day brings the next
+        # date onto that page (the page JS swaps the whole list then).
+        for d in range(11):
+            self.plays([(1, d + 1)], start=self.noon - timedelta(days=d))
+        newest = WatchEvent.objects.filter(profile=self.profile).order_by("-watched_at").first()
+        oldest_day = (self.noon - timedelta(days=10)).strftime("%Y%m%d")
+        self.assertNotContains(self.client.get(reverse("history")), f"hist-day-{oldest_day}")
+        self.client.post(reverse("history_group_remove"), {"ids": str(newest.pk)})
+        self.assertContains(self.client.get(reverse("history")), f"hist-day-{oldest_day}")

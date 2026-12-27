@@ -34,7 +34,8 @@
     </div>
   </div>
 {% else %}
-  <div class="hist-days">
+  {% if is_own_history %}{% url 'history_group_panel' as group_panel_url %}{% else %}{% url 'member_history_group_panel' profile.pk as group_panel_url %}{% endif %}
+  <div class="hist-days" data-group-panel-url="{{ group_panel_url }}"{% if is_own_history %} data-group-remove-url="{% url 'history_group_remove' %}"{% endif %}>
     {% now "Y-m-d" as today_iso %}
     {% for group in day_groups %}
       <section class="hist-day" aria-labelledby="hist-day-{{ group.date|date:'Ymd' }}">

@@ -477,6 +477,245 @@
     background: rgb(0 0 0 / 0.6);
     cursor: pointer;
   }
+  /* 0.212.0: episode groups (mockup 53). Long runs: thinner gaps, then one bar. */
+  .hist-card[hidden],
+  .hist-day[hidden],
+  .hist-strip span[hidden] { display: none; }
+  .hist-strip.is-dense { gap: 1px; }
+  .hist-strip.is-solid { gap: 0; }
+  .hist-strip span { min-width: 0; }
+  .hist-group-title {
+    margin-top: 0.625rem;
+  }
+  .hist-group-meta {
+    white-space: normal;
+  }
+  .hist-group-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 1.75rem;
+    padding: 0 0.625rem 0 0.75rem;
+    border-radius: 9999px;
+    background: var(--color-base-300);
+    font-size: 0.875rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+  /* A 44px touch target around the small pill. */
+  .hist-group-btn::after {
+    content: "";
+    position: absolute;
+    inset: -0.5rem -0.25rem;
+  }
+  .hist-group-btn:hover,
+  .hist-group-btn[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--color-base-content) 16%, var(--color-base-300));
+  }
+  .hist-group-btn[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .hist-group-chev {
+    color: var(--color-ink-dim);
+    transition: transform var(--motion-menu) ease;
+  }
+  .hist-group-btn[aria-expanded="true"] .hist-group-chev {
+    transform: rotate(180deg);
+  }
+  .hist-group-panel {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "head all close" "rows rows rows" "more more more";
+    align-items: center;
+    column-gap: 0.5rem;
+    padding: 0.5rem 1.25rem 1.25rem;
+    border-radius: 1rem;
+    background: var(--color-base-100);
+    transition: opacity var(--motion-menu) ease-out;
+  }
+  .hist-group-panel.is-entering {
+    opacity: 0;
+  }
+  .hgp-head {
+    grid-area: head;
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+  .hgp-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hgp-span {
+    flex: none;
+    font-size: 0.8125rem;
+    color: var(--color-ink-dim);
+  }
+  .hgp-remove-all {
+    grid-area: all;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    border-radius: 9999px;
+    color: var(--color-error);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .hgp-remove-all:hover {
+    background: color-mix(in srgb, var(--color-error) 12%, transparent);
+  }
+  .hgp-close,
+  .hgp-x {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 9999px;
+    color: var(--color-ink-dim);
+    cursor: pointer;
+  }
+  .hgp-close {
+    grid-area: close;
+    margin-right: -0.75rem;
+  }
+  .hgp-close:hover {
+    color: var(--color-base-content);
+    background: var(--color-base-300);
+  }
+  .hgp-x:hover {
+    color: var(--color-error);
+    background: var(--color-base-300);
+  }
+  .hgp-rows {
+    grid-area: rows;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem 0.75rem;
+    margin-top: 0.25rem;
+  }
+  .hgp-ep {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "art art" "text x";
+    align-items: start;
+    min-width: 0;
+  }
+  .hgp-ep[hidden] { display: none; }
+  .hgp-art {
+    grid-area: art;
+    position: relative;
+    display: block;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: 0.5rem;
+    background: var(--color-base-300);
+  }
+  .hgp-art img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .hgp-text {
+    grid-area: text;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding-top: 0.625rem;
+  }
+  /* The name's link reaches 44px tall without moving the lines around it. */
+  .hgp-name {
+    padding: 0.75rem 0;
+    margin: -0.75rem 0;
+    font-size: 0.875rem;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hgp-name:hover {
+    color: var(--color-white);
+  }
+  .hgp-meta {
+    font-size: 0.8125rem;
+    color: var(--color-ink-dim);
+  }
+  .hgp-when {
+    display: none;
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+  }
+  .hgp-x {
+    grid-area: x;
+    margin: 0.25rem -0.75rem 0 0;
+  }
+  .hgp-more {
+    grid-area: more;
+    justify-self: center;
+    min-height: 2.75rem;
+    margin-top: 1rem;
+    padding: 0 1rem;
+    border-radius: 9999px;
+    background: var(--color-base-300);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .hgp-more:disabled { opacity: 0.6; }
+  .hgp-loading {
+    grid-column: 1 / -1;
+    min-height: 9rem;
+  }
+  .hgp-error {
+    grid-column: 1 / -1;
+    padding: 1rem 0;
+    font-size: 0.875rem;
+    color: var(--color-ink-dim);
+  }
+  .hgp-retry {
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+    color: var(--color-primary);
+    cursor: pointer;
+  }
+  @media (max-width: 1023px) {
+    .hgp-rows { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  /* A phone: a list with small pictures, the time on the right, Remove all at the bottom. */
+  @media (max-width: 767px) {
+    .hist-group-panel {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: "head close" "rows rows" "more more" "all all";
+      padding: 0.25rem 0.875rem 0.5rem;
+    }
+    .hgp-head { flex-direction: column; gap: 0; }
+    .hgp-remove-all { justify-self: start; margin-left: -0.75rem; }
+    .hgp-rows { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+    .hgp-ep {
+      grid-template-columns: 4.875rem minmax(0, 1fr) auto auto; /* a 44px tall picture */
+      grid-template-areas: "art text when x";
+      align-items: center;
+      column-gap: 0.75rem;
+    }
+    .hgp-text { padding-top: 0; }
+    .hgp-when { display: block; grid-area: when; }
+    .hgp-when-inline { display: none; }
+    .hgp-x { margin: 0 -0.5rem 0 0; }
+    .hgp-more { margin-top: 0.5rem; }
+  }
   .hist-pager {
     margin-top: 2rem;
     padding-left: 10.5rem;

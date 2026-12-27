@@ -11,7 +11,35 @@ migration/env step or breaking an existing workflow.
 ### Planned
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
-- History: "Load more" can skip one play.
+
+## [0.212.0] - 2026-12-27
+
+### Changed
+- History's episode groups: the tile says which episodes it holds
+  ("S1E4 to E7, 1h 36m", or "S1E4, E6, E9 and 2 more" when some are
+  missing) and has a "4 episodes" button ("4 plays" when an episode is in
+  it twice) instead of "4x" on the poster and the "..." menu.
+- The button opens the episodes inside the day, right below the row of
+  posters: picture, name, episode and time, in the order you watched them,
+  each one linking to its episode page. 8 first, then the rest; a whole
+  show marked at once loads 40 at a time. One panel is open at a time, and
+  Escape closes it. In someone else's History there is nothing to remove,
+  and episodes you haven't seen yet keep the spoiler blur.
+- The panel loads when you open it, with the names and pictures Spool
+  already has; it never waits for TMDB, and what's missing appears
+  afterwards.
+
+### Added
+- Remove one episode from a group without a question first, with Undo,
+  which brings back the same play with its date and source. "Remove all"
+  still asks first, and also offers Undo for up to 100 plays.
+
+### Fixed
+- The title page's "Show more" under Your history could skip a play after
+  one was removed, and plays with the exact same time could come in a
+  different order on each page. It now continues from the last play shown.
+- History lists plays with the exact same time (a whole season marked at
+  once) in one fixed order.
 
 ## [0.211.0] - 2026-12-26
 
