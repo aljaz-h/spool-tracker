@@ -5122,10 +5122,8 @@ def group_episodes_label(codes, season_lengths):
 
 
 def _build_episode_group(title, run):
-    """The group-card dict shape shared by _group_consecutive_episodes
-    (a fresh grouping of a day's events) and history_delete_episode
-    (rebuilding one group after removing a single episode from it) -
-    only min/max-by-episode and a sum, neither of which cares about
+    """The group-card dict shape built by _group_consecutive_episodes
+    (a fresh grouping of a day's events) - only min/max-by-episode and a sum, neither of which cares about
     run's own ordering."""
     episodes = [e.episode for e in run]
     first_by_ep = min(episodes, key=lambda e: (e.season, e.episode))
@@ -5433,67 +5431,6 @@ def history_bulk_delete(request):
     # Always your own: the group panels need the remove URL (0.212.0).
     context["is_own_history"] = True
     return render(request, "tracker/partials/history_content.html", context)
-
-
-@login_required
-@require_POST
-@live.changes("watch", title_from=None)
-def history_delete_episode(request, event_id):
-    """The binge-group tile's per-episode delete dropdown - removes one
-    episode from an existing group and re-renders just that group
-    (shrunk, degraded to a single tile if only one episode is left, or
-    removed entirely if none are), rather than recomputing the whole
-    day's grouping from scratch. remaining_ids (the group's other event
-    ids, from the tile's own last render - see history_group_tile.html)
-    is enough to do that: deleting from the middle of an already-
-    contiguous run can only ever shrink it, never re-merge it with a
-    different title's run, so there's nothing else to recompute."""
-    profile = Profile.objects.filter(user=request.user).first()
-    if profile is None:
-        raise Http404
-    event = get_object_or_404(WatchEvent, pk=event_id, profile=profile)
-    title = event.title
-    event.delete()
-    completion.sync_show_completion(profile, title)
-
-    remaining_ids = {int(part) for part in request.POST.get("remaining_ids", "").split(",") if part.strip().isdigit()}
-    remaining = list(
-        WatchEvent.objects.filter(pk__in=remaining_ids, profile=profile)
-        .select_related("title", "episode")
-        .order_by("watched_at")
-    )
-    if not remaining:
-        return HttpResponse(status=200)
-    context = {"time_format_str": _time_format_str(profile)}
-    if len(remaining) == 1:
-        context["event"] = remaining[0]
-        return render(request, "tracker/partials/history_tile.html", context)
-    context["group"] = _build_episode_group(title, remaining)
-    return render(request, "tracker/partials/history_group_tile.html", context)
-
-
-@login_required
-@require_POST
-@live.changes("watch", title_from=None)
-def history_delete_group(request):
-    """The binge-group tile's top-right delete button - removes every
-    episode in the group in one action, unlike the count badge's dropdown
-    which removes one at a time. The confirm dialog (built client-side in
-    history_group_tile.html, showing the play count) is the only guard
-    against an accidental one-click wipe of a whole binge, so this view
-    trusts it and just deletes - same trust level history_bulk_delete
-    already gives its own multi-select confirm. event_ids is the same
-    comma-joined format history_bulk_delete/history_delete_episode's
-    remaining_ids already use."""
-    profile = Profile.objects.filter(user=request.user).first()
-    if profile is not None:
-        event_ids = {int(part) for part in request.POST.get("event_ids", "").split(",") if part.strip().isdigit()}
-        touched_title_ids = set(
-            WatchEvent.objects.filter(profile=profile, pk__in=event_ids).values_list("title_id", flat=True)
-        )
-        WatchEvent.objects.filter(profile=profile, pk__in=event_ids).delete()
-        _resync_completion_after_history_delete(profile, touched_title_ids)
-    return HttpResponse(status=200)
 
 
 HISTORY_PANEL_FIRST = 8  # 0.212.0: a group panel shows 8 episodes, then "Show N more"

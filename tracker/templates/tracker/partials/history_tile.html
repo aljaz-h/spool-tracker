@@ -1,5 +1,5 @@
 {% load ui icons tracker_extras %}
-{# context: event (WatchEvent) - one play on a History day tile (mockup 11): poster, an amber line for the play, your rating and the "..." menu (Remove from history), then title, "S1E9, Episode name" or "Movie, 1h 47m", and the time it was watched. #}
+{# context: event (WatchEvent) - one play on a History day tile (mockups 11 and 53): poster, the space a group's amber dashes take (so every title in a row lines up), title, "S1E9, Episode name" or "Movie, 1h 47m", your rating on the poster, then the time and, in your own history, the "..." menu. Remove from history asks nothing first: the tile goes at once, with a toast and Undo (static/js/history-groups.js, 0.212.1). #}
 {% if event.episode %}
   {% episode_detail_url event.title.pk event.episode.season event.episode.episode as detail_url %}
 {% else %}
@@ -19,33 +19,29 @@
     {% elif event.source == "simkl" %}<span class="hist-src" title="Added by Simkl sync">S</span>
     {% elif event.source == "trakt" %}<span class="hist-src" title="Added by Trakt sync">T</span>
     {% elif event.source == "webhook" %}<span class="hist-src" title="Added via the Scrobble API">W</span>{% endif %}
+    {% if event.user_rating %}<span class="hist-src hist-poster-rating" title="Your rating">{% icon "star-fill" "w-3.5 h-3.5" %}{{ event.user_rating }}</span>{% endif %}
   </a>
-  <div class="hist-strip" aria-hidden="true"><span class="is-on"></span></div>
-  <div class="hist-card-row">
-    {% if event.user_rating %}<span class="hist-rating" title="Your rating">{% icon "star-fill" "w-4 h-4" %}{{ event.user_rating }}</span>{% else %}<span></span>{% endif %}
-    {% if is_own_history != False %}
-      <div class="relative" x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.more.focus() }">
+  <div class="hist-strip is-blank" aria-hidden="true"></div>
+  <a href="{{ detail_url }}" class="hist-card-title" @click="if (selecting) $event.preventDefault()">{{ event.title.name }}</a>
+  <div class="hist-card-meta">
+    {% if event.episode %}{% epcode event.episode.season event.episode.episode plain=True %}{% if event.episode.name %}, {{ event.episode.name }}{% endif %}
+    {% else %}{{ event.title.media_type|media_label }}{% if event.title.runtime_minutes %}, {{ event.title.runtime_minutes|runtime_hm }}{% elif event.title.year %}, {{ event.title.year }}{% endif %}{% endif %}{% if event.user_rating %}<span class="sr-only">, you rated it {{ event.user_rating }}</span>{% endif %}
+  </div>
+  <div class="hist-card-foot">
+    <span class="hist-time">{% icon "check" "ico-sm w-4 h-4" %}{{ event.watched_at|time:time_format_str }}</span>
+    {% if is_own_history %}
+      <div class="hist-foot-more" x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.more.focus() }">
         <button type="button" x-ref="more" class="hist-more" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="true" aria-label="More for {{ event.title.name }}">{% icon "ellipsis" "w-5 h-5" %}</button>
         <div x-show="open" x-cloak x-transition.opacity.duration.180ms class="hist-menu menu-surface">
           <button
             type="button"
-            hx-delete="/api/history/{{ event.id }}"
-            hx-confirm="Remove &quot;{{ event.title.name }}&quot; from your watch history? This can't be undone." data-confirm-label="Remove from history"
-            hx-target="#hist-item-{{ event.id }}"
-            hx-swap="outerHTML"
+            data-single-remove="{{ event.id }}"
+            @click="open = false"
             title="Remove from history"
             class="menu-row menu-row-danger w-full"
           >{% icon "trash-2" "ico-menu w-5 h-5" %}<span class="menu-row-label">Remove from history</span></button>
         </div>
       </div>
     {% endif %}
-  </div>
-  <a href="{{ detail_url }}" class="hist-card-title" @click="if (selecting) $event.preventDefault()">{{ event.title.name }}</a>
-  <div class="hist-card-meta">
-    {% if event.episode %}{% epcode event.episode.season event.episode.episode plain=True %}{% if event.episode.name %}, {{ event.episode.name }}{% endif %}
-    {% else %}{{ event.title.media_type|media_label }}{% if event.title.runtime_minutes %}, {{ event.title.runtime_minutes|runtime_hm }}{% elif event.title.year %}, {{ event.title.year }}{% endif %}{% endif %}
-  </div>
-  <div class="hist-card-foot">
-    <span class="hist-time">{% icon "check" "ico-sm w-4 h-4" %}{{ event.watched_at|time:time_format_str }}</span>
   </div>
 </div>

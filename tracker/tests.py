@@ -1563,7 +1563,7 @@ class EnsureWatchingOnEpisodeMarkTests(TestCase):
         self._sync(ensure_watching=True)
         self.assertEqual(len(selectors.up_next(self.profile)), 1)
         with patch("tracker.completion.tmdb.get_tv_details", return_value=self.details):
-            self.client.post(reverse("history_delete_episode", args=[event.pk]))
+            self.client.post(reverse("history_group_remove"), {"ids": str(event.pk)})
         self.assertEqual(selectors.up_next(self.profile), [])
 
     @patch("tracker.views.tmdb.get_season_details", return_value=None)
@@ -3864,7 +3864,9 @@ class UpNextSameDayGroupingTests(TestCase):
         self.profile = Profile.objects.create(user=user, display_name="UpNextGroup")
         self.title = Title.objects.create(media_type=MediaType.TV, name="Reacher", year=2022)
         WatchProgress.objects.create(profile=self.profile, title=self.title, status=WatchProgress.Status.WATCHING)
-        self.release_date = timezone.now() + timedelta(days=1)
+        # Noon tomorrow, not "now + 1 day": minutes apart must stay on one day, which failed when the
+        # run was just before midnight UTC.
+        self.release_date = (timezone.localtime() + timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
         for ep_num in (1, 2, 3):
             episode = Episode.objects.create(title=self.title, season=4, episode=ep_num)
             ReleaseSchedule.objects.create(
@@ -27237,7 +27239,9 @@ class HistoryConsecutiveEpisodeGroupingTests(TestCase):
         user = User.objects.create_user("histgrouper", password="pass12345")
         self.profile = Profile.objects.create(user=user, display_name="HistGrouper")
         self.show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
-        self.now = timezone.now()
+        # A fixed midday, not the real clock: plays minutes apart must land on
+        # one day to form a group, which failed when a run crossed midnight UTC.
+        self.now = timezone.make_aware(_dt.datetime(2026, 10, 28, 12, 0))
 
     def _watch(self, episode_num, minutes_ago, season=1, title=None):
         title = title or self.show
@@ -27878,9 +27882,9 @@ class CustomConfirmModalTests(TestCase):
     """base.html's styled <dialog> replacement for the browser's own
     native confirm() popup - a global htmx:confirm listener intercepts
     every hx-confirm in the app (no per-template changes needed at each
-    call site) and shows this instead. Covers History's three delete
-    confirms (single tile, per-episode group dropdown, bulk-select bar)
-    among others."""
+    call site) and shows this instead. Covers History's bulk-select bar
+    among others (since 0.212.1 a single tile and a group's episodes are
+    removed without a question, with Undo instead)."""
 
     def setUp(self):
         user = User.objects.create_user("confirmmodaluser", password="pass12345")
@@ -27908,111 +27912,12 @@ class CustomConfirmModalTests(TestCase):
         self.assertContains(resp, "Remove the selected items from your watch history")
 
 
-class HistoryDeleteEpisodeTests(TestCase):
-    """The binge-group tile's per-episode delete dropdown - removes one
-    episode and re-renders just that group, shrunk (or degraded to a
-    single tile, or removed outright once nothing's left)."""
-
-    def setUp(self):
-        from django.utils import timezone
-
-        self.user = User.objects.create_user("episodedeleter", password="pass12345")
-        self.profile = Profile.objects.create(user=self.user, display_name="EpisodeDeleter")
-        self.show = Title.objects.create(media_type=MediaType.TV, name="Bleach", year=2004)
-        self.now = timezone.now()
-        self.client.login(username="episodedeleter", password="pass12345")
-
-    def _watch(self, episode_num, minutes_ago):
-        ep = Episode.objects.create(title=self.show, season=1, episode=episode_num)
-        return WatchEvent.objects.create(
-            profile=self.profile, title=self.show, episode=ep, watched_at=self.now - timedelta(minutes=minutes_ago)
-        )
-
-    def test_deletes_the_event(self):
-        e1, e2, e3 = self._watch(1, 30), self._watch(2, 20), self._watch(3, 10)
-        self.client.post(
-            reverse("history_delete_episode", args=[e2.pk]), {"remaining_ids": f"{e1.pk},{e3.pk}"}
-        )
-        self.assertFalse(WatchEvent.objects.filter(pk=e2.pk).exists())
-
-    def test_shrunk_group_of_two_or_more_re_renders_as_a_group(self):
-        e1, e2, e3 = self._watch(1, 30), self._watch(2, 20), self._watch(3, 10)
-        resp = self.client.post(
-            reverse("history_delete_episode", args=[e2.pk]), {"remaining_ids": f"{e1.pk},{e3.pk}"}
-        )
-        self.assertContains(resp, "2 episodes")
-        self.assertContains(resp, "S1E1")
-        self.assertContains(resp, "S1E3")
-
-    def test_group_shrunk_to_one_degrades_to_a_single_tile(self):
-        e1, e2 = self._watch(1, 20), self._watch(2, 10)
-        resp = self.client.post(
-            reverse("history_delete_episode", args=[e2.pk]), {"remaining_ids": str(e1.pk)}
-        )
-        self.assertContains(resp, "S1E1")
-        self.assertNotContains(resp, "episodes")
-
-    def test_last_episode_removed_returns_empty(self):
-        e1 = self._watch(1, 10)
-        resp = self.client.post(reverse("history_delete_episode", args=[e1.pk]), {"remaining_ids": ""})
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.content, b"")
-
-    def test_requires_login(self):
-        self.client.logout()
-        e1 = self._watch(1, 10)
-        resp = self.client.post(reverse("history_delete_episode", args=[e1.pk]), {"remaining_ids": ""})
-        self.assertEqual(resp.status_code, 302)
-
-    def test_get_is_not_allowed(self):
-        e1 = self._watch(1, 10)
-        resp = self.client.get(reverse("history_delete_episode", args=[e1.pk]))
-        self.assertEqual(resp.status_code, 405)
-
-    def test_404s_for_another_profiles_event(self):
-        other_user = User.objects.create_user("otherepisode", password="pass12345")
-        other_profile = Profile.objects.create(user=other_user, display_name="Other")
-        other_event = WatchEvent.objects.create(profile=other_profile, title=self.show, watched_at=self.now)
-        resp = self.client.post(reverse("history_delete_episode", args=[other_event.pk]), {"remaining_ids": ""})
-        self.assertEqual(resp.status_code, 404)
-        self.assertTrue(WatchEvent.objects.filter(pk=other_event.pk).exists())
-
-    def test_remaining_ids_belonging_to_another_profile_are_not_pulled_in(self):
-        # Defensive: even if remaining_ids somehow named another
-        # profile's event, it must never end up rendered into this
-        # profile's own group tile.
-        other_user = User.objects.create_user("otherepisode2", password="pass12345")
-        other_profile = Profile.objects.create(user=other_user, display_name="Other2")
-        other_event = WatchEvent.objects.create(profile=other_profile, title=self.show, watched_at=self.now)
-        e1 = self._watch(1, 10)
-        resp = self.client.post(
-            reverse("history_delete_episode", args=[e1.pk]), {"remaining_ids": str(other_event.pk)}
-        )
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.content, b"")
-
-    def test_clears_a_stale_completed_watchprogress_once_no_history_is_left(self):
-        # A separate, tmdb-linked show (self.show has no external_ids,
-        # which would make sync_show_completion a harmless no-op and
-        # defeat the point of this test).
-        show = Title.objects.create(
-            media_type=MediaType.TV, name="Lanterns", year=2025, external_ids={"tmdb": "99"}
-        )
-        ep = Episode.objects.create(title=show, season=1, episode=1)
-        event = WatchEvent.objects.create(profile=self.profile, title=show, episode=ep, watched_at=self.now)
-        WatchProgress.objects.create(profile=self.profile, title=show, status=WatchProgress.Status.COMPLETED)
-        details = {"number_of_episodes": 1, "episode_run_time": 45, "seasons": []}
-        with patch("tracker.completion.tmdb.get_tv_details", return_value=details):
-            self.client.post(reverse("history_delete_episode", args=[event.pk]), {"remaining_ids": ""})
-        self.assertFalse(WatchProgress.objects.filter(profile=self.profile, title=show).exists())
-
-
-class HistoryDeleteGroupTests(TestCase):
-    """The binge-group tile's top-right x button - deletes every episode
-    in the group in one shot, guarded only by the client-side hx-confirm
-    (checked separately in HistoryTileDeleteButtonsTests) rather than any
-    server-side double-check, same trust level history_bulk_delete's own
-    multi-select confirm already gets."""
+class HistoryGroupRemoveEndpointTests(TestCase):
+    """history_group_remove, the one remove History uses since 0.212.1
+    (single tiles, a group's episodes and "Remove all"). Ported from the
+    removed history_delete_episode / history_delete_group tests: what they
+    checked about deleting still holds here; their HTML re-render checks
+    are gone with those endpoints (this one answers with JSON)."""
 
     def setUp(self):
         from django.utils import timezone
@@ -28029,36 +27934,43 @@ class HistoryDeleteGroupTests(TestCase):
             profile=profile or self.profile, title=self.show, episode=ep, watched_at=self.now - timedelta(minutes=minutes_ago)
         )
 
+    def test_deletes_one_event_and_leaves_the_rest(self):
+        e1, e2, e3 = self._watch(1, 30), self._watch(2, 20), self._watch(3, 10)
+        resp = self.client.post(reverse("history_group_remove"), {"ids": str(e2.pk)})
+        self.assertEqual(resp.json()["removed"], 1)
+        self.assertFalse(WatchEvent.objects.filter(pk=e2.pk).exists())
+        self.assertEqual(set(WatchEvent.objects.values_list("pk", flat=True)), {e1.pk, e3.pk})
+
     def test_deletes_every_event_in_the_group(self):
         events = [self._watch(i, 30 - i) for i in range(1, 6)]
-        resp = self.client.post(
-            reverse("history_delete_group"), {"event_ids": ",".join(str(e.pk) for e in events)}
-        )
+        resp = self.client.post(reverse("history_group_remove"), {"ids": ",".join(str(e.pk) for e in events)})
         self.assertEqual(resp.status_code, 200)
         self.assertFalse(WatchEvent.objects.filter(pk__in=[e.pk for e in events]).exists())
 
     def test_requires_login(self):
         self.client.logout()
         e1 = self._watch(1, 10)
-        resp = self.client.post(reverse("history_delete_group"), {"event_ids": str(e1.pk)})
+        resp = self.client.post(reverse("history_group_remove"), {"ids": str(e1.pk)})
         self.assertEqual(resp.status_code, 302)
         self.assertTrue(WatchEvent.objects.filter(pk=e1.pk).exists())
 
     def test_get_is_not_allowed(self):
-        resp = self.client.get(reverse("history_delete_group"))
-        self.assertEqual(resp.status_code, 405)
+        self.assertEqual(self.client.get(reverse("history_group_remove")).status_code, 405)
 
     def test_does_not_touch_another_profiles_events(self):
         other_user = User.objects.create_user("othergroupdeleter", password="pass12345")
         other_profile = Profile.objects.create(user=other_user, display_name="Other")
         other_event = self._watch(1, 10, profile=other_profile)
-        resp = self.client.post(reverse("history_delete_group"), {"event_ids": str(other_event.pk)})
+        mine = self._watch(2, 5)
+        resp = self.client.post(reverse("history_group_remove"), {"ids": f"{other_event.pk},{mine.pk}"})
         self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["removed"], 1)
         self.assertTrue(WatchEvent.objects.filter(pk=other_event.pk).exists())
+        self.assertFalse(WatchEvent.objects.filter(pk=mine.pk).exists())
 
-    def test_ignores_junk_in_event_ids(self):
+    def test_ignores_junk_in_ids(self):
         e1 = self._watch(1, 10)
-        resp = self.client.post(reverse("history_delete_group"), {"event_ids": f"{e1.pk},notanumber,"})
+        resp = self.client.post(reverse("history_group_remove"), {"ids": f"{e1.pk},notanumber,"})
         self.assertEqual(resp.status_code, 200)
         self.assertFalse(WatchEvent.objects.filter(pk=e1.pk).exists())
 
@@ -28074,8 +27986,58 @@ class HistoryDeleteGroupTests(TestCase):
         WatchProgress.objects.create(profile=self.profile, title=show, status=WatchProgress.Status.COMPLETED)
         details = {"number_of_episodes": 1, "episode_run_time": 45, "seasons": []}
         with patch("tracker.completion.tmdb.get_tv_details", return_value=details):
-            self.client.post(reverse("history_delete_group"), {"event_ids": str(event.pk)})
+            self.client.post(reverse("history_group_remove"), {"ids": str(event.pk)})
         self.assertFalse(WatchProgress.objects.filter(profile=self.profile, title=show).exists())
+
+
+class HistorySingleTile0212_1Tests(TestCase):
+    """0.212.1: single tiles match the groups (mockup 53) - the space of the
+    dashes above the title, the "..." in the bottom row right of the time,
+    and Remove from history without a question (history-groups.js)."""
+
+    def setUp(self):
+        from django.utils import timezone
+
+        self.user = User.objects.create_user("singletile", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="SingleTile")
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Harbour Light", year=2021)
+        self.event = WatchEvent.objects.create(
+            profile=self.profile, title=movie, watched_at=timezone.make_aware(_dt.datetime(2026, 10, 28, 12, 0))
+        )
+
+    def _tile(self, resp):
+        content = resp.content.decode()
+        start = content.index(f'id="hist-item-{self.event.pk}"')
+        ends = [i for i in (content.find('<div class="hist-card ', start), content.find("</section>", start)) if i != -1]
+        return content[start : min(ends)]
+
+    def test_own_history_removes_without_a_question(self):
+        self.client.login(username="singletile", password="pass12345")
+        tile = self._tile(self.client.get(reverse("history")))
+        self.assertIn(f'data-single-remove="{self.event.pk}"', tile)
+        self.assertNotIn("hx-confirm", tile)
+        self.assertNotIn("hx-delete", tile)
+
+    def test_the_menu_sits_in_the_bottom_row_right_of_the_time(self):
+        self.client.login(username="singletile", password="pass12345")
+        tile = self._tile(self.client.get(reverse("history")))
+        foot = tile[tile.index('class="hist-card-foot"') :]
+        self.assertLess(foot.index('class="hist-time"'), foot.index('class="hist-more"'))
+        self.assertNotIn("hist-card-row", tile)
+        self.assertIn('<div class="hist-strip is-blank" aria-hidden="true"></div>', tile)
+        self.assertLess(tile.index("hist-strip is-blank"), tile.index('class="hist-card-title"'))
+
+    def test_someone_elses_history_has_no_menu(self):
+        self.profile.share_activity = True
+        self.profile.save(update_fields=["share_activity"])
+        viewer = User.objects.create_user("singletileviewer", password="pass12345")
+        Profile.objects.create(user=viewer, display_name="SingleTileViewer")
+        self.client.login(username="singletileviewer", password="pass12345")
+        resp = self.client.get(reverse("member_history", args=[self.profile.pk]))
+        tile = self._tile(resp)
+        self.assertNotIn("hist-more", tile)
+        self.assertNotIn("data-single-remove", tile)
+        self.assertNotIn("Remove from history", tile)
 
 
 class HistoryTileDeleteButtonsTests(TestCase):
@@ -29164,7 +29126,7 @@ class TitleDropAndResumeWatchingTests(TestCase):
 
 class HistoryGroupTileDropdownTests(TestCase):
     """The binge-group tile itself (as rendered on the real History page) -
-    a per-episode dropdown wired to history_delete_episode, not the old
+    a per-episode panel wired to history_group_remove, not the old
     plain count badge."""
 
     def setUp(self):

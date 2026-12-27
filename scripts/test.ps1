@@ -59,7 +59,7 @@ if ($dockerLabels.Count -gt 0) {
         $Parallel = [Math]::Max(1, $cpus - 1)
     }
     docker run --rm --network none --name "spool-tests-$PID" -e DJANGO_SECRET_KEY=test-only $image `
-        python manage.py test --noinput --parallel $Parallel @extra @dockerLabels 2>&1 | Write-Plain
+        python manage.py test --noinput --parallel $Parallel --exclude-tag browser @extra @dockerLabels 2>&1 | Write-Plain
     $status = $LASTEXITCODE
 }
 

@@ -11,7 +11,8 @@
    - Remove one: gone at once, toast with Undo (the play undo from 0.211.0); Remove all: asked first.
      When the server has answered, the day is fetched again (tile, dashes, day total, rail); the heatmap
      refreshes itself (static/js/live.js). A failed save puts everything back, with "Couldn't save that".
-   - Escape closes the panel and puts the focus back on its button. In select mode the button does nothing. */
+   - Escape closes the panel and puts the focus back on its button. In select mode the button does nothing.
+   - 0.212.1: a single tile's "Remove from history" works like a group's: no question, Undo in the toast. */
 (() => {
   const PANEL_ID = 'hist-group-panel';
   const STEP = 40;
@@ -309,11 +310,15 @@
     const day = tile.closest('.hist-day');
     const id = dayId(tile);
     if (owner === tile) close({ focus: false });
-    const next = cardsOf(tile.parentElement).filter((c) => c !== tile)[0];
+    // The focus goes to the nearest tile left in the day (next, else previous), without scrolling.
+    const cards = cardsOf(tile.parentElement);
+    const at = cards.indexOf(tile);
+    const near = cards[at + 1] || cards[at - 1];
     tile.hidden = true;
+    place(); // another tile's open panel: still right below its row
     const empty = !cardsOf(tile.parentElement).length;
     if (empty && day) day.hidden = true;
-    (next?.querySelector('.hist-card-title') || document.querySelector('#history-content a, #history-content button'))?.focus();
+    (near?.querySelector('.hist-card-title') || document.querySelector('#history-content a, #history-content button'))?.focus({ preventScroll: true });
     writes += 1;
     post(days().dataset.groupRemoveUrl, { ids: ids.join(',') }, { 'X-Spool-Key': key })
       .then((r) => r.json().catch(() => ({})))
@@ -325,6 +330,7 @@
       .catch(() => {
         tile.hidden = false;
         if (day) day.hidden = false;
+        place();
         window.spoolActions?.failed(() => { if (tile.isConnected) sendAll(tile, ids, key); });
       })
       .finally(done);
@@ -353,6 +359,9 @@
     const keep = panel;
     const keepIds = new Set((keep?.dataset.ids || '').split(',').filter(Boolean));
     const focused = keep?.contains(document.activeElement) ? document.activeElement : null;
+    // A single tile's title with the focus (where a remove left it) keeps it across the swap.
+    const titleOf = content.contains(document.activeElement) && document.activeElement.matches('.hist-card-title')
+      ? document.activeElement.closest('.hist-card')?.id : null;
     if (keep) { keep.remove(); resized.disconnect(); }
     panel = null;
     owner = null;
@@ -370,11 +379,21 @@
     }
     swapping = false;
     dirty.clear();
+    if (titleOf) document.getElementById(titleOf)?.querySelector('.hist-card-title')?.focus({ preventScroll: true });
     const findTile = (ids) => [...content.querySelectorAll('[data-group-ids]')].find((t) => idsOf(t).some((i) => ids.has(i)));
     if (keep) {
       const tile = findTile(keepIds);
-      if (tile) attach(keep, tile, focused);
-      else cache = cache.filter((c) => c.node !== keep);
+      const ids = tile ? idsOf(tile) : [];
+      if (tile && ids.length === keepIds.size && ids.every((i) => keepIds.has(i))) attach(keep, tile, focused);
+      else {
+        // Its plays changed under it (a single tile between two groups went or came back, so they
+        // joined or split): the old rows don't match, so the tile's panel opens fresh.
+        cache = cache.filter((c) => c.node !== keep);
+        if (tile) {
+          open(tile, { keepButton: false });
+          if (focused) btnOf(tile)?.focus({ preventScroll: true });
+        }
+      }
     } else if (reopen) {
       const node = reopen;
       reopen = null;
@@ -408,6 +427,13 @@
       if (toggle.getAttribute('aria-disabled') === 'true') return; // select mode: the checkbox selects the group
       const tile = toggle.closest('[data-history-tile]');
       if (owner === tile) close(); else open(tile);
+      return;
+    }
+    // A single tile's "..." menu (0.212.1): removed like a group's episode, no question, with Undo.
+    const one = e.target.closest('[data-single-remove]');
+    if (one) {
+      const tile = one.closest('.hist-card');
+      if (tile && !tile.hidden && days()?.dataset.groupRemoveUrl) sendAll(tile, [one.dataset.singleRemove], newKey());
       return;
     }
     if (!panel || !panel.contains(e.target)) return;

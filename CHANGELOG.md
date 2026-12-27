@@ -12,6 +12,24 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.212.1] - 2026-12-27
+
+### Changed
+- History's single tiles (one episode or a movie) match the episode
+  groups: the title sits right below the poster, level with the group
+  titles next to it, and the "..." menu moved to the bottom row, right of
+  the time. Your rating moved onto the poster. In someone else's History
+  there is no "..." at all.
+- Remove from history on a single tile no longer asks first: the tile goes
+  at once, with Undo, which brings back the same play with its date and
+  source.
+
+### Removed
+- The old addresses for removing one episode of a group and a whole group
+  (`history/delete-episode/`, `history/delete-group/`), unused since
+  0.212.0. History's groups and single tiles now both remove through
+  `history/group/remove/`; selecting several keeps its own.
+
 ## [0.212.0] - 2026-12-27
 
 ### Changed
