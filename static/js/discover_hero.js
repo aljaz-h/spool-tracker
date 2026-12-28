@@ -16,7 +16,7 @@
 (() => {
   const SLIDE_MS = 6000;
   const POINT_MS = 220;
-  const still = () => document.body.dataset.animations !== 'on' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const still = () => document.body.dataset.animations !== 'on'; // the switch decides, not the OS (0.213.0)
 
   window.discoverHero = (n) => ({
     n,

@@ -26273,7 +26273,9 @@ class SkeletonPlaceholderTests(TestCase):
 
         css = (Path(django_settings.BASE_DIR) / "static" / "src" / "app.css").read_text(encoding="utf-8")
         block = css[css.index("/* Loading skeletons"):]
-        self.assertIn("@media (prefers-reduced-motion: no-preference) {\n  .skel::after", block.replace("\r\n", "\n"))
+        # 0.213.0: the shimmer is always there; under reduced motion the global rule stops it unless the Animations switch is on.
+        self.assertIn(".skel::after {", block)
+        self.assertIn('@media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {', css)
 
 
 class FeedAndRecommendationQueryTests(TestCase):
@@ -50691,3 +50693,143 @@ class WatchlistRemovalTrigger0213Tests(TestCase):
         self._mark()  # a plain request: no header
         response = self._mark(HTTP_HX_REQUEST="true")  # already off the Watchlist
         self.assertNotIn("spool:watchlist-removed", response.headers.get("HX-Trigger", ""))
+
+
+class EpisodeBlankTile0213Tests(TestCase):
+    """0.213.0 (mockup 57): an episode without a picture of its own gets the show's wide picture,
+    blurred and dark, with the air date while it isn't out (the year too from 11 months away), else
+    its number; the plain grey tile when the show has no wide picture. Hidden from screen readers;
+    the row's text carries the date. An episode with its own picture is unchanged."""
+
+    BACKDROP = "https://image.tmdb.org/t/p/w1280/wide.jpg"
+
+    def setUp(self):
+        TitleEpisodeBrowserTests.setUp(self)
+
+    def _details(self, backdrop=BACKDROP):
+        return {**TitleEpisodeBrowserTests._details(self, number_of_seasons=1), "backdrop_url": backdrop}
+
+    def _tv_details(self):
+        return TitleEpisodeBrowserTests._tv_details(self)
+
+    def _tile(self, **kwargs):
+        from django.template import Context, Template
+
+        args = {"number": 5, "backdrop": "", "aired": None, "upcoming": False, **kwargs}
+        return Template("{% load tracker_extras %}{% episode_blank_tile number backdrop aired upcoming %}").render(Context(args))
+
+    def test_the_tile_on_its_own(self):
+        from django.utils import timezone
+
+        today = timezone.localdate()
+        soon = today + timedelta(days=6)
+        html = self._tile(aired=soon, upcoming=True, backdrop=self.BACKDROP)
+        self.assertIn('aria-hidden="true"', html)
+        self.assertIn('<span class="ep-blank-month">' + soon.strftime("%b") + "</span>", html)
+        self.assertIn(f'<span class="ep-blank-big">{soon.day}</span>', html)
+        self.assertIn('src="https://image.tmdb.org/t/p/w300/wide.jpg"', html)
+        self.assertIn('loading="lazy"', html)
+        # 11 months or more away: the year joins the month.
+        far = (today.replace(day=1) + timedelta(days=31 * 11 + 5)).replace(day=min(today.day, 28))
+        if far.day < today.day:
+            far = far + timedelta(days=today.day - far.day)
+        self.assertIn(f'<span class="ep-blank-month">{far.strftime("%b")} {far.year}</span>', self._tile(aired=far, upcoming=True))
+        near = today + timedelta(days=300)
+        self.assertNotIn(str(near.year) + "<", self._tile(aired=near, upcoming=True).replace(f">{near.day}<", "><"))
+        # No date, or out already: the number. No wide picture: no picture at all.
+        for html in (self._tile(), self._tile(aired=today - timedelta(days=3), upcoming=False)):
+            self.assertIn('<span class="ep-blank-big">5</span>', html)
+            self.assertNotIn("ep-blank-month", html)
+            self.assertNotIn("<img", html)
+
+    def _episodes(self, mock_details, mock_season, backdrop=BACKDROP):
+        from django.utils import timezone
+
+        mock_details.return_value = self._details(backdrop)
+        self.soon = timezone.localdate() + timedelta(days=6)
+        mock_season.return_value = {"episodes": [
+            {"episode_number": 1, "name": "Own Picture", "still_url": "https://image.tmdb.org/t/p/w500/still1.jpg", "air_date": "2020-01-01", "vote_average": None},
+            {"episode_number": 2, "name": "Out Bare", "still_url": None, "air_date": "2020-01-08", "vote_average": None},
+            {"episode_number": 3, "name": "Coming", "still_url": None, "air_date": self.soon.isoformat(), "vote_average": None},
+            {"episode_number": 4, "name": "Undated", "still_url": None, "air_date": None, "vote_average": None},
+        ]}
+
+    @patch("tracker.integrations.tmdb.get_season_details")
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[])
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_the_episode_list(self, mock_details, mock_credits, mock_similar, mock_season):
+        self._episodes(mock_details, mock_season)
+        html = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        rows = {n: html.split(f'data-episode="1-{n}"', 1)[1].split('class="ep-col-act"', 1)[0] for n in (1, 2, 3, 4)}
+        # Its own picture: unchanged, no tile.
+        self.assertIn("/t/p/w342/still1.jpg", rows[1])
+        self.assertNotIn("ep-blank", rows[1])
+        # Out but no picture: the number on the blurred show picture, its description as before.
+        self.assertIn('<span class="ep-blank-big">2</span>', rows[2])
+        self.assertIn("/t/p/w300/wide.jpg", rows[2])
+        # Not out yet: the date in the tile, one grey "In 6 days" line, no amber pill, no "Airs".
+        self.assertIn(f'<span class="ep-blank-big">{self.soon.day}</span>', rows[3])
+        self.assertIn('<p class="ep-row-desc">In 6 days<span class="sr-only">, ' + self.soon.strftime("%B") + f" {self.soon.day}</span></p>", rows[3])
+        self.assertNotIn("chip-primary", rows[3])
+        self.assertNotIn("Airs ", rows[3])
+        # ...and not again under the name on phones (the wide-screen date column stays).
+        self.assertNotIn(self.soon.strftime("%b") + f" {self.soon.day}, {self.soon.year}", rows[3])
+        self.assertIn(f'ep-col-date">{self.soon.strftime("%b")} {self.soon.day}<', html.split('data-episode="1-3"', 1)[1])
+        # No date: the number and "No date yet".
+        self.assertIn('<span class="ep-blank-big">4</span>', rows[4])
+        self.assertIn('<p class="ep-row-desc">No date yet</p>', rows[4])
+        # One picture address for the whole list, and no coloured gradient left.
+        self.assertEqual(set(re.findall(r'class="ep-blank-art" src="([^"]*)"', html)), {"https://image.tmdb.org/t/p/w300/wide.jpg"})
+        self.assertNotIn("ep-row-art relative grad", html)
+        self.assertNotIn("ep-row + .ep-row", html)
+
+    @patch("tracker.integrations.tmdb.get_season_details")
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[])
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_a_show_without_a_wide_picture_gets_the_grey_tile(self, mock_details, mock_credits, mock_similar, mock_season):
+        self._episodes(mock_details, mock_season, backdrop=None)
+        html = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        self.assertEqual(html.count('class="ep-blank"'), 3)
+        self.assertNotIn("ep-blank-art", html)
+        self.assertIn('<span class="ep-blank-big">4</span>', html)
+
+    @patch("tracker.integrations.tmdb.get_season_details")
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[])
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_a_show_not_in_the_library(self, mock_details, mock_credits, mock_similar, mock_season):
+        self._episodes(mock_details, mock_season)
+        self.title.delete()
+        resp = self.client.get(reverse("title_preview", args=["tv", 99]))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode()
+        if 'data-episode="1-3"' not in html:
+            # The preview page loads its episode list in a second request.
+            html = self.client.get(reverse("title_preview_episodes", args=["tv", 99])).content.decode()
+        self.assertIn(f'<span class="ep-blank-big">{self.soon.day}</span>', html)
+        self.assertIn("/t/p/w300/wide.jpg", html)
+        self.assertIn('<p class="ep-row-desc">No date yet</p>', html)
+
+    def test_the_episode_page(self):
+        from django.utils import timezone
+
+        soon = timezone.localdate() + timedelta(days=6)
+        season = {"episodes": [
+            {"episode_number": 1, "name": "One", "overview": "", "still_url": "https://image.tmdb.org/t/p/w500/s1.jpg", "air_date": "2020-01-01", "runtime": 30, "vote_average": None, "directors": [], "writers": [], "guest_stars": []},
+            {"episode_number": 2, "name": "Two", "overview": "", "still_url": None, "air_date": "2020-01-08", "runtime": 30, "vote_average": None, "directors": [], "writers": [], "guest_stars": []},
+            {"episode_number": 3, "name": "Three", "overview": "", "still_url": None, "air_date": soon.isoformat(), "runtime": 30, "vote_average": None, "directors": [], "writers": [], "guest_stars": []},
+        ]}
+        with patch("tracker.integrations.tmdb.get_full_details", return_value={"name": "Silo", "networks": [], "backdrop_url": self.BACKDROP}), \
+             patch("tracker.integrations.tmdb.get_season_details", return_value=season), \
+             patch("tracker.integrations.tmdb.get_credits", return_value=[]):
+            html = self.client.get(reverse("episode_detail", args=[self.title.pk, 1, 2])).content.decode()
+        nav = html.split('class="ep-nav"', 1)[1].split('class="tl-body"', 1)[0]
+        # Previous has its own picture; next isn't out: its date on the show's blurred picture.
+        self.assertIn("/t/p/w300/s1.jpg", nav)
+        self.assertIn(f'<span class="ep-blank-big">{soon.day}</span>', nav)
+        grid = html.split('class="ep-grid"', 1)[1]
+        self.assertIn('<span class="ep-blank-big">2</span>', grid)
+        self.assertIn(f'<span class="ep-blank-big">{soon.day}</span>', grid)
+        self.assertIn("/t/p/w300/wide.jpg", grid)

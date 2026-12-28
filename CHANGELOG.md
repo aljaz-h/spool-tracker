@@ -51,6 +51,14 @@ migration/env step or breaking an existing workflow.
   watched, blue play when watching, none for a movie not out yet), list
   (amber when on a list), and the trailer. A change shows at once in the
   hero and on the same title in the grid below, and the other way round.
+- Episodes without a picture (mockup 57): instead of an empty grey
+  box, the tile shows the show's wide picture, blurred and dimmed. An
+  episode that isn't out yet has its air date on it ("Mar" over a big
+  "14", "Mar 2028" when it is 11 or more months away); any other shows
+  its number. Same on the title page's episode list, the previous / next
+  cards and the grid on an episode page; a show without a wide picture
+  keeps the plain grey tile, with the same text. The row then says
+  "In 3 days" (or "No date yet") instead of repeating the date.
 
 ### Fixed
 - Marking a Watchlist movie watched takes it off the Watchlist, and its
@@ -58,6 +66,10 @@ migration/env step or breaking an existing workflow.
   list"), without a reload.
 - On phones, a tap somewhere else now hides a poster's buttons; before,
   the tapped poster kept them because it still had focus.
+- The orange loading bar at the top runs only for what you start (a click,
+  a form, a page): no longer when the pointer passes over Discover or
+  Activity, when a page loads its own parts after it arrives, or for the
+  regular background refreshes (that last check had been broken).
 - Discover no longer hides a last row that isn't full: those titles
   showed up on no page at all (5 of 35 on every page with 6 in a row).
 - Discover with several decades picked no longer skips titles between
@@ -65,6 +77,22 @@ migration/env step or breaking an existing workflow.
   kept).
 
 ### Changed
+- The top bar no longer turns into a solid band when you scroll. A soft
+  blur of the page behind it (strongest at the top, fading out about
+  80px below the bar, no line) comes in as you scroll: over the first
+  260px on pages with a big picture, 64px elsewhere, and goes the same
+  way back. Title tabs pinned under the bar sit on the same blur. With
+  "Reduce transparency" (Windows: Transparency effects off) the bar
+  takes the solid page colour as before; on very short windows there is
+  no blur.
+- The top bar: the hover fill glides from item to item as you move along
+  it, and on a new page the current page's fill slides over from the item
+  you came from (Animations on; off, they just move). The Movies, TV shows
+  and Anime hero and Home's hero cross-fade their slides more slowly
+  (600 ms, was 180 ms).
+- The Animations switch (Settings > Appearance) now decides on its own:
+  turned on, the animations play even when the computer or phone is set
+  to reduce motion. Turned off (the default), nothing moves, as before.
 - The menus of the poster buttons open in the browser's top layer, so a
   scrolling row or the next poster never cuts them off.
 - Continue watching cards, the Discover list layout and the person

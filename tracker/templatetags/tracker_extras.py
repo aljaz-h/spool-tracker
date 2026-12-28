@@ -4,6 +4,7 @@ import re
 from django import template
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateformat import format as date_format
 from django.utils.safestring import mark_safe
 
 from ..models import Notification
@@ -662,3 +663,38 @@ def initials(value):
     if not words:
         return ""
     return (words[0][0] + (words[-1][0] if len(words) > 1 else "")).upper()
+
+
+def _months_ahead(day, today):
+    """Whole calendar months from today to day (Jan 3 -> Dec 3 is 11, Jan 3 -> Dec 2 is 10)."""
+    months = (day.year - today.year) * 12 + (day.month - today.month)
+    return months - 1 if day.day < today.day else months
+
+
+@register.inclusion_tag("tracker/partials/episode_blank_tile.html")
+def episode_blank_tile(number, backdrop="", aired=None, upcoming=False):
+    """0.213.0 (mockup 57): the tile an episode without a picture of its own gets - the show's wide
+    picture blurred and darkened behind it (or the plain grey tile when the show has none), with
+    the air date ("Jan" over a big "3", "Jan 2028" when it is 11 months or more away) while it isn't
+    out, else the episode number. aired: a date (or an aware datetime, already in the viewer's time
+    zone) - the same value the row's own text uses, so the two never disagree. Decoration only: it is
+    hidden from screen readers, the row's text carries the date."""
+    month = day = year = None
+    if upcoming and aired:
+        when = aired.date() if isinstance(aired, datetime.datetime) else aired
+        month, day = date_format(when, "M"), when.day
+        if _months_ahead(when, timezone.localdate()) >= 11:
+            year = when.year
+    return {"number": number, "backdrop": backdrop or "", "month": month, "day": day, "year": year}
+
+
+@register.filter
+def release_label(value):
+    """The episode list's "In 6 days" for a date (views._episode_release_label's wording): "" once
+    it is out."""
+    if not value:
+        return ""
+    from ..views import _episode_release_label
+
+    when = value.date() if isinstance(value, datetime.datetime) else value
+    return _episode_release_label(when.isoformat()) or ""

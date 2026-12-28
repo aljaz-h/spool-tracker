@@ -1443,7 +1443,7 @@
   .st-jump::-webkit-scrollbar { display: none; }
   /* Someone else's stats (0.208.2, mockup 45): their avatar and name open
      the section bar, which stays under the navbar while scrolling. */
-  .st-jump-sticky { position: sticky; top: 5.5rem; z-index: 20; box-shadow: 0 0 0 0.5rem var(--color-base-100); }
+  .st-jump-sticky { position: sticky; top: 5.5rem; z-index: 27; }
   .st-jump-who { display: inline-flex; align-items: center; gap: 0.5rem; flex: none; max-width: 12rem; padding: 0 0.75rem 0 0.25rem; font-weight: 600; }
   /* The header tile on someone else's Stats, History and Badges. */
   .vh-tile { display: flex; align-items: center; gap: 1.5rem; margin: 0 0 1.25rem; padding: 1.5rem 1.75rem; border-radius: 1.5rem; background: var(--color-surface); }
@@ -4143,6 +4143,8 @@
   --motion-btn: 120ms;
   --motion-menu: 180ms;
   --motion-sheet: 220ms;
+  /* 0.213.0: the heroes' slides cross-fade slowly (a whole picture changes, nothing waits for it). */
+  --motion-slide: 600ms;
 
   /* Figtree carries the interface, headings included. Bebas Neue is
      kept only for the wordmark and the occasional hero figure
@@ -4270,7 +4272,7 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     *,
     *::before,
     *::after {
@@ -4280,7 +4282,7 @@
       transition-delay: 0s !important;
       scroll-behavior: auto !important;
     }
-  }
+  }}
   /* The "Interface animations" switch off (the default): nothing fades or
      moves and nothing waits for one, including Alpine's x-transition and
      the inline transitions some scripts set. Loading spinners and grey
@@ -4901,20 +4903,89 @@
    one; body attributes would stay behind. There the header floats
    transparent over the artwork with only a slight dark fade at the top,
    and turns the page colour (.is-solid, set by base.html) once the page
-   is scrolled past the hero, so content never shows through it. */
+   is scrolled past the hero, so content never shows through it.
+   0.213.0 (navbar-blur-prompt.md, "Navbar blur to try.html"): the header
+   never turns solid any more; .top-veil below blurs what scrolls under it. */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: var(--color-base-100);
 }
 body:has([data-hero-mark]) .app-header {
   position: fixed;
   inset-inline: 0;
   background: linear-gradient(to bottom, rgb(var(--scrim-rgb) / 0.7) 0%, rgb(var(--scrim-rgb) / 0.35) 60%, rgb(var(--scrim-rgb) / 0) 100%);
 }
-body:has([data-hero-mark]) .app-header.is-solid {
-  background: var(--color-base-100);
+/* The soft blur behind the top bar (base.html): one fixed layer between the
+   page and the header, as tall as the bar plus 82px (plus a row pinned under
+   it). Two blurs (2 and 7px) and a tint of the page colour, each with its
+   own many-step mask so no edge shows, strongest at the top of the screen.
+   (The design has four blurs, 1/2/4/7px; with four, scrolling Movies at
+   1440px dropped 84 of 300 frames in Chrome, with these two 3, as with none.)
+   The opacity sits on each of the three layers, never on .top-veil itself:
+   with it on the parent Chrome drops the blur until 1, then pops it in.
+   Off (--p 0, the top of a page): not drawn at all. */
+.top-veil {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 25;
+  height: calc(var(--veil-bar, 4rem) + var(--veil-pinned, 0px) + 82px);
+  pointer-events: none;
+}
+.top-veil.is-off {
+  visibility: hidden;
+}
+.top-veil > i {
+  position: absolute;
+  inset: 0;
+  opacity: var(--p, 0);
+}
+.top-veil > i:nth-child(1) {
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  -webkit-mask-image: linear-gradient(rgba(0,0,0,1.000) 22.0%,rgba(0,0,0,0.984) 30.0%,rgba(0,0,0,0.896) 38.0%,rgba(0,0,0,0.725) 46.0%,rgba(0,0,0,0.500) 54.0%,rgba(0,0,0,0.275) 62.0%,rgba(0,0,0,0.104) 70.0%,rgba(0,0,0,0.016) 78.0%,rgba(0,0,0,0.000) 86.0%);
+  mask-image: linear-gradient(rgba(0,0,0,1.000) 22.0%,rgba(0,0,0,0.984) 30.0%,rgba(0,0,0,0.896) 38.0%,rgba(0,0,0,0.725) 46.0%,rgba(0,0,0,0.500) 54.0%,rgba(0,0,0,0.275) 62.0%,rgba(0,0,0,0.104) 70.0%,rgba(0,0,0,0.016) 78.0%,rgba(0,0,0,0.000) 86.0%);
+}
+.top-veil > i:nth-child(2) {
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
+  -webkit-mask-image: linear-gradient(rgba(0,0,0,1.000) 0.0%,rgba(0,0,0,0.984) 7.2%,rgba(0,0,0,0.896) 14.5%,rgba(0,0,0,0.725) 21.8%,rgba(0,0,0,0.500) 29.0%,rgba(0,0,0,0.275) 36.2%,rgba(0,0,0,0.104) 43.5%,rgba(0,0,0,0.016) 50.8%,rgba(0,0,0,0.000) 58.0%);
+  mask-image: linear-gradient(rgba(0,0,0,1.000) 0.0%,rgba(0,0,0,0.984) 7.2%,rgba(0,0,0,0.896) 14.5%,rgba(0,0,0,0.725) 21.8%,rgba(0,0,0,0.500) 29.0%,rgba(0,0,0,0.275) 36.2%,rgba(0,0,0,0.104) 43.5%,rgba(0,0,0,0.016) 50.8%,rgba(0,0,0,0.000) 58.0%);
+}
+.top-veil > i:nth-child(3) {
+  background: rgb(var(--scrim-rgb) / 0.72);
+  -webkit-mask-image: linear-gradient(rgba(0,0,0,1.000) 12.0%,rgba(0,0,0,0.995) 19.3%,rgba(0,0,0,0.965) 26.7%,rgba(0,0,0,0.896) 34.0%,rgba(0,0,0,0.790) 41.3%,rgba(0,0,0,0.653) 48.7%,rgba(0,0,0,0.500) 56.0%,rgba(0,0,0,0.347) 63.3%,rgba(0,0,0,0.210) 70.7%,rgba(0,0,0,0.104) 78.0%,rgba(0,0,0,0.035) 85.3%,rgba(0,0,0,0.005) 92.7%,rgba(0,0,0,0.000) 100.0%);
+  mask-image: linear-gradient(rgba(0,0,0,1.000) 12.0%,rgba(0,0,0,0.995) 19.3%,rgba(0,0,0,0.965) 26.7%,rgba(0,0,0,0.896) 34.0%,rgba(0,0,0,0.790) 41.3%,rgba(0,0,0,0.653) 48.7%,rgba(0,0,0,0.500) 56.0%,rgba(0,0,0,0.347) 63.3%,rgba(0,0,0,0.210) 70.7%,rgba(0,0,0,0.104) 78.0%,rgba(0,0,0,0.035) 85.3%,rgba(0,0,0,0.005) 92.7%,rgba(0,0,0,0.000) 100.0%);
+}
+/* No blur in this browser: only the tint, stronger. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .top-veil > i:not(:nth-child(3)) {
+    display: none;
+  }
+  .top-veil > i:nth-child(3) {
+    background: rgb(var(--scrim-rgb) / 0.92);
+  }
+}
+/* "Reduce transparency" in the system (on Windows: Transparency effects
+   off): no blur, no soft edge; the bar takes the solid page colour as
+   before 0.213.0, once the hero has scrolled up under it (.is-solid, set
+   by base.html's script; at once on pages without a hero). */
+@media (prefers-reduced-transparency: reduce) {
+  .top-veil {
+    height: calc(var(--veil-bar, 4rem) + var(--veil-pinned, 0px));
+  }
+  .top-veil > i:not(:nth-child(3)) {
+    display: none;
+  }
+  .top-veil > i:nth-child(3) {
+    background: var(--color-base-100);
+    opacity: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .top-veil.is-solid > i:nth-child(3) {
+    opacity: 1;
+  }
 }
 .app-header-row {
   display: grid;
@@ -4997,6 +5068,48 @@ body:has([data-hero-mark]) .app-header.is-solid {
 /* The current page gets a fill, not an underline. */
 .nav-pill-item[aria-current="page"] {
   background: var(--color-track);
+}
+/* 0.213.0 (static/js/nav_pill.js): once the script runs, the hover fill and the current page's fill
+   are two shapes of their own that glide from item to item; the items' own fills step aside. With
+   Animations off they jump. */
+.nav-pill.is-fluid {
+  position: relative;
+}
+.nav-pill.is-fluid .nav-pill-item {
+  position: relative;
+  z-index: 1;
+}
+.nav-pill.is-fluid .nav-pill-item:is(:hover, [aria-expanded="true"], [aria-current="page"]) {
+  background: transparent;
+}
+.nav-pill-glow,
+.nav-pill-cur {
+  position: absolute;
+  top: 0.25rem;
+  left: 0;
+  height: 2.75rem;
+  width: var(--w, 0px);
+  translate: var(--x, 0px) 0;
+  border-radius: 9999px;
+  opacity: 0;
+  pointer-events: none;
+}
+.nav-pill-glow {
+  background: rgb(var(--white-rgb) / 0.07);
+}
+.nav-pill-cur {
+  background: var(--color-track);
+}
+.nav-pill-glow.is-on,
+.nav-pill-cur.is-on {
+  opacity: 1;
+}
+body[data-animations="on"] .nav-pill-glow,
+body[data-animations="on"] .nav-pill-cur {
+  transition: translate var(--motion-sheet) ease-out, width var(--motion-sheet) ease-out, opacity var(--motion-menu) ease;
+}
+body[data-animations="on"] .nav-pill > .is-still {
+  transition: none;
 }
 @media (min-width: 1024px) and (max-width: 1179px) {
   .nav-pill-item {
@@ -5557,7 +5670,7 @@ svg.ph {
 .discover-tile:is(.tile-hover, .tile-focus) .media-card-art img {
   filter: brightness(1.08);
 }
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   body[data-animations="on"] .card-actions {
     transition: opacity var(--motion-menu) ease-out;
   }
@@ -5567,7 +5680,7 @@ svg.ph {
   body[data-animations="on"] .discover-tile:is(.tile-hover, .tile-focus) .media-card-art img {
     scale: 1.02;
   }
-}
+
 
 /* 0.213.0: the buttons on every poster (mockup 54). Their size follows the
    poster's own width, not the screen's: the art box is a size container
@@ -5840,14 +5953,14 @@ svg.ph {
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   body[data-animations="on"] .card-actions .pa-btn {
     transition: background-color var(--motion-menu) ease, color var(--motion-menu) ease;
   }
   body[data-animations="on"] .card-state {
     transition: opacity var(--motion-menu) ease;
   }
-}
+
 
 /* 0.213.0 (mockup 56): the Discover hero's trending row and its round
    buttons (discover_hero.html, static/js/discover_hero.js).
@@ -6036,15 +6149,15 @@ svg.ph {
 }
 /* With animations on: the lift, the growing and the fades. Off: none of
    them, and no moving line. */
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   body[data-animations="on"] .dh-p {
-    transition: translate 0.18s ease-out, scale 0.18s ease-out, width 0.28s ease-out;
+    transition: translate var(--motion-menu) ease-out, scale var(--motion-menu) ease-out, width var(--motion-sheet) ease-out;
   }
   body[data-animations="on"] .dh-p-art {
-    transition: filter 0.18s ease, box-shadow 0.18s ease;
+    transition: filter var(--motion-menu) ease, box-shadow var(--motion-menu) ease;
   }
   body[data-animations="on"] .dh-p-label {
-    transition: opacity 0.15s ease, visibility 0.15s;
+    transition: opacity var(--motion-btn) ease, visibility var(--motion-btn);
   }
   body[data-animations="on"] .dh-p:is(:hover, :focus-visible) {
     translate: 0 -8px;
@@ -6059,15 +6172,15 @@ svg.ph {
     scale: 0.8772;
     transform-origin: bottom center;
   }
-}
+
 body:not([data-animations="on"]) .dh-p-line {
   display: none;
 }
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
   .dh-p-line {
     display: none;
   }
-}
+}}
 /* Phones and tablets: the row under the buttons, swiped sideways; no names. */
 @media (max-width: 63.99rem) {
   .discover-hero.has-row {
@@ -6197,9 +6310,9 @@ body:not([data-animations="on"]) .dh-p-line {
 /* Episode rows (title_episodes.html, ui/episode_row.html; mockup 07):
    still, "N. Name" over its description, then date, runtime, score and the
    household's avatars in fixed columns so they line up row to row, and
-   the round watched button. Hairlines between rows; the next episode
-   (data-next, views._title_next_episode) sits on the raised colour with an
-   amber button - no edge, no gradient, no label. */
+   the round watched button. No lines between rows (0.213.0); the next
+   episode (data-next, views._title_next_episode) sits on the raised colour
+   with an amber button - no edge, no gradient, no label. */
 .ep-list {
   display: flex;
   flex-direction: column;
@@ -6214,20 +6327,8 @@ body:not([data-animations="on"]) .dh-p-line {
   border-radius: 1rem;
   position: relative;
 }
-.ep-row + .ep-row::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0.75rem;
-  right: 0.75rem;
-  border-top: 1px solid var(--color-line);
-}
 .ep-row[data-next] {
   background: var(--color-raised);
-}
-.ep-row[data-next]::before,
-.ep-row[data-next] + .ep-row::before {
-  border-top-color: transparent;
 }
 .ep-row-art {
   aspect-ratio: 16 / 9;
@@ -6244,6 +6345,49 @@ body:not([data-animations="on"]) .dh-p-line {
 }
 .ep-row-main {
   min-width: 0;
+}
+/* 0.213.0 (mockup 57, partials/episode_blank_tile.html): an episode without a picture of its own.
+   The show's wide picture, blurred and darkened the same for every show (a white picture ends up
+   #575757), scaled up so the blur's soft edge stays outside; or nothing, on the grey tile. The air
+   date or the episode number in white on top, sized by the tile's own width (small tiles too). */
+.ep-blank {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: inherit;
+  container-type: inline-size;
+  color: rgb(var(--white-rgb));
+  pointer-events: none;
+}
+.ep-blank > img.ep-blank-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(6px) brightness(0.34) saturate(0.85);
+  transform: scale(1.18);
+  opacity: 1;
+}
+.ep-blank-text {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  text-align: center;
+}
+.ep-blank-month {
+  font-size: clamp(0.625rem, 9cqi, 0.9375rem);
+  font-weight: 500;
+  margin-bottom: 0.2em;
+}
+.ep-blank-big {
+  font-size: clamp(0.9375rem, 21cqi, 2.25rem);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .ep-row-name {
   font-size: 1rem;
@@ -6376,10 +6520,10 @@ body:not([data-animations="on"]) .dh-p-line {
     overflow: hidden;
   }
 }
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
   .ep-check { transition: none; }
   .ep-check:active { transform: none; }
-}
+}}
 
 /* Season picker (season_cards.html): head row with the season summary and
    the "Mark season watched" pill, then one tile per season. */
@@ -6607,9 +6751,9 @@ body:not([data-animations="on"]) .dh-p-line {
     width: 8.5rem;
   }
 }
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
   .season-pill, .season-pill-chev, .season-tile, .season-arrow { transition: none; }
-}
+}}
 /* "Blur unwatched episodes" (Settings > Appearance): the still of an episode
    the profile hasn't watched yet. Scaled up a little so the blur doesn't
    leave a soft edge inside the clipped frame; an episode-list thumbnail
@@ -6893,10 +7037,10 @@ select:not(:disabled) {
    per-template, gated behind body[data-animations="on"] (rendered server-
    side in base.html straight from the profile field via
    tracker/context_processors.py's active_profile - no JS reads or toggles
-   the setting itself). The prefers-reduced-motion media query wraps the
-   attribute selector, not the other way around, so a reduced-motion OS
-   setting always wins regardless of what the profile toggle says - the one
-   hard accessibility rule here.
+   the setting itself). Since 0.213.0 the switch decides alone: with it
+   on, the animations play even when the OS asks for reduced motion (the
+   switch is off by default, so turning it on is the person's own choice);
+   with it off, the OS reduced-motion rules still apply.
 
    "Off" (the default) is meant to be genuinely off, not just fast: every
    rule below only ever adds a `transition` to a state change that already
@@ -6908,7 +7052,7 @@ select:not(:disabled) {
    120ms, --motion-menu 180ms, --motion-sheet 220ms), ease/ease-out only,
    opacity/transform only - no bounce, no scale past a couple percent,
    nothing that calls attention to itself. */
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   /* 0.211.0: a season or tab change keeps the old content until the new
      one is there, then fades the new one in (static/js/actions.js adds
      the class). Nothing waits for it. */
@@ -6972,7 +7116,7 @@ select:not(:disabled) {
   body[data-animations="on"] .notification-row {
     transition: background-color var(--motion-menu) ease, border-color var(--motion-menu) ease;
   }
-}
+
 
 .spool-popover {
   opacity: 0;
@@ -7126,6 +7270,10 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   .day-head {
     position: static;
   }
+  /* The bar scrolls away here: no blur layer behind it (0.213.0). */
+  .top-veil {
+    display: none;
+  }
 }
 
 /* Focus rings inside clipping containers (tab strips, sideways rows, the
@@ -7204,7 +7352,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   .skel-chips > .skel:nth-child(4n + 2) { width: 6.25rem; }
   .skel-chips > .skel:nth-child(5n + 3) { width: 5.5rem; }
 }
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   .skel::after {
     content: "";
     position: absolute;
@@ -7218,7 +7366,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
     );
     animation: skel-sweep 2.4s ease-in-out infinite;
   }
-}
+
 @keyframes skel-sweep {
   to {
     transform: translateX(100%);
@@ -7270,11 +7418,11 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .dock-tab:focus-visible {
   outline-offset: -2px;
 }
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   body[data-animations="on"] .dock-tab {
     transition: background-color var(--motion-menu) ease, color var(--motion-menu) ease;
   }
-}
+
 
 /* Settings > Logs: a nightly job with no log entry - hatched and muted so a
    gap in the run reads as a gap, not as a row that happens to be quiet. */
@@ -10853,13 +11001,13 @@ html[data-theme] {
     align-items: flex-end;
     opacity: 0;
     visibility: hidden;
-    transition: opacity var(--motion-menu) ease, visibility var(--motion-menu);
+    transition: opacity var(--motion-slide) ease, visibility var(--motion-slide);
   }
   .discover-hero-slide[data-active] {
     opacity: 1;
     visibility: visible;
   }
-  /* A slide fading out (still visible for 400ms) or hidden can't be clicked. */
+  /* A slide fading out (still visible for 600ms) or hidden can't be clicked. */
   .discover-hero-slide:not([data-active]) {
     pointer-events: none;
   }
@@ -11084,11 +11232,11 @@ html[data-theme] {
       grid-auto-columns: 78%;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .shelf-card img {
       transition: none;
     }
-  }
+  }}
 
   /* The results sit in one surface tile, six posters across. */
   .discover-panel {
@@ -12459,11 +12607,11 @@ body:has([data-hero-mark]) #main {
     pointer-events: auto;
   }
 }
-@media (hover: hover) and (prefers-reduced-motion: reduce) {
+@media (hover: hover) and (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
   .dash-tonight .sch-tonight-row:has(.sch-watchers) > .flex-col {
     transition: none;
   }
-}
+}}
 @layer components {
   /* 0.213.0: the hero turns through up to five Continue watching items
      (dashboard_top.html). Every slide sits in the same grid cell, so the
@@ -12490,7 +12638,7 @@ body:has([data-hero-mark]) #main {
     padding-bottom: 2.5rem;
     opacity: 0;
     visibility: hidden;
-    transition: opacity var(--motion-menu) ease, visibility var(--motion-menu);
+    transition: opacity var(--motion-slide) ease, visibility var(--motion-slide);
   }
   .dash-hero-slide[data-active] {
     opacity: 1;
@@ -12796,14 +12944,14 @@ body:has([data-hero-mark]) #main {
     border-radius: 0 2px 2px 0;
     pointer-events: none;
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .dash-continue .cw-foot,
     .dash-continue .cw-text,
     .cw-mark,
     .cw-act {
       transition: none;
     }
-  }
+  }}
   @media (max-width: 79.99rem) {
     .dash-continue {
       grid-auto-columns: calc((100% - 3 * 1rem) / 4);
@@ -13782,7 +13930,8 @@ html.sq-lock {
    relative, later in the page) draws over that faded part. While a menu
    in the hero is open (its button says aria-expanded="true"), only the
    content comes forward, above the tabs and tiles that follow and still
-   under the header (z 30) - never the picture, which would cover the
+   under the header (z 30), above the blur layer (25) and pinned tabs (27)
+   - never the picture, which would cover the
    start of the page (0.210.2). Panels stay where they are in the page, so
    their htmx events, inherited hx-* attributes and the tab order keep
    working. */
@@ -13792,7 +13941,7 @@ html.sq-lock {
     z-index: 1;
   }
   :is(.tl-hero-inner, .dash-hero-inner, .pf-hero-body, .discover-hero-body, .err-hero-inner):has([aria-expanded="true"]) {
-    z-index: 25;
+    z-index: 28;
   }
 }
 @layer components {
@@ -14171,9 +14320,6 @@ html.sq-lock {
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .tl-tabs.is-stuck {
-    background: var(--color-base-100);
-  }
   .tl-tab-count {
     margin-left: 0.25rem;
     color: var(--color-ink-dim);
@@ -14350,7 +14496,7 @@ html.sq-lock {
   .tl-rate-n[aria-pressed="true"] { background: var(--color-primary); color: var(--color-primary-content); }
   .tl-rate-n:hover { background: var(--color-primary); color: var(--color-primary-content); }
   .tl-rate-n:focus-visible { outline: 2px solid var(--color-base-content); outline-offset: 2px; }
-  @media (prefers-reduced-motion: reduce) { .tl-rate-n { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) { .tl-rate-n { transition: none; } }}
   a.tl-provider.is-link {
     margin: -0.375rem -0.5rem;
     padding: 0.375rem 0.5rem;
@@ -14644,7 +14790,7 @@ html.sq-lock {
     outline: 3px solid var(--color-primary);
     outline-offset: 2px;
   }
-  .ep-cell.is-later .ep-cell-art img {
+  .ep-cell.is-later .ep-cell-art > img {
     opacity: 0.45;
   }
   .ep-cell-check {
@@ -15732,9 +15878,9 @@ html.sq-lock {
     .ta-view { grid-template-columns: 1.75rem minmax(0, 1fr) 2.25rem; gap: 0.75rem; padding-left: 0.5rem; }
     .ta-view .ta-after { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .ta-caret, .ta-bar > span { transition: none; }
-  }
+  }}
 }
 
 /* Title page Activity tab, Household (0.208.2, mockups 47 and 48): a dark
@@ -15815,9 +15961,9 @@ html.sq-lock {
     .tah-bars { height: 1.75rem; }
     .tah-people { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .tah-rec-btn { transition: none; }
-  }
+  }}
 }
 
 /* The Details tile's after-credits note (0.208.2), from TMDB's stinger keywords. */
@@ -15982,7 +16128,7 @@ html.sq-lock {
     .dd-opt { min-height: 3rem; }
     .dp-day { height: 2.75rem; }
   }
-  @media (prefers-reduced-motion: reduce) { .dd-caret { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) { .dd-caret { transition: none; } }}
 }
 
 /* Mockup 49 (request M): the controls drawn to the image. Same layer and
@@ -16216,10 +16362,10 @@ html.sq-lock {
   .cw-skel.is-chips { flex-direction: row; flex-wrap: wrap; gap: 0.75rem; }
   .cw-skel.is-chips > span { width: 8rem; height: 3rem; border-radius: 999px; background: var(--color-raised); animation: cw-pulse 1.4s ease-in-out infinite; }
   @keyframes cw-pulse { 50% { opacity: 0.55; } }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .cw-skel .cw-tile > span, .cw-skel.is-chips > span { animation: none; }
     .cw-fold-chev, .cw-btn { transition: none; }
-  }
+  }}
 
   .cw-state { display: flex; align-items: flex-start; gap: 1.25rem; }
   .cw-state-icon { color: var(--color-ink-dim); padding-top: 0.125rem; flex: none; }
@@ -16278,9 +16424,9 @@ html.sq-lock {
     opacity: 0;
     animation: spool-working-show 0s 150ms forwards, spool-working-spin 0.8s linear infinite;
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .is-working::after { animation: spool-working-show 0s 150ms forwards; }
-  }
+  }}
   body[data-animations="off"] .is-working::after { animation: spool-working-show 0s 150ms forwards; }
 }
 @keyframes spool-working-hide { to { color: transparent; } }

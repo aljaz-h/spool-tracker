@@ -64,20 +64,26 @@
       {% endif %}
       {% for ep in episodes %}
         <div data-episode="{{ season }}-{{ ep.episode_number }}" data-state="{% if ep.watched %}watched{% elif ep.release_in %}upcoming{% else %}unwatched{% endif %}"{% if ep.is_next %} data-next{% endif %} {% if episodes|length > 12 %}x-show="shown({{ forloop.counter0 }})"{% endif %} class="episode-card ep-row">
-          <div class="ep-row-art relative {% if not ep.still_url %}{{ title.pk|default:preview_tmdb_id|add:ep.episode_number|gradient_class }}{% endif %}">
+          <div class="ep-row-art relative">
             {% if ep.still_url %}
               <img src="{{ ep.still_url|poster_size:"w342" }}" alt="" loading="lazy" class="ep-thumb{% if not ep.watched %} spoiler-still{% endif %}">
+            {% else %}
+              {% episode_blank_tile ep.episode_number episode_backdrop ep.aired_on ep.release_in %}
             {% endif %}
           </div>
           <div class="ep-row-main">
-            <div class="ep-row-name">{% if title %}<a href="{% url 'episode_detail' title.pk season ep.episode_number %}" class="ep-name">{{ ep.episode_number }}. {{ ep.name }}</a>{% else %}<span class="ep-name">{{ ep.episode_number }}. {{ ep.name }}</span>{% endif %}{% if ep.release_in %} <span class="chip chip-primary">{{ ep.release_in }}</span>{% endif %}{% if ep.is_finale %} <span class="chip">Season Finale</span>{% endif %}{% if ep.filler %} <span class="chip chip-primary !bg-warning/20 !text-warning">Filler</span>{% elif ep.recap %} <span class="chip chip-info">Recap</span>{% endif %}</div>
+            <div class="ep-row-name">{% if title %}<a href="{% url 'episode_detail' title.pk season ep.episode_number %}" class="ep-name">{{ ep.episode_number }}. {{ ep.name }}</a>{% else %}<span class="ep-name">{{ ep.episode_number }}. {{ ep.name }}</span>{% endif %}{% if ep.is_finale %} <span class="chip">Season Finale</span>{% endif %}{% if ep.filler %} <span class="chip chip-primary !bg-warning/20 !text-warning">Filler</span>{% elif ep.recap %} <span class="chip chip-info">Recap</span>{% endif %}</div>
+            {# 0.213.0: not out yet - one grey line, "In 6 days" (the date itself for screen readers), or "No date yet". #}
             {% if ep.release_in %}
-              {% if ep.aired_on %}<p class="ep-row-desc">Airs {{ ep.aired_on|date:"M j" }}</p>{% endif %}
+              <p class="ep-row-desc">{{ ep.release_in }}<span class="sr-only">, {{ ep.aired_on|date:"F j" }}</span></p>
+            {% elif not ep.aired_on and not ep.watched %}
+              <p class="ep-row-desc">No date yet</p>
             {% elif ep.overview %}
               <p class="ep-row-desc{% if not ep.watched %} spoiler-text{% endif %}">{{ ep.overview }}</p>
             {% endif %}
             <div class="ep-row-meta-sm meta meta-sm">
-              {% if ep.aired_on %}<span>{{ ep.aired_on|date:"M j, Y" }}</span>{% endif %}
+              {# The date is in the tile already: not again here (0.213.0). #}
+              {% if ep.aired_on %}{% if not ep.release_in or ep.still_url %}<span>{{ ep.aired_on|date:"M j, Y" }}</span>{% endif %}{% endif %}
               {% if ep.runtime %}<span>{{ ep.runtime }} min</span>{% endif %}
               {% if ep.vote_average %}<span>&#9733; {{ ep.vote_average|floatformat:1 }}</span>{% endif %}
             </div>

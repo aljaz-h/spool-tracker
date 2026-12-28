@@ -2849,6 +2849,9 @@ def _episode_panel_context(request, profile, title, tmdb_id, details, force_seas
     context["season_cards"] = season_cards
     # A season without its own poster shows the show's (season_cards.html).
     context["show_poster_url"] = (title.poster_url if title is not None else None) or (details or {}).get("poster_url")
+    # 0.213.0: an episode without a picture of its own gets the show's wide one, blurred and dark
+    # (partials/episode_blank_tile.html) - already here, no extra request.
+    context["episode_backdrop"] = (details or {}).get("backdrop_url")
 
     if force_season is not None:
         season = force_season
@@ -3465,6 +3468,8 @@ def episode_detail(request, pk, season, episode_number):
         "ep": ep,
         "aired": _parse_tmdb_date(ep.get("air_date")),
         "hero_url": still.replace("/t/p/w500/", "/t/p/w1280/") if still else (details or {}).get("backdrop_url"),
+        # Behind the previous / next cards and grid tiles of episodes without a picture (0.213.0).
+        "show_backdrop": (details or {}).get("backdrop_url"),
         "watch_count": watch_count,
         "grid": grid,
         "prev_ep": prev_ep,

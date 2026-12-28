@@ -15,7 +15,7 @@
         {% endsettings_row %}
         <form hx-post="{% url 'save_appearance' %}" hx-trigger="change" hx-swap="none">
           <input type="hidden" name="animations_enabled_submitted" value="1">
-          {% settings_row title="Interface animations" help="Always off if your system asks for reduced motion." %}
+          {% settings_row title="Interface animations" help="Also plays when your system asks for reduced motion." %}
             <span class="spool-spinner" aria-hidden="true"></span>
             {% include "tracker/partials/s_toggle.html" with name="animations_enabled" checked=profile.animations_enabled label="Interface animations" %}
           {% endsettings_row %}

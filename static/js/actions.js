@@ -633,7 +633,7 @@
     if (!el) return;
     el.classList.remove('is-loading', 'spool-fade-in');
     el.removeAttribute('aria-busy');
-    if (document.body.dataset.animations !== 'on' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (document.body.dataset.animations !== 'on') return;
     void el.offsetWidth;
     el.classList.add('spool-fade-in');
     el.addEventListener('animationend', () => el.classList.remove('spool-fade-in'), { once: true });

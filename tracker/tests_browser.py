@@ -155,7 +155,8 @@ class BrowserLayoutTests(_BrowserCase):
     def _header(self, page):
         return page.evaluate("""() => { const h = document.querySelector('.app-header');
             const r = h.getBoundingClientRect(); const cs = getComputedStyle(h);
-            return {position: cs.position, bottom: r.bottom, solid: h.classList.contains('is-solid'),
+            const v = document.querySelector('.top-veil');
+            return {position: cs.position, bottom: r.bottom, veil: v && !v.classList.contains('is-off') ? parseFloat(v.style.getPropertyValue('--p')) : 0,
                     hero: !!document.querySelector('[data-hero-mark]'), bg: cs.backgroundColor}; }""")
 
     def _first_content_top(self, page):
@@ -173,7 +174,7 @@ class BrowserLayoutTests(_BrowserCase):
                 head = self._header(page)
                 self.assertTrue(head["hero"])
                 self.assertEqual(head["position"], "fixed")
-                self.assertFalse(head["solid"])
+                self.assertEqual(head["veil"], 0)
 
                 # Hero -> plain page by a boosted click: the header is back in the flow.
                 self._boost_to(page, "/history/")
@@ -192,16 +193,16 @@ class BrowserLayoutTests(_BrowserCase):
                 self.assertNotEqual(head["position"], "fixed")
                 self.assertGreaterEqual(self._first_content_top(page), head["bottom"] - 1)
 
-                # Plain -> hero again, then scrolled past the hero: a solid header.
+                # Plain -> hero again, then scrolled past the hero: the blur behind the bar is fully in
+                # (0.213.0: the bar itself no longer turns solid).
                 self._boost_to(page, f"/titles/{self.show.pk}/")
                 self.assertEqual(self._header(page)["position"], "fixed")
                 page.evaluate("() => { document.body.style.minHeight = '4000px'; window.scrollTo(0, 3000); }")
                 page.wait_for_timeout(300)
                 head = self._header(page)
-                self.assertTrue(head["solid"])
-                self.assertNotEqual(head["bg"], "rgba(0, 0, 0, 0)")
+                self.assertEqual(head["veil"], 1)
                 page.evaluate("() => window.scrollTo(0, 0)"); page.wait_for_timeout(300)
-                self.assertFalse(self._header(page)["solid"])
+                self.assertEqual(self._header(page)["veil"], 0)
 
     def test_stats_bars_share_a_baseline_scale_with_their_values_and_fill_the_tile(self):
         # Plays spread over hours and days so every chart has bars of different heights.
@@ -1409,7 +1410,8 @@ class CalmTransitionsBrowserTests(_LiveCase):
         self.assertFalse(page.evaluate("window.__faded"))
 
     def test_the_animations_switch_and_reduced_motion_stop_every_transition(self):
-        for animations, reduced, expected in (("off", False, "none"), ("on", False, "180"), ("on", True, "none")):
+        # 0.213.0: the switch decides; on, it wins over the OS's reduced motion (it is off by default).
+        for animations, reduced, expected in (("off", False, "none"), ("on", False, "180"), ("on", True, "180"), ("off", True, "none")):
             with self.subTest(animations=animations, reduced=reduced):
                 self.profile.animations_enabled = animations == "on"
                 self.profile.save(update_fields=["animations_enabled"])
@@ -2556,6 +2558,16 @@ class DiscoverHeroBrowserTests(_DiscoverCase):
         self.assertEqual(tip, ['"Watch trailer"', "visible"])
         self.assertEqual(acts.locator(".dh-trailer").get_attribute("href"), "https://www.youtube.com/watch?v=abc")
 
+    def test_the_switch_on_wins_over_the_os_reduced_motion(self):
+        """0.213.0: with Animations on, the line fills and the posters lift even when the OS asks for reduced motion."""
+        page = self._hero(animations=True, reduced_motion="reduce")
+        page.mouse.move(5, 890)
+        self.assertNotEqual(page.evaluate("() => getComputedStyle(document.querySelector('.dh-p.is-cur .dh-p-line')).display"), "none")
+        page.clock.run_for(3000)
+        fill = page.evaluate("() => document.querySelector('.dh-p.is-cur .dh-p-line > span').style.transform")
+        self.assertRegex(fill, r"scaleX\(0\.(5|6)")
+        self.assertNotEqual(page.locator(".dh-p").nth(1).evaluate("e => getComputedStyle(e).transitionDuration"), "0s")
+
     def test_slides_turn_every_six_seconds_and_stop_while_pointed_at_or_a_menu_is_open(self):
         page = self._hero(animations=True)
         page.mouse.move(5, 890)  # below the hero, over the grid
@@ -3015,3 +3027,255 @@ class PosterTouchBrowserTests(PosterMenusBrowserTests):
                         self._tap_poster(tile)
                         page.wait_for_url(lambda u: u != url, timeout=10000)
                         page.context.close()
+
+class NavPillBrowserTests(_BrowserCase):
+    """0.213.0: the top bar's hover fill and current-page fill glide from item to item (Animations on);
+    off, they jump. The items' own fills step aside once the script runs."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("browser", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Browser")
+        self.client.force_login(self.user)
+
+    _RECTS = """() => { const p = document.querySelector('.nav-pill'); const g = p.querySelector('.nav-pill-glow');
+        const c = p.querySelector('.nav-pill-cur'); const cur = p.querySelector('.nav-pill-item[aria-current="page"]');
+        const box = e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; };
+        return {glow: box(g), glowOn: g.classList.contains('is-on'), cur: box(c), curOn: c.classList.contains('is-on'),
+                here: cur && box(cur), hereBg: cur && getComputedStyle(cur).backgroundColor,
+                glowTime: getComputedStyle(g).transitionDuration}; }"""
+
+    def _item(self, page, name):
+        return page.locator(".nav-pill .nav-pill-item", has_text=name).first
+
+    def _box(self, page, name):
+        r = self._item(page, name).bounding_box()
+        return [round(r["x"]), round(r["width"])]
+
+    def test_fills_glide_with_animations_on(self):
+        Profile.objects.filter(pk=self.profile.pk).update(animations_enabled=True)
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/lists/", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        state = page.evaluate(self._RECTS)
+        self.assertTrue(state["curOn"])
+        self.assertEqual(state["cur"], state["here"])
+        self.assertEqual(state["hereBg"], "rgba(0, 0, 0, 0)")
+        self.assertFalse(state["glowOn"])
+        # The hover fill follows the pointer from item to item, sliding.
+        self._item(page, "Calendar").hover()
+        page.wait_for_timeout(400)
+        state = page.evaluate(self._RECTS)
+        self.assertTrue(state["glowOn"])
+        self.assertEqual(state["glow"], self._box(page, "Calendar"))
+        self.assertNotEqual(state["glowTime"].split(",")[0], "0s")
+        self._item(page, "Lists").hover()
+        page.wait_for_timeout(120)
+        mid = page.evaluate(self._RECTS)["glow"]
+        self.assertNotEqual(mid, self._box(page, "Lists"), "the hover fill jumped instead of sliding")
+        page.wait_for_timeout(400)
+        self.assertEqual(page.evaluate(self._RECTS)["glow"], self._box(page, "Lists"))
+        # Out of the pill: it fades away.
+        page.mouse.move(700, 600)
+        page.wait_for_timeout(300)
+        self.assertFalse(page.evaluate(self._RECTS)["glowOn"])
+        # A new page carries on with a slide the old page started 100 ms ago (of 220): same start, same clock.
+        lists = self._box(page, "Lists")
+        pill_left = page.evaluate("() => { const p = document.querySelector('.nav-pill'); return p.getBoundingClientRect().left + p.clientLeft; }")
+        # Date.now() held still: "100 ms ago" stays exact however long the page takes to load.
+        page.clock.set_fixed_time(1_800_000_000_000)
+        page.evaluate("([x, w]) => sessionStorage.setItem('spool.navFrom', JSON.stringify({x, w, t: Date.now() - 100}))", [lists[0] - pill_left, lists[1]])
+        page.goto(f"{self.live_server_url}/calendar/", wait_until="commit")
+        page.wait_for_function("() => document.querySelector('.nav-pill-cur')")
+        early = page.evaluate("""() => { const c = document.querySelector('.nav-pill-cur');
+            return [c.getAnimations().map(a => a.currentTime), Math.round(c.getBoundingClientRect().left)]; }""")
+        calendar = self._box(page, "Calendar")
+        # Picked up partway (well past the start), between the two items.
+        self.assertEqual(len(early[0]), 1, early)
+        # Past the midpoint already: it went on from 100 ms in, it didn't start again.
+        self.assertLess(early[1], (calendar[0] + lists[0]) / 2, (calendar, early, lists))
+        self.assertTrue(calendar[0] <= early[1] < lists[0], (calendar, early, lists))
+        page.wait_for_timeout(400)
+        state = page.evaluate(self._RECTS)
+        self.assertEqual(state["cur"], state["here"])
+        self.assertEqual(state["here"], calendar)
+        # Too late (the slide is over): it just sits on its item.
+        page.evaluate("([x, w]) => sessionStorage.setItem('spool.navFrom', JSON.stringify({x, w, t: Date.now() - 5000}))", [lists[0] - pill_left, lists[1]])
+        page.goto(f"{self.live_server_url}/calendar/", wait_until="commit")
+        page.wait_for_function("() => document.querySelector('.nav-pill-cur')")
+        self.assertEqual(page.evaluate("() => document.querySelector('.nav-pill-cur').getAnimations().length"), 0)
+
+    def test_the_current_fill_starts_moving_at_the_click(self):
+        Profile.objects.filter(pk=self.profile.pk).update(animations_enabled=True)
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/lists/", wait_until="networkidle")
+        lists, calendar = self._box(page, "Lists"), self._box(page, "Calendar")
+
+        # One frame after the click, still on the old page: its fill is already sliding toward Calendar.
+        page.evaluate("""() => document.addEventListener('click', () => {
+            const c = document.querySelector('.nav-pill-cur');
+            requestAnimationFrame(() => { window.__early = [location.pathname, c.isConnected, c.getAnimations().length,
+                getComputedStyle(c).getPropertyValue('--x')]; }); })""")
+        self._item(page, "Calendar").click()
+        page.wait_for_function("() => window.__early !== undefined")
+        path, connected, running, x = page.evaluate("window.__early")
+        self.assertEqual((path, connected), ("/lists/", True))
+        self.assertGreater(running, 0)
+        pill_left = page.evaluate("() => { const p = document.querySelector('.nav-pill'); return p.getBoundingClientRect().left + p.clientLeft; }")
+        self.assertAlmostEqual(float(x.strip().rstrip("px")) + pill_left, calendar[0], delta=1)
+        page.wait_for_function("() => location.pathname === '/calendar/'")
+        page.wait_for_timeout(400)
+        state = page.evaluate(self._RECTS)
+        self.assertEqual(state["cur"], state["here"])
+        self.assertEqual(state["here"], self._box(page, "Calendar"))
+
+    def test_the_loading_bar_shows_for_clicks_not_for_hovers_or_parts_loading(self):
+        """0.213.0: hovering Discover / Activity (which fetches their menu counts) and a page's own parts
+        loading after it arrives don't run the top loading bar; a click to another page does."""
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/lists/", wait_until="networkidle")
+        watch = """() => { window.__bar = 0; const bar = document.getElementById('spool-progress-bar');
+            new MutationObserver(() => { if (bar.classList.contains('opacity-100')) window.__bar += 1; })
+                .observe(bar, { attributes: true, attributeFilter: ['class'] }); }"""
+        page.evaluate(watch)
+        with page.expect_response(lambda r: "/nav-counts" in r.url or "nav_counts" in r.url or "counts" in r.url):
+            self._item(page, "Discover").hover()
+        self._item(page, "Activity").hover()
+        page.wait_for_timeout(400)
+        self.assertEqual(page.evaluate("window.__bar"), 0, "hovering the top bar ran the loading bar")
+        # A real click to another page: the bar runs.
+        self._item(page, "Calendar").click()
+        page.wait_for_function("() => location.pathname === '/calendar/' && window.__bar > 0")
+        # The calendar's own parts load after it arrives: quiet.
+        page.wait_for_load_state("networkidle")
+        page.evaluate(watch)
+        page.wait_for_timeout(600)
+        self.assertEqual(page.evaluate("window.__bar"), 0)
+
+    def test_fills_jump_with_animations_off(self):
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/lists/", wait_until="networkidle")
+        self._item(page, "Calendar").hover()
+        page.wait_for_timeout(50)
+        state = page.evaluate(self._RECTS)
+        self.assertEqual(state["glowTime"].split(",")[0], "0s")
+        self.assertEqual(state["glow"], self._box(page, "Calendar"))
+        self.assertEqual(state["cur"], state["here"])
+
+
+class TopVeilBrowserTests(_BrowserCase):
+    """0.213.0 (navbar-blur-prompt.md): the top bar never turns solid; a soft blur behind it comes in with
+    the scroll (eased, over 260px on pages with a big picture, 64px elsewhere) and goes the same way.
+    The opacity sits on each layer, never on the parent; a row pinned under the bar makes the layer
+    taller and sits above it; clicks go through; no blur -> a stronger tint; reduced transparency ->
+    the solid page colour; short screens -> no layer."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("browser", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Browser")
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Kestrel Point", year=2024)
+        self.client.force_login(self.user)
+
+    _STATE = """() => { const v = document.querySelector('.top-veil'); const h = document.querySelector('.app-header');
+        const layers = [...v.children].map(i => getComputedStyle(i));
+        return {off: v.classList.contains('is-off'), p: parseFloat(v.style.getPropertyValue('--p') || '0'),
+                parent: getComputedStyle(v).opacity, layers: layers.map(s => s.opacity), shown: layers.map(s => s.display),
+                tint: layers[layers.length - 1].backgroundColor, height: Math.round(v.getBoundingClientRect().height),
+                bar: h.offsetHeight, display: getComputedStyle(v).display,
+                pinned: parseFloat(v.style.getPropertyValue('--veil-pinned') || '0')}; }"""
+
+    def _veil_page(self, **kw):
+        # The test browser follows this machine's own Windows setting; with
+        # "Transparency effects" off it reports reduced transparency, which
+        # has its own test below. Here the plain case is set explicitly.
+        page = self._page(**kw)
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-transparency", "value": "no-preference"}]})
+        return page
+
+    def _at(self, page, y):
+        page.evaluate("y => window.scrollTo(0, y)", y)
+        page.wait_for_timeout(120)
+        return page.evaluate(self._STATE)
+
+    def _long(self, page):
+        page.evaluate("() => { document.body.style.minHeight = '5000px'; }")
+
+    def test_it_comes_in_with_the_scroll_and_goes_the_same_way(self):
+        smooth = lambda t: t * t * (3 - 2 * t)
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                page = self._veil_page(width=width)
+                page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
+                self._assert_css_loaded(page)
+                self._long(page)
+                top = self._at(page, 0)
+                self.assertTrue(top["off"])
+                self.assertEqual(top["p"], 0)
+                seen = []
+                for y in (0, 70, 130, 200, 300, 600):
+                    s = self._at(page, y)
+                    self.assertAlmostEqual(s["p"], smooth(min(1, y / 260)), places=2)
+                    # On each layer, never on the parent.
+                    self.assertEqual(s["parent"], "1")
+                    self.assertTrue(all(abs(float(o) - s["p"]) < 0.002 for o in s["layers"]), s)
+                    # (On this short test page the tabs pin under the bar on a phone: the layer
+                    # grows by what of them is pinned, checked on its own in the next test.)
+                    self.assertEqual(s["height"], s["bar"] + s["pinned"] + 82)
+                    seen.append(s["p"])
+                self.assertEqual(seen, sorted(seen))
+                # Back up: the same way down to nothing.
+                self.assertAlmostEqual(self._at(page, 130)["p"], 0.5, places=2)
+                self.assertTrue(self._at(page, 0)["off"])
+                # Clicks just below the bar reach the page, not the layer.
+                self._at(page, 600)
+                hit = page.evaluate("""() => { const b = document.querySelector('.app-header').getBoundingClientRect().bottom;
+                    const e = document.elementFromPoint(innerWidth / 2, b + 30); return e && !e.closest('.top-veil'); }""")
+                self.assertTrue(hit)
+                # A plain page: over the first 64px.
+                page.goto(f"{self.live_server_url}/history/", wait_until="networkidle")
+                self._long(page)
+                self.assertAlmostEqual(self._at(page, 32)["p"], 0.5, places=2)
+                self.assertEqual(self._at(page, 200)["p"], 1)
+                page.close()
+
+    def test_pinned_tabs_sit_above_it_and_make_it_taller(self):
+        page = self._veil_page(width=1440)
+        page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
+        # The tabs pin only while their section lasts: make it long.
+        page.evaluate("() => { document.querySelector('.title-tabs').parentElement.style.minHeight = '5000px'; }")
+        tabs = page.locator(".title-tabs")
+        page.evaluate("() => { const t = document.querySelector('.title-tabs'); window.scrollTo(0, t.getBoundingClientRect().top + scrollY + 400); }")
+        page.wait_for_timeout(200)
+        s = page.evaluate(self._STATE)
+        box = tabs.bounding_box()
+        self.assertLessEqual(abs(box["y"] - s["bar"]), 1, "the tabs are not pinned under the bar")
+        self.assertEqual(s["height"], round(box["y"] + box["height"]) + 82)
+        self.assertEqual(tabs.evaluate("e => getComputedStyle(e).backgroundColor"), "rgba(0, 0, 0, 0)")
+        self.assertGreater(int(tabs.evaluate("e => getComputedStyle(e).zIndex")), 25)
+        # Scrolled back above where they pin: the layer is its own height again.
+        page.evaluate("() => window.scrollTo(0, 300)")
+        page.wait_for_timeout(200)
+        s = page.evaluate(self._STATE)
+        self.assertEqual(s["height"], s["bar"] + 82)
+
+    def test_reduced_transparency_and_short_screens(self):
+        page = self._page(width=1440)
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-transparency", "value": "reduce"}]})
+        page.goto(f"{self.live_server_url}/history/", wait_until="networkidle")
+        self._long(page)
+        s = self._at(page, 300)
+        self.assertEqual(s["shown"][:-1], ["none"] * 2)
+        self.assertEqual(s["tint"], "rgb(17, 17, 18)")
+        self.assertEqual(s["layers"][-1], "1")
+        self.assertEqual(s["height"], s["bar"])
+        # A page with a big picture: solid only once the hero has gone up under the bar, as before.
+        page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
+        self._long(page)
+        self.assertEqual(self._at(page, 70)["layers"][-1], "0")
+        self.assertEqual(self._at(page, 3000)["layers"][-1], "1")
+        page.close()
+        page = self._page(width=900, height=480)
+        page.goto(f"{self.live_server_url}/history/", wait_until="networkidle")
+        self._long(page)
+        self.assertEqual(self._at(page, 300)["display"], "none")
