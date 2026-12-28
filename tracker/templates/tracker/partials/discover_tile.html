@@ -30,11 +30,11 @@ opacity until hovered/focused (discover-tile-dim, see app.css).
 {% with key=item|tmdb_key %}
 {% with matched_title=discover_title_by_key|get_item:key %}
 {% url 'title_preview' item|preview_media_type item.tmdb_id as preview_url %}
-<div class="discover-tile media-card {% if item.display_mode == "dim" %}discover-tile-dim opacity-25 transition-opacity{% endif %}">
+<div data-title-key="{{ key }}" class="discover-tile media-card {% if item.display_mode == "dim" %}discover-tile-dim opacity-25 transition-opacity{% endif %}">
   <div class="media-card-art">
     <a href="{{ preview_url }}" class="poster block" tabindex="-1" aria-hidden="true" aria-label="{{ item.name }}">
       {% if item.poster_url %}
-        <img src="{{ item.poster_url|poster_size:"w342" }}" srcset="{{ item.poster_url|poster_srcset }}" alt="" {% if eager %}fetchpriority="high"{% else %}loading="lazy"{% endif %} class="discover-tile-zoom absolute inset-0">
+        <img src="{{ item.poster_url|poster_size:"w342" }}" {% if grid_sizes %}srcset="{{ item.poster_url|poster_srcset_w }}" sizes="{{ grid_sizes }}"{% else %}srcset="{{ item.poster_url|poster_srcset }}"{% endif %} alt="" {% if eager %}fetchpriority="high"{% else %}loading="lazy"{% endif %} class="discover-tile-zoom absolute inset-0">
       {% else %}
         <span class="poster-missing discover-tile-zoom">{% if item.media_type == "movie" %}{% icon "clapperboard" "w-8 h-8" %}{% else %}{% icon "tv" "w-8 h-8" %}{% endif %}<span class="poster-missing-name">{{ item.name }}</span></span>
       {% endif %}
@@ -48,7 +48,7 @@ opacity until hovered/focused (discover-tile-dim, see app.css).
         {% endwith %}
       {% endif %}
     </a>
-    <div class="discover-tile-reveal-actions card-actions">
+    <div class="discover-tile-reveal-actions card-actions"{% if item|not_out_yet %} data-unreleased{% endif %}>
       {% if matched_title %}
         {% include "tracker/partials/poster_card_watched_button.html" with title=matched_title watched=discover_watched|get_item:key watch_count=discover_watch_count|get_item:key in_progress=discover_in_progress|get_item:key %}
         {% include "tracker/partials/poster_card_list_popover.html" with title=matched_title my_lists=my_lists in_list_ids=discover_list_membership|get_item:key %}

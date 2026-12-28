@@ -12,6 +12,115 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.213.0] - 2026-12-28
+
+### Added
+- Movies, TV shows and Anime show up to 8 posters in a row (mockup 55):
+  8 when each can be at least 148px wide, fewer on smaller windows, 3 on
+  phones. 40 titles a page (was 35), titles 14px on up to two lines.
+- Home's hero turns through your five newest Continue watching items
+  (every 8 seconds; it stops while the pointer or keyboard focus is on
+  it, and the dashes at the bottom right pick one). An item without wide
+  artwork is skipped, so a first show without a picture no longer hides
+  the hero.
+- Home's hero shows the title's logo, like the title page, when there is
+  one. Every logo is scaled to fill the same box, so a small logo file
+  reads as big as a large one. A show that was only watched or synced,
+  never opened in Spool, has its logo fetched from Home (once).
+- New buttons on every poster (mockup 54) on Home, Discover, Search and
+  lists, also for titles you don't track yet. They size with the poster,
+  not the window: from 190px a light "Mark watched" pill with a check and
+  a round list button, from 148px the same a bit smaller without the
+  check, below that two round icon buttons. Watched shows a dark pill with
+  a green check ("Watched", "Watched 3×"), Watching a blue play; the list
+  button turns amber on a list ("On 2 lists"). A movie that isn't out yet
+  and that you haven't watched offers only "Add to list" (or "On 1 list")
+  over the full width. The corner mark hides while the buttons show, every
+  tap area is at least 44px, icon-only buttons are named by a tooltip, and
+  a change shows at once and keeps the button's size.
+- A trending row in the hero of Movies, TV shows and Anime (mockup 56):
+  bottom right, the posters of all slides, the current one twice as wide
+  with a white line that fills up until the next slide. Point at a poster
+  to see its name and place, and after a moment the hero changes to it
+  (crossing the row quickly changes nothing); click to pick one, click
+  the current one to open it. Arrow keys move between them. On phones
+  and tablets the row sits below the buttons and swipes sideways. It
+  replaces the "#1 trending this week" label, the big poster and the
+  dashes.
+- The hero's buttons are the title page's round ones: watched (green when
+  watched, blue play when watching, none for a movie not out yet), list
+  (amber when on a list), and the trailer. A change shows at once in the
+  hero and on the same title in the grid below, and the other way round.
+- Episodes without a picture (mockup 57): instead of an empty grey
+  box, the tile shows the show's wide picture, blurred and dimmed. An
+  episode that isn't out yet has its air date on it ("Mar" over a big
+  "14", "Mar 2028" when it is 11 or more months away); any other shows
+  its number. Same on the title page's episode list, the previous / next
+  cards and the grid on an episode page; a show without a wide picture
+  keeps the plain grey tile, with the same text. The row then says
+  "In 3 days" (or "No date yet") instead of repeating the date.
+
+### Fixed
+- Marking a Watchlist movie watched takes it off the Watchlist, and its
+  poster's list button now says so at once ("On 1 list" or "Add to
+  list"), without a reload.
+- On phones, a tap somewhere else now hides a poster's buttons; before,
+  the tapped poster kept them because it still had focus.
+- The orange loading bar at the top runs only for what you start (a click,
+  a form, a page): no longer when the pointer passes over Discover or
+  Activity, when a page loads its own parts after it arrives, or for the
+  regular background refreshes (that last check had been broken).
+- Discover no longer hides a last row that isn't full: those titles
+  showed up on no page at all (5 of 35 on every page with 6 in a row).
+- Discover with several decades picked no longer skips titles between
+  pages (each decade sent a whole page and only one page's worth was
+  kept).
+
+### Changed
+- The top bar no longer turns into a solid band when you scroll. A soft
+  blur of the page behind it (strongest at the top, fading out about
+  80px below the bar, no line) comes in as you scroll: over the first
+  260px on pages with a big picture, 64px elsewhere, and goes the same
+  way back. Title tabs pinned under the bar sit on the same blur. With
+  "Reduce transparency" (Windows: Transparency effects off) the bar
+  takes the solid page colour as before; on very short windows there is
+  no blur.
+- The top bar: the hover fill glides from item to item as you move along
+  it, and on a new page the current page's fill slides over from the item
+  you came from (Animations on; off, they just move). The Movies, TV shows
+  and Anime hero and Home's hero cross-fade their slides more slowly
+  (600 ms, was 180 ms).
+- The Animations switch (Settings > Appearance) now decides on its own:
+  turned on, the animations play even when the computer or phone is set
+  to reduce motion. Turned off (the default), nothing moves, as before.
+- The menus of the poster buttons open in the browser's top layer, so a
+  scrolling row or the next poster never cuts them off.
+- Continue watching cards, the Discover list layout and the person
+  page's table keep their own buttons.
+- Home's hero is taller on wide screens (50rem, was 43rem), and its
+  picture runs on behind the Continue watching row, fading into the page
+  on a smooth curve, so where it ends no longer shows as a line.
+- Movies, TV and Anime: on wide screens the hero picture runs on further
+  below the hero, behind the toolbar and the top of the posters, so its
+  bottom edge no longer shows, and it fades out on the same smooth curve. On very wide screens it is no longer cut
+  to a thin, zoomed-in band: it keeps its whole height on the right and
+  fades out to the left.
+- The SPOOL wordmark in the top bar is smaller on desktop (36.6px, was
+  43px).
+- Discover's posters use a file sized for the tile's real width (sharp
+  on wide windows, no bigger than needed); the first row loads at once.
+- Faster Up Next and recommendations: the two lookups of "titles this
+  profile watched" no longer join every play and remove the duplicates
+  afterwards (about 40 ms each on a real database). Same results.
+- The hero loads only its first picture with the page; the next one
+  loads a slide ahead (or at once when you point at its poster), and the
+  old picture stays until the new one is there. The slides stop while
+  the pointer or focus is in the hero, while the tab is hidden and while
+  one of its menus is open.
+- Discover looks up what you watched, how often and what you finished
+  in the same query that finds the titles (was four queries, about 1.5 ms
+  less per page), and the poster buttons' icons are drawn once and reused.
+
 ## [0.212.1] - 2026-12-27
 
 ### Changed

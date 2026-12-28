@@ -595,6 +595,8 @@ def _normalize_result(item, media_type):
         "genre_ids": item.get("genre_ids") or [],
         "name": title or "Untitled",
         "year": date[:4] if date else None,
+        # The raw date, for a movie that isn't out yet (tracker_extras.not_out_yet).
+        "release_date": date or None,
         "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,
         "backdrop_url": f"{BACKDROP_BASE}{item['backdrop_path']}" if item.get("backdrop_path") else None,
         "vote_average": item.get("vote_average"),
@@ -1155,12 +1157,21 @@ def discover_by_decades(media_type, category="popular", page=1, decades=None, pa
     # concurrently/independently themselves. Same pattern discover()'s
     # own parallel page fetches already use.
     api_key = _api_key()
+    # 0.213.0: with item_count, page N takes the same-sized slice N from
+    # every decade (ceil(item_count / decades) each), so the merged page is
+    # exactly those slices interleaved and the next page starts where they
+    # end. Before, each decade returned a whole item_count page and the
+    # merge kept only item_count of them: the rest were on no page at all.
+    item_count = filters.get("item_count")
+    per_decade = dict(filters)
+    if item_count:
+        per_decade["item_count"] = -(-item_count // len(decades))
     with ThreadPoolExecutor(max_workers=len(decades)) as executor:
         decade_pages = list(
             executor.map(
                 lambda decade: discover(
                     media_type, category=category, page=page, year_from=decade, year_to=decade + 9,
-                    page_size=page_size, api_key=api_key, **filters,
+                    page_size=page_size, api_key=api_key, **per_decade,
                 ),
                 decades,
             )
@@ -1180,9 +1191,8 @@ def discover_by_decades(media_type, category="popular", page=1, decades=None, pa
             seen.add(key)
             results.append(item)
 
-    item_count = filters.get("item_count")
-    if item_count:
-        results = results[:item_count]
+    # No cut to item_count: every result of every decade's slice belongs to
+    # this page (a page can be a few longer, 42 for 3 decades).
     return {"results": results, "page": page, "total_pages": total_pages_estimate}
 
 

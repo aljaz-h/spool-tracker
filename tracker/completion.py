@@ -10,6 +10,7 @@ stats were never wrong, there was just never any data behind them.
 """
 
 from collections import defaultdict
+from contextvars import ContextVar
 
 from django.db.models import Q
 from django.utils import timezone
@@ -555,6 +556,12 @@ def finish_movie_progress(profile, title):
         WatchProgress.objects.filter(profile=profile, title=title, status=WatchProgress.Status.WATCHING).delete()
 
 
+# The Watchlist rows sync_watchlist_removal took away during this request, as (title pk, list pk):
+# middleware.WatchlistRemovalMiddleware tells an htmx page about them (HX-Trigger), so the
+# posters' list buttons follow without a reload (0.213.0). None outside such a request.
+watchlist_removals = ContextVar("watchlist_removals", default=None)
+
+
 def sync_watchlist_removal(profile, title):
     """Trakt/Simkl-style behavior: once a title is finished - a movie
     watched at least once, or a show/anime fully watched per
@@ -569,9 +576,11 @@ def sync_watchlist_removal(profile, title):
             profile=profile, title=title, status=WatchProgress.Status.COMPLETED
         ).exists()
     if finished:
-        removed, _ = WatchListItem.objects.filter(
-            watchlist__profile=profile, watchlist__is_watchlist=True, title=title
-        ).delete()
+        rows = WatchListItem.objects.filter(watchlist__profile=profile, watchlist__is_watchlist=True, title=title)
+        noted = watchlist_removals.get()
+        if noted is not None:
+            noted.extend((title.pk, list_id) for list_id in rows.values_list("watchlist_id", flat=True))
+        removed, _ = rows.delete()
         if removed:
             # The row is gone, so keep a note of it for Wrapped's "Watchlist progress".
             WatchlistClearing.objects.create(profile=profile, title=title)

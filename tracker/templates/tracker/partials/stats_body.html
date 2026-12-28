@@ -18,7 +18,7 @@
   {% else %}
 
   {# In-page sections (mockup 12's second row of pills). #}
-  <nav class="seg st-jump{% if vh %} st-jump-sticky{% endif %}" aria-label="{% if vh %}{{ st_poss|capfirst }} stats sections{% else %}Stats sections{% endif %}" x-data="{ at: 'overview' }" x-init="if (location.hash.startsWith('#st-')) at = location.hash.slice(4)">
+  <nav class="seg st-jump{% if vh %} st-jump-sticky{% endif %}"{% if vh %} data-stick-bg{% endif %} aria-label="{% if vh %}{{ st_poss|capfirst }} stats sections{% else %}Stats sections{% endif %}" x-data="{ at: 'overview' }" x-init="if (location.hash.startsWith('#st-')) at = location.hash.slice(4)">
     {% if vh %}<span class="st-jump-who">{% include "tracker/partials/avatar.html" with profile=vh.profile size="w-7 h-7" text="text-[12px]" %}<span class="truncate">{{ vh.profile.display_name }}</span></span>{% endif %}
     <a href="#st-overview" class="seg-item" :class="at === 'overview' && 'is-active'" @click="at = 'overview'">Overview</a>
     <a href="#st-when" class="seg-item" :class="at === 'when' && 'is-active'" @click="at = 'when'">When</a>

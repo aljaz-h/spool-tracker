@@ -100,6 +100,7 @@ MIDDLEWARE = [
     "tracker.middleware.ForceCredentialChangeMiddleware",
     "tracker.middleware.ProfileTimezoneMiddleware",
     "tracker.middleware.LastSeenMiddleware",
+    "tracker.middleware.WatchlistRemovalMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]

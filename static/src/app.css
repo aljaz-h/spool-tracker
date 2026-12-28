@@ -1443,7 +1443,7 @@
   .st-jump::-webkit-scrollbar { display: none; }
   /* Someone else's stats (0.208.2, mockup 45): their avatar and name open
      the section bar, which stays under the navbar while scrolling. */
-  .st-jump-sticky { position: sticky; top: 5.5rem; z-index: 20; box-shadow: 0 0 0 0.5rem var(--color-base-100); }
+  .st-jump-sticky { position: sticky; top: 5.5rem; z-index: 27; }
   .st-jump-who { display: inline-flex; align-items: center; gap: 0.5rem; flex: none; max-width: 12rem; padding: 0 0.75rem 0 0.25rem; font-weight: 600; }
   /* The header tile on someone else's Stats, History and Badges. */
   .vh-tile { display: flex; align-items: center; gap: 1.5rem; margin: 0 0 1.25rem; padding: 1.5rem 1.75rem; border-radius: 1.5rem; background: var(--color-surface); }
@@ -4143,6 +4143,8 @@
   --motion-btn: 120ms;
   --motion-menu: 180ms;
   --motion-sheet: 220ms;
+  /* 0.213.0: the heroes' slides cross-fade slowly (a whole picture changes, nothing waits for it). */
+  --motion-slide: 600ms;
 
   /* Figtree carries the interface, headings included. Bebas Neue is
      kept only for the wordmark and the occasional hero figure
@@ -4270,7 +4272,7 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     *,
     *::before,
     *::after {
@@ -4280,7 +4282,7 @@
       transition-delay: 0s !important;
       scroll-behavior: auto !important;
     }
-  }
+  }}
   /* The "Interface animations" switch off (the default): nothing fades or
      moves and nothing waits for one, including Alpine's x-transition and
      the inline transitions some scripts set. Loading spinners and grey
@@ -4901,20 +4903,89 @@
    one; body attributes would stay behind. There the header floats
    transparent over the artwork with only a slight dark fade at the top,
    and turns the page colour (.is-solid, set by base.html) once the page
-   is scrolled past the hero, so content never shows through it. */
+   is scrolled past the hero, so content never shows through it.
+   0.213.0 (navbar-blur-prompt.md, "Navbar blur to try.html"): the header
+   never turns solid any more; .top-veil below blurs what scrolls under it. */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: var(--color-base-100);
 }
 body:has([data-hero-mark]) .app-header {
   position: fixed;
   inset-inline: 0;
   background: linear-gradient(to bottom, rgb(var(--scrim-rgb) / 0.7) 0%, rgb(var(--scrim-rgb) / 0.35) 60%, rgb(var(--scrim-rgb) / 0) 100%);
 }
-body:has([data-hero-mark]) .app-header.is-solid {
-  background: var(--color-base-100);
+/* The soft blur behind the top bar (base.html): one fixed layer between the
+   page and the header, as tall as the bar plus 82px (plus a row pinned under
+   it). Two blurs (2 and 7px) and a tint of the page colour, each with its
+   own many-step mask so no edge shows, strongest at the top of the screen.
+   (The design has four blurs, 1/2/4/7px; with four, scrolling Movies at
+   1440px dropped 84 of 300 frames in Chrome, with these two 3, as with none.)
+   The opacity sits on each of the three layers, never on .top-veil itself:
+   with it on the parent Chrome drops the blur until 1, then pops it in.
+   Off (--p 0, the top of a page): not drawn at all. */
+.top-veil {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 25;
+  height: calc(var(--veil-bar, 4rem) + var(--veil-pinned, 0px) + 82px);
+  pointer-events: none;
+}
+.top-veil.is-off {
+  visibility: hidden;
+}
+.top-veil > i {
+  position: absolute;
+  inset: 0;
+  opacity: var(--p, 0);
+}
+.top-veil > i:nth-child(1) {
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  -webkit-mask-image: linear-gradient(rgba(0,0,0,1.000) 22.0%,rgba(0,0,0,0.984) 30.0%,rgba(0,0,0,0.896) 38.0%,rgba(0,0,0,0.725) 46.0%,rgba(0,0,0,0.500) 54.0%,rgba(0,0,0,0.275) 62.0%,rgba(0,0,0,0.104) 70.0%,rgba(0,0,0,0.016) 78.0%,rgba(0,0,0,0.000) 86.0%);
+  mask-image: linear-gradient(rgba(0,0,0,1.000) 22.0%,rgba(0,0,0,0.984) 30.0%,rgba(0,0,0,0.896) 38.0%,rgba(0,0,0,0.725) 46.0%,rgba(0,0,0,0.500) 54.0%,rgba(0,0,0,0.275) 62.0%,rgba(0,0,0,0.104) 70.0%,rgba(0,0,0,0.016) 78.0%,rgba(0,0,0,0.000) 86.0%);
+}
+.top-veil > i:nth-child(2) {
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
+  -webkit-mask-image: linear-gradient(rgba(0,0,0,1.000) 0.0%,rgba(0,0,0,0.984) 7.2%,rgba(0,0,0,0.896) 14.5%,rgba(0,0,0,0.725) 21.8%,rgba(0,0,0,0.500) 29.0%,rgba(0,0,0,0.275) 36.2%,rgba(0,0,0,0.104) 43.5%,rgba(0,0,0,0.016) 50.8%,rgba(0,0,0,0.000) 58.0%);
+  mask-image: linear-gradient(rgba(0,0,0,1.000) 0.0%,rgba(0,0,0,0.984) 7.2%,rgba(0,0,0,0.896) 14.5%,rgba(0,0,0,0.725) 21.8%,rgba(0,0,0,0.500) 29.0%,rgba(0,0,0,0.275) 36.2%,rgba(0,0,0,0.104) 43.5%,rgba(0,0,0,0.016) 50.8%,rgba(0,0,0,0.000) 58.0%);
+}
+.top-veil > i:nth-child(3) {
+  background: rgb(var(--scrim-rgb) / 0.72);
+  -webkit-mask-image: linear-gradient(rgba(0,0,0,1.000) 12.0%,rgba(0,0,0,0.995) 19.3%,rgba(0,0,0,0.965) 26.7%,rgba(0,0,0,0.896) 34.0%,rgba(0,0,0,0.790) 41.3%,rgba(0,0,0,0.653) 48.7%,rgba(0,0,0,0.500) 56.0%,rgba(0,0,0,0.347) 63.3%,rgba(0,0,0,0.210) 70.7%,rgba(0,0,0,0.104) 78.0%,rgba(0,0,0,0.035) 85.3%,rgba(0,0,0,0.005) 92.7%,rgba(0,0,0,0.000) 100.0%);
+  mask-image: linear-gradient(rgba(0,0,0,1.000) 12.0%,rgba(0,0,0,0.995) 19.3%,rgba(0,0,0,0.965) 26.7%,rgba(0,0,0,0.896) 34.0%,rgba(0,0,0,0.790) 41.3%,rgba(0,0,0,0.653) 48.7%,rgba(0,0,0,0.500) 56.0%,rgba(0,0,0,0.347) 63.3%,rgba(0,0,0,0.210) 70.7%,rgba(0,0,0,0.104) 78.0%,rgba(0,0,0,0.035) 85.3%,rgba(0,0,0,0.005) 92.7%,rgba(0,0,0,0.000) 100.0%);
+}
+/* No blur in this browser: only the tint, stronger. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .top-veil > i:not(:nth-child(3)) {
+    display: none;
+  }
+  .top-veil > i:nth-child(3) {
+    background: rgb(var(--scrim-rgb) / 0.92);
+  }
+}
+/* "Reduce transparency" in the system (on Windows: Transparency effects
+   off): no blur, no soft edge; the bar takes the solid page colour as
+   before 0.213.0, once the hero has scrolled up under it (.is-solid, set
+   by base.html's script; at once on pages without a hero). */
+@media (prefers-reduced-transparency: reduce) {
+  .top-veil {
+    height: calc(var(--veil-bar, 4rem) + var(--veil-pinned, 0px));
+  }
+  .top-veil > i:not(:nth-child(3)) {
+    display: none;
+  }
+  .top-veil > i:nth-child(3) {
+    background: var(--color-base-100);
+    opacity: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .top-veil.is-solid > i:nth-child(3) {
+    opacity: 1;
+  }
 }
 .app-header-row {
   display: grid;
@@ -4938,14 +5009,14 @@ body:has([data-hero-mark]) .app-header.is-solid {
   color: var(--color-marquee);
 }
 /* Where the floating nav pill shows, the SPOOL letters are bigger than on
-   a phone (43px), but no longer as tall as the pill: at its full height
+   a phone (36.6px since 0.213.0, 43px before), but no longer as tall as the pill: at its full height
    (75px) they were far too big. The 3.5px nudge down was measured for 75px
    Bebas Neue, whose capitals sit a little high in their line. */
 @media (min-width: 1024px) {
   .app-wordmark {
     position: relative;
     top: 0.21875rem;
-    font-size: 2.6875rem;
+    font-size: 2.2875rem;
   }
 }
 .app-header-actions {
@@ -4997,6 +5068,48 @@ body:has([data-hero-mark]) .app-header.is-solid {
 /* The current page gets a fill, not an underline. */
 .nav-pill-item[aria-current="page"] {
   background: var(--color-track);
+}
+/* 0.213.0 (static/js/nav_pill.js): once the script runs, the hover fill and the current page's fill
+   are two shapes of their own that glide from item to item; the items' own fills step aside. With
+   Animations off they jump. */
+.nav-pill.is-fluid {
+  position: relative;
+}
+.nav-pill.is-fluid .nav-pill-item {
+  position: relative;
+  z-index: 1;
+}
+.nav-pill.is-fluid .nav-pill-item:is(:hover, [aria-expanded="true"], [aria-current="page"]) {
+  background: transparent;
+}
+.nav-pill-glow,
+.nav-pill-cur {
+  position: absolute;
+  top: 0.25rem;
+  left: 0;
+  height: 2.75rem;
+  width: var(--w, 0px);
+  translate: var(--x, 0px) 0;
+  border-radius: 9999px;
+  opacity: 0;
+  pointer-events: none;
+}
+.nav-pill-glow {
+  background: rgb(var(--white-rgb) / 0.07);
+}
+.nav-pill-cur {
+  background: var(--color-track);
+}
+.nav-pill-glow.is-on,
+.nav-pill-cur.is-on {
+  opacity: 1;
+}
+body[data-animations="on"] .nav-pill-glow,
+body[data-animations="on"] .nav-pill-cur {
+  transition: translate var(--motion-sheet) ease-out, width var(--motion-sheet) ease-out, opacity var(--motion-menu) ease;
+}
+body[data-animations="on"] .nav-pill > .is-still {
+  transition: none;
 }
 @media (min-width: 1024px) and (max-width: 1179px) {
   .nav-pill-item {
@@ -5557,7 +5670,7 @@ svg.ph {
 .discover-tile:is(.tile-hover, .tile-focus) .media-card-art img {
   filter: brightness(1.08);
 }
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   body[data-animations="on"] .card-actions {
     transition: opacity var(--motion-menu) ease-out;
   }
@@ -5567,14 +5680,639 @@ svg.ph {
   body[data-animations="on"] .discover-tile:is(.tile-hover, .tile-focus) .media-card-art img {
     scale: 1.02;
   }
+
+
+/* 0.213.0: the buttons on every poster (mockup 54). Their size follows the
+   poster's own width, not the screen's: the art box is a size container
+   ("poster"), and every rule of the new look sits in @container poster,
+   so the same partials keep their old look where there is no such
+   container (the Discover list layout, the person page's table).
+   - 190px and up: a light 40px "Mark watched" pill with a check, and a
+     round list button.
+   - 148 to 189px: the same at 36px, 12.5px text, no check on Mark watched.
+   - Under 148px: two round 36px icon buttons, bottom right.
+   The state is an attribute (data-state none/watched/watching on the
+   watched button, data-on = how many lists on the list button) and every
+   icon is in the markup (poster_action_icons.html), so an instant change
+   (static/js/actions.js) never needs new markup and never changes the
+   size. A movie that isn't out yet and isn't watched ([data-unreleased],
+   set on .card-actions, which no answer replaces) shows only the list
+   button, over the full width.
+   The menus are top-layer popovers (base.html syncPopover): a container is
+   the containing block of a fixed panel, which would clip it. */
+.media-card:not(.cw-card) > .media-card-art {
+  container: poster / inline-size;
+}
+[data-discover-layout="list"] .discover-grid .media-card-art {
+  container-type: normal;
+}
+.pa-btn .pa-ico {
+  display: inline-flex;
+  flex: none;
+}
+/* Outside a poster: the old icon-only look, the label and new icons hidden. */
+.pa-btn .pa-label,
+.pa-btn .pa-ico.pa-ico-playf,
+.pa-watch[data-state="watching"] .pa-ico.pa-ico-check,
+.pa-watch:not([data-state="watching"]) .pa-ico.pa-ico-play {
+  display: none;
+}
+/* The top-layer menus: none of the browser's own popover look. */
+.menu-surface[popover] {
+  inset: auto;
+  margin: 0;
+  color: var(--color-base-content);
+  overflow: visible;
+}
+
+@container poster (width >= 0px) {
+  .card-actions {
+    --pa-h: 2.25rem;
+    --pa-light: rgb(250 250 250 / 0.96);
+    --pa-light-hover: rgb(255 255 255);
+    --pa-light-ink: rgb(20 20 22);
+    --pa-dark: rgb(20 20 22 / 0.82);
+    --pa-dark-hover: rgb(44 44 48 / 0.9);
+    --pa-dark-ink: rgb(250 250 250);
+    left: 0.3125rem;
+    right: 0.3125rem;
+    bottom: 0.3125rem;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    pointer-events: none;
+  }
+  .card-actions > .pa-w,
+  .card-actions > .pa-l {
+    flex: none;
+    pointer-events: none;
+  }
+  /* The menus inherit pointer-events from the bar: they must take clicks. */
+  .card-actions [x-ref="panel"] {
+    pointer-events: auto;
+  }
+  .discover-tile:is(.tile-hover, .tile-focus) .card-actions .pa-btn,
+  .card-actions:has([aria-expanded="true"]) .pa-btn {
+    pointer-events: auto;
+  }
+  .card-actions:has([aria-expanded="true"]) {
+    opacity: 1;
+  }
+  .card-actions .pa-btn {
+    position: relative;
+    width: var(--pa-h);
+    height: var(--pa-h);
+    min-width: 0;
+    padding: 0;
+    gap: 0.375rem;
+    border-radius: 9999px;
+    background: var(--pa-dark);
+    color: var(--pa-dark-ink);
+    font-size: 0.78125rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    /* A faint ring keeps a dark button apart from a dark poster. */
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 2px 10px rgb(0 0 0 / 0.35);
+  }
+  .card-actions .pa-btn:hover {
+    background: var(--pa-dark-hover);
+    color: var(--pa-dark-ink);
+  }
+  .card-actions .pa-btn:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+  /* The tap area: at least 44px, also where the button looks smaller. The
+     8px gap gives each button 4px on its side, so two areas never overlap. */
+  .card-actions .pa-btn::before {
+    content: "";
+    position: absolute;
+    inset: calc((var(--pa-h) - 2.75rem) / 2) -0.25rem;
+  }
+  .card-actions .pa-btn .pa-x,
+  .card-actions .pa-btn .pa-ico-play {
+    display: none;
+  }
+  .card-actions .pa-watch[data-state="watched"] .pa-ico-check {
+    color: var(--color-success);
+  }
+  .card-actions .pa-watch[data-state="watching"] .pa-ico-playf {
+    display: inline-flex;
+    color: var(--color-info);
+  }
+  .card-actions .pa-list:not([data-on="0"]) {
+    color: var(--color-primary);
+  }
+  /* The name of an icon-only button (0.210.3's tooltip): on hover where there
+     is hover, and on keyboard focus; never while its menu is open. */
+  .card-actions .pa-btn::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 0.5rem);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 0.3125rem 0.625rem;
+    border-radius: 0.5rem;
+    background: var(--color-base-300);
+    color: var(--color-base-content);
+    box-shadow: 0 4px 12px rgb(var(--shadow-rgb) / 0.35);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .card-actions .pa-list::after {
+    left: auto;
+    right: 0;
+    transform: none;
+  }
+  @media (hover: hover) {
+    .card-actions .pa-btn:hover::after {
+      opacity: 1;
+      visibility: visible;
+    }
+  }
+  .card-actions .pa-btn:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+  }
+  .card-actions .pa-btn[aria-expanded="true"]::after {
+    opacity: 0;
+    visibility: hidden;
+  }
+  /* The watched or watching mark in the corner would say it twice. */
+  .discover-tile:is(.tile-hover, .tile-focus) .card-state,
+  .media-card-art:has(.card-actions [aria-expanded="true"]) .card-state {
+    opacity: 0;
+  }
+  /* A not-out-yet movie that isn't watched: only the list button. */
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) > .pa-w {
+    display: none;
+  }
+}
+/* The hovered or focused poster paints above its neighbours (each art box is
+   a container, so its own stacking context): the tooltips stay on top. */
+.discover-tile:is(.tile-hover, .tile-focus) > .media-card-art {
+  z-index: 2;
+}
+
+@container poster (width >= 148px) {
+  .card-actions {
+    justify-content: stretch;
+  }
+  .card-actions > .pa-w {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .card-actions > .pa-w > .pa-btn {
+    width: 100%;
+    padding: 0 0.625rem;
+  }
+  .card-actions .pa-watch .pa-label {
+    display: inline;
+  }
+  .card-actions .pa-watch::after {
+    content: none;
+  }
+  .card-actions .pa-watch[data-state="none"] {
+    background: var(--pa-light);
+    color: var(--pa-light-ink);
+  }
+  .card-actions .pa-watch[data-state="none"]:hover {
+    background: var(--pa-light-hover);
+    color: var(--pa-light-ink);
+  }
+  /* "Mark watched" fits without its check here. */
+  .card-actions .pa-watch[data-state="none"] .pa-ico-check {
+    display: none;
+  }
+  .card-actions .pa-ico svg {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+  .card-actions .pa-list:not([data-on="0"]) {
+    background: var(--color-primary);
+    color: var(--color-primary-content);
+  }
+  .card-actions .pa-list:not([data-on="0"]):hover {
+    background: color-mix(in oklab, var(--color-primary) 88%, white);
+    color: var(--color-primary-content);
+  }
+  /* Not out yet: "Add to list" (light) or "On 1 list" (dark) over the full width. */
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) > .pa-l {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list {
+    width: 100%;
+    padding: 0 0.625rem;
+    background: var(--pa-light);
+    color: var(--pa-light-ink);
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list:not([data-on="0"]) {
+    background: var(--pa-dark);
+    color: var(--pa-dark-ink);
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list .pa-label {
+    display: inline;
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list .pa-ico {
+    display: none;
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list::after {
+    content: none;
+  }
+}
+
+@container poster (width >= 190px) {
+  .card-actions {
+    --pa-h: 2.5rem;
+    left: 0.375rem;
+    right: 0.375rem;
+    bottom: 0.375rem;
+  }
+  .card-actions .pa-btn {
+    font-size: 0.875rem;
+  }
+  .card-actions .pa-ico svg {
+    width: 1rem;
+    height: 1rem;
+  }
+  .card-actions .pa-watch[data-state="none"] .pa-ico-check,
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list .pa-ico {
+    display: inline-flex;
+  }
+}
+
+/* (motion: the Animations switch decides, 0.213.0) */
+  body[data-animations="on"] .card-actions .pa-btn {
+    transition: background-color var(--motion-menu) ease, color var(--motion-menu) ease;
+  }
+  body[data-animations="on"] .card-state {
+    transition: opacity var(--motion-menu) ease;
+  }
+
+
+/* 0.213.0 (mockup 56): the Discover hero's trending row and its round
+   buttons (discover_hero.html, static/js/discover_hero.js).
+   The row sits bottom right, its bottom on the buttons' bottom. The current
+   poster is about twice as wide as the others (--dh-b, --dh-s), the others
+   a bit darker; a white line along its foot fills up until the next slide.
+   The text column leaves room for the row, so the two never touch. Below
+   1024px the row goes under the buttons and scrolls sideways. */
+.discover-hero {
+  --dh-s: 56px;
+  --dh-b: 108px;
+  --dh-gap: 8px;
+  --dh-row: calc((var(--dh-n, 1) - 1) * (var(--dh-s) + var(--dh-gap)) + var(--dh-b));
+}
+@media (min-width: 64rem) and (max-width: 79.99rem) {
+  .discover-hero {
+    --dh-s: 44px;
+    --dh-b: 84px;
+    --dh-gap: 6px;
+  }
+}
+@media (min-width: 120rem) {
+  .discover-hero {
+    --dh-s: 64px;
+    --dh-b: 124px;
+    --dh-gap: 10px;
+  }
+}
+@media (max-width: 63.99rem) {
+  .discover-hero {
+    --dh-s: 54px;
+    --dh-b: 104px;
+  }
+}
+.discover-hero .dash-hero-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.discover-hero .dash-hero-overview {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media (min-width: 64rem) {
+  .discover-hero.has-row .discover-hero-body > * {
+    max-width: min(40rem, 100% - var(--dh-row) - 3rem);
+  }
+  .discover-hero.has-row .discover-hero-body > .dh-acts {
+    max-width: none;
+  }
+}
+.dh-row-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4rem;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.dh-row {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--dh-gap);
+  pointer-events: auto;
+}
+.dh-p {
+  position: relative;
+  flex: none;
+  width: var(--dh-s);
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+  transform-origin: bottom center;
+  outline: none;
+}
+.dh-p.is-big {
+  width: var(--dh-b);
+}
+.dh-p-art {
+  display: block;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--color-base-300);
+  filter: brightness(0.6);
+}
+.dh-p-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dh-p-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0.25rem;
+  overflow: hidden;
+  color: var(--color-ink-dim);
+  font-size: 0.625rem;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.dh-p.is-cur .dh-p-art {
+  filter: none;
+}
+/* Pointed at or focused: full brightness, a white outline, its name above. */
+.dh-p:is(:hover, :focus-visible) {
+  z-index: 3;
+}
+.dh-p:is(:hover, :focus-visible) .dh-p-art {
+  filter: none;
+  box-shadow: 0 0 0 2px rgb(255 255 255), 0 14px 30px rgb(0 0 0 / 0.55);
+}
+.dh-p-label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 0.5625rem);
+  translate: -50% 0;
+  padding: 0.5rem 0.8125rem;
+  border-radius: 0.75rem;
+  background: var(--color-base-300);
+  color: var(--color-base-content);
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / 0.4);
+  text-align: left;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.dh-p-label b {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.dh-p-label small {
+  display: block;
+  color: var(--color-ink-dim);
+  font-size: 0.78125rem;
+}
+.dh-p:is(:hover, :focus-visible) .dh-p-label {
+  opacity: 1;
+  visibility: visible;
+}
+/* The first and the last two keep their name inside the screen. */
+.dh-p:first-child .dh-p-label {
+  left: 0;
+  translate: none;
+}
+.dh-p:nth-last-child(-n + 2) .dh-p-label {
+  left: auto;
+  right: 0;
+  translate: none;
+}
+.dh-p-line {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 9px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 0.32);
+  opacity: 0;
+}
+.dh-p.is-cur .dh-p-line {
+  opacity: 1;
+}
+.dh-p-line > span {
+  display: block;
+  height: 100%;
+  border-radius: 9px;
+  background: rgb(255 255 255);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+/* With animations on: the lift, the growing and the fades. Off: none of
+   them, and no moving line. */
+/* (motion: the Animations switch decides, 0.213.0) */
+  body[data-animations="on"] .dh-p {
+    transition: translate var(--motion-menu) ease-out, scale var(--motion-menu) ease-out, width var(--motion-sheet) ease-out;
+  }
+  body[data-animations="on"] .dh-p-art {
+    transition: filter var(--motion-menu) ease, box-shadow var(--motion-menu) ease;
+  }
+  body[data-animations="on"] .dh-p-label {
+    transition: opacity var(--motion-btn) ease, visibility var(--motion-btn);
+  }
+  body[data-animations="on"] .dh-p:is(:hover, :focus-visible) {
+    translate: 0 -8px;
+    scale: 1.14;
+  }
+  body[data-animations="on"] .dh-p.is-big:is(:hover, :focus-visible) {
+    translate: 0 -4px;
+    scale: 1;
+  }
+  /* The label keeps its own size inside the lifted poster. */
+  body[data-animations="on"] .dh-p:not(.is-big):is(:hover, :focus-visible) .dh-p-label {
+    scale: 0.8772;
+    transform-origin: bottom center;
+  }
+
+body:not([data-animations="on"]) .dh-p-line {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
+  .dh-p-line {
+    display: none;
+  }
+}}
+/* Phones and tablets: the row under the buttons, swiped sideways; no names. */
+@media (max-width: 63.99rem) {
+  .discover-hero.has-row {
+    height: clamp(640px, 88svh, 820px);
+  }
+  .discover-hero.has-row .discover-hero-body {
+    padding-bottom: calc(var(--dh-b) * 1.5 + 2.5rem);
+  }
+  .dh-row-wrap {
+    bottom: 1.25rem;
+    justify-content: flex-start;
+  }
+  .dh-row {
+    width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding: 4px 4px 4px;
+  }
+  .dh-row::-webkit-scrollbar {
+    display: none;
+  }
+  .dh-p-label {
+    display: none;
+  }
+}
+
+/* The hero's buttons: the title page's round 44px ones (0.210.3), after the
+   amber View details. They are the posters' own partials, so their state
+   attributes (data-state, data-on) pick the look here too. */
+.dh-acts {
+  align-items: center;
+  gap: 0.625rem;
+  flex-wrap: wrap;
+}
+.dh-acts > .pa-w,
+.dh-acts > .pa-l {
+  flex: none;
+}
+.dh-acts .pa-btn,
+.dh-acts .dh-trailer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--color-base-300) 88%, transparent);
+  color: var(--color-base-content);
+}
+.dh-acts .pa-btn:hover,
+.dh-acts .dh-trailer:hover {
+  background: color-mix(in srgb, var(--color-base-300) 88%, transparent);
+  color: var(--color-base-content);
+  filter: brightness(1.12);
+}
+.dh-acts .pa-btn:focus-visible,
+.dh-acts .dh-trailer:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.dh-acts .pa-btn svg,
+.dh-acts .dh-trailer svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.dh-acts .pa-btn .pa-x,
+.dh-acts .pa-watch .pa-ico.pa-ico-play {
+  display: none;
+}
+.dh-acts .pa-watch[data-state="watched"] .pa-ico-check {
+  color: var(--color-success);
+}
+.dh-acts .pa-watch[data-state="watching"] .pa-ico.pa-ico-playf {
+  display: inline-flex;
+  color: var(--color-info);
+}
+.dh-acts .pa-list:not([data-on="0"]) {
+  color: var(--color-primary);
+}
+/* A movie that isn't out yet and isn't watched has no watched button. */
+.dh-acts[data-unreleased]:has(.pa-watch[data-state="none"]) > .pa-w {
+  display: none;
+}
+/* Their names: the title page's tooltip, on hover where there is hover and
+   on keyboard focus; never while the button's menu is open. */
+.dh-acts .pa-btn::after,
+.dh-acts .dh-trailer::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.3125rem 0.625rem;
+  border-radius: 0.5rem;
+  background: var(--color-base-300);
+  color: var(--color-base-content);
+  box-shadow: 0 4px 12px rgb(var(--shadow-rgb) / 0.35);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 5;
+}
+@media (hover: hover) {
+  .dh-acts .pa-btn:hover::after,
+  .dh-acts .dh-trailer:hover::after {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+.dh-acts .pa-btn:focus-visible::after,
+.dh-acts .dh-trailer:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+.dh-acts .pa-btn[aria-expanded="true"]::after {
+  opacity: 0;
+  visibility: hidden;
 }
 
 /* Episode rows (title_episodes.html, ui/episode_row.html; mockup 07):
    still, "N. Name" over its description, then date, runtime, score and the
    household's avatars in fixed columns so they line up row to row, and
-   the round watched button. Hairlines between rows; the next episode
-   (data-next, views._title_next_episode) sits on the raised colour with an
-   amber button - no edge, no gradient, no label. */
+   the round watched button. No lines between rows (0.213.0); the next
+   episode (data-next, views._title_next_episode) sits on the raised colour
+   with an amber button - no edge, no gradient, no label. */
 .ep-list {
   display: flex;
   flex-direction: column;
@@ -5589,20 +6327,8 @@ svg.ph {
   border-radius: 1rem;
   position: relative;
 }
-.ep-row + .ep-row::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0.75rem;
-  right: 0.75rem;
-  border-top: 1px solid var(--color-line);
-}
 .ep-row[data-next] {
   background: var(--color-raised);
-}
-.ep-row[data-next]::before,
-.ep-row[data-next] + .ep-row::before {
-  border-top-color: transparent;
 }
 .ep-row-art {
   aspect-ratio: 16 / 9;
@@ -5619,6 +6345,49 @@ svg.ph {
 }
 .ep-row-main {
   min-width: 0;
+}
+/* 0.213.0 (mockup 57, partials/episode_blank_tile.html): an episode without a picture of its own.
+   The show's wide picture, blurred and darkened the same for every show (a white picture ends up
+   #575757), scaled up so the blur's soft edge stays outside; or nothing, on the grey tile. The air
+   date or the episode number in white on top, sized by the tile's own width (small tiles too). */
+.ep-blank {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: inherit;
+  container-type: inline-size;
+  color: rgb(var(--white-rgb));
+  pointer-events: none;
+}
+.ep-blank > img.ep-blank-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(6px) brightness(0.34) saturate(0.85);
+  transform: scale(1.18);
+  opacity: 1;
+}
+.ep-blank-text {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  text-align: center;
+}
+.ep-blank-month {
+  font-size: clamp(0.625rem, 9cqi, 0.9375rem);
+  font-weight: 500;
+  margin-bottom: 0.2em;
+}
+.ep-blank-big {
+  font-size: clamp(0.9375rem, 21cqi, 2.25rem);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .ep-row-name {
   font-size: 1rem;
@@ -5751,10 +6520,10 @@ svg.ph {
     overflow: hidden;
   }
 }
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
   .ep-check { transition: none; }
   .ep-check:active { transform: none; }
-}
+}}
 
 /* Season picker (season_cards.html): head row with the season summary and
    the "Mark season watched" pill, then one tile per season. */
@@ -5982,9 +6751,9 @@ svg.ph {
     width: 8.5rem;
   }
 }
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
   .season-pill, .season-pill-chev, .season-tile, .season-arrow { transition: none; }
-}
+}}
 /* "Blur unwatched episodes" (Settings > Appearance): the still of an episode
    the profile hasn't watched yet. Scaled up a little so the blur doesn't
    leave a soft edge inside the clipped frame; an episode-list thumbnail
@@ -6268,10 +7037,10 @@ select:not(:disabled) {
    per-template, gated behind body[data-animations="on"] (rendered server-
    side in base.html straight from the profile field via
    tracker/context_processors.py's active_profile - no JS reads or toggles
-   the setting itself). The prefers-reduced-motion media query wraps the
-   attribute selector, not the other way around, so a reduced-motion OS
-   setting always wins regardless of what the profile toggle says - the one
-   hard accessibility rule here.
+   the setting itself). Since 0.213.0 the switch decides alone: with it
+   on, the animations play even when the OS asks for reduced motion (the
+   switch is off by default, so turning it on is the person's own choice);
+   with it off, the OS reduced-motion rules still apply.
 
    "Off" (the default) is meant to be genuinely off, not just fast: every
    rule below only ever adds a `transition` to a state change that already
@@ -6283,7 +7052,7 @@ select:not(:disabled) {
    120ms, --motion-menu 180ms, --motion-sheet 220ms), ease/ease-out only,
    opacity/transform only - no bounce, no scale past a couple percent,
    nothing that calls attention to itself. */
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   /* 0.211.0: a season or tab change keeps the old content until the new
      one is there, then fades the new one in (static/js/actions.js adds
      the class). Nothing waits for it. */
@@ -6347,7 +7116,7 @@ select:not(:disabled) {
   body[data-animations="on"] .notification-row {
     transition: background-color var(--motion-menu) ease, border-color var(--motion-menu) ease;
   }
-}
+
 
 .spool-popover {
   opacity: 0;
@@ -6501,6 +7270,10 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   .day-head {
     position: static;
   }
+  /* The bar scrolls away here: no blur layer behind it (0.213.0). */
+  .top-veil {
+    display: none;
+  }
 }
 
 /* Focus rings inside clipping containers (tab strips, sideways rows, the
@@ -6579,7 +7352,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   .skel-chips > .skel:nth-child(4n + 2) { width: 6.25rem; }
   .skel-chips > .skel:nth-child(5n + 3) { width: 5.5rem; }
 }
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   .skel::after {
     content: "";
     position: absolute;
@@ -6593,7 +7366,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
     );
     animation: skel-sweep 2.4s ease-in-out infinite;
   }
-}
+
 @keyframes skel-sweep {
   to {
     transform: translateX(100%);
@@ -6645,11 +7418,11 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .dock-tab:focus-visible {
   outline-offset: -2px;
 }
-@media (prefers-reduced-motion: no-preference) {
+/* (motion: the Animations switch decides, 0.213.0) */
   body[data-animations="on"] .dock-tab {
     transition: background-color var(--motion-menu) ease, color var(--motion-menu) ease;
   }
-}
+
 
 /* Settings > Logs: a nightly job with no log entry - hatched and muted so a
    gap in the run reads as a gap, not as a row that happens to be quiet. */
@@ -10228,13 +11001,13 @@ html[data-theme] {
     align-items: flex-end;
     opacity: 0;
     visibility: hidden;
-    transition: opacity var(--motion-menu) ease, visibility var(--motion-menu);
+    transition: opacity var(--motion-slide) ease, visibility var(--motion-slide);
   }
   .discover-hero-slide[data-active] {
     opacity: 1;
     visibility: visible;
   }
-  /* A slide fading out (still visible for 400ms) or hidden can't be clicked. */
+  /* A slide fading out (still visible for 600ms) or hidden can't be clicked. */
   .discover-hero-slide:not([data-active]) {
     pointer-events: none;
   }
@@ -10249,6 +11022,25 @@ html[data-theme] {
     object-fit: cover;
     object-position: center 20%;
   }
+  /* 0.213.0, wide screens: the backdrop runs on further below the hero
+     (12rem, was 6rem), behind the toolbar and the top of the poster grid,
+     so its fade has no visible bottom edge. And it is never wider than its
+     own 16:9 shape at that height: on a very wide screen it used to fill
+     the whole width and was cut to a thin, zoomed-in band; now it keeps
+     its whole height, sits on the right, and fades out on its left edge
+     into the dark side where the text is. Up to about 1600px wide it
+     still fills the width. */
+  @media (min-width: 64rem) {
+    .discover-hero {
+      --hero-bleed: 12rem;
+    }
+    .discover-hero-art {
+      left: auto;
+      right: 0;
+      width: min(100%, calc((clamp(560px, 76vh, 768px) + var(--hero-bleed)) * 16 / 9));
+      mask-image: linear-gradient(to right, transparent 0, black 16rem);
+    }
+  }
   /* Dark from the left so the text reads over any backdrop, dark at the top
      for the page title, and fading into the page background below. ::after
      so it paints over the picture (both z-index 0, in page order). */
@@ -10258,7 +11050,7 @@ html[data-theme] {
     z-index: 0;
     inset: 0 0 calc(-1 * var(--hero-bleed));
     background:
-      linear-gradient(to bottom, rgb(var(--scrim-rgb) / 0.45) 0%, rgb(var(--scrim-rgb) / 0) 22%, rgb(var(--scrim-rgb) / 0) 62%, var(--color-base-100) 100%),
+      linear-gradient(to bottom, rgb(var(--scrim-rgb) / 0.45) 0%, rgb(var(--scrim-rgb) / 0) 22%, transparent 45%, color-mix(in srgb, var(--color-base-100) 4%, transparent) 52%, color-mix(in srgb, var(--color-base-100) 13%, transparent) 59%, color-mix(in srgb, var(--color-base-100) 28%, transparent) 66%, color-mix(in srgb, var(--color-base-100) 48%, transparent) 73%, color-mix(in srgb, var(--color-base-100) 68%, transparent) 79%, color-mix(in srgb, var(--color-base-100) 85%, transparent) 85%, color-mix(in srgb, var(--color-base-100) 96%, transparent) 90%, var(--color-base-100) 94%, var(--color-base-100) 100%),
       linear-gradient(to right, rgb(var(--scrim-rgb) / 0.92) 0%, rgb(var(--scrim-rgb) / 0.7) 36%, rgb(var(--scrim-rgb) / 0.1) 100%);
   }
   .discover-hero-body {
@@ -10292,29 +11084,6 @@ html[data-theme] {
     background: var(--color-base-content);
   }
 
-  /* Mockup 04: the title's own poster, bottom right of the hero (wide
-     screens only). Decorative - the View details button is the link. */
-  .discover-hero-poster {
-    display: none;
-  }
-  @media (min-width: 1024px) {
-    .discover-hero-poster {
-      display: block;
-      position: absolute;
-      right: 2.5rem;
-      bottom: 3.5rem;
-      width: 14rem;
-      aspect-ratio: 2 / 3;
-      border-radius: 11px;
-      overflow: hidden;
-      box-shadow: 0 1.5rem 3rem rgb(var(--scrim-rgb) / 0.6);
-    }
-    .discover-hero-poster img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-  }
   .discover-hero .dash-hero-title {
     font-size: clamp(2rem, 4.5vw, 3.5rem);
   }
@@ -10463,11 +11232,11 @@ html[data-theme] {
       grid-auto-columns: 78%;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .shelf-card img {
       transition: none;
     }
-  }
+  }}
 
   /* The results sit in one surface tile, six posters across. */
   .discover-panel {
@@ -10495,18 +11264,33 @@ html[data-theme] {
       gap: 1.75rem 1rem;
     }
   }
+  /* 0.213.0 (mockup 55): Movies/TV/Anime results, 8 across when each can be
+     at least 148px wide, never more than 8, fewer on smaller windows (about
+     220px each on a 1920px page). Phones: always 3 (the 100px rule above
+     gave only 2 on a 360px phone). */
+  .discover-panel .discover-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   @media (min-width: 640px) {
     .discover-panel .discover-grid {
-      grid-template-columns: repeat(auto-fill, minmax(max(140px, calc((100% - 5 * 1.125rem) / 6)), 1fr));
-      gap: 1.5rem 1.125rem;
+      grid-template-columns: repeat(auto-fill, minmax(max(148px, calc((100% - 7 * 0.875rem) / 8)), 1fr));
+      gap: 1.5rem 0.875rem;
     }
   }
-  /* Full title, up to two lines, never an ellipsis. */
+  /* Full title, up to two lines. */
   .discover-tile .media-title {
     white-space: normal;
     overflow: visible;
     text-overflow: clip;
     overflow-wrap: anywhere;
+  }
+  .discover-panel .discover-tile .media-title {
+    font-size: 0.875rem;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
 }
 
@@ -11823,19 +12607,86 @@ body:has([data-hero-mark]) #main {
     pointer-events: auto;
   }
 }
-@media (hover: hover) and (prefers-reduced-motion: reduce) {
+@media (hover: hover) and (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
   .dash-tonight .sch-tonight-row:has(.sch-watchers) > .flex-col {
     transition: none;
   }
-}
+}}
 @layer components {
+  /* 0.213.0: the hero turns through up to five Continue watching items
+     (dashboard_top.html). Every slide sits in the same grid cell, so the
+     hero is as tall as its tallest slide and nothing below it moves when
+     the slide changes. Taller than before on wide screens (50rem, was 43). */
   .dash-hero {
     position: relative;
+    display: grid;
+    /* minmax(0, ...): a long episode name (nowrap) must not widen the slides past the screen. */
+    grid-template-columns: minmax(0, 1fr);
     min-height: 43rem;
-    padding-top: 7.5rem;
-    padding-bottom: 2.5rem;
+  }
+  @media (min-width: 1024px) {
+    .dash-hero {
+      min-height: 50rem;
+    }
+  }
+  .dash-hero-slide {
+    grid-area: 1 / 1;
+    position: relative;
     display: flex;
     align-items: flex-end;
+    padding-top: 7.5rem;
+    padding-bottom: 2.5rem;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity var(--motion-slide) ease, visibility var(--motion-slide);
+  }
+  .dash-hero-slide[data-active] {
+    opacity: 1;
+    visibility: visible;
+  }
+  .dash-hero-slide:not([data-active]) {
+    pointer-events: none;
+  }
+  /* Room under the buttons for the slide dashes. */
+  .dash-hero:has(.dash-hero-dashes) .dash-hero-slide {
+    padding-bottom: 3.75rem;
+  }
+  .dash-hero-dashes {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0.25rem;
+    z-index: 2;
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.25rem;
+  }
+  /* The title page's transparent logo in place of the text title: one
+     fixed box per screen size, and the logo is scaled up or down to fill
+     it (contain), so a small logo file reads as big as a large one. A
+     square logo fills the height, a very wide one the width. */
+  .dash-hero-title.has-logo a {
+    display: block;
+    width: min(100%, 20rem);
+    height: 6.5rem;
+  }
+  @media (min-width: 640px) {
+    .dash-hero-title.has-logo a {
+      width: min(100%, 26rem);
+      height: 8.5rem;
+    }
+  }
+  @media (min-width: 1024px) {
+    .dash-hero-title.has-logo a {
+      width: min(100%, 32rem);
+      height: 10rem;
+    }
+  }
+  .dash-hero-logo {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    object-position: left bottom;
+    filter: drop-shadow(0 6px 28px rgb(var(--scrim-rgb) / 0.55));
   }
   /* Dark until the art arrives, so the title and buttons read from the first paint. */
   .dash-hero-art {
@@ -11857,8 +12708,18 @@ body:has([data-hero-mark]) #main {
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(to top, var(--color-base-100) 0%, rgb(var(--scrim-rgb) / 0.55) 30%, rgb(var(--scrim-rgb) / 0) 60%),
+      linear-gradient(to top, var(--color-base-100) 0%, var(--color-base-100) 12%, color-mix(in srgb, var(--color-base-100) 97%, transparent) 17%, color-mix(in srgb, var(--color-base-100) 90%, transparent) 23%, color-mix(in srgb, var(--color-base-100) 78%, transparent) 30%, color-mix(in srgb, var(--color-base-100) 61%, transparent) 38%, color-mix(in srgb, var(--color-base-100) 42%, transparent) 46%, color-mix(in srgb, var(--color-base-100) 25%, transparent) 54%, color-mix(in srgb, var(--color-base-100) 12%, transparent) 62%, color-mix(in srgb, var(--color-base-100) 4%, transparent) 70%, transparent 78%),
       linear-gradient(to right, rgb(var(--scrim-rgb) / 0.85) 0%, rgb(var(--scrim-rgb) / 0.6) 35%, rgb(var(--scrim-rgb) / 0) 70%);
+  }
+  /* 0.213.0: on wide screens the picture runs on 14rem below the hero (was
+     6rem), behind the Continue watching row, and fades into the page on an
+     eased curve (above) instead of a straight ramp, and its last stretch is
+     solid page colour, so where it ends never reads as a line, however
+     bright the picture is at the bottom. */
+  @media (min-width: 1024px) {
+    .dash-hero {
+      --hero-bleed: 14rem;
+    }
   }
   .dash-hero-body {
     max-width: 38rem;
@@ -12083,14 +12944,14 @@ body:has([data-hero-mark]) #main {
     border-radius: 0 2px 2px 0;
     pointer-events: none;
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .dash-continue .cw-foot,
     .dash-continue .cw-text,
     .cw-mark,
     .cw-act {
       transition: none;
     }
-  }
+  }}
   @media (max-width: 79.99rem) {
     .dash-continue {
       grid-auto-columns: calc((100% - 3 * 1rem) / 4);
@@ -13069,7 +13930,8 @@ html.sq-lock {
    relative, later in the page) draws over that faded part. While a menu
    in the hero is open (its button says aria-expanded="true"), only the
    content comes forward, above the tabs and tiles that follow and still
-   under the header (z 30) - never the picture, which would cover the
+   under the header (z 30), above the blur layer (25) and pinned tabs (27)
+   - never the picture, which would cover the
    start of the page (0.210.2). Panels stay where they are in the page, so
    their htmx events, inherited hx-* attributes and the tab order keep
    working. */
@@ -13079,7 +13941,7 @@ html.sq-lock {
     z-index: 1;
   }
   :is(.tl-hero-inner, .dash-hero-inner, .pf-hero-body, .discover-hero-body, .err-hero-inner):has([aria-expanded="true"]) {
-    z-index: 25;
+    z-index: 28;
   }
 }
 @layer components {
@@ -13458,9 +14320,6 @@ html.sq-lock {
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .tl-tabs.is-stuck {
-    background: var(--color-base-100);
-  }
   .tl-tab-count {
     margin-left: 0.25rem;
     color: var(--color-ink-dim);
@@ -13637,7 +14496,7 @@ html.sq-lock {
   .tl-rate-n[aria-pressed="true"] { background: var(--color-primary); color: var(--color-primary-content); }
   .tl-rate-n:hover { background: var(--color-primary); color: var(--color-primary-content); }
   .tl-rate-n:focus-visible { outline: 2px solid var(--color-base-content); outline-offset: 2px; }
-  @media (prefers-reduced-motion: reduce) { .tl-rate-n { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) { .tl-rate-n { transition: none; } }}
   a.tl-provider.is-link {
     margin: -0.375rem -0.5rem;
     padding: 0.375rem 0.5rem;
@@ -13931,7 +14790,7 @@ html.sq-lock {
     outline: 3px solid var(--color-primary);
     outline-offset: 2px;
   }
-  .ep-cell.is-later .ep-cell-art img {
+  .ep-cell.is-later .ep-cell-art > img {
     opacity: 0.45;
   }
   .ep-cell-check {
@@ -15019,9 +15878,9 @@ html.sq-lock {
     .ta-view { grid-template-columns: 1.75rem minmax(0, 1fr) 2.25rem; gap: 0.75rem; padding-left: 0.5rem; }
     .ta-view .ta-after { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .ta-caret, .ta-bar > span { transition: none; }
-  }
+  }}
 }
 
 /* Title page Activity tab, Household (0.208.2, mockups 47 and 48): a dark
@@ -15102,9 +15961,9 @@ html.sq-lock {
     .tah-bars { height: 1.75rem; }
     .tah-people { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .tah-rec-btn { transition: none; }
-  }
+  }}
 }
 
 /* The Details tile's after-credits note (0.208.2), from TMDB's stinger keywords. */
@@ -15269,7 +16128,7 @@ html.sq-lock {
     .dd-opt { min-height: 3rem; }
     .dp-day { height: 2.75rem; }
   }
-  @media (prefers-reduced-motion: reduce) { .dd-caret { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) { .dd-caret { transition: none; } }}
 }
 
 /* Mockup 49 (request M): the controls drawn to the image. Same layer and
@@ -15503,10 +16362,10 @@ html.sq-lock {
   .cw-skel.is-chips { flex-direction: row; flex-wrap: wrap; gap: 0.75rem; }
   .cw-skel.is-chips > span { width: 8rem; height: 3rem; border-radius: 999px; background: var(--color-raised); animation: cw-pulse 1.4s ease-in-out infinite; }
   @keyframes cw-pulse { 50% { opacity: 0.55; } }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .cw-skel .cw-tile > span, .cw-skel.is-chips > span { animation: none; }
     .cw-fold-chev, .cw-btn { transition: none; }
-  }
+  }}
 
   .cw-state { display: flex; align-items: flex-start; gap: 1.25rem; }
   .cw-state-icon { color: var(--color-ink-dim); padding-top: 0.125rem; flex: none; }
@@ -15565,9 +16424,9 @@ html.sq-lock {
     opacity: 0;
     animation: spool-working-show 0s 150ms forwards, spool-working-spin 0.8s linear infinite;
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {
     .is-working::after { animation: spool-working-show 0s 150ms forwards; }
-  }
+  }}
   body[data-animations="off"] .is-working::after { animation: spool-working-show 0s 150ms forwards; }
 }
 @keyframes spool-working-hide { to { color: transparent; } }

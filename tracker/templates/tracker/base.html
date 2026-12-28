@@ -77,19 +77,38 @@
   {# 0.211.0: the last change this page knows about (tracker/live.py). A page shown again from the browser's cache with an older one refreshes its data (static/js/live.js). #}
   <meta name="spool-rev" content="{{ request.COOKIES.spool_rev|default:'' }}">
   <script>
-    // Hero pages (partials/hero_mark.html): the header floats over the artwork, then takes the
-    // page colour once the hero has scrolled up under it. Looked up afresh every time, because
-    // a boosted navigation, back/forward or a hero that loads later replaces both the header
-    // and the hero. On plain pages there is no mark and the header is solid anyway.
+    // The top bar (0.213.0, navbar-blur-prompt.md): it never turns solid. A soft blur behind it
+    // (.top-veil, below the header in base.html) comes in with the scroll: --p goes 0 -> 1 over the
+    // first 260px on pages with a big picture (partials/hero_mark.html), 64px elsewhere, eased, and
+    // back the same way. A row pinned right under the bar (data-stick-bg: the title page tabs)
+    // makes the layer that much taller, so the two read as one piece. Looked up afresh every
+    // frame it runs, because a boosted navigation or back/forward replaces header, layer and hero.
     (function () {
       let queued = false;
       function update() {
         queued = false;
         const header = document.querySelector('.app-header');
-        if (!header) return;
+        const veil = document.querySelector('.top-veil');
+        if (!header || !veil) return;
         const mark = document.querySelector('[data-hero-mark]');
-        const hero = mark && mark.parentElement;
-        header.classList.toggle('is-solid', !!hero && hero.getBoundingClientRect().bottom <= header.offsetHeight);
+        const span = mark ? 260 : 64;
+        const t = Math.min(1, Math.max(0, scrollY / span));
+        const p = t * t * (3 - 2 * t);
+        const bar = header.offsetHeight;
+        let pinned = 0;
+        document.querySelectorAll('[data-stick-bg]').forEach((row) => {
+          const style = getComputedStyle(row);
+          if (style.position !== 'sticky') return;
+          const r = row.getBoundingClientRect();
+          if (r.height && r.top <= (parseFloat(style.top) || 0) + 0.5) pinned = Math.max(pinned, r.bottom - bar);
+        });
+        veil.style.setProperty('--p', p.toFixed(3));
+        veil.style.setProperty('--veil-bar', bar + 'px');
+        veil.style.setProperty('--veil-pinned', Math.max(0, Math.round(pinned)) + 'px');
+        veil.classList.toggle('is-off', p === 0);
+        // With "reduce transparency" the bar is solid as before 0.213.0: once the hero has scrolled
+        // up under it, at once on pages without one.
+        veil.classList.toggle('is-solid', !mark || mark.parentElement.getBoundingClientRect().bottom <= bar);
       }
       function schedule() { if (!queued) { queued = true; requestAnimationFrame(update); } }
       window.addEventListener('scroll', schedule, { passive: true });
@@ -112,6 +131,8 @@
   <script defer src="{% static 'js/live.js' %}"></script>
   <script defer src="{% static 'js/actions.js' %}"></script>
   <script defer src="{% static 'js/history-groups.js' %}"></script>
+  <script defer src="{% static 'js/discover_hero.js' %}"></script>
+  <script defer src="{% static 'js/nav_pill.js' %}"></script>
   <script defer src="{% static 'vendor/alpine-focus.js' %}"></script>
   <script defer src="{% static 'vendor/alpinejs.js' %}"></script>
   <script>
@@ -179,7 +200,17 @@
         }, 150);
       };
 
-      const isPolling = (e) => /every/.test(e.detail.elt?.getAttribute('hx-trigger') || '');
+      // 0.213.0: also quiet for what nobody pressed - a hover warming the top bar's menu counts, a part
+      // of the page loading itself (load / intersect / revealed, with its own placeholder): the bar is
+      // for what you asked for (a click, a form, a page), not for the page's own background work.
+      // (The old check here held two raw backspace characters where \b was meant, so it never matched.)
+      const isPolling = (e) => {
+        const trigger = e.detail.elt?.getAttribute('hx-trigger') || '';
+        if (/\bevery\b/.test(trigger)) return true;
+        const ev = e.detail.requestConfig?.triggeringEvent;
+        if (ev) return /^(pointerenter|mouseenter|mouseover|intersect|revealed|load)$/.test(ev.type);
+        return /(^|[\s,])(load|intersect|revealed)\b/.test(trigger);
+      };
 
       document.addEventListener('htmx:beforeRequest', (e) => {
         if (isPolling(e)) return;
@@ -301,7 +332,13 @@
         openTile = tile;
       });
     }
-    document.addEventListener('focusin', (e) => tileFromEvent(e)?.classList.add('tile-focus'));
+    // On a touch screen a tap focuses what it hits (the poster's link, a button) and that focus would keep
+    // the buttons up after a tap elsewhere: there only keyboard focus counts (0.213.0).
+    const touchOnly = window.matchMedia('(hover: none)').matches;
+    document.addEventListener('focusin', (e) => {
+      if (touchOnly && !e.target.matches(':focus-visible')) return;
+      tileFromEvent(e)?.classList.add('tile-focus');
+    });
     document.addEventListener('focusout', (e) => enteredTile(e)?.classList.remove('tile-focus'));
     // Owning the trigger as a plain class (instead of leaving it to
     // :hover/:focus-within) is what makes the restore fix trivial and
@@ -366,7 +403,22 @@
     // wider than the caller's figure, and the bottom edge is the phone dock
     // bar's top while that bar shows (it sits over the bottom of the screen).
     // When neither side has room the panel takes the roomier side and scrolls.
+    // 0.213.0: the poster menus are popover="manual" panels, shown in the
+    // browser's top layer while their Alpine `open` is true (x-effect on the
+    // panel). The poster art is a size container (app.css), and a container
+    // would otherwise be the panel's containing block: the menu would be
+    // clipped by a scrolling row and covered by the next poster. The panel
+    // stays where it is in the DOM, so htmx targets and click-outside work
+    // as before. Without popover support it stays a plain fixed panel.
+    window.syncPopover = (panel, open) => {
+      if (!panel || typeof panel.showPopover !== 'function') return;
+      try {
+        if (open && !panel.matches(':popover-open')) panel.showPopover();
+        else if (!open && panel.matches(':popover-open')) panel.hidePopover();
+      } catch (e) { /* already in that state, or no longer in the page */ }
+    };
     window.positionPopover = (button, panel, width, preferAbove = false, align = 'left') => {
+      if (panel.hasAttribute('popover')) window.syncPopover(panel, true);
       const margin = 8;
       const rect = button.getBoundingClientRect();
       panel.style.maxHeight = '';
@@ -394,6 +446,22 @@
       } else {
         panel.style.top = (rect.bottom + 6) + 'px';
         panel.style.bottom = 'auto';
+      }
+      // A containing block other than the screen (an ancestor with
+      // containment or a transform, where the top layer isn't there): move
+      // the panel by however far it landed from where it was meant to be.
+      const want = panel.getBoundingClientRect();
+      const left = parseFloat(panel.style.left);
+      const dx = want.left - left;
+      if (Math.abs(dx) > 0.5) panel.style.left = (left - dx) + 'px';
+      if (panel.style.top !== 'auto') {
+        const top = parseFloat(panel.style.top);
+        const dy = want.top - top;
+        if (Math.abs(dy) > 0.5) panel.style.top = (top - dy) + 'px';
+      } else {
+        const bottom = parseFloat(panel.style.bottom);
+        const dy = (window.innerHeight - want.bottom) - bottom;
+        if (Math.abs(dy) > 0.5) panel.style.bottom = (bottom - dy) + 'px';
       }
     };
     // Filters popovers stay put on screen while the page scrolls (they are
@@ -583,6 +651,8 @@
     x-effect="document.body.classList.toggle('overflow-hidden', bottomSheetOpen)"
   >
     <div class="app-content">
+      {# 0.213.0 (navbar-blur-prompt.md): the soft blur behind the top bar, coming in with the scroll (base.html's header script sets --p). #}
+      <div class="top-veil" aria-hidden="true"><i></i><i></i><i></i></div>
       {% include "tracker/partials/topbar.html" %}
       <main id="main" tabindex="-1" class="page flex-1 focus:outline-none pt-6 sm:pt-8 lg:pt-[1.875rem] pb-14 lg:pb-20">
         {% if active_profile %}{% sync_failure_banners active_profile %}{% endif %}

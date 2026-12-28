@@ -1,6 +1,6 @@
 {% load icons %}
 {# context: media_type (str), tmdb_id (int), name (str, optional) - a not-yet-tracked preview title, always renders the unwatched state (see title_preview_mark_watched). Once the popover's own POST materializes the Title, the server's HX-Request response swaps in poster_card_watched_button.html's own (differently-shaped) "already watched" markup in its place - see title_preview_mark_watched's own docstring. #}
-<div class="relative flex-1" id="watched-btn-preview-{{ media_type }}-{{ tmdb_id }}" x-data="{
+<div class="relative flex-1 pa-w" id="watched-btn-preview-{{ media_type }}-{{ tmdb_id }}" x-data="{
   open: false,
   showCustom: false,
   togglePanel(button) {
@@ -15,13 +15,13 @@
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    title="Mark as watched" aria-label="Mark as watched"
-    class="w-full h-8 rounded-md flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10"
-  >{% icon "check" "w-4 h-4" %}</button>
+    aria-label="Mark watched" data-tip="Mark watched" data-state="none" data-count="0" data-media="{{ media_type }}"
+    class="pa-btn pa-watch w-full h-8 rounded-md flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10"
+  >{% poster_action_icons "watch" %}<span class="pa-label">Mark watched</span></button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
-    class="first-watch-panel fixed z-50 w-72 menu-surface p-2"
+    popover="manual" x-effect="syncPopover($el, open)" class="first-watch-panel fixed z-50 w-72 menu-surface p-2"
   >
     {% url 'title_preview_mark_watched' media_type tmdb_id as mark_watched_url %}
     {% include "tracker/partials/first_watch_menu_panel.html" with mark_watched_url=mark_watched_url name=name %}

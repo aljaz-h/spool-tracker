@@ -155,7 +155,8 @@ class BrowserLayoutTests(_BrowserCase):
     def _header(self, page):
         return page.evaluate("""() => { const h = document.querySelector('.app-header');
             const r = h.getBoundingClientRect(); const cs = getComputedStyle(h);
-            return {position: cs.position, bottom: r.bottom, solid: h.classList.contains('is-solid'),
+            const v = document.querySelector('.top-veil');
+            return {position: cs.position, bottom: r.bottom, veil: v && !v.classList.contains('is-off') ? parseFloat(v.style.getPropertyValue('--p')) : 0,
                     hero: !!document.querySelector('[data-hero-mark]'), bg: cs.backgroundColor}; }""")
 
     def _first_content_top(self, page):
@@ -173,7 +174,7 @@ class BrowserLayoutTests(_BrowserCase):
                 head = self._header(page)
                 self.assertTrue(head["hero"])
                 self.assertEqual(head["position"], "fixed")
-                self.assertFalse(head["solid"])
+                self.assertEqual(head["veil"], 0)
 
                 # Hero -> plain page by a boosted click: the header is back in the flow.
                 self._boost_to(page, "/history/")
@@ -192,16 +193,16 @@ class BrowserLayoutTests(_BrowserCase):
                 self.assertNotEqual(head["position"], "fixed")
                 self.assertGreaterEqual(self._first_content_top(page), head["bottom"] - 1)
 
-                # Plain -> hero again, then scrolled past the hero: a solid header.
+                # Plain -> hero again, then scrolled past the hero: the blur behind the bar is fully in
+                # (0.213.0: the bar itself no longer turns solid).
                 self._boost_to(page, f"/titles/{self.show.pk}/")
                 self.assertEqual(self._header(page)["position"], "fixed")
                 page.evaluate("() => { document.body.style.minHeight = '4000px'; window.scrollTo(0, 3000); }")
                 page.wait_for_timeout(300)
                 head = self._header(page)
-                self.assertTrue(head["solid"])
-                self.assertNotEqual(head["bg"], "rgba(0, 0, 0, 0)")
+                self.assertEqual(head["veil"], 1)
                 page.evaluate("() => window.scrollTo(0, 0)"); page.wait_for_timeout(300)
-                self.assertFalse(self._header(page)["solid"])
+                self.assertEqual(self._header(page)["veil"], 0)
 
     def test_stats_bars_share_a_baseline_scale_with_their_values_and_fill_the_tile(self):
         # Plays spread over hours and days so every chart has bars of different heights.
@@ -498,6 +499,125 @@ class BrowserLayoutTests(_BrowserCase):
             with self.subTest(width=width):
                 page = self._page(width=width, height=height)
                 self._check_hero_menus(page, "/", ".dash-hero", "#dash-top ~ :not(script, style)", 0)
+
+    def _carousel_day(self):
+        # Three shows in Continue watching, newest first: a small 120x40
+        # logo, a wide 600x40 logo, and none (the text title).
+        shows = []
+        for n, (name, logo) in enumerate((("Kestrel Point", "small"), ("Harbour Light", "wide"), ("Crystal Depths", ""))):
+            title = self.show if n == 0 else Title.objects.create(media_type=MediaType.TV, name=name, year=2024)
+            ep1 = Episode.objects.create(title=title, season=1, episode=1, runtime_minutes=40)
+            # The second show's next episode has a very long name (it must not widen the hero on a phone).
+            Episode.objects.create(title=title, season=1, episode=2, runtime_minutes=40,
+                                   name="The Extraordinarily Long Night Before The Lighthouse Keeper Finally Came Home Again" if n == 1 else "")
+            when = timezone.now() - timedelta(days=1 + n)
+            WatchEvent.objects.create(profile=self.profile, title=title, episode=ep1, watched_at=when)
+            TitleFanartCache.objects.create(
+                title=title, backdrop_url=f"https://example.invalid/{n}.jpg", fetch_attempted=True,
+                clearlogo_url=f"https://example.invalid/logo-{logo}.svg" if logo else "")
+            WatchProgress.objects.create(profile=self.profile, title=title, current_episode=ep1,
+                                         status=WatchProgress.Status.WATCHING, last_activity_at=when)
+            shows.append(title)
+        return shows
+
+    @staticmethod
+    def _svg_route(svg):
+        return lambda route: route.fulfill(status=200, content_type="image/svg+xml", body=svg)
+
+    def _carousel_page(self, width, height):
+        page = self._page(width=width, height=height)
+        sizes = {"small": (120, 40), "wide": (600, 40)}
+        for key, (w, h) in sizes.items():
+            svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="{w}" height="{h}" fill="#e8b64c"/></svg>'
+            page.route(f"https://example.invalid/logo-{key}.svg", self._svg_route(svg))
+        page.clock.install()
+        page.goto(f"{self.live_server_url}/", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        return page
+
+    _SLIDES = """() => [...document.querySelectorAll('.dash-hero-slide')].map(s => {
+        const logo = s.querySelector('.dash-hero-logo'); const box = logo && logo.getBoundingClientRect();
+        const cs = logo && getComputedStyle(logo);
+        return {active: s.hasAttribute('data-active'), inert: s.inert, opacity: getComputedStyle(s).opacity,
+                name: s.querySelector('.dash-hero-title').textContent.trim() || (logo && logo.alt),
+                logo: logo ? {w: Math.round(box.width), h: Math.round(box.height), fit: cs.objectFit, loaded: logo.naturalWidth,
+                              nw: logo.naturalWidth, nh: logo.naturalHeight} : null}; })"""
+
+    def test_home_hero_turns_through_continue_watching_with_logos_that_fill_one_box(self):
+        self._carousel_day()
+        for width, height, box_w, box_h in ((1440, 900, 512, 160), (390, 844, 320, 104)):
+            with self.subTest(width=width):
+                page = self._carousel_page(width, height)
+                slides = page.evaluate(self._SLIDES)
+                self.assertEqual([s["name"] for s in slides], ["Kestrel Point", "Harbour Light", "Crystal Depths"])
+                self.assertEqual([s["active"] for s in slides], [True, False, False])
+                self.assertEqual([s["inert"] for s in slides], [False, True, True])
+                # Both logos sit in the same fixed box and fill it: the small
+                # 120x40 file is drawn three times bigger or more.
+                for s in slides[:2]:
+                    self.assertEqual((s["logo"]["w"], s["logo"]["h"]), (box_w, box_h), s)
+                    self.assertEqual(s["logo"]["fit"], "contain", s)
+                small = slides[0]["logo"]
+                self.assertEqual((small["nw"], small["nh"]), (120, 40))
+                self.assertGreaterEqual(min(box_w / 120, box_h / 40), 2.6)
+                self.assertIsNone(slides[2]["logo"])
+                hero = page.evaluate("""() => { const h = document.querySelector('.dash-hero').getBoundingClientRect();
+                    const dashes = document.querySelector('.dash-hero-dashes').getBoundingClientRect();
+                    const btns = [...document.querySelectorAll('.dash-hero-slide[data-active] .dash-hero-actions .btn')].map(b => b.getBoundingClientRect());
+                    const hit = btns.some(b => b.left < dashes.right && b.right > dashes.left && b.top < dashes.bottom && b.bottom > dashes.top);
+                    const dashBtns = [...document.querySelectorAll('.dash-hero-dashes button')];
+                    return {h: Math.round(h.height), hit, dashes: dashBtns.length, dashH: Math.round(dashBtns[0].getBoundingClientRect().height),
+                            scroll: document.documentElement.scrollWidth, vw: innerWidth}; }""")
+                self.assertGreaterEqual(hero["h"], 800 if width >= 1024 else 688, hero)
+                self.assertFalse(hero["hit"], hero)
+                self.assertEqual(hero["dashes"], 3)
+                self.assertEqual(hero["dashH"], 44)
+                self.assertLessEqual(hero["scroll"], hero["vw"])
+                # Eight seconds later the next show is shown; Tab can't reach the others.
+                page.clock.run_for(8100)
+                page.wait_for_timeout(400)
+                slides = page.evaluate(self._SLIDES)
+                self.assertEqual([s["active"] for s in slides], [False, True, False])
+                self.assertEqual([s["inert"] for s in slides], [True, False, True])
+                self.assertEqual(slides[1]["opacity"], "1")
+                # A dash picks a slide.
+                page.click(".dash-hero-dashes button:nth-child(3)")
+                page.wait_for_timeout(400)
+                self.assertEqual([s["active"] for s in page.evaluate(self._SLIDES)], [False, False, True])
+                art = page.evaluate("() => [...document.querySelectorAll('.dash-hero-art img')].map(i => i.getAttribute('src') ? 1 : 0)")
+                self.assertEqual(art, [1, 1, 1])
+                # The pointer stays on the hero after the dash: it doesn't turn, however long.
+                page.clock.run_for(20000)
+                page.wait_for_timeout(300)
+                self.assertEqual([s["active"] for s in page.evaluate(self._SLIDES)], [False, False, True])
+                # Once the pointer and focus have left, it turns again.
+                page.mouse.move(width // 2, 2)  # the header, outside the hero (its picture fades on below it)
+                page.evaluate("() => document.activeElement && document.activeElement.blur()")
+                page.clock.run_for(8100)
+                page.wait_for_timeout(400)
+                self.assertEqual([s["active"] for s in page.evaluate(self._SLIDES)], [True, False, False])
+
+    def test_a_long_episode_name_never_widens_the_home_hero_on_a_phone(self):
+        self._carousel_day()
+        for width in (390, 360):
+            with self.subTest(width=width):
+                page = self._carousel_page(width, 800)
+                got = page.evaluate("""() => ({vw: document.documentElement.clientWidth,
+                    slides: [...document.querySelectorAll('.dash-hero-slide')].map(s => Math.round(s.getBoundingClientRect().width)),
+                    bodies: [...document.querySelectorAll('.dash-hero-body')].map(b => Math.round(b.getBoundingClientRect().right)),
+                    ep: document.querySelectorAll('.dash-hero-next-ep')[1].textContent})""")
+                self.assertIn("Lighthouse Keeper", got["ep"])
+                for w in got["slides"]:
+                    self.assertLessEqual(w, got["vw"], got)
+                for right in got["bodies"]:
+                    self.assertLessEqual(right, got["vw"], got)
+
+    def test_desktop_wordmark_is_smaller(self):
+        page = self._page(width=1440, height=900)
+        page.goto(f"{self.live_server_url}/", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        size = page.evaluate("() => getComputedStyle(document.querySelector('.app-wordmark')).fontSize")
+        self.assertEqual(size, "36.6px")
 
     _ROW = """() => { const row = document.querySelector('.tl-acts .atile-row'); const rr = row.getBoundingClientRect();
         const items = [...row.querySelectorAll('button')].filter(b => b.offsetParent).map(b => { const r = b.getBoundingClientRect();
@@ -1290,7 +1410,8 @@ class CalmTransitionsBrowserTests(_LiveCase):
         self.assertFalse(page.evaluate("window.__faded"))
 
     def test_the_animations_switch_and_reduced_motion_stop_every_transition(self):
-        for animations, reduced, expected in (("off", False, "none"), ("on", False, "180"), ("on", True, "none")):
+        # 0.213.0: the switch decides; on, it wins over the OS's reduced motion (it is off by default).
+        for animations, reduced, expected in (("off", False, "none"), ("on", False, "180"), ("on", True, "180"), ("off", True, "none")):
             with self.subTest(animations=animations, reduced=reduced):
                 self.profile.animations_enabled = animations == "on"
                 self.profile.save(update_fields=["animations_enabled"])
@@ -1870,3 +1991,1291 @@ class HistoryGroupsBrowserTests(_LiveCase):
                 self.assertEqual(page.evaluate("() => getComputedStyle(document.getElementById('hist-group-panel')).transitionDuration"), expected)
                 self.assertEqual(page.evaluate("() => getComputedStyle(document.getElementById('hist-group-panel')).transitionProperty"), "opacity")
                 page.context.close()
+
+
+def _fake_results(n, start=1, prefix="Title"):
+    return [
+        {"tmdb_id": i, "media_type": "movie", "name": f"{prefix} {i}", "year": "2024", "genre_ids": [],
+         "poster_url": f"https://image.tmdb.org/t/p/w500/p{i}.jpg", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{i}.jpg",
+         "vote_average": 7.0, "overview": f"Overview {i}."}
+        for i in range(start, start + n)
+    ]
+
+
+def _poster_svg(light):
+    fill = "#f4f1e8" if light else "#0c0c10"
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="500" height="750"><rect width="500" height="750" fill="{fill}"/></svg>'
+
+
+class _DiscoverCase(_BrowserCase):
+    """Movies page with a fake TMDB: discover_by_decades, hero_titles and genres are patched (the live server
+    runs in this process, so the patches reach it); every other TMDB call fails at once, as in all tests.
+    Poster and backdrop files are served by the page's own route, and their URLs are kept in self.images."""
+
+    results = 40
+    hero = 0
+
+    def setUp(self):
+        self.user = User.objects.create_user("discoverer", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Disco")
+        self.client.force_login(self.user)
+        self.page_results = _fake_results(self.results)
+        self.hero_results = [
+            {**r, "runtime_minutes": 100, "trailer_key": "abc"} for r in _fake_results(self.hero, start=901, prefix="Hero")
+        ]
+        for target, value in (
+            ("tracker.integrations.tmdb.discover_by_decades", lambda *a, **k: {"results": [dict(r) for r in self.page_results], "page": k.get("page", 1), "total_pages": 3}),
+            ("tracker.integrations.tmdb.hero_titles", lambda *a, **k: [dict(r) for r in self.hero_results]),
+            ("tracker.integrations.tmdb.genres", lambda *a, **k: []),
+        ):
+            patcher = patch(target, side_effect=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        from django.core.cache import cache
+        cache.clear()
+        self.images = []
+
+    def _discover(self, width=1440, height=900, path="/movies/trending/", light=False, **options):
+        page = self._page(width=width, height=height, **options)
+
+        def serve(route):
+            self.images.append(route.request.url)
+            route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(light))
+        page.route("https://image.tmdb.org/**", serve)
+        page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        page.wait_for_selector(".discover-panel .discover-grid .discover-tile")
+        page.wait_for_timeout(300)
+        return page
+
+
+class DiscoverGridBrowserTests(_DiscoverCase):
+    """0.213.0 part 1 (mockup 55): up to 8 posters across, every result shown, posters sized to the tile."""
+
+    _COLUMNS = """() => { const g = document.querySelector('.discover-panel .discover-grid');
+        const tiles = [...g.querySelectorAll(':scope > .discover-tile')];
+        const top = tiles[0].getBoundingClientRect().top;
+        const first = tiles.filter(t => Math.abs(t.getBoundingClientRect().top - top) < 2);
+        const cs = getComputedStyle(g); const gap = parseFloat(cs.columnGap); const w = g.clientWidth;
+        const track = Math.max(148, (w - 7 * gap) / 8); const expect = Math.min(8, Math.floor((w + gap) / (track + gap)));
+        return {cols: first.length, expect, tileW: Math.round(first[0].getBoundingClientRect().width), shown: tiles.filter(t => t.offsetParent).length,
+                total: tiles.length, gap, rowGap: parseFloat(cs.rowGap), scroll: document.documentElement.scrollWidth, vw: innerWidth,
+                title: getComputedStyle(tiles[0].querySelector('.media-title')).fontSize}; }"""
+
+    def test_columns_at_every_width_and_every_result_shown(self):
+        widths = {640: None, 820: None, 1024: None, 1280: None, 1366: None, 1440: 8, 1920: 8, 2560: 8, 390: 3, 360: 3}
+        for width, fixed in widths.items():
+            with self.subTest(width=width):
+                phone = {"is_mobile": True, "has_touch": True} if width < 640 else {}
+                page = self._discover(width=width, height=900, **phone)
+                got = page.evaluate(self._COLUMNS)
+                self.assertEqual(got["cols"], fixed or got["expect"], got)
+                self.assertLessEqual(got["cols"], 8)
+                self.assertEqual((got["shown"], got["total"]), (40, 40), got)  # a short last row stays
+                self.assertLessEqual(got["scroll"], got["vw"])
+                if width >= 640:
+                    self.assertGreaterEqual(got["tileW"], 148, got)
+                    self.assertEqual((got["gap"], got["rowGap"]), (14.0, 24.0))
+                    self.assertEqual(got["title"], "14px")
+                page.context.close()
+        # On a 1920 window each poster is about 210-225px.
+        page = self._discover(width=1920, height=1000)
+        self.assertTrue(200 <= page.evaluate(self._COLUMNS)["tileW"] <= 230)
+
+    def test_the_skeleton_has_the_same_columns_and_tiles(self):
+        page = self._page(width=1440, height=900)
+        page.route("**/movies/trending/?*_part=grid*", lambda route: None)  # never answers: the skeleton stays
+        page.goto(f"{self.live_server_url}/movies/trending/", wait_until="domcontentloaded")
+        page.wait_for_selector(".discover-panel .discover-grid[aria-busy]")
+        skel = page.evaluate("""() => { const g = document.querySelector('.discover-panel .discover-grid[aria-busy]');
+            const tiles = [...g.children].filter(e => e.getAttribute('aria-hidden') === 'true');
+            const top = tiles[0].getBoundingClientRect().top;
+            return {n: tiles.length, cols: tiles.filter(t => Math.abs(t.getBoundingClientRect().top - top) < 2).length,
+                    w: Math.round(tiles[0].getBoundingClientRect().width)}; }""")
+        self.assertEqual((skel["n"], skel["cols"]), (40, 8), skel)
+        page.unroute("**/movies/trending/?*_part=grid*")
+        page2 = self._discover(width=1440, height=900)
+        real = page2.evaluate(self._COLUMNS)
+        self.assertEqual(skel["w"], real["tileW"])
+
+    def test_first_row_loads_at_once_and_the_poster_file_fits_the_tile(self):
+        cases = ((1440, 1, "w185"), (1440, 2, "w342"), (1920, 1, "w342"), (390, 3, "w342"))
+        for width, dpr, expect in cases:
+            with self.subTest(width=width, dpr=dpr):
+                self.images = []
+                phone = {"is_mobile": True, "has_touch": True} if width < 640 else {}
+                page = self._discover(width=width, height=900, device_scale_factor=dpr, **phone)
+                eager = page.evaluate("() => [...document.querySelectorAll('.discover-panel .discover-tile img')].map(i => i.getAttribute('fetchpriority') === 'high' ? 'eager' : i.loading)")
+                self.assertEqual(eager[:8], ["eager"] * 8)
+                self.assertEqual(set(eager[8:]), {"lazy"})
+                posters = [u for u in self.images if "/p1.jpg" in u]
+                self.assertTrue(posters, self.images[:5])
+                self.assertIn(f"/{expect}/", posters[-1])
+                page.context.close()
+
+
+class PosterButtonsBrowserTests(_DiscoverCase):
+    """0.213.0 part 2 (mockup 54): the buttons on a poster follow the poster's own width (a container query on
+    .media-card-art). Eight tiles in every state, tracked and not, at widths from a phone's 90px to 250px."""
+
+    results = 9
+    # Index in the grid -> what the tile is. Tracked tiles get a Title matched by its TMDB id.
+    CASES = [
+        "untracked", "on_list", "watched_on_list", "watched_3", "watching", "unreleased", "unreleased_on_list",
+        "watched_12", "unreleased_watched",
+    ]
+
+    def setUp(self):
+        super().setUp()
+        future = (timezone.localdate() + timedelta(days=40)).isoformat()
+        self.page_results[3]["media_type"] = "movie"
+        self.page_results[4]["media_type"] = "tv"
+        for i in (5, 6, 8):
+            self.page_results[i]["release_date"] = future
+        self.page_results[5]["name"] = "A Long Upcoming Film Name"
+        lst = WatchList.objects.create(profile=self.profile, name="Weekend")
+        lst2 = WatchList.objects.create(profile=self.profile, name="Later")
+        now = timezone.now()
+        for i, case in enumerate(self.CASES):
+            if case in ("untracked", "unreleased"):
+                continue
+            r = self.page_results[i]
+            kind = "tv" if r["media_type"] == "tv" else "movie"
+            title = Title.objects.create(
+                media_type=MediaType.TV if kind == "tv" else MediaType.MOVIE, name=r["name"], year=2024,
+                external_ids={"tmdb": str(r["tmdb_id"]), "tmdb_kind": kind},
+            )
+            plays = {"watched_on_list": 1, "watched_3": 3, "watching": 1, "watched_12": 12, "unreleased_watched": 1}.get(case, 0)
+            for n in range(plays):
+                WatchEvent.objects.create(profile=self.profile, title=title, watched_at=now - timedelta(days=n + 1))
+            if case in ("on_list", "watched_on_list"):
+                WatchListItem.objects.create(watchlist=lst, title=title)
+            if case == "unreleased_on_list":
+                WatchListItem.objects.create(watchlist=lst, title=title)
+                WatchListItem.objects.create(watchlist=lst2, title=title)
+
+    # Every tile's buttons: what shows, their size, whether the text fits, and who owns the points just outside
+    # each button (its tap area) - the button itself, never its neighbour.
+    _MEASURE = """() => [...document.querySelectorAll('.discover-panel .discover-grid > .discover-tile')].map(tile => {
+        tile.classList.add('tile-hover');
+        const art = tile.querySelector('.media-card-art').getBoundingClientRect();
+        const shown = [...tile.querySelectorAll('.card-actions .pa-btn')].filter(b => b.offsetParent && getComputedStyle(b.parentElement).display !== 'none');
+        const buttons = shown.map(b => {
+            const r = b.getBoundingClientRect(); const label = b.querySelector('.pa-label');
+            const icons = [...b.querySelectorAll('.pa-ico')].filter(i => getComputedStyle(i).display !== 'none');
+            const cy = r.top + r.height / 2, cx = r.left + r.width / 2, pad = Math.max(0, (44 - r.height) / 2);
+            const owns = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && e.closest('.pa-btn') === b; };
+            return {kind: b.classList.contains('pa-watch') ? 'watch' : 'list', w: r.width, h: r.height, left: r.left, right: r.right,
+                top: r.top, bottom: r.bottom, inside: r.left >= art.left - 0.5 && r.right <= art.right + 0.5 && r.bottom <= art.bottom + 0.5,
+                label: label && getComputedStyle(label).display !== 'none' ? label.textContent.trim() : '',
+                // Text never cut or wrapped: every visible part inside the button, the name on one line.
+                fits: [...icons, ...(label && getComputedStyle(label).display !== 'none' ? [label] : [])].every(c => { const q = c.getBoundingClientRect();
+                    return q.left >= r.left - 0.5 && q.right <= r.right + 0.5 && q.top >= r.top - 0.5 && q.bottom <= r.bottom + 0.5 && c.getClientRects().length === 1; })
+                    && (!label || getComputedStyle(label).display === 'none' || label.scrollWidth <= Math.ceil(label.getBoundingClientRect().width) + 0.5),
+                icons: icons.length, state: b.dataset.state || b.dataset.on, name: b.getAttribute('aria-label'), tip: b.dataset.tip,
+                bg: getComputedStyle(b).backgroundColor, color: getComputedStyle(b).color,
+                tap: [owns(r.left - 3, cy), owns(r.right + 3, cy), owns(cx, r.top - pad + 1), owns(cx, r.bottom + pad - 1)]};
+        });
+        const mark = tile.querySelector('.card-state');
+        return {buttons, art: art.width, mark: mark ? getComputedStyle(mark).opacity : null};
+    })"""
+
+    def _at(self, page, width):
+        page.evaluate("""w => { const g = document.querySelector('.discover-panel .discover-grid');
+            g.style.gridTemplateColumns = `repeat(9, ${w}px)`; }""", width)
+        page.wait_for_timeout(50)
+        return page.evaluate(self._MEASURE)
+
+    def test_every_state_at_every_poster_width(self):
+        shots = os.environ.get("SPOOL_SHOTS_DIR")
+        for light in (False, True):
+            page = self._discover(width=2900, height=1000, light=light)
+            page.evaluate("() => document.querySelectorAll('.discover-hero, .discover-shelf').forEach(e => e.remove())")
+            for width in (90, 120, 147, 148, 165, 189, 190, 250):
+                with self.subTest(light=light, width=width):
+                    tiles = self._at(page, width)
+                    self.assertEqual(len(tiles), len(self.CASES))
+                    for case, tile in zip(self.CASES, tiles):
+                        self.assertAlmostEqual(tile["art"], width, delta=1)
+                        kinds = [b["kind"] for b in tile["buttons"]]
+                        unreleased = case in ("unreleased", "unreleased_on_list")
+                        self.assertEqual(kinds, ["list"] if unreleased else ["watch", "list"], case)
+                        size = 40 if width >= 190 else 36
+                        for b in tile["buttons"]:
+                            self.assertAlmostEqual(b["h"], size, delta=0.5, msg=(case, b))
+                            self.assertTrue(b["fits"], (case, b))
+                            self.assertTrue(b["inside"], (case, b))
+                            self.assertTrue(all(b["tap"]), (case, b))
+                            self.assertTrue(b["name"], (case, b))
+                        if len(tile["buttons"]) == 2:
+                            a, b = tile["buttons"]
+                            self.assertGreaterEqual(b["left"] - a["right"], 8 - 0.5, case)
+                        if width < 148:
+                            # Two round icons (or only the list one), bottom right; the names are tooltips.
+                            for b in tile["buttons"]:
+                                self.assertAlmostEqual(b["w"], 36, delta=0.5, msg=(case, b))
+                                self.assertEqual(b["label"], "", case)
+                                self.assertEqual(b["tip"], b["name"], case)
+                                self.assertEqual(b["icons"], 1, (case, b))
+                        watch = tile["buttons"][0]
+                        lst = tile["buttons"][-1]
+                        expect = {
+                            "untracked": ("none", "Mark watched"), "on_list": ("none", "Mark watched"),
+                            "watched_on_list": ("watched", "Watched"), "watched_3": ("watched", "Watched 3\u00d7"),
+                            "watching": ("watching", "Watching"), "watched_12": ("watched", "Watched 12\u00d7"),
+                            "unreleased_watched": ("watched", "Watched"),
+                        }.get(case)
+                        if expect:
+                            self.assertEqual(watch["state"], expect[0], case)
+                            self.assertEqual(watch["label"], expect[1] if width >= 148 else "", (case, width))
+                            # Mark watched has a check only from 190px; Watched and Watching always show theirs.
+                            self.assertEqual(watch["icons"], 0 if expect[0] == "none" and 148 <= width < 190 else 1, (case, width))
+                        if case == "watched_3":
+                            self.assertEqual(watch["name"], "Watched 3 times")
+                        on = {"on_list": 1, "watched_on_list": 1, "unreleased_on_list": 2}.get(case, 0)
+                        self.assertEqual(lst["state"], str(on), case)
+                        self.assertEqual(lst["name"], f"On {on} list{'s' if on > 1 else ''}" if on else "Add to list", case)
+                        if unreleased:
+                            self.assertEqual(lst["label"], (lst["name"] if width >= 148 else ""), case)
+                            if width >= 148:
+                                self.assertGreater(lst["w"], width - 14, case)
+                        else:
+                            self.assertEqual(lst["label"], "", case)
+                            self.assertAlmostEqual(lst["w"], size, delta=0.5, msg=case)
+                        if case in ("watched_on_list", "watched_3", "watching"):
+                            self.assertEqual(tile["mark"], "0", case)
+                    if shots:
+                        page.locator(".discover-panel .discover-grid").screenshot(
+                            path=str(Path(shots) / f"buttons-{width}px-{'light' if light else 'dark'}.png"))
+            page.context.close()
+
+    def test_the_discover_list_layout_keeps_its_buttons(self):
+        page = self._discover(width=1440, height=900)
+        page.evaluate("() => { document.documentElement.dataset.discoverLayout = 'list'; }")
+        page.wait_for_timeout(100)
+        tile = page.locator(".discover-panel .discover-grid > .discover-tile").nth(3)
+        tile.hover()
+        look = page.evaluate("""t => [...t.querySelectorAll('.card-actions .pa-btn')].map(b => {
+            const r = b.getBoundingClientRect(); const label = b.querySelector('.pa-label');
+            return {h: Math.round(r.height), radius: getComputedStyle(b).borderTopLeftRadius, label: getComputedStyle(label).display,
+                    count: b.querySelector('.pa-x') ? getComputedStyle(b.querySelector('.pa-x')).display : null}; })""", tile.element_handle())
+        # The old look: 32px (h-8) rounded-md (8px in this theme) cells, no names, the x3 count on the watched one.
+        self.assertEqual([(b["h"], b["radius"], b["label"]) for b in look], [(32, "8px", "none"), (32, "8px", "none")])
+        self.assertNotIn(look[0]["count"], (None, "none"))
+        # Its menus still open whole, over the page.
+        tile.locator(".pa-list").click()
+        page.wait_for_timeout(250)
+        info = page.evaluate(PosterMenusBrowserTests._OPEN_PANEL, tile.locator(".pa-list").element_handle())
+        self.assertTrue(info["open"] and info["hit"], info)
+
+    def test_icon_buttons_name_themselves_on_hover_and_keyboard_focus(self):
+        page = self._discover(width=1440, height=900)
+        page.evaluate("""() => document.querySelector('.discover-panel .discover-grid').style.gridTemplateColumns = 'repeat(9, 120px)'""")
+        tile = page.locator(".discover-panel .discover-grid > .discover-tile").nth(3)
+        tile.hover()
+        button = tile.locator(".pa-watch")
+        button.hover()
+        page.wait_for_timeout(250)
+        tip = lambda: page.evaluate("b => { const s = getComputedStyle(b, '::after'); return [s.content, s.visibility]; }", button.element_handle())
+        self.assertEqual(tip(), ['"Watched 3 times"', "visible"])
+        page.mouse.move(5, 5)
+        page.keyboard.press("Tab")
+        button.focus()
+        page.wait_for_timeout(100)
+        # Focus on the poster's buttons shows them, and the focused one is named.
+        self.assertTrue(page.evaluate("b => b.closest('.discover-tile').classList.contains('tile-focus')", button.element_handle()))
+        self.assertEqual(page.evaluate("b => getComputedStyle(b.closest('.card-actions')).opacity", button.element_handle()), "1")
+
+
+class PosterMenusBrowserTests(_DiscoverCase):
+    """0.213.0 part 2: the poster buttons open the same menus as before, on Home, Discover, Search and a list.
+    Mark, undo and add to a list each show at once and stay after the answer. The menus are top-layer popovers:
+    never clipped by a sideways-scrolling row or covered by the next poster, although each poster is a container."""
+
+    results = 6
+
+    def setUp(self):
+        super().setUp()
+        self.watchlist = WatchList.objects.create(profile=self.profile, name="Watchlist", is_watchlist=True)
+        self.weekend = WatchList.objects.create(profile=self.profile, name="Weekend")
+        self.films = []
+        for i in range(1, 9):
+            film = Title.objects.create(media_type=MediaType.MOVIE, name=f"Menu Film {i}", year=2020,
+                                        external_ids={"tmdb": str(500 + i), "tmdb_kind": "movie"})
+            WatchListItem.objects.create(watchlist=self.watchlist, title=film)
+            self.films.append(film)
+        # Marking a movie watched takes it off the Watchlist: the list page round trip uses a list of its own.
+        self.picks = WatchList.objects.create(profile=self.profile, name="Picks")
+        WatchListItem.objects.create(watchlist=self.picks, title=self.films[1])
+        # Discover: the first tile is a tracked title, the second one isn't (made on the first click, without TMDB).
+        self.page_results[0].update(tmdb_id=504, name="Menu Film 4")
+
+        def preview_title(media_type, tmdb_id):
+            found = Title.objects.filter(external_ids__tmdb=str(tmdb_id)).first()
+            return found or Title.objects.create(media_type=MediaType.MOVIE, name=f"Title {tmdb_id}", year=2024,
+                                                 external_ids={"tmdb": str(tmdb_id), "tmdb_kind": "movie"})
+        patcher = patch("tracker.views._get_or_create_preview_title", side_effect=preview_title)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_marking_a_watchlist_movie_watched_updates_its_list_button(self):
+        # Menu Film 4 is on the Watchlist only; marking it watched takes it off (sync_watchlist_removal).
+        page = self._discover(width=1440, height=900)
+        tile = page.locator('.discover-panel .discover-grid > .discover-tile[data-title-key="movie:504"]')
+        self.assertEqual(tile.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+        self._open(page, tile, "watch")
+        self._item(tile, "Watched now").click()
+        self._settle(page)
+        lists = tile.locator(".pa-list")
+        self.assertEqual((lists.get_attribute("aria-label"), lists.get_attribute("data-on")), ("Add to list", "0"))
+        self.assertFalse(WatchListItem.objects.filter(watchlist=self.watchlist, title=self.films[3]).exists())
+        # Its menu shows it off the Watchlist, and putting it back works.
+        page.mouse.move(5, 5)
+        self._open(page, tile, "list")
+        item = tile.locator(f'[x-ref="panel"] .menu-opt[data-list="{self.watchlist.pk}"]')
+        self.assertEqual(item.get_attribute("aria-pressed"), "false")
+        item.click()
+        self._settle(page)
+        self.assertTrue(WatchListItem.objects.filter(watchlist=self.watchlist, title=self.films[3]).exists())
+        self.assertEqual(tile.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+
+    _OPEN_PANEL = """b => { const panel = b.parentElement.querySelector(':scope > [x-ref="panel"]');
+        const r = panel.getBoundingClientRect(); const pts = [[r.left + 12, r.top + 12], [r.right - 12, r.bottom - 12], [r.left + r.width / 2, r.top + r.height / 2]];
+        return {open: panel.matches(':popover-open'), w: r.width, h: r.height,
+                hit: pts.every(([x, y]) => { const e = document.elementFromPoint(x, y); return !!e && panel.contains(e); }),
+                onScreen: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight}; }"""
+
+    def _open(self, page, tile, kind):
+        tile.scroll_into_view_if_needed()
+        tile.locator(".media-card-art").hover()
+        button = tile.locator(f".card-actions .pa-{kind}")
+        button.click()
+        page.wait_for_timeout(250)
+        info = page.evaluate(self._OPEN_PANEL, button.element_handle())
+        self.assertTrue(info["open"], info)
+        self.assertTrue(info["hit"], info)
+        self.assertTrue(info["onScreen"], info)
+        return button
+
+    def _item(self, tile, text):
+        return tile.locator(f'[x-ref="panel"] .menu-opt:has-text("{text}")').first
+
+    def _settle(self, page):
+        page.wait_for_function("() => !document.querySelector('.htmx-request, [aria-busy=\"true\"]')")
+        page.wait_for_timeout(200)
+
+    # What the clicked poster's buttons showed when the request left: actions.js has changed them by then
+    # (its listener runs first), and the server hasn't answered yet.
+    _WATCH_SENDS = """() => { window.__sent = [];
+        document.addEventListener('htmx:beforeRequest', e => { const a = e.detail.elt.closest('.card-actions'); if (!a) return;
+            window.__sent.push({state: a.querySelector('.pa-watch')?.dataset.state, label: a.querySelector('.pa-watch .pa-label')?.textContent.trim(),
+                on: a.querySelector('.pa-list')?.dataset.on, name: a.querySelector('.pa-list')?.getAttribute('aria-label')}); }); }"""
+
+    def _sent(self, page):
+        return page.evaluate("() => window.__sent.at(-1)")
+
+    def _round_trip(self, page, tile, title_name):
+        page.evaluate(self._WATCH_SENDS)
+        # Mark watched: the button says Watched at the click, and still after the answer.
+        button = self._open(page, tile, "watch")
+        self.assertEqual(button.get_attribute("data-state"), "none")
+        self._item(tile, "Watched now").click()
+        self.assertEqual(self._sent(page), {**self._sent(page), "state": "watched", "label": "Watched"})
+        self._settle(page)
+        self.assertEqual(tile.locator(".pa-watch").get_attribute("data-state"), "watched")
+        self.assertEqual(tile.locator(".pa-watch .pa-label").text_content().strip(), "Watched")
+        title = Title.objects.get(name=title_name)
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile, title=title).count(), 1)
+        # Undo: Remove last watched from the watched menu.
+        self._open(page, tile, "watch")
+        self._item(tile, "Remove last watched").click()
+        self.assertEqual(self._sent(page)["state"], "none")
+        self._settle(page)
+        self.assertEqual(tile.locator(".pa-watch").get_attribute("data-state"), "none")
+        self.assertEqual(tile.locator(".pa-watch .pa-label").text_content().strip(), "Mark watched")
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile, title=title).count(), 0)
+        # Add to a list: the list button turns amber and is named "On N lists" at once, the same size.
+        before = int(tile.locator(".pa-list").get_attribute("data-on"))
+        size = tile.locator(".pa-list").bounding_box()
+        self._open(page, tile, "list")
+        self._item(tile, "Weekend").click()
+        sent = self._sent(page)
+        self.assertEqual(sent["on"], str(before + 1))
+        self.assertEqual(sent["name"], f"On {before + 1} list{'' if before == 0 else 's'}")
+        self._settle(page)
+        on = WatchListItem.objects.filter(watchlist__profile=self.profile, title=title).count()
+        self.assertTrue(WatchListItem.objects.filter(watchlist=self.weekend, title=title).exists())
+        lst = tile.locator(".pa-list")
+        self.assertEqual(lst.get_attribute("data-on"), str(on))
+        self.assertEqual(lst.get_attribute("aria-label"), f"On {on} list{'' if on == 1 else 's'}")
+        after = lst.bounding_box()
+        self.assertEqual((round(after["width"]), round(after["height"])), (round(size["width"]), round(size["height"])))
+        # Amber: the whole round button from 148px, only the icon on a smaller poster (mockup 54).
+        look = page.evaluate("""b => { const cs = getComputedStyle(b); return {bg: cs.backgroundColor, color: cs.color,
+            art: b.closest('.media-card-art').getBoundingClientRect().width}; }""", lst.element_handle())
+        primary = page.evaluate("() => { const d = document.createElement('div'); d.style.background = 'var(--color-primary)'; document.body.appendChild(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; }")
+        self.assertEqual(look["bg"] if look["art"] >= 148 else look["color"], primary, look)
+
+    def test_mark_undo_and_add_to_a_list_on_every_page(self):
+        pages = [
+            ("/", ".dash-tile:has(#dash-watchlist) .discover-tile:has-text('Menu Film 1')", "Menu Film 1"),
+            (f"/lists/{self.picks.pk}/", ".discover-tile:has-text('Menu Film 2')", "Menu Film 2"),
+            ("/search/?q=Menu+Film+3", "#sr-library-tile .discover-tile", "Menu Film 3"),
+            ("/movies/trending/", ".discover-panel .discover-grid > .discover-tile:has-text('Menu Film 4')", "Menu Film 4"),
+            ("/movies/trending/", ".discover-panel .discover-grid > .discover-tile:has-text('Title 2')", "Title 2"),
+        ]
+        for path, selector, name in pages:
+            with self.subTest(path=path):
+                page = self._discover(width=1440, height=900, path=path) if path.startswith("/movies") else self._page(1440, 900)
+                if not path.startswith("/movies"):
+                    page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+                tile = page.locator(selector).first
+                self.assertIn(name, tile.text_content())
+                self._round_trip(page, tile, name)
+                page.context.close()
+
+    def test_menus_open_whole_on_the_first_and_last_poster_of_a_row(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                options = {"is_mobile": True, "has_touch": True} if width == 390 else {}
+                page = self._page(width, 844 if width == 390 else 900, **options)
+                page.goto(f"{self.live_server_url}/", wait_until="networkidle")
+                tiles = page.locator(".dash-tile:has(#dash-watchlist) .discover-tile")
+                for index in (0, tiles.count() - 1):
+                    tile = tiles.nth(index)
+                    tile.scroll_into_view_if_needed()
+                    if width == 390:
+                        tile.locator(".media-card-art .poster").tap()  # the first tap shows the buttons
+                        page.wait_for_timeout(200)
+                        tile.locator(".pa-list").tap()
+                    else:
+                        tile.locator(".media-card-art").hover()
+                        tile.locator(".pa-list").click()
+                    page.wait_for_timeout(250)
+                    info = page.evaluate(self._OPEN_PANEL, tile.locator(".pa-list").element_handle())
+                    self.assertTrue(info["open"] and info["hit"] and info["onScreen"], (index, info))
+                    self.assertGreater(info["h"], 80)
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(250)
+                    self.assertFalse(page.evaluate("b => b.parentElement.querySelector(':scope > [x-ref=\"panel\"]').matches(':popover-open')",
+                                                   tile.locator(".pa-list").element_handle()))
+                page.context.close()
+
+
+class DiscoverHeroBrowserTests(_DiscoverCase):
+    """0.213.0 part 3 (mockup 56): the trending row in the Movies / TV shows / Anime hero. The browser's clock is
+    installed, so the 6-second slides and the 220 ms pointing delay run on demand."""
+
+    hero = 10
+    results = 8
+
+    def setUp(self):
+        super().setUp()
+        # The first hero title is also the first tile of the grid: the two share their buttons' state.
+        self.page_results[0].update(tmdb_id=901, name="Hero 901")
+        self.hero_results[0]["name"] = "Hero 901"
+
+        def preview_title(media_type, tmdb_id):
+            found = Title.objects.filter(external_ids__tmdb=str(tmdb_id)).first()
+            return found or Title.objects.create(media_type=MediaType.MOVIE, name=f"Hero {tmdb_id}", year=2024,
+                                                 external_ids={"tmdb": str(tmdb_id), "tmdb_kind": "movie"})
+        patcher = patch("tracker.views._get_or_create_preview_title", side_effect=preview_title)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _hero(self, width=1440, height=900, path="/movies/trending/", animations=False, hold=(), **options):
+        """hold: backdrop names ("b905") whose answer waits in self.held until _release."""
+        if animations:
+            Profile.objects.filter(pk=self.profile.pk).update(animations_enabled=True)
+        page = self._page(width=width, height=height, **options)
+        page.clock.install()
+        self.held = {}
+
+        def serve(route):
+            self.images.append(route.request.url)
+            name = next((h for h in hold if f"/{h}.jpg" in route.request.url), None)
+            if name:
+                self.held.setdefault(name, []).append(route)
+                return
+            route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False))
+        page.route("https://image.tmdb.org/**", serve)
+        page.goto(f"{self.live_server_url}{path}")
+        page.wait_for_selector(".discover-hero .discover-hero-slide")
+        page.clock.run_for(500)
+        page.wait_for_timeout(200)
+        self._assert_css_loaded(page)
+        return page
+
+    _STATE = """() => { const h = document.querySelector('.discover-hero'); const d = Alpine.$data(h);
+        const slides = [...h.querySelectorAll('.discover-hero-slide')];
+        return {i: d.i, big: d.big, active: slides.findIndex(s => s.hasAttribute('data-active')),
+                widths: [...h.querySelectorAll('.dh-p')].map(p => p.offsetWidth),  // the layout width (the lift scales on top)
+                current: [...h.querySelectorAll('.dh-p')].findIndex(p => p.getAttribute('aria-current') === 'true'),
+                scrollY: scrollY}; }"""
+
+    def _state(self, page):
+        return page.evaluate(self._STATE)
+
+    def _poster(self, page, k):
+        return page.locator(".discover-hero .dh-p").nth(k)
+
+    def test_the_row_replaces_the_old_hero_parts_at_every_width(self):
+        sizes = {1024: (44, 84), 1280: (56, 108), 1440: (56, 108), 1920: (64, 124), 2560: (64, 124)}
+        for width, (small, big) in sizes.items():
+            with self.subTest(width=width):
+                page = self._hero(width=width, height=900)
+                self.assertEqual(page.locator(".discover-hero .dash-hero-eyebrow, .discover-hero-poster, .discover-hero .discover-hero-dash").count(), 0)
+                row = page.locator(".discover-hero .dh-row")
+                self.assertEqual(row.get_attribute("aria-label"), "Trending this week")
+                self.assertEqual(page.locator(".discover-hero .dh-p").count(), 10)
+                self.assertEqual(self._poster(page, 6).get_attribute("aria-label"), "Slide 7 of 10, Hero 907")
+                state = self._state(page)
+                self.assertEqual(state["widths"], [big] + [small] * 9)
+                self.assertEqual(state["current"], 0)
+                geo = page.evaluate("""() => { const h = document.querySelector('.discover-hero');
+                    const slide = h.querySelector('.discover-hero-slide[data-active]');
+                    const row = h.querySelector('.dh-row').getBoundingClientRect();
+                    const acts = slide.querySelector('.dh-acts').getBoundingClientRect();
+                    const text = [...slide.querySelectorAll('.discover-hero-body > :not(.dh-acts), .dh-acts > *')].map(e => e.getBoundingClientRect());
+                    return {rowBottom: row.bottom, actsBottom: acts.bottom, rowLeft: row.left, rowRight: row.right,
+                            textRight: Math.max(...text.map(r => r.right)), vw: innerWidth}; }""")
+                # The row's foot lines up with the buttons' foot, and never touches the text.
+                self.assertAlmostEqual(geo["rowBottom"], geo["actsBottom"], delta=2)
+                self.assertGreaterEqual(geo["rowLeft"] - geo["textRight"], 24, geo)
+                self.assertLessEqual(geo["rowRight"], geo["vw"])
+                page.context.close()
+
+    def test_the_hero_buttons_are_round_and_named(self):
+        page = self._hero()
+        acts = page.locator(".discover-hero-slide[data-active] .dh-acts")
+        names = acts.evaluate("""a => [...a.children].flatMap(c => c.matches('a, button') ? [c] : [...c.querySelectorAll(':scope > button')])
+            .map(b => [b.getAttribute('aria-label') || b.textContent.trim(), Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)])""")
+        self.assertEqual([n[0] for n in names], ["View details", "Mark watched", "Add to list", "Watch trailer"])
+        self.assertEqual([n[1:] for n in names[1:]], [[44, 44]] * 3)
+        acts.locator(".dh-trailer").hover()
+        page.wait_for_timeout(100)
+        tip = acts.locator(".dh-trailer").evaluate("b => { const s = getComputedStyle(b, '::after'); return [s.content, s.visibility]; }")
+        self.assertEqual(tip, ['"Watch trailer"', "visible"])
+        self.assertEqual(acts.locator(".dh-trailer").get_attribute("href"), "https://www.youtube.com/watch?v=abc")
+
+    def test_the_switch_on_wins_over_the_os_reduced_motion(self):
+        """0.213.0: with Animations on, the line fills and the posters lift even when the OS asks for reduced motion."""
+        page = self._hero(animations=True, reduced_motion="reduce")
+        page.mouse.move(5, 890)
+        self.assertNotEqual(page.evaluate("() => getComputedStyle(document.querySelector('.dh-p.is-cur .dh-p-line')).display"), "none")
+        page.clock.run_for(3000)
+        fill = page.evaluate("() => document.querySelector('.dh-p.is-cur .dh-p-line > span').style.transform")
+        self.assertRegex(fill, r"scaleX\(0\.(5|6)")
+        self.assertNotEqual(page.locator(".dh-p").nth(1).evaluate("e => getComputedStyle(e).transitionDuration"), "0s")
+
+    def test_slides_turn_every_six_seconds_and_stop_while_pointed_at_or_a_menu_is_open(self):
+        page = self._hero(animations=True)
+        page.mouse.move(5, 890)  # below the hero, over the grid
+        page.clock.run_for(3000)
+        fill = page.evaluate("() => document.querySelector('.dh-p.is-cur .dh-p-line > span').style.transform")
+        # 500 ms went by while the page loaded: 3.5 of 6 seconds.
+        self.assertRegex(fill, r"scaleX\(0\.(5|6)")
+        page.clock.run_for(3200)
+        self.assertEqual(self._state(page)["i"], 1)
+        self.assertEqual(self._state(page)["widths"][:2], [56, 108])
+        # The pointer in the hero: nothing changes, the line stops.
+        page.locator(".discover-hero-slide[data-active] .dash-hero-title").hover()
+        line = page.evaluate("() => document.querySelector('.dh-p.is-cur .dh-p-line > span').style.transform")
+        page.clock.run_for(9000)
+        self.assertEqual(self._state(page)["i"], 1)
+        self.assertEqual(page.evaluate("() => document.querySelector('.dh-p.is-cur .dh-p-line > span').style.transform"), line)
+        # A menu of the hero open for longer than 6 seconds, the pointer gone: still nothing changes.
+        page.locator(".discover-hero-slide[data-active] .dh-acts .pa-list").click()
+        page.mouse.move(5, 890)
+        page.clock.run_for(9000)
+        self.assertEqual(self._state(page)["i"], 1)
+        page.keyboard.press("Escape")
+        page.mouse.move(5, 890)
+        page.clock.run_for(6500)
+        why = page.evaluate("() => { const d = Alpine.$data(document.querySelector('.discover-hero')); return {hover: d.hover, focus: d.focus, menu: d.menuOpen(), want: d.want, el: d.elapsed, active: document.activeElement.className}; }")
+        self.assertEqual(self._state(page)["i"], 2, why)
+
+    def test_pointing_changes_the_hero_after_a_moment_without_resizing_the_row(self):
+        page = self._hero(animations=True)
+        self._poster(page, 6).hover()
+        page.clock.run_for(100)
+        self.assertEqual(self._state(page)["i"], 0)
+        page.wait_for_timeout(150)
+        label = self._poster(page, 6).locator(".dh-p-label")
+        self.assertEqual(label.evaluate("e => getComputedStyle(e).visibility"), "visible")
+        self.assertEqual(label.evaluate("e => [...e.children].map(c => c.textContent.trim())"), ["Hero 907", "#7 this week"])
+        page.wait_for_timeout(300)  # (the lift is a CSS transition, on real time)
+        lifted = self._poster(page, 6).evaluate("e => [getComputedStyle(e).translate, getComputedStyle(e.querySelector('.dh-p-art')).filter]")
+        self.assertEqual(lifted[0], "0px -8px")
+        self.assertIn(lifted[1], ("none", "brightness(1)"))
+        page.clock.run_for(200)
+        page.wait_for_timeout(100)
+        state = self._state(page)
+        self.assertEqual((state["i"], state["active"], state["current"]), (6, 6, 6))
+        # No poster changes its width while the pointer is in the row.
+        self.assertEqual(state["widths"], [108] + [56] * 9)
+        page.mouse.move(5, 890)
+        page.wait_for_timeout(400)  # (the grow is a 0.28 s transition)
+        self.assertEqual(self._state(page)["widths"], [56] * 6 + [108] + [56] * 3)
+
+    def test_crossing_the_row_quickly_changes_nothing(self):
+        page = self._hero()
+        for k in range(1, 10):
+            self._poster(page, k).hover()
+            page.clock.run_for(60)
+        page.mouse.move(5, 890)
+        page.clock.run_for(500)
+        state = self._state(page)
+        self.assertEqual((state["i"], state["big"], state["active"]), (0, 0, 0))
+
+    def test_a_click_picks_and_a_click_on_the_current_one_opens_it(self):
+        page = self._hero()
+        self._poster(page, 3).click()
+        page.wait_for_timeout(100)
+        state = self._state(page)
+        self.assertEqual((state["i"], state["big"]), (3, 3))
+        self.assertEqual(state["widths"][3], 108)
+        self._poster(page, 3).click()
+        page.wait_for_url("**/titles/preview/movie/904/**")
+
+    def test_keyboard_moves_between_posters_and_enter_picks(self):
+        page = self._hero()
+        self._poster(page, 0).focus()
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        focused = page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+        self.assertEqual(focused, "Slide 3 of 10, Hero 903")
+        self.assertEqual(self._poster(page, 2).locator(".dh-p-label").evaluate("e => getComputedStyle(e).visibility"), "visible")
+        self.assertEqual(self._state(page)["i"], 0)
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(100)
+        self.assertEqual(self._state(page)["i"], 2)
+        self.assertEqual(self._poster(page, 2).get_attribute("aria-current"), "true")
+        page.keyboard.press("Enter")
+        page.wait_for_url("**/titles/preview/movie/903/**")
+
+    def test_marking_watched_in_the_hero_shows_in_the_grid_and_back(self):
+        page = self._hero()
+        page.wait_for_selector(".discover-panel .discover-grid .discover-tile")
+        hero = page.locator(".discover-hero-slide[data-active] .dh-acts")
+        tile = page.locator('.discover-panel .discover-grid > .discover-tile[data-title-key="movie:901"]')
+        hero.locator(".pa-watch").click()
+        page.clock.run_for(300)
+        hero.locator('[x-ref="panel"] .menu-opt:has-text("Watched now")').click()
+        self.assertEqual(tile.locator(".pa-watch").get_attribute("data-state"), "watched")
+        page.clock.run_for(500)
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        page.wait_for_timeout(200)
+        self.assertEqual(hero.locator(".pa-watch").get_attribute("data-state"), "watched")
+        self.assertEqual(tile.locator(".pa-watch").get_attribute("data-state"), "watched")
+        # The grid's copy is the server's own button with its watched menu.
+        self.assertEqual(tile.locator('.pa-watch ~ [x-ref="panel"] .menu-opt:has-text("Remove last watched")').count(), 1)
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 1)
+        # And back: undo from the grid's tile shows in the hero.
+        page.mouse.move(5, 5)
+        tile.locator(".media-card-art").hover()
+        tile.locator(".pa-watch").click()
+        page.clock.run_for(300)
+        tile.locator('[x-ref="panel"] .menu-opt:has-text("Remove last watched")').click()
+        self.assertEqual(hero.locator(".pa-watch").get_attribute("data-state"), "none")
+        page.clock.run_for(500)
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        page.wait_for_timeout(200)
+        self.assertEqual(hero.locator(".pa-watch").get_attribute("data-state"), "none")
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 0)
+
+    def test_phones_swipe_the_row_below_the_buttons(self):
+        for width, height in ((820, 1180), (390, 844), (360, 780)):
+            with self.subTest(width=width):
+                page = self._hero(width=width, height=height, is_mobile=True, has_touch=True)
+                geo = page.evaluate("""() => { const h = document.querySelector('.discover-hero');
+                    const row = h.querySelector('.dh-row'); const acts = h.querySelector('.discover-hero-slide[data-active] .dh-acts');
+                    return {rowTop: row.getBoundingClientRect().top, actsBottom: acts.getBoundingClientRect().bottom,
+                            scrolls: row.scrollWidth > row.clientWidth, overflow: getComputedStyle(row).overflowX,
+                            label: getComputedStyle(h.querySelector('.dh-p-label')).display}; }""")
+                self.assertGreater(geo["rowTop"], geo["actsBottom"])
+                # 820 px: all ten fit; narrower, the row scrolls sideways.
+                self.assertEqual(geo["overflow"], "auto")
+                self.assertEqual(geo["scrolls"], width < 800)
+                self.assertEqual(geo["label"], "none")
+                before = self._state(page)["scrollY"]
+                # Swiping the row doesn't change the slide.
+                page.evaluate("() => document.querySelector('.dh-row').scrollBy(200, 0)")
+                page.wait_for_timeout(100)
+                self.assertEqual(self._state(page)["i"], 0)
+                # A tap picks; the current poster is scrolled into view sideways, the page doesn't move.
+                self._poster(page, 8).tap()
+                page.clock.run_for(400)
+                page.wait_for_timeout(100)
+                state = self._state(page)
+                self.assertEqual((state["i"], state["big"]), (8, 8))
+                self.assertEqual(state["scrollY"], before)
+                seen = page.evaluate("""() => { const row = document.querySelector('.dh-row').getBoundingClientRect();
+                    const p = document.querySelectorAll('.dh-p')[8].getBoundingClientRect(); return p.left >= row.left - 1 && p.right <= row.right + 1; }""")
+                self.assertTrue(seen)
+                # A tap leaves nothing behind that stops the slides.
+                page.clock.run_for(6500)
+                self.assertEqual(self._state(page)["i"], 9)
+                self._poster(page, 9).tap()
+                page.wait_for_url("**/titles/preview/movie/910/**")
+                page.context.close()
+
+    def _release(self, page, name):
+        for route in self.held.pop(name):
+            route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(True))
+        page.wait_for_timeout(150)
+        page.clock.run_for(50)
+
+    def test_a_click_leaves_the_slides_running(self):
+        page = self._hero()
+        self._poster(page, 3).click()
+        page.clock.run_for(100)
+        self.assertEqual(self._state(page)["i"], 3)
+        page.mouse.move(5, 890)
+        page.clock.run_for(6500)
+        self.assertEqual(self._state(page)["i"], 4)
+
+    def test_only_the_first_backgrounds_load_and_a_pointed_one_starts_at_once(self):
+        page = self._hero()
+        backdrops = lambda: sorted({m for u in self.images for m in re.findall(r"/(b9\d\d)\.jpg", u)})
+        self.assertEqual(backdrops(), ["b901", "b902"])
+        self._poster(page, 6).hover()
+        page.clock.run_for(50)
+        page.wait_for_timeout(100)
+        self.assertIn("b907", backdrops())
+        self.assertEqual(self._state(page)["i"], 0)
+
+    def test_a_slow_background_keeps_the_old_slide_until_it_is_there(self):
+        page = self._hero(hold=("b905", "b907", "b909"))
+        # Pointed at, then clicked while its background loads: the old slide stays, then the new one
+        # comes, grown (the click asked for it) although the pointer is still in the row.
+        self._poster(page, 4).hover()
+        page.clock.run_for(300)
+        self._poster(page, 4).click()
+        page.clock.run_for(300)
+        state = self._state(page)
+        self.assertEqual((state["i"], state["active"], state["big"]), (0, 0, 0))
+        self._release(page, "b905")
+        state = self._state(page)
+        self.assertEqual((state["i"], state["active"], state["big"]), (4, 4, 4))
+        self.assertEqual(state["widths"][4], 108)
+        # Pointed at a slow one, then back at the current one: the slow one never comes.
+        self._poster(page, 6).hover()
+        page.clock.run_for(300)
+        self._poster(page, 4).hover()
+        page.clock.run_for(300)
+        self._release(page, "b907")
+        self.assertEqual(self._state(page)["i"], 4)
+        # Pointed at a slow one, then a menu opened before it came: nothing changes under the menu.
+        self._poster(page, 8).hover()
+        page.clock.run_for(300)
+        acts = page.locator(".discover-hero-slide[data-active] .dh-acts")
+        acts.locator(".pa-list").click()
+        page.clock.run_for(100)
+        self._release(page, "b909")
+        state = self._state(page)
+        self.assertEqual((state["i"], state["active"]), (4, 4))
+        self.assertEqual(acts.locator(".pa-list").get_attribute("aria-expanded"), "true")
+        page.keyboard.press("Escape")
+
+    def test_a_list_in_the_hero_shows_in_the_grid_and_back(self):
+        WatchList.objects.create(profile=self.profile, name="Weekend")
+        page = self._hero()
+        page.wait_for_selector(".discover-panel .discover-grid .discover-tile")
+        hero = page.locator(".discover-hero-slide[data-active] .dh-acts")
+        tile = page.locator('.discover-panel .discover-grid > .discover-tile[data-title-key="movie:901"]')
+        hero.locator(".pa-list").click()
+        page.clock.run_for(300)
+        hero.locator('[x-ref="panel"] [data-opt="list"]:has-text("Weekend")').click()
+        self.assertEqual(tile.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+        page.clock.run_for(500)
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        page.wait_for_timeout(200)
+        page.keyboard.press("Escape")
+        self.assertEqual(hero.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+        self.assertEqual(tile.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+        self.assertEqual(WatchListItem.objects.filter(watchlist__name="Weekend").count(), 1)
+        # And back: off the list from the grid's tile.
+        page.mouse.move(5, 5)
+        tile.locator(".media-card-art").hover()
+        tile.locator(".pa-list").click()
+        page.clock.run_for(300)
+        tile.locator('[x-ref="panel"] [data-opt="list"]:has-text("Weekend")').click()
+        self.assertEqual(hero.locator(".pa-list").get_attribute("aria-label"), "Add to list")
+        page.clock.run_for(500)
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        page.wait_for_timeout(200)
+        self.assertEqual(hero.locator(".pa-list").get_attribute("aria-label"), "Add to list")
+        self.assertEqual(WatchListItem.objects.filter(watchlist__name="Weekend").count(), 0)
+
+    def test_tab_goes_from_the_buttons_to_the_row(self):
+        page = self._hero()
+        page.locator(".discover-hero-slide[data-active] .dh-trailer").focus()
+        page.keyboard.press("Tab")
+        self.assertEqual(page.evaluate("() => document.activeElement.getAttribute('aria-label')"), "Slide 1 of 10, Hero 901")
+        page.keyboard.press("Tab")
+        self.assertFalse(page.evaluate("() => !!document.activeElement.closest('.discover-hero')"))
+
+    def test_tv_and_anime_have_the_row_too(self):
+        for path in ("/tv/trending/", "/anime/trending/"):
+            with self.subTest(path=path):
+                page = self._hero(path=path)
+                self.assertEqual(page.locator(".discover-hero .dh-p").count(), 10)
+                page.context.close()
+
+
+class DiscoverHeroEdgeBrowserTests(_DiscoverCase):
+    """The trending row with 3 slides, with 1 (no row), long texts, a missing poster or background, animations off."""
+
+    hero = 3
+
+    def setUp(self):
+        super().setUp()
+        self.hero_results[0]["name"] = "An Extraordinarily Long Title That Goes On And On Past Any Reasonable Length"
+        self.hero_results[0]["overview"] = "A very long description. " * 30
+        self.hero_results[1]["poster_url"] = None
+        self.hero_results[2]["backdrop_url"] = "https://image.tmdb.org/t/p/w1280/missing.jpg"
+
+    def _hero(self, width=1440):
+        page = self._page(width=width, height=900)
+        page.clock.install()
+
+        def serve(route):
+            if "missing" in route.request.url:
+                route.fulfill(status=404, body="")
+            else:
+                route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False))
+        page.route("https://image.tmdb.org/**", serve)
+        page.goto(f"{self.live_server_url}/movies/trending/")
+        page.wait_for_selector(".discover-hero .discover-hero-slide")
+        page.clock.run_for(500)
+        page.wait_for_timeout(200)
+        return page
+
+    def test_three_slides_long_texts_and_missing_images(self):
+        for width in (1024, 1440):
+            with self.subTest(width=width):
+                page = self._hero(width)
+                self.assertEqual(page.locator(".discover-hero .dh-p").count(), 3)
+                # The missing poster keeps its place, with the name.
+                self.assertEqual(page.locator(".dh-p").nth(1).locator(".dh-p-missing").count(), 1)
+                self.assertEqual(page.locator(".dh-p").nth(1).evaluate("e => Math.round(e.querySelector('.dh-p-art').getBoundingClientRect().height)"),
+                                 page.locator(".dh-p").nth(2).evaluate("e => Math.round(e.querySelector('.dh-p-art').getBoundingClientRect().height)"))
+                # The label of a long name is cut.
+                label = page.locator(".dh-p").nth(0).locator(".dh-p-label b").text_content()
+                self.assertLessEqual(len(label), 30)
+                spots = []
+                for k in range(3):
+                    if k:  # (a click on the current one would open it)
+                        page.locator(".dh-p").nth(k).click()
+                    page.clock.run_for(400)
+                    page.wait_for_timeout(100)
+                    spots.append(page.evaluate("""() => { const s = document.querySelector('.discover-hero-slide[data-active]');
+                        const a = s.querySelector('.dh-acts').getBoundingClientRect(); const r = document.querySelector('.dh-row').getBoundingClientRect();
+                        const t = [...s.querySelectorAll('.discover-hero-body > :not(.dh-acts), .dh-acts > *')].map(e => e.getBoundingClientRect());
+                        return {acts: Math.round(a.top), row: Math.round(r.top + r.height), top: Math.min(...t.map(x => x.top)),
+                                textRight: Math.max(...t.map(x => x.right)), rowLeft: r.left}; }"""))
+                # Nothing moves when the slide changes: the buttons and the row stay where they are.
+                self.assertEqual({s["acts"] for s in spots}, {spots[0]["acts"]})
+                self.assertEqual({s["row"] for s in spots}, {spots[0]["row"]})
+                for s in spots:
+                    self.assertGreaterEqual(s["top"], 0)
+                    self.assertGreaterEqual(s["rowLeft"] - s["textRight"], 24, s)
+                # A slide whose background failed still comes up.
+                self.assertEqual(page.evaluate("() => Alpine.$data(document.querySelector('.discover-hero')).i"), 2)
+                page.context.close()
+
+    def test_animations_off_no_lift_and_no_moving_line(self):
+        page = self._hero()
+        page.locator(".dh-p").nth(1).hover()
+        page.wait_for_timeout(100)
+        look = page.locator(".dh-p").nth(1).evaluate("""e => [getComputedStyle(e).translate, getComputedStyle(e).transitionDuration,
+            getComputedStyle(document.querySelector('.dh-p-line')).display, getComputedStyle(e.querySelector('.dh-p-label')).visibility]""")
+        self.assertEqual(look, ["none", "0s", "none", "visible"])
+        page.clock.run_for(400)
+        self.assertEqual(page.evaluate("() => Alpine.$data(document.querySelector('.discover-hero')).i"), 1)
+
+
+class DiscoverHeroOneSlideBrowserTests(_DiscoverCase):
+    hero = 1
+
+    def test_one_slide_has_no_row(self):
+        page = self._page(width=1440, height=900)
+        page.route("https://image.tmdb.org/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False)))
+        page.goto(f"{self.live_server_url}/movies/trending/", wait_until="networkidle")
+        page.wait_for_selector(".discover-hero .discover-hero-slide")
+        self.assertEqual(page.locator(".discover-hero .dh-row").count(), 0)
+        self.assertEqual(page.locator(".discover-hero .dh-acts .pa-btn").count(), 2)
+
+class PosterTouchBrowserTests(PosterMenusBrowserTests):
+    """0.213.0: posters on a phone, with a real touchscreen (no mouse): the first tap shows the buttons, the
+    second opens the title; another poster or a tap elsewhere hides them; a button opens its menu, never the
+    page, and the buttons stay after it closes; a finger scrolling over a poster changes nothing.
+    Home, Movies, Search and a list, at 390 and 360 px, tracked and not tracked titles."""
+
+    # (this class reuses PosterMenusBrowserTests' titles and lists, not its tests)
+    test_mark_undo_and_add_to_a_list_on_every_page = None
+    test_menus_open_whole_on_the_first_and_last_poster_of_a_row = None
+    test_marking_a_watchlist_movie_watched_updates_its_list_button = None
+
+    def setUp(self):
+        super().setUp()
+        for target, value in (
+            ("tracker.integrations.tmdb.discover", lambda *a, **k: {"results": _fake_results(6, start=7001, prefix="Trend"), "page": 1, "total_pages": 1}),
+            ("tracker.integrations.tmdb.search", lambda *a, **k: {"results": _fake_results(4, start=8001, prefix="Found"), "corrected_query": None}),
+        ):
+            patcher = patch(target, side_effect=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # A second poster on the list, so "another poster takes over" is checked there too.
+        WatchListItem.objects.create(watchlist=self.picks, title=self.films[3])
+
+    _SHOWN = """t => { const a = t.querySelector('.card-actions'); return !!a && getComputedStyle(a).opacity === '1'
+        && getComputedStyle(a).pointerEvents !== 'none'; }"""
+
+    def _shown(self, tile):
+        tile.page.wait_for_timeout(250)
+        return tile.evaluate(self._SHOWN)
+
+    # A spot on screen with nothing to tap on (no link, button, field or poster).
+    _PLAIN_SPOT = """() => { for (let y = 70; y < innerHeight - 90; y += 13) for (let x = 3; x < innerWidth; x += 17) {
+        const e = document.elementFromPoint(x, y);
+        if (e && !e.closest('a, button, input, select, textarea, label, summary, [role=button], [tabindex]:not([tabindex^="-"]), [hx-get], [hx-post], [draggable=true], .discover-tile, nav, header, .dash-hero, .discover-hero')) return [x, y]; }
+        return null; }"""
+
+    def _tap_poster(self, tile):
+        tile.locator(".media-card-art .poster").first.tap()
+
+    def _menu(self, page, tile, kind):
+        button = tile.locator(f".card-actions .pa-{kind}")
+        url = page.url
+        button.tap()
+        page.wait_for_timeout(300)
+        self.assertEqual(page.url, url)
+        info = page.evaluate(self._OPEN_PANEL, button.element_handle())
+        self.assertTrue(info["open"] and info["onScreen"], (kind, info))
+        page.locator(":popover-open button[aria-label='Close']").first.tap()
+        page.wait_for_timeout(300)
+        self.assertFalse(page.evaluate("() => !!document.querySelector('[x-ref=\"panel\"]:popover-open')"))
+        self.assertTrue(self._shown(tile), f"{kind}: the buttons went away with the menu")
+
+    def _scroll_over(self, page, tile):
+        box = tile.locator(".media-card-art").bounding_box()
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.synthesizeScrollGesture", {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2,
+                                                    "yDistance": -160, "xDistance": 0, "gestureSourceType": "touch", "speed": 800})
+        cdp.detach()
+
+    PAGES = [
+        ("Home", "/", ".dash-tile:has(#dash-watchlist) .discover-tile", "Menu Film 1", ".dash-tile:has(#dash-trending) .discover-tile", "Trend 7001"),
+        ("Movies", "/movies/trending/", ".discover-panel .discover-grid > .discover-tile", "Menu Film 4", ".discover-panel .discover-grid > .discover-tile", "Title 2"),
+        ("Search", "/search/?q=Menu+Film+3", "#sr-library-tile .discover-tile", "Menu Film 3", "section:has(#sr-tmdb) .discover-tile", "Found 8001"),
+        ("List", None, ".discover-tile", "Menu Film 2", None, None),
+    ]
+
+    def _open_page(self, width, path):
+        page = self._page(width, 844 if width == 390 else 780, is_mobile=True, has_touch=True)
+        page.route("https://image.tmdb.org/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False)))
+        page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+        page.wait_for_timeout(300)
+        return page
+
+    def test_taps_on_posters(self):
+        for width in (390, 360):
+            for name, path, tracked_sel, tracked_name, other_sel, other_name in self.PAGES:
+                path = path or f"/lists/{self.picks.pk}/"
+                cases = [(tracked_sel, tracked_name)] + ([(other_sel, other_name)] if other_sel else [])
+                for selector, title in cases:
+                    with self.subTest(width=width, page=name, title=title):
+                        page = self._open_page(width, path)
+                        tile = page.locator(f"{selector}:has-text('{title}')").first
+                        tile.scroll_into_view_if_needed()
+                        url = page.url
+                        # A finger scrolling over the poster: nothing shows, nothing opens.
+                        self._scroll_over(page, tile)
+                        page.wait_for_timeout(300)
+                        self.assertEqual(page.url, url)
+                        self.assertFalse(self._shown(tile))
+                        tile.scroll_into_view_if_needed()
+                        # First tap: the buttons, not the page.
+                        self._tap_poster(tile)
+                        self.assertEqual(page.url, url)
+                        self.assertTrue(self._shown(tile))
+                        # Another poster takes over; a tap elsewhere hides them.
+                        others = page.locator(".discover-tile").filter(has_not_text=title)
+                        other = next((others.nth(i) for i in range(others.count()) if others.nth(i).is_visible()
+                                      and others.nth(i).locator(".media-card-art .poster").count()), None)
+                        self.assertIsNotNone(other, "no second poster on the page")
+                        if other is not None:
+                            other.scroll_into_view_if_needed()
+                            self._tap_poster(other)
+                            self.assertEqual(page.url, url)
+                            self.assertTrue(self._shown(other))
+                            self.assertFalse(self._shown(tile))
+                            spot = page.evaluate(self._PLAIN_SPOT)
+                            self.assertTrue(spot, "no plain spot to tap")
+                            page.touchscreen.tap(*spot)
+                            self.assertEqual(page.url, url)
+                            self.assertFalse(self._shown(other))
+                        tile.scroll_into_view_if_needed()
+                        self._tap_poster(tile)
+                        self.assertTrue(self._shown(tile))
+                        # Each button opens its menu, never the page; the buttons stay after it closes.
+                        self._menu(page, tile, "watch")
+                        self._menu(page, tile, "list")
+                        # The second tap on the same poster opens the title.
+                        self._tap_poster(tile)
+                        page.wait_for_url(lambda u: u != url, timeout=10000)
+                        page.context.close()
+
+class NavPillBrowserTests(_BrowserCase):
+    """0.213.0: the top bar's hover fill and current-page fill glide from item to item (Animations on);
+    off, they jump. The items' own fills step aside once the script runs."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("browser", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Browser")
+        self.client.force_login(self.user)
+
+    _RECTS = """() => { const p = document.querySelector('.nav-pill'); const g = p.querySelector('.nav-pill-glow');
+        const c = p.querySelector('.nav-pill-cur'); const cur = p.querySelector('.nav-pill-item[aria-current="page"]');
+        const box = e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; };
+        return {glow: box(g), glowOn: g.classList.contains('is-on'), cur: box(c), curOn: c.classList.contains('is-on'),
+                here: cur && box(cur), hereBg: cur && getComputedStyle(cur).backgroundColor,
+                glowTime: getComputedStyle(g).transitionDuration}; }"""
+
+    def _item(self, page, name):
+        return page.locator(".nav-pill .nav-pill-item", has_text=name).first
+
+    def _box(self, page, name):
+        r = self._item(page, name).bounding_box()
+        return [round(r["x"]), round(r["width"])]
+
+    def test_fills_glide_with_animations_on(self):
+        Profile.objects.filter(pk=self.profile.pk).update(animations_enabled=True)
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/lists/", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        state = page.evaluate(self._RECTS)
+        self.assertTrue(state["curOn"])
+        self.assertEqual(state["cur"], state["here"])
+        self.assertEqual(state["hereBg"], "rgba(0, 0, 0, 0)")
+        self.assertFalse(state["glowOn"])
+        # The hover fill follows the pointer from item to item, sliding.
+        self._item(page, "Calendar").hover()
+        page.wait_for_timeout(400)
+        state = page.evaluate(self._RECTS)
+        self.assertTrue(state["glowOn"])
+        self.assertEqual(state["glow"], self._box(page, "Calendar"))
+        self.assertNotEqual(state["glowTime"].split(",")[0], "0s")
+        self._item(page, "Lists").hover()
+        page.wait_for_timeout(120)
+        mid = page.evaluate(self._RECTS)["glow"]
+        self.assertNotEqual(mid, self._box(page, "Lists"), "the hover fill jumped instead of sliding")
+        page.wait_for_timeout(400)
+        self.assertEqual(page.evaluate(self._RECTS)["glow"], self._box(page, "Lists"))
+        # Out of the pill: it fades away.
+        page.mouse.move(700, 600)
+        page.wait_for_timeout(300)
+        self.assertFalse(page.evaluate(self._RECTS)["glowOn"])
+        # A new page carries on with a slide the old page started 100 ms ago (of 220): same start, same clock.
+        lists = self._box(page, "Lists")
+        pill_left = page.evaluate("() => { const p = document.querySelector('.nav-pill'); return p.getBoundingClientRect().left + p.clientLeft; }")
+        # Date.now() held still: "100 ms ago" stays exact however long the page takes to load.
+        page.clock.set_fixed_time(1_800_000_000_000)
+        page.evaluate("([x, w]) => sessionStorage.setItem('spool.navFrom', JSON.stringify({x, w, t: Date.now() - 100}))", [lists[0] - pill_left, lists[1]])
+        page.goto(f"{self.live_server_url}/calendar/", wait_until="commit")
+        page.wait_for_function("() => document.querySelector('.nav-pill-cur')")
+        early = page.evaluate("""() => { const c = document.querySelector('.nav-pill-cur');
+            return [c.getAnimations().map(a => a.currentTime), Math.round(c.getBoundingClientRect().left)]; }""")
+        calendar = self._box(page, "Calendar")
+        # Picked up partway (well past the start), between the two items.
+        self.assertEqual(len(early[0]), 1, early)
+        # Past the midpoint already: it went on from 100 ms in, it didn't start again.
+        self.assertLess(early[1], (calendar[0] + lists[0]) / 2, (calendar, early, lists))
+        self.assertTrue(calendar[0] <= early[1] < lists[0], (calendar, early, lists))
+        page.wait_for_timeout(400)
+        state = page.evaluate(self._RECTS)
+        self.assertEqual(state["cur"], state["here"])
+        self.assertEqual(state["here"], calendar)
+        # Too late (the slide is over): it just sits on its item.
+        page.evaluate("([x, w]) => sessionStorage.setItem('spool.navFrom', JSON.stringify({x, w, t: Date.now() - 5000}))", [lists[0] - pill_left, lists[1]])
+        page.goto(f"{self.live_server_url}/calendar/", wait_until="commit")
+        page.wait_for_function("() => document.querySelector('.nav-pill-cur')")
+        self.assertEqual(page.evaluate("() => document.querySelector('.nav-pill-cur').getAnimations().length"), 0)
+
+    def test_the_current_fill_starts_moving_at_the_click(self):
+        Profile.objects.filter(pk=self.profile.pk).update(animations_enabled=True)
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/lists/", wait_until="networkidle")
+        lists, calendar = self._box(page, "Lists"), self._box(page, "Calendar")
+
+        # One frame after the click, still on the old page: its fill is already sliding toward Calendar.
+        page.evaluate("""() => document.addEventListener('click', () => {
+            const c = document.querySelector('.nav-pill-cur');
+            requestAnimationFrame(() => { window.__early = [location.pathname, c.isConnected, c.getAnimations().length,
+                getComputedStyle(c).getPropertyValue('--x')]; }); })""")
+        self._item(page, "Calendar").click()
+        page.wait_for_function("() => window.__early !== undefined")
+        path, connected, running, x = page.evaluate("window.__early")
+        self.assertEqual((path, connected), ("/lists/", True))
+        self.assertGreater(running, 0)
+        pill_left = page.evaluate("() => { const p = document.querySelector('.nav-pill'); return p.getBoundingClientRect().left + p.clientLeft; }")
+        self.assertAlmostEqual(float(x.strip().rstrip("px")) + pill_left, calendar[0], delta=1)
+        page.wait_for_function("() => location.pathname === '/calendar/'")
+        page.wait_for_timeout(400)
+        state = page.evaluate(self._RECTS)
+        self.assertEqual(state["cur"], state["here"])
+        self.assertEqual(state["here"], self._box(page, "Calendar"))
+
+    def test_the_loading_bar_shows_for_clicks_not_for_hovers_or_parts_loading(self):
+        """0.213.0: hovering Discover / Activity (which fetches their menu counts) and a page's own parts
+        loading after it arrives don't run the top loading bar; a click to another page does."""
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/lists/", wait_until="networkidle")
+        watch = """() => { window.__bar = 0; const bar = document.getElementById('spool-progress-bar');
+            new MutationObserver(() => { if (bar.classList.contains('opacity-100')) window.__bar += 1; })
+                .observe(bar, { attributes: true, attributeFilter: ['class'] }); }"""
+        page.evaluate(watch)
+        with page.expect_response(lambda r: "/nav-counts" in r.url or "nav_counts" in r.url or "counts" in r.url):
+            self._item(page, "Discover").hover()
+        self._item(page, "Activity").hover()
+        page.wait_for_timeout(400)
+        self.assertEqual(page.evaluate("window.__bar"), 0, "hovering the top bar ran the loading bar")
+        # A real click to another page: the bar runs.
+        self._item(page, "Calendar").click()
+        page.wait_for_function("() => location.pathname === '/calendar/' && window.__bar > 0")
+        # The calendar's own parts load after it arrives: quiet.
+        page.wait_for_load_state("networkidle")
+        page.evaluate(watch)
+        page.wait_for_timeout(600)
+        self.assertEqual(page.evaluate("window.__bar"), 0)
+
+    def test_fills_jump_with_animations_off(self):
+        page = self._page(width=1440)
+        page.goto(f"{self.live_server_url}/lists/", wait_until="networkidle")
+        self._item(page, "Calendar").hover()
+        page.wait_for_timeout(50)
+        state = page.evaluate(self._RECTS)
+        self.assertEqual(state["glowTime"].split(",")[0], "0s")
+        self.assertEqual(state["glow"], self._box(page, "Calendar"))
+        self.assertEqual(state["cur"], state["here"])
+
+
+class TopVeilBrowserTests(_BrowserCase):
+    """0.213.0 (navbar-blur-prompt.md): the top bar never turns solid; a soft blur behind it comes in with
+    the scroll (eased, over 260px on pages with a big picture, 64px elsewhere) and goes the same way.
+    The opacity sits on each layer, never on the parent; a row pinned under the bar makes the layer
+    taller and sits above it; clicks go through; no blur -> a stronger tint; reduced transparency ->
+    the solid page colour; short screens -> no layer."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("browser", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Browser")
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Kestrel Point", year=2024)
+        self.client.force_login(self.user)
+
+    _STATE = """() => { const v = document.querySelector('.top-veil'); const h = document.querySelector('.app-header');
+        const layers = [...v.children].map(i => getComputedStyle(i));
+        return {off: v.classList.contains('is-off'), p: parseFloat(v.style.getPropertyValue('--p') || '0'),
+                parent: getComputedStyle(v).opacity, layers: layers.map(s => s.opacity), shown: layers.map(s => s.display),
+                tint: layers[layers.length - 1].backgroundColor, height: Math.round(v.getBoundingClientRect().height),
+                bar: h.offsetHeight, display: getComputedStyle(v).display,
+                pinned: parseFloat(v.style.getPropertyValue('--veil-pinned') || '0')}; }"""
+
+    def _veil_page(self, **kw):
+        # The test browser follows this machine's own Windows setting; with
+        # "Transparency effects" off it reports reduced transparency, which
+        # has its own test below. Here the plain case is set explicitly.
+        page = self._page(**kw)
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-transparency", "value": "no-preference"}]})
+        return page
+
+    def _at(self, page, y):
+        page.evaluate("y => window.scrollTo(0, y)", y)
+        page.wait_for_timeout(120)
+        return page.evaluate(self._STATE)
+
+    def _long(self, page):
+        page.evaluate("() => { document.body.style.minHeight = '5000px'; }")
+
+    def test_it_comes_in_with_the_scroll_and_goes_the_same_way(self):
+        smooth = lambda t: t * t * (3 - 2 * t)
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                page = self._veil_page(width=width)
+                page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
+                self._assert_css_loaded(page)
+                self._long(page)
+                top = self._at(page, 0)
+                self.assertTrue(top["off"])
+                self.assertEqual(top["p"], 0)
+                seen = []
+                for y in (0, 70, 130, 200, 300, 600):
+                    s = self._at(page, y)
+                    self.assertAlmostEqual(s["p"], smooth(min(1, y / 260)), places=2)
+                    # On each layer, never on the parent.
+                    self.assertEqual(s["parent"], "1")
+                    self.assertTrue(all(abs(float(o) - s["p"]) < 0.002 for o in s["layers"]), s)
+                    # (On this short test page the tabs pin under the bar on a phone: the layer
+                    # grows by what of them is pinned, checked on its own in the next test.)
+                    self.assertEqual(s["height"], s["bar"] + s["pinned"] + 82)
+                    seen.append(s["p"])
+                self.assertEqual(seen, sorted(seen))
+                # Back up: the same way down to nothing.
+                self.assertAlmostEqual(self._at(page, 130)["p"], 0.5, places=2)
+                self.assertTrue(self._at(page, 0)["off"])
+                # Clicks just below the bar reach the page, not the layer.
+                self._at(page, 600)
+                hit = page.evaluate("""() => { const b = document.querySelector('.app-header').getBoundingClientRect().bottom;
+                    const e = document.elementFromPoint(innerWidth / 2, b + 30); return e && !e.closest('.top-veil'); }""")
+                self.assertTrue(hit)
+                # A plain page: over the first 64px.
+                page.goto(f"{self.live_server_url}/history/", wait_until="networkidle")
+                self._long(page)
+                self.assertAlmostEqual(self._at(page, 32)["p"], 0.5, places=2)
+                self.assertEqual(self._at(page, 200)["p"], 1)
+                page.close()
+
+    def test_pinned_tabs_sit_above_it_and_make_it_taller(self):
+        page = self._veil_page(width=1440)
+        page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
+        # The tabs pin only while their section lasts: make it long.
+        page.evaluate("() => { document.querySelector('.title-tabs').parentElement.style.minHeight = '5000px'; }")
+        tabs = page.locator(".title-tabs")
+        page.evaluate("() => { const t = document.querySelector('.title-tabs'); window.scrollTo(0, t.getBoundingClientRect().top + scrollY + 400); }")
+        page.wait_for_timeout(200)
+        s = page.evaluate(self._STATE)
+        box = tabs.bounding_box()
+        self.assertLessEqual(abs(box["y"] - s["bar"]), 1, "the tabs are not pinned under the bar")
+        self.assertEqual(s["height"], round(box["y"] + box["height"]) + 82)
+        self.assertEqual(tabs.evaluate("e => getComputedStyle(e).backgroundColor"), "rgba(0, 0, 0, 0)")
+        self.assertGreater(int(tabs.evaluate("e => getComputedStyle(e).zIndex")), 25)
+        # Scrolled back above where they pin: the layer is its own height again.
+        page.evaluate("() => window.scrollTo(0, 300)")
+        page.wait_for_timeout(200)
+        s = page.evaluate(self._STATE)
+        self.assertEqual(s["height"], s["bar"] + 82)
+
+    def test_reduced_transparency_and_short_screens(self):
+        page = self._page(width=1440)
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-transparency", "value": "reduce"}]})
+        page.goto(f"{self.live_server_url}/history/", wait_until="networkidle")
+        self._long(page)
+        s = self._at(page, 300)
+        self.assertEqual(s["shown"][:-1], ["none"] * 2)
+        self.assertEqual(s["tint"], "rgb(17, 17, 18)")
+        self.assertEqual(s["layers"][-1], "1")
+        self.assertEqual(s["height"], s["bar"])
+        # A page with a big picture: solid only once the hero has gone up under the bar, as before.
+        page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
+        self._long(page)
+        self.assertEqual(self._at(page, 70)["layers"][-1], "0")
+        self.assertEqual(self._at(page, 3000)["layers"][-1], "1")
+        page.close()
+        page = self._page(width=900, height=480)
+        page.goto(f"{self.live_server_url}/history/", wait_until="networkidle")
+        self._long(page)
+        self.assertEqual(self._at(page, 300)["display"], "none")

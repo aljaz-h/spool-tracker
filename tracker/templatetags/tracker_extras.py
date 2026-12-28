@@ -1,8 +1,10 @@
+import datetime
 import re
 
 from django import template
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateformat import format as date_format
 from django.utils.safestring import mark_safe
 
 from ..models import Notification
@@ -126,6 +128,18 @@ def poster_srcset(url):
     return f"{url.replace('/t/p/w500/', '/t/p/w185/', 1)} 1x, {url.replace('/t/p/w500/', '/t/p/w342/', 1)} 2x"
 
 
+@register.filter
+def poster_srcset_w(url):
+    """Width-described poster srcset (w185, w342, w500) for a grid whose
+    tile width varies a lot with the window (the Discover grid, 100 to
+    ~225px): with the grid's own `sizes`, the browser picks the smallest
+    file that is still sharp at the tile's real width and screen density.
+    Empty for a URL it doesn't recognise (falls back to src)."""
+    if not url or "/t/p/w500/" not in url:
+        return ""
+    return ", ".join(f"{url.replace('/t/p/w500/', f'/t/p/w{w}/', 1)} {w}w" for w in (185, 342, 500))
+
+
 # Full-width hero art (Dashboard, Discover, title and episode pages). Phones
 # (below 48rem) say 260px so that even a 3x screen takes w780: the art sits
 # under a dark scrim, where w780 looks the same as w1280 and is about a third
@@ -192,6 +206,28 @@ def hero_src(url):
 @register.simple_tag
 def hero_sizes():
     return HERO_SIZES
+
+
+# The Discover hero's trending row (0.213.0): a poster's width there, the
+# current one (big) or one of the others; must match app.css's --dh-b/--dh-s.
+HERO_ROW_SIZES = {
+    True: "(max-width: 1023px) 104px, (max-width: 1279px) 84px, (max-width: 1919px) 108px, 124px",
+    False: "(max-width: 1023px) 54px, (max-width: 1279px) 44px, (max-width: 1919px) 56px, 64px",
+}
+
+
+@register.simple_tag
+def hero_row_sizes(big):
+    return HERO_ROW_SIZES[bool(big)]
+
+
+@register.filter
+def poster_srcset_row(url):
+    """The trending row's small posters: w92 to w342, so a 44px poster on a
+    1x screen loads the 92px file and a big one on a 2x screen the 342px one."""
+    if not url or "/t/p/w500/" not in url:
+        return ""
+    return ", ".join(f"{url.replace('/t/p/w500/', f'/t/p/w{w}/', 1)} {w}w" for w in (92, 154, 185, 342))
 
 
 # The fallback for titles and episodes with no artwork yet: one of eight
@@ -264,6 +300,22 @@ def tmdb_key(item):
     item dict - "media_type:tmdb_id", matching how that selector builds
     discover_watched/discover_list_membership/discover_title_by_key."""
     return f"{item['media_type']}:{item['tmdb_id']}"
+
+
+@register.filter
+def not_out_yet(item):
+    """A TMDB result (discover_tile.html) for a movie that is not out yet:
+    its raw release_date is later than today. Without a date it counts as
+    out, the same rule as the title page (views._awaiting_release). Lists
+    cached before 0.213.0 carry no release_date and count as out."""
+    if (item or {}).get("media_type") != "movie":
+        return False
+    raw = (item or {}).get("release_date") or ""
+    try:
+        released = datetime.date.fromisoformat(raw[:10])
+    except ValueError:
+        return False
+    return released > timezone.localdate()
 
 
 @register.filter
@@ -611,3 +663,38 @@ def initials(value):
     if not words:
         return ""
     return (words[0][0] + (words[-1][0] if len(words) > 1 else "")).upper()
+
+
+def _months_ahead(day, today):
+    """Whole calendar months from today to day (Jan 3 -> Dec 3 is 11, Jan 3 -> Dec 2 is 10)."""
+    months = (day.year - today.year) * 12 + (day.month - today.month)
+    return months - 1 if day.day < today.day else months
+
+
+@register.inclusion_tag("tracker/partials/episode_blank_tile.html")
+def episode_blank_tile(number, backdrop="", aired=None, upcoming=False):
+    """0.213.0 (mockup 57): the tile an episode without a picture of its own gets - the show's wide
+    picture blurred and darkened behind it (or the plain grey tile when the show has none), with
+    the air date ("Jan" over a big "3", "Jan 2028" when it is 11 months or more away) while it isn't
+    out, else the episode number. aired: a date (or an aware datetime, already in the viewer's time
+    zone) - the same value the row's own text uses, so the two never disagree. Decoration only: it is
+    hidden from screen readers, the row's text carries the date."""
+    month = day = year = None
+    if upcoming and aired:
+        when = aired.date() if isinstance(aired, datetime.datetime) else aired
+        month, day = date_format(when, "M"), when.day
+        if _months_ahead(when, timezone.localdate()) >= 11:
+            year = when.year
+    return {"number": number, "backdrop": backdrop or "", "month": month, "day": day, "year": year}
+
+
+@register.filter
+def release_label(value):
+    """The episode list's "In 6 days" for a date (views._episode_release_label's wording): "" once
+    it is out."""
+    if not value:
+        return ""
+    from ..views import _episode_release_label
+
+    when = value.date() if isinstance(value, datetime.datetime) else value
+    return _episode_release_label(when.isoformat()) or ""

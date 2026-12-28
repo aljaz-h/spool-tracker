@@ -48,13 +48,13 @@
         <div class="ep-nav">
           {% if prev_ep %}
             <a class="ep-nav-card" href="{% url 'episode_detail' title.pk season prev_ep.number %}">
-              <span class="ep-nav-art">{% if prev_ep.still_url %}<img src="{{ prev_ep.still_url|poster_size:"w300" }}" alt="" loading="lazy"{% if not prev_ep.watched %} class="spoiler-still"{% endif %}>{% endif %}</span>
+              <span class="ep-nav-art">{% if prev_ep.still_url %}<img src="{{ prev_ep.still_url|poster_size:"w300" }}" alt="" loading="lazy"{% if not prev_ep.watched %} class="spoiler-still"{% endif %}>{% else %}{% episode_blank_tile prev_ep.number show_backdrop prev_ep.aired prev_ep.out|yesno:",1,1" %}{% endif %}</span>
               <span class="min-w-0"><span class="ep-nav-label">{% icon "chevron-left" "w-4 h-4" %}Previous</span><span class="ep-nav-name">{{ prev_ep.number }}. {{ prev_ep.name }}</span></span>
             </a>
           {% endif %}
           {% if next_ep %}
             <a class="ep-nav-card" href="{% url 'episode_detail' title.pk season next_ep.number %}">
-              <span class="ep-nav-art">{% if next_ep.still_url %}<img src="{{ next_ep.still_url|poster_size:"w300" }}" alt="" loading="lazy"{% if not next_ep.watched %} class="spoiler-still"{% endif %}>{% endif %}</span>
+              <span class="ep-nav-art">{% if next_ep.still_url %}<img src="{{ next_ep.still_url|poster_size:"w300" }}" alt="" loading="lazy"{% if not next_ep.watched %} class="spoiler-still"{% endif %}>{% else %}{% episode_blank_tile next_ep.number show_backdrop next_ep.aired next_ep.out|yesno:",1,1" %}{% endif %}</span>
               <span class="min-w-0"><span class="ep-nav-label">Next{% if next_ep.aired and not next_ep.out %}, airs {{ next_ep.aired|date:"D j M" }}{% endif %}{% icon "chevron-right" "w-4 h-4" %}</span><span class="ep-nav-name">{{ next_ep.number }}. {{ next_ep.name }}</span></span>
             </a>
           {% elif next_season %}
@@ -82,7 +82,7 @@
           {% for g in grid %}
             <a class="ep-cell{% if g.this %} is-this{% endif %}{% if not g.out %} is-later{% endif %}" href="{% url 'episode_detail' title.pk season g.number %}"{% if g.this %} aria-current="page"{% endif %}>
               <span class="ep-cell-art">
-                {% if g.still_url %}<img src="{{ g.still_url|poster_size:"w300" }}" alt="" loading="lazy"{% if not g.watched %} class="spoiler-still"{% endif %}>{% endif %}
+                {% if g.still_url %}<img src="{{ g.still_url|poster_size:"w300" }}" alt="" loading="lazy"{% if not g.watched %} class="spoiler-still"{% endif %}>{% else %}{% episode_blank_tile g.number show_backdrop g.aired g.out|yesno:",1,1" %}{% endif %}
                 {% if g.watched %}<span class="ep-cell-check" title="Watched">{% icon "check" "w-4 h-4" %}<span class="sr-only">Watched</span></span>{% endif %}
               </span>
               <span class="ep-cell-name">{{ g.number }}. {{ g.name }}</span>

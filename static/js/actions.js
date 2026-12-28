@@ -382,7 +382,107 @@
     }
   }
 
+  // 0.213.0: a poster's watched and list buttons (poster_card_watched_button.html,
+  // poster_card_list_popover.html). Their look follows data-state/data-on (app.css),
+  // the name is the .pa-label text plus aria-label and the tooltip.
+  // The same title's buttons elsewhere on the page (0.213.0): the Discover hero and the grid's tile
+  // share a data-title-key, and a change in one shows in the other.
+  const KINDS = ['pa-watch', 'pa-list'];
+  function twins(button) {
+    const box = button.closest('[data-title-key]');
+    const kind = KINDS.find((k) => button.classList.contains(k));
+    if (!box || !kind) return [];
+    return [...document.querySelectorAll(`[data-title-key="${CSS.escape(box.dataset.titleKey)}"]`)]
+      .filter((b) => b !== box)
+      .map((b) => b.querySelector(`.${kind}`))
+      .filter(Boolean);
+  }
+  function posterName(rec, button, text) {
+    const span = button.querySelector('.pa-label');
+    if (span) rec.text(span.firstChild || span, text);
+    rec.attr(button, 'aria-label', text);
+    rec.attr(button, 'data-tip', text);
+  }
+  function posterPlays(rec, button, count) {
+    [button, ...twins(button)].forEach((b) => {
+      rec.attr(b, 'data-count', String(count));
+      if (count <= 0) {
+        rec.attr(b, 'data-state', 'none');
+        posterName(rec, b, 'Mark watched');
+        return;
+      }
+      rec.attr(b, 'data-state', 'watched');
+      posterName(rec, b, count > 1 ? `Watched ${count}\u00d7` : 'Watched');
+      rec.attr(b, 'aria-label', count > 1 ? `Watched ${count} times` : 'Watched');
+      rec.attr(b, 'data-tip', count > 1 ? `Watched ${count} times` : 'Watched');
+    });
+  }
+  function posterLists(rec, elt) {
+    const { button } = menuOf(elt);
+    if (!button || !button.classList.contains('pa-list')) return;
+    const panel = elt.closest('[x-ref="panel"]');
+    const on = panel ? panel.querySelectorAll('.menu-opt[aria-pressed="true"]').length : 0;
+    [button, ...twins(button)].forEach((b) => {
+      rec.attr(b, 'data-on', String(on));
+      posterName(rec, b, on ? `On ${on} list${on === 1 ? '' : 's'}` : 'Add to list');
+    });
+  }
+  // Marking a title finished took it off the Watchlist (middleware.WatchlistRemovalMiddleware): its
+  // list menus show it off that list, and their buttons count one list less.
+  document.body.addEventListener('spool:watchlist-removed', (e) => {
+    (e.detail?.items || []).forEach(({ title, list }) => {
+      document.querySelectorAll(`[id^="list-popover-${title}-"]`).forEach((wrap) => {
+        const item = wrap.querySelector(`.menu-opt[data-list="${list}"]`);
+        if (!item || item.getAttribute('aria-pressed') !== 'true') return;
+        item.setAttribute('aria-pressed', 'false');
+        item.classList.remove('is-on');
+        item.querySelector('.menu-opt-check')?.remove();
+        if (item.dataset.add) {
+          item.setAttribute('hx-post', item.dataset.add);
+          if (window.htmx) htmx.process(item);
+        }
+        const button = wrap.querySelector(':scope > .pa-list');
+        if (!button) return;
+        const on = wrap.querySelectorAll('.menu-opt[aria-pressed="true"]').length;
+        const name = on ? `On ${on} list${on === 1 ? '' : 's'}` : 'Add to list';
+        button.dataset.on = String(on);
+        button.setAttribute('aria-label', name);
+        button.setAttribute('data-tip', name);
+        const label = button.querySelector('.pa-label');
+        if (label) label.textContent = name;
+        if (!on) {  // (the old look, kept by the list layout: amber only while on a list)
+          button.classList.remove('bg-primary/20', 'text-primary', 'hover:bg-primary/30');
+          button.classList.add('text-white/80', 'hover:text-white', 'hover:bg-white/10');
+        }
+      });
+    });
+  });
+
+  // The server's answer for one of them (a new watched or list button, with its menu) goes to its twins
+  // as well, so their menus offer the right choices too.
+  document.addEventListener('htmx:load', (e) => {
+    const wrap = e.detail?.elt;
+    if (!(wrap instanceof Element) || !wrap.matches('.pa-w, .pa-l') || wrap.dataset.mirror) return;
+    const button = wrap.querySelector(':scope > .pa-btn');
+    if (!button) return;
+    twins(button).forEach((twin) => {
+      const old = twin.closest('.pa-w, .pa-l');
+      if (!old) return;
+      const copy = wrap.cloneNode(true);
+      copy.dataset.mirror = '1';
+      copy.classList.remove('htmx-added', 'htmx-settling', 'htmx-swapping', 'htmx-request');
+      old.replaceWith(copy);
+      htmx.process(copy);
+    });
+  });
+
   function showDone(rec, button) {
+    if (button.classList.contains('pa-watch')) {
+      // A movie counts one more play; a show is "Watched" (the answer brings its count).
+      const plays = number(button.dataset.count);
+      posterPlays(rec, button, button.dataset.media === 'movie' ? plays + 1 : Math.max(1, plays));
+      return;
+    }
     if (button.classList.contains('ep-check')) {
       rec.cls(button, 'is-done', true);
       rec.cls(button, 'is-later', false);
@@ -456,6 +556,7 @@
       rec.attr(elt, 'aria-pressed', on ? 'true' : 'false');
       rec.cls(elt, 'is-on', on);
       if (!on) rec.remove(elt.querySelector('.menu-opt-check'));
+      posterLists(rec, elt);
     },
     'notif-read': (rec, form) => {
       const r = form.closest('.ntf-row, .notification-row, li');
@@ -482,6 +583,10 @@
     }
     if (button) {
       if (button.classList.contains('tl-status')) moviePlays(rec, button, delta); // the title page's movie button
+      // A movie poster's count; a show's poster count is per episode, so its answer shows it.
+      else if (button.classList.contains('pa-watch') && button.dataset.media === 'movie') {
+        posterPlays(rec, button, Math.max(0, number(button.dataset.count) + delta));
+      }
       return; // other watched menus (poster cards): the answer shows it
     }
     // The episode page: "Watched ×N" next to Watch again.
@@ -528,7 +633,7 @@
     if (!el) return;
     el.classList.remove('is-loading', 'spool-fade-in');
     el.removeAttribute('aria-busy');
-    if (document.body.dataset.animations !== 'on' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (document.body.dataset.animations !== 'on') return;
     void el.offsetWidth;
     el.classList.add('spool-fade-in');
     el.addEventListener('animationend', () => el.classList.remove('spool-fade-in'), { once: true });

@@ -3852,6 +3852,111 @@ class UpNextBroadeningTests(TestCase):
         self.assertEqual(len(matching), 1)
 
 
+class TitleSubqueryLookups0213Tests(TestCase):
+    """0.213.0: up_next() and seen_tmdb_keys() match the profile's titles
+    with IN (subquery) instead of joining WatchEvent and folding the
+    duplicates back with DISTINCT (~40ms each on a real database). Same
+    results: every title once, nothing from another profile."""
+
+    def setUp(self):
+        from django.utils import timezone
+
+        self.now = timezone.now()
+        self.profile = Profile.objects.create(
+            user=User.objects.create_user("subq_me", password="pass12345"), display_name="Me")
+        self.other = Profile.objects.create(
+            user=User.objects.create_user("subq_other", password="pass12345"), display_name="Other")
+
+    def _title(self, name, media_type=MediaType.TV, tmdb=None):
+        ids = {"tmdb": str(tmdb)} if tmdb else {}
+        return Title.objects.create(media_type=media_type, name=name, year=2020, external_ids=ids)
+
+    def _release(self, title, days):
+        ReleaseSchedule.objects.create(
+            title=title, release_type=ReleaseSchedule.ReleaseType.EPISODE,
+            release_date=self.now + timedelta(days=days))
+
+    def _watch(self, profile, title, n=1):
+        for i in range(n):
+            WatchEvent.objects.create(profile=profile, title=title, watched_at=f"2024-01-0{i + 1}T00:00:00Z")
+
+    def test_up_next_lists_each_title_once_with_progress_and_many_plays(self):
+        both = self._title("Both")
+        WatchProgress.objects.create(profile=self.profile, title=both, status=WatchProgress.Status.WATCHING)
+        self._watch(self.profile, both, n=4)
+        self._release(both, 2)
+        plays_only = self._title("Plays only")
+        self._watch(self.profile, plays_only, n=3)
+        self._release(plays_only, 1)
+        titles = [item["title"] for item in selectors.up_next(self.profile, limit=10)]
+        self.assertEqual(titles, [plays_only, both])
+
+    def test_up_next_ignores_another_profiles_titles_and_past_or_digital_releases(self):
+        theirs = self._title("Theirs")
+        self._watch(self.other, theirs)
+        WatchProgress.objects.create(profile=self.other, title=theirs, status=WatchProgress.Status.WATCHING)
+        self._release(theirs, 1)
+        mine = self._title("Mine")
+        self._watch(self.profile, mine)
+        self._release(mine, -1)
+        ReleaseSchedule.objects.create(
+            title=mine, release_type=ReleaseSchedule.ReleaseType.DIGITAL_RELEASE,
+            release_date=self.now + timedelta(days=1))
+        self.assertEqual(selectors.up_next(self.profile, limit=10), [])
+
+    def test_up_next_sql_has_no_distinct_or_watchevent_join(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        t = self._title("Any")
+        self._watch(self.profile, t)
+        self._release(t, 1)
+        with CaptureQueriesContext(connection) as ctx:
+            selectors.up_next(self.profile, limit=10)
+        sql = [q["sql"] for q in ctx.captured_queries if "tracker_releaseschedule" in q["sql"]]
+        self.assertTrue(sql)
+        for q in sql:
+            self.assertNotIn("DISTINCT", q.upper())
+            self.assertNotIn('JOIN "tracker_watchevent"', q)
+            self.assertNotIn('JOIN "tracker_watchprogress"', q)
+
+    def test_seen_tmdb_keys_has_plays_finished_and_dropped_only(self):
+        watched = self._title("Watched", tmdb=1)
+        self._watch(self.profile, watched, n=5)
+        done = self._title("Done", tmdb=2)
+        WatchProgress.objects.create(profile=self.profile, title=done, status=WatchProgress.Status.COMPLETED)
+        dropped = self._title("Dropped", tmdb=3)
+        WatchProgress.objects.create(profile=self.profile, title=dropped, status=WatchProgress.Status.DROPPED)
+        anime = self._title("Anime", media_type=MediaType.ANIME, tmdb=4)
+        self._watch(self.profile, anime)
+        movie = self._title("Film", media_type=MediaType.MOVIE, tmdb=5)
+        self._watch(self.profile, movie, n=2)
+        watching = self._title("Watching", tmdb=6)
+        WatchProgress.objects.create(profile=self.profile, title=watching, status=WatchProgress.Status.WATCHING)
+        theirs = self._title("Theirs", tmdb=7)
+        self._watch(self.other, theirs)
+        WatchProgress.objects.create(profile=self.other, title=theirs, status=WatchProgress.Status.COMPLETED)
+        self._watch(self.profile, self._title("No tmdb"))
+        self.assertEqual(
+            selectors.seen_tmdb_keys(self.profile),
+            {("tv", "1"), ("tv", "2"), ("tv", "3"), ("tv", "4"), ("movie", "5")},
+        )
+
+    def test_seen_tmdb_keys_is_one_query_without_distinct_or_join(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        t = self._title("T", tmdb=9)
+        self._watch(self.profile, t, n=3)
+        with CaptureQueriesContext(connection) as ctx:
+            self.assertEqual(selectors.seen_tmdb_keys(self.profile), {("tv", "9")})
+        self.assertEqual(len(ctx.captured_queries), 1)
+        q = ctx.captured_queries[0]["sql"]
+        self.assertNotIn("DISTINCT", q.upper())
+        self.assertNotIn("JOIN", q.upper())
+        self.assertNotIn("ORDER BY", q.upper())
+
+
 class UpNextSameDayGroupingTests(TestCase):
     """Multiple episodes of the same title releasing on the same day (a
     full-season drop) collapse into a single up_next() card instead of
@@ -14339,6 +14444,97 @@ class TmdbDiscoverByDecadesTests(TestCase):
         self.assertEqual([r["tmdb_id"] for r in page["results"]], [1, 2, 3])
 
 
+
+class DiscoverPaging0213Tests(TestCase):
+    """0.213.0: 40 titles a page (80 while Hide watched is on). Walking the
+    pages of a fake TMDB catalogue must show every title exactly once, with
+    no decade, one decade and several (several used to drop part of every
+    page: each decade sent a whole page and the merge kept only 40)."""
+
+    SIZES = {None: 205, 1980: 95, 2000: 61, 2020: 130}
+
+    def fake_list_request(self, path, params=None, api_key=None, ttl=None):
+        gte = (params or {}).get("primary_release_date.gte")
+        decade = int(gte[:4]) if gte else None
+        total = self.SIZES[decade]
+        ids = [(decade or 0) * 1000 + i for i in range(total)]
+        page = params["page"]
+        chunk = ids[(page - 1) * 20: page * 20]
+        return {
+            "results": [{"id": i, "title": f"T{i}", "release_date": f"{decade or 2010}-05-01"} for i in chunk],
+            "total_pages": -(-total // 20), "total_results": total,
+        }
+
+    def walk(self, decades, item_count):
+        from tracker.integrations import tmdb
+
+        seen = []
+        with patch("tracker.integrations.tmdb._list_request", side_effect=self.fake_list_request), \
+                patch("tracker.integrations.tmdb._api_key", return_value="k"):
+            first = tmdb.discover_by_decades("movie", category="popular", page=1, decades=decades, item_count=item_count)
+            pages = first["total_pages"]
+            for n in range(1, pages + 2):  # one past the end: must be empty
+                got = tmdb.discover_by_decades("movie", category="popular", page=n, decades=decades, item_count=item_count)
+                if n > pages:
+                    self.assertEqual(got["results"], [], (decades, item_count, n))
+                seen.extend(r["tmdb_id"] for r in got["results"])
+        return seen
+
+    def expected(self, decades):
+        keys = decades or [None]
+        return sorted((d or 0) * 1000 + i for d in keys for i in range(self.SIZES[d]))
+
+    def test_every_title_exactly_once_across_pages(self):
+        for decades in ([], [1980], [1980, 2020], [1980, 2000, 2020]):
+            for item_count in (views.DISCOVER_PAGE_ITEMS, views.DISCOVER_HIDE_MODE_ITEMS):
+                with self.subTest(decades=decades, item_count=item_count):
+                    seen = self.walk(decades, item_count)
+                    self.assertEqual(len(seen), len(set(seen)), "a title shown twice")
+                    self.assertEqual(sorted(seen), self.expected(decades), "a title skipped")
+
+    def test_page_sizes(self):
+        self.assertEqual(views.DISCOVER_PAGE_ITEMS, 40)
+        self.assertEqual(views.DISCOVER_HIDE_MODE_ITEMS, 80)
+        from tracker.integrations import tmdb
+
+        with patch("tracker.integrations.tmdb._list_request", side_effect=self.fake_list_request), \
+                patch("tracker.integrations.tmdb._api_key", return_value="k"):
+            one = tmdb.discover_by_decades("movie", page=1, decades=[], item_count=40)
+            three = tmdb.discover_by_decades("movie", page=1, decades=[1980, 2000, 2020], item_count=40)
+        self.assertEqual(len(one["results"]), 40)
+        # 14 from each of 3 decades, all kept (40 would drop two of them for good).
+        self.assertEqual(len(three["results"]), 42)
+
+    def test_the_grid_shows_every_result_and_never_trims_a_row(self):
+        tpl = (django_settings.BASE_DIR / "tracker" / "templates" / "tracker" / "partials" / "discover_grid.html").read_text(encoding="utf-8")
+        self.assertNotIn("trimIncompleteLastRow", tpl)
+        self.assertNotIn("display = 'none'", tpl)
+        skel = (django_settings.BASE_DIR / "tracker" / "templates" / "tracker" / "partials" / "skeleton_discover_grid.html").read_text(encoding="utf-8")
+        loop = skel.split('{% for _ in "', 1)[1].split('"', 1)[0]
+        self.assertEqual(len(loop), views.DISCOVER_PAGE_ITEMS)
+
+    def test_eight_columns_css(self):
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        rule = css[css.index("    .discover-panel .discover-grid {"):]
+        rule = rule[: rule.index("}")]
+        self.assertIn("repeat(auto-fill, minmax(max(148px, calc((100% - 7 * 0.875rem) / 8)), 1fr))", rule)
+        self.assertIn("gap: 1.5rem 0.875rem;", rule)
+        title = css[css.index(".discover-panel .discover-tile .media-title {"):]
+        title = title[: title.index("}")]
+        self.assertIn("font-size: 0.875rem;", title)
+        self.assertIn("-webkit-line-clamp: 2;", title)
+
+    def test_poster_srcset_is_width_described_in_the_grid(self):
+        from tracker.templatetags.tracker_extras import poster_srcset_w
+
+        url = "https://image.tmdb.org/t/p/w500/x.jpg"
+        self.assertEqual(
+            poster_srcset_w(url),
+            "https://image.tmdb.org/t/p/w185/x.jpg 185w, https://image.tmdb.org/t/p/w342/x.jpg 342w, https://image.tmdb.org/t/p/w500/x.jpg 500w",
+        )
+        self.assertEqual(poster_srcset_w("https://example.invalid/x.jpg"), "")
+
+
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
 class TmdbSearchTests(TestCase):
     def setUp(self):
@@ -15791,8 +15987,10 @@ class DiscoverViewTests(TestCase):
         }
         resp = self.get_grid("movies", "popular")
         self.assertContains(resp, '<img src="https://image.tmdb.org/t/p/w342/abc.jpg"')
-        self.assertContains(resp, 'srcset="https://image.tmdb.org/t/p/w185/abc.jpg 1x, https://image.tmdb.org/t/p/w342/abc.jpg 2x"')
-        # The first row (first six tiles) is above the fold: high priority, not lazy.
+        # 0.213.0: width-described files plus the grid's sizes, so the browser picks the tile's real size.
+        self.assertContains(resp, 'srcset="https://image.tmdb.org/t/p/w185/abc.jpg 185w, https://image.tmdb.org/t/p/w342/abc.jpg 342w, https://image.tmdb.org/t/p/w500/abc.jpg 500w"')
+        self.assertContains(resp, f'sizes="{views.DISCOVER_GRID_SIZES}"')
+        # The first row (first eight tiles) is above the fold: high priority, not lazy.
         self.assertContains(resp, 'fetchpriority="high"')
         self.assertNotContains(resp, 'loading="lazy"')
 
@@ -15803,13 +16001,14 @@ class DiscoverViewTests(TestCase):
             "results": [
                 {"tmdb_id": n, "media_type": "movie", "name": f"M{n}", "year": "2020",
                  "poster_url": f"https://image.tmdb.org/t/p/w500/p{n}.jpg", "vote_average": 7.0}
-                for n in range(1, 9)
+                for n in range(1, 11)
             ],
             "page": 1,
             "total_pages": 1,
         }
         resp = self.get_grid("movies", "popular")
-        self.assertContains(resp, 'fetchpriority="high"', count=6)
+        # 0.213.0: the first row is 8 posters, all loaded at once.
+        self.assertContains(resp, 'fetchpriority="high"', count=8)
         self.assertContains(resp, 'loading="lazy"', count=2)
         self.assertNotContains(resp, "background-image:url('https://image.tmdb.org/t/p/w500/abc.jpg')")
 
@@ -23483,7 +23682,9 @@ class PosterCardWatchedButtonPopoverTests(TestCase):
         WatchListItem.objects.create(watchlist=self.watchlist, title=show)
         resp = self.client.get(reverse("list_detail", args=[self.watchlist.pk]))
         self.assertContains(resp, "bg-info/20 text-info")
-        self.assertContains(resp, "Watching. Manage plays")
+        # 0.213.0: the poster button names its state (aria-label and tooltip), no native title.
+        self.assertContains(resp, 'aria-label="Watching"')
+        self.assertContains(resp, 'data-state="watching"')
         self.assertNotContains(resp, "bg-success/20 text-success")
 
     def test_a_fully_completed_show_still_gets_the_green_check(self):
@@ -23494,7 +23695,8 @@ class PosterCardWatchedButtonPopoverTests(TestCase):
         WatchListItem.objects.create(watchlist=self.watchlist, title=show)
         resp = self.client.get(reverse("list_detail", args=[self.watchlist.pk]))
         self.assertContains(resp, "bg-success/20 text-success")
-        self.assertContains(resp, "Watched. Manage plays")
+        self.assertContains(resp, 'aria-label="Watched"')
+        self.assertContains(resp, 'data-state="watched"')
         self.assertNotContains(resp, "bg-info/20 text-info")
 
     def test_a_watched_movie_always_gets_the_green_check(self):
@@ -25048,8 +25250,25 @@ class DiscoverActionContextSelectorTests(TestCase):
                 media_type=MediaType.MOVIE, name=f"Title {i}", year=2020,
                 external_ids={"tmdb": str(i), "tmdb_kind": "movie"},
             )
-        with self.assertNumQueries(6):
+        # 0.213.0: 3 (was 6) - watched, the plain plays and completed ride along in tier1's query.
+        with self.assertNumQueries(3):
             selectors.discover_action_context(self.profile, items)
+
+    def test_state_comes_with_the_title_query_and_the_tier2_fallback_alike(self):
+        tier1 = Title.objects.create(media_type=MediaType.MOVIE, name="One", year=2020, external_ids={"tmdb": "1", "tmdb_kind": "movie"})
+        tier2 = Title.objects.create(media_type=MediaType.TV, name="Two", year=2020, external_ids={"tmdb": "2"})
+        for _ in range(3):
+            WatchEvent.objects.create(profile=self.profile, title=tier1, watched_at=_tz.now())
+        WatchEvent.objects.create(profile=self.profile, title=tier2, watched_at=_tz.now())
+        WatchProgress.objects.create(profile=self.profile, title=tier2, status=WatchProgress.Status.COMPLETED)
+        other = Profile.objects.create(user=User.objects.create_user("discoverother", password="pass12345"), display_name="Other")
+        WatchEvent.objects.create(profile=other, title=tier1, watched_at=_tz.now())
+        context = selectors.discover_action_context(self.profile, [self._item(1, "movie"), self._item(2, "tv"), self._item(3, "movie")])
+        self.assertEqual(context["discover_watched"], {"movie:1": True, "tv:2": True, "movie:3": False})
+        self.assertEqual(context["discover_watch_count"], {"movie:1": 3, "tv:2": 1, "movie:3": 0})
+        self.assertEqual(context["discover_in_progress"], {"movie:1": False, "tv:2": False, "movie:3": False})
+        # Another profile's plays don't count.
+        self.assertEqual(selectors.discover_action_context(other, [self._item(1, "movie")])["discover_watch_count"], {"movie:1": 1})
 
     def test_tier2_self_heal_writes_only_the_titles_it_actually_matches(self):
         # The self-heal save() is the one part of this function that still
@@ -26054,7 +26273,9 @@ class SkeletonPlaceholderTests(TestCase):
 
         css = (Path(django_settings.BASE_DIR) / "static" / "src" / "app.css").read_text(encoding="utf-8")
         block = css[css.index("/* Loading skeletons"):]
-        self.assertIn("@media (prefers-reduced-motion: no-preference) {\n  .skel::after", block.replace("\r\n", "\n"))
+        # 0.213.0: the shimmer is always there; under reduced motion the global rule stops it unless the Animations switch is on.
+        self.assertIn(".skel::after {", block)
+        self.assertIn('@media (prefers-reduced-motion: reduce) { body:not([data-animations="on"]) {', css)
 
 
 class FeedAndRecommendationQueryTests(TestCase):
@@ -37807,6 +38028,118 @@ class UnreleasedMovieUnmark0210_4Tests(TitleTilesBase):
         self.assertNotIn('hx-swap-oob="delete"', body)
 
 
+class DashboardHeroCarousel0213Tests(TestCase):
+    """0.213.0: Home's hero turns through up to five Continue watching items
+    with artwork, shows the title page's logo when there is one, and only
+    the shown slide can be reached with Tab."""
+
+    def setUp(self):
+        user = User.objects.create_user("herocarousel", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Carousel")
+        self.client.login(username="herocarousel", password="pass12345")
+
+    def show(self, name, art=True, logo=""):
+        t = Title.objects.create(media_type=MediaType.TV, name=name, year=2024)
+        if art or logo:
+            TitleFanartCache.objects.create(
+                title=t, backdrop_url=f"https://example.invalid/{name}.jpg" if art else "",
+                clearlogo_url=logo, fetch_attempted=True)
+        return {"title": t, "season": 1, "episode_number": 2, "episode_name": "", "caption": "S1E2"}
+
+    def top(self, items):
+        with patch("tracker.views.selectors.continue_watching", return_value=items), \
+                patch("tracker.views.selectors.poster_action_context", return_value={}), \
+                patch("tracker.integrations.tmdb.get_full_details", return_value={}), \
+                patch("tracker.integrations.tmdb.get_season_details", return_value={}):
+            return self.client.get(reverse("dashboard_top"))
+
+    def slides(self, body):
+        return body.count('class="dash-hero-slide"')
+
+    def test_up_to_five_slides_newest_first_and_items_without_art_skipped(self):
+        items = [self.show(f"Show {n}", art=(n != 2)) for n in range(1, 9)]
+        response = self.top(items)
+        body = response.content.decode()
+        names = [h["title"].name for h in response.context["heroes"]]
+        self.assertEqual(names, ["Show 1", "Show 3", "Show 4", "Show 5", "Show 6"])
+        self.assertEqual(self.slides(body), 5)
+        self.assertEqual(body.count('class="discover-hero-dash"'), 5)
+        self.assertIn('aria-label="Show Show 6"', body)
+        # The row still has everything but the first slide's item.
+        self.assertEqual([i["title"].name for i in response.context["row_items"]], [f"Show {n}" for n in range(2, 9)])
+
+    def test_first_item_without_art_no_longer_hides_the_hero(self):
+        body = self.top([self.show("Bare", art=False), self.show("Pictured")]).content.decode()
+        self.assertEqual(self.slides(body), 1)
+        self.assertIn(">Pictured</a></h1>", body)
+
+    def test_one_item_has_no_dashes_and_no_items_with_art_no_hero(self):
+        body = self.top([self.show("Only")]).content.decode()
+        self.assertEqual(self.slides(body), 1)
+        self.assertNotIn("dash-hero-dashes", body)
+        body = self.top([self.show("Plain", art=False)]).content.decode()
+        self.assertNotIn("dash-hero", body)
+
+    def test_one_h1_and_later_slides_are_inert_with_lazy_pictures(self):
+        body = self.top([self.show("A"), self.show("B"), self.show("C")]).content.decode()
+        self.assertEqual(body.count("<h1 "), 1)
+        self.assertEqual(body.count('<h2 class="dash-hero-title'), 2)
+        parts = body.split('class="dash-hero-slide"')[1:]
+        self.assertIn("data-active", parts[0].split(">", 1)[0])
+        self.assertNotIn(" inert", parts[0].split(">", 1)[0])
+        for later in parts[1:]:
+            head = later.split(">", 1)[0]
+            self.assertIn(" inert", head)
+            self.assertNotIn("data-active\n", head)
+            self.assertIn("data-src=", later.split("dash-hero-inner", 1)[0])
+
+    def test_the_logo_replaces_the_text_title_and_keeps_the_name(self):
+        body = self.top([self.show("Logo Show", logo="https://example.invalid/logo.png"), self.show("Text Show")]).content.decode()
+        self.assertIn('<h1 class="dash-hero-title has-logo"><a href="', body)
+        self.assertIn('<img class="dash-hero-logo" src="https://example.invalid/logo.png" alt="Logo Show">', body)
+        self.assertNotIn(">Logo Show</a>", body)
+        self.assertIn('<h2 class="dash-hero-title"><a href="', body)
+        self.assertIn(">Text Show</a></h2>", body)
+
+    @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+    def test_a_hero_title_never_fetched_from_fanart_is_queued_once(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        never = Title.objects.create(media_type=MediaType.TV, name="Never Opened", year=2024, external_ids={"tmdb": "77"})
+        item = {"title": never, "season": 1, "episode_number": 2, "episode_name": "", "caption": "S1E2"}
+        fetched = self.show("Fetched")
+        details = {"backdrop_url": "https://example.invalid/tmdb.jpg"}
+        with patch("tracker.views.tasks.fetch_fanart_images.apply_async") as queued:
+            for _ in range(2):
+                with patch("tracker.views.selectors.continue_watching", return_value=[item, fetched]), \
+                        patch("tracker.views.selectors.poster_action_context", return_value={}), \
+                        patch("tracker.integrations.tmdb.get_full_details", return_value=details), \
+                        patch("tracker.integrations.tmdb.get_season_details", return_value={}):
+                    body = self.client.get(reverse("dashboard_top")).content.decode()
+                self.assertIn(">Never Opened</a></h1>", body)
+        self.assertEqual([c.kwargs["args"] for c in queued.call_args_list], [[never.pk]])
+
+    def test_the_logo_box_is_fixed_and_the_logo_fills_it(self):
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        logo = css[css.index(".dash-hero-logo {"):]
+        logo = logo[: logo.index("}")]
+        self.assertIn("width: 100%;", logo)
+        self.assertIn("height: 100%;", logo)
+        self.assertIn("object-fit: contain;", logo)
+        box = css[css.index(".dash-hero-title.has-logo a {"):]
+        box = box[: box.index("}")]
+        self.assertIn("height: 6.5rem;", box)
+
+    def test_the_desktop_wordmark_and_the_taller_hero(self):
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        wide = css[css.index("@media (min-width: 1024px) {\n  .app-wordmark {"):]
+        self.assertIn("font-size: 2.2875rem;", wide[: wide.index("}")])
+        hero = css[css.index("@media (min-width: 1024px) {\n    .dash-hero {"):]
+        self.assertIn("min-height: 50rem;", hero[: hero.index("}")])
+
+
 class DashboardHeroNextEpisode0210_3Tests(TestCase):
     """0.210.3: Home's hero has no amber line; a show gets one line with the next episode and its length."""
 
@@ -39234,16 +39567,17 @@ class DiscoverPageLayoutTests(TestCase):
 
     def test_hero_shows_on_page_one_only_with_its_actions(self):
         html = self._get("movies", "trending", _part="hero")[0].content.decode()
-        self.assertIn("#1 trending this week", html)
+        self.assertIn('aria-label="Trending now"', html)  # 0.213.0: was the "#1 trending this week" eyebrow
         self.assertIn("View details", html)
         self.assertIn("Add to list", html)
         self.assertIn("https://www.youtube.com/watch?v=abc123", html)
         self.assertIn("2h 36m", html)
-        self.assertNotIn("trending this week", self._get("movies", "trending", page=2, _part="hero")[0].content.decode())
+        self.assertNotIn("Trending now", self._get("movies", "trending", page=2, _part="hero")[0].content.decode())
 
-    def test_each_page_asks_for_35_titles(self):
+    def test_each_page_asks_for_40_titles(self):
+        # 0.213.0: 8 across x 5 rows (was 35, 7 x 5).
         _, mock_page = self._get("movies", "popular", _part="grid")
-        self.assertEqual(mock_page.call_args.kwargs["item_count"], 35)
+        self.assertEqual(mock_page.call_args.kwargs["item_count"], 40)
 
     def test_tile_meta_carries_the_type_label_and_dot(self):
         html = self._get("anime", "trending", _part="grid")[0].content.decode()
@@ -44411,7 +44745,7 @@ class PhoneHeroImageTests(TestCase):
         from django.template.loader import render_to_string
 
         items = [
-            {"tmdb_id": n, "name": f"T{n}", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{n}.jpg", "poster_url": f"https://image.tmdb.org/t/p/w500/p{n}.jpg"}
+            {"tmdb_id": n, "media_type": "movie", "name": f"T{n}", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{n}.jpg", "poster_url": f"https://image.tmdb.org/t/p/w500/p{n}.jpg"}
             for n in (1, 2, 3)
         ]
         html = render_to_string("tracker/partials/discover_hero.html", {"hero_items": items, "type_key": "movie"})
@@ -44419,9 +44753,10 @@ class PhoneHeroImageTests(TestCase):
         self.assertNotIn(' src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html)
         self.assertIn('data-src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html)
         self.assertNotIn("background-image", html)
-        # The posters are hidden on phones: an empty source there, and none jumps the queue.
-        self.assertIn('<source media="(max-width: 63.99rem)"', html)
-        self.assertNotIn('<img src="https://image.tmdb.org/t/p/w342/p1.jpg" alt="" fetchpriority="high"', html)
+        # 0.213.0: the big poster is gone (it had an empty phone source); the trending row's small
+        # posters use a small file, and none jumps the queue.
+        self.assertIn('<img src="https://image.tmdb.org/t/p/w154/p1.jpg"', html)
+        self.assertNotIn('fetchpriority="high"', html.split('class="dh-row-wrap')[1])
 
     def test_directed_by_waits_with_a_skeleton_only_on_movie_pages(self):
         from django.template.loader import render_to_string
@@ -50140,3 +50475,361 @@ class HistoryEpisodeGroups0212Tests(TestCase):
         self.assertNotContains(self.client.get(reverse("history")), f"hist-day-{oldest_day}")
         self.client.post(reverse("history_group_remove"), {"ids": str(newest.pk)})
         self.assertContains(self.client.get(reverse("history")), f"hist-day-{oldest_day}")
+
+
+class PosterButtons0213Tests(TestCase):
+    """0.213.0 part 2 (mockup 54): the poster buttons' state, names and the not-out-yet movie flag."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("posterbuttons", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Pb")
+
+    def _movie(self, name="Upcoming", **kw):
+        return Title.objects.create(media_type=MediaType.MOVIE, name=name, year=2024, **kw)
+
+    def test_not_out_yet_needs_a_future_release_date_of_a_movie(self):
+        from .templatetags.tracker_extras import not_out_yet
+
+        today = _tz.localdate()
+        future, past = (today + timedelta(days=3)).isoformat(), (today - timedelta(days=3)).isoformat()
+        self.assertTrue(not_out_yet({"media_type": "movie", "release_date": future}))
+        self.assertFalse(not_out_yet({"media_type": "movie", "release_date": today.isoformat()}))
+        self.assertFalse(not_out_yet({"media_type": "movie", "release_date": past}))
+        self.assertFalse(not_out_yet({"media_type": "movie"}))  # no date (or a list cached before 0.213.0): out
+        self.assertFalse(not_out_yet({"media_type": "movie", "release_date": "soon"}))
+        self.assertFalse(not_out_yet({"media_type": "tv", "release_date": future}))
+
+    def test_tmdb_results_keep_the_raw_release_date(self):
+        movie = tmdb._normalize_result({"id": 1, "title": "A", "release_date": "2031-05-02"}, "movie")
+        show = tmdb._normalize_result({"id": 2, "name": "B", "first_air_date": "2030-01-01"}, "tv")
+        undated = tmdb._normalize_result({"id": 3, "title": "C", "release_date": ""}, "movie")
+        self.assertEqual((movie["release_date"], movie["year"]), ("2031-05-02", "2031"))
+        self.assertEqual(show["release_date"], "2030-01-01")
+        self.assertIsNone(undated["release_date"])
+
+    def test_upcoming_titles_are_movies_with_a_future_release_row(self):
+        now = _tz.now()
+        upcoming = self._movie("Later")
+        out = self._movie("Out")
+        undated = self._movie("Undated")
+        show = Title.objects.create(media_type=MediaType.TV, name="Show", year=2024)
+        for title, when in ((upcoming, now + timedelta(days=20)), (out, now - timedelta(days=20)), (show, now + timedelta(days=20))):
+            ReleaseSchedule.objects.create(title=title, release_type=ReleaseSchedule.ReleaseType.MOVIE_RELEASE, release_date=when)
+        ReleaseSchedule.objects.create(title=out, release_type=ReleaseSchedule.ReleaseType.DIGITAL_RELEASE, release_date=now + timedelta(days=9))
+        ctx = selectors.poster_action_context(self.profile, [upcoming, out, undated, show])
+        self.assertEqual(ctx["upcoming_titles"], {upcoming.pk})
+        self.assertEqual(selectors.poster_action_context(self.profile, [])["upcoming_titles"], set())
+
+    def _card(self, title, **ctx):
+        base = selectors.poster_action_context(self.profile, [title])
+        base.update(ctx)
+        return render_to_string("tracker/partials/poster_card.html", {"title": title, "active_profile": self.profile, **base})
+
+    def test_poster_card_names_each_state(self):
+        film = self._movie("Plain")
+        html = self._card(film)
+        self.assertIn('aria-label="Mark watched"', html)
+        self.assertIn('data-state="none"', html)
+        self.assertIn('aria-label="Add to list"', html)
+        self.assertIn('data-on="0"', html)
+        self.assertNotIn("data-unreleased", html)
+        # Every state's icon is in the markup; the menus are top-layer popovers.
+        self.assertEqual(html.count('class="pa-ico'), 4)
+        self.assertEqual(html.count('popover="manual"'), 2)
+        for i in range(3):
+            WatchEvent.objects.create(profile=self.profile, title=film, watched_at=_tz.now() - timedelta(days=i + 1))
+        for name in ("One", "Two"):
+            WatchListItem.objects.create(watchlist=WatchList.objects.create(profile=self.profile, name=name), title=film)
+        html = self._card(film)
+        self.assertIn('aria-label="Watched 3 times"', html)
+        self.assertIn("Watched 3&times;</span>", html)
+        self.assertIn('data-state="watched" data-count="3" data-media="movie"', html)
+        self.assertIn('aria-label="On 2 lists"', html)
+        self.assertIn(">On 2 lists</span>", html)
+        self.assertIn('data-on="2"', html)
+        # The list menu's rows change the button at once (static/js/actions.js).
+        self.assertEqual(html.count('data-opt="list"'), WatchList.objects.filter(profile=self.profile).count())
+
+    def test_a_movie_not_out_yet_is_flagged_on_the_action_bar(self):
+        film = self._movie("Soon")
+        ReleaseSchedule.objects.create(title=film, release_type=ReleaseSchedule.ReleaseType.MOVIE_RELEASE,
+                                       release_date=_tz.now() + timedelta(days=30))
+        html = self._card(film)
+        self.assertIn('card-actions" data-unreleased>', html)
+        # The watched button stays in the markup (CSS hides it while unwatched), so an answer never needs the date.
+        self.assertIn('data-state="none"', html)
+
+    def test_discover_tile_flags_a_movie_not_out_yet_and_carries_its_key(self):
+        future = (_tz.localdate() + timedelta(days=12)).isoformat()
+        ctx = {"active_profile": self.profile, "my_lists": [WatchList.objects.create(profile=self.profile, name="Picks")], "discover_title_by_key": {}, "discover_watched": {}, "discover_watch_count": {},
+               "discover_in_progress": {}, "discover_list_membership": {}}
+        item = {"tmdb_id": 77, "media_type": "movie", "name": "Soon", "year": "2031", "release_date": future, "poster_url": None}
+        html = render_to_string("tracker/partials/discover_tile.html", {"item": item, **ctx})
+        self.assertIn("data-unreleased", html)
+        self.assertIn('data-title-key="movie:77"', html)
+        self.assertIn('aria-label="Mark watched"', html)
+        self.assertIn('data-opt="list"', html)
+        item = {**item, "release_date": None}
+        self.assertNotIn("data-unreleased", render_to_string("tracker/partials/discover_tile.html", {"item": item, **ctx}))
+
+
+class DiscoverHeroRow0213Tests(TestCase):
+    """0.213.0 part 3 (mockup 56): the trending row in the Movies / TV shows / Anime hero, and the hero's buttons."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.user = User.objects.create_user("herorow", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="HeroRow")
+        self.client.login(username="herorow", password="pass12345")
+        for target in ("tracker.integrations.tmdb.genres", "tracker.integrations.tmdb.watch_provider_catalog"):
+            patcher = patch(target, return_value=[])
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _items(self, n):
+        return [{"tmdb_id": k, "media_type": "movie", "name": f"Trend {k}", "year": "2026", "genre_ids": [],
+                 "poster_url": f"https://image.tmdb.org/t/p/w500/p{k}.jpg", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{k}.jpg",
+                 "vote_average": 7.0, "overview": "Story."} for k in range(1, n + 1)]
+
+    def _hero(self, items):
+        with patch("tracker.integrations.tmdb.hero_titles", return_value=items):
+            return self.client.get(reverse("movies", args=["trending"]), {"_part": "hero"}).content.decode()
+
+    def test_row_srcset_and_sizes_follow_the_css(self):
+        from .templatetags.tracker_extras import HERO_ROW_SIZES, poster_srcset_row
+
+        self.assertEqual(poster_srcset_row("https://image.tmdb.org/t/p/w500/a.jpg"),
+                         "https://image.tmdb.org/t/p/w92/a.jpg 92w, https://image.tmdb.org/t/p/w154/a.jpg 154w, "
+                         "https://image.tmdb.org/t/p/w185/a.jpg 185w, https://image.tmdb.org/t/p/w342/a.jpg 342w")
+        self.assertEqual(poster_srcset_row(None), "")
+        self.assertEqual(poster_srcset_row("https://example.com/a.jpg"), "")
+        # The sizes name the same widths as app.css's --dh-s / --dh-b at each breakpoint.
+        css = (Path(django_settings.BASE_DIR) / "static/src/app.css").read_text(encoding="utf-8")
+        for var, big in (("--dh-b", True), ("--dh-s", False)):
+            in_css = {int(w) for w in re.findall(rf"{var}: (\d+)px;", css)}
+            in_sizes = {int(w) for w in re.findall(r"(\d+)px", HERO_ROW_SIZES[big])} - {1023, 1279, 1919}  # (the breakpoints)
+            self.assertEqual(in_css, in_sizes, var)
+
+    def test_ten_slides_have_a_row_of_named_poster_buttons(self):
+        html = self._hero(self._items(10))
+        self.assertNotIn("trending this week", html)  # the old amber eyebrow
+        self.assertNotIn("discover-hero-poster", html)
+        self.assertIn('aria-label="Trending this week"', html)
+        self.assertEqual(html.count('<button type="button" class="dh-p'), 10)
+        self.assertIn('aria-label="Slide 7 of 10, Trend 7"', html)
+        self.assertEqual(html.count(' aria-current="true"'), 1)
+        self.assertIn("<small>#7 this week</small>", html)
+        # Only the first backdrop loads with the page; the others wait in data-src.
+        self.assertIn('src="https://image.tmdb.org/t/p/w1280/b1.jpg"', html)
+        self.assertIn('data-src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html)
+        self.assertNotIn('src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html.replace('data-src="https://image.tmdb.org/t/p/w1280/b2.jpg"', ""))
+        # The small posters: a small file with its space kept.
+        self.assertIn('<img src="https://image.tmdb.org/t/p/w154/p7.jpg"', html)
+        self.assertEqual(html.count('width="154" height="231"'), 10)
+
+    def test_one_slide_has_no_row(self):
+        html = self._hero(self._items(1))
+        self.assertIn('aria-label="Trending now"', html)
+        self.assertNotIn("dh-row", html)
+
+    def test_a_missing_poster_keeps_its_place_with_the_name(self):
+        items = self._items(3)
+        items[1]["poster_url"] = None
+        items[2]["name"] = "An Extraordinarily Long Title That Goes On And On"
+        html = self._hero(items)
+        self.assertIn('<span class="dh-p-missing">Trend 2</span>', html)
+        self.assertIn("<b>An Extraordinarily Long Title…</b>", html)
+
+    def test_hero_titles_keep_the_release_date(self):
+        raw = {"id": 5, "title": "Soon", "release_date": "2031-05-02", "backdrop_path": "/b.jpg", "poster_path": "/p.jpg"}
+        with patch("tracker.integrations.tmdb.discover", return_value={"results": [tmdb._normalize_result(raw, "movie")]}), \
+                patch("tracker.integrations.tmdb._list_request", return_value={}), \
+                patch("tracker.integrations.tmdb.get_directors", return_value=[]), \
+                patch("tracker.integrations.tmdb.get_trailer", return_value=None):
+            items = tmdb.hero_titles("movie", api_key="k")
+        self.assertEqual([i["release_date"] for i in items], ["2031-05-02"])
+
+    def test_hero_buttons_are_the_posters_own_and_carry_the_title_key(self):
+        film = Title.objects.create(media_type=MediaType.MOVIE, name="Trend 1", year=2026, external_ids={"tmdb": "1", "tmdb_kind": "movie"})
+        WatchEvent.objects.create(profile=self.profile, title=film, watched_at=_tz.now())
+        items = self._items(3)
+        items[0]["trailer_key"] = "abc"
+        items[1]["release_date"] = (_tz.localdate() + timedelta(days=30)).isoformat()
+        html = self._hero(items)
+        self.assertIn('data-title-key="movie:1"', html)
+        self.assertIn('data-title-key="movie:2" data-unreleased', html)
+        # Tracked and watched: the poster's own watched button; untracked: the preview's.
+        first = html.split('data-title-key="movie:1"')[1].split("data-title-key=")[0]
+        self.assertIn('data-state="watched"', first)
+        self.assertIn('aria-label="Watch trailer"', first)
+        second = html.split('data-title-key="movie:2"')[1].split("data-title-key=")[0]
+        self.assertIn('aria-label="Mark watched"', second)
+        self.assertNotIn("youtube.com", second)
+
+class WatchlistRemovalTrigger0213Tests(TestCase):
+    """0.213.0: an htmx request that takes a title off the Watchlist says so in HX-Trigger, so the
+    page's list buttons follow without a reload."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("wlremoval", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Wl")
+        self.client.force_login(self.user)
+        self.film = Title.objects.create(media_type=MediaType.MOVIE, name="Film", year=2020)
+        self.watchlist = ensure_watchlist(self.profile)
+        WatchListItem.objects.create(watchlist=self.watchlist, title=self.film)
+
+    def _mark(self, **headers):
+        return self.client.post(reverse("title_mark_watched", args=[self.film.pk]), **headers)
+
+    def test_an_htmx_mark_names_the_removed_watchlist_row(self):
+        response = self._mark(HTTP_HX_REQUEST="true")
+        trigger = json.loads(response.headers["HX-Trigger"])
+        self.assertEqual(trigger["spool:watchlist-removed"], {"items": [{"title": self.film.pk, "list": self.watchlist.pk}]})
+        self.assertFalse(WatchListItem.objects.filter(title=self.film).exists())
+
+    def test_nothing_removed_or_not_htmx_adds_nothing(self):
+        self._mark()  # a plain request: no header
+        response = self._mark(HTTP_HX_REQUEST="true")  # already off the Watchlist
+        self.assertNotIn("spool:watchlist-removed", response.headers.get("HX-Trigger", ""))
+
+
+class EpisodeBlankTile0213Tests(TestCase):
+    """0.213.0 (mockup 57): an episode without a picture of its own gets the show's wide picture,
+    blurred and dark, with the air date while it isn't out (the year too from 11 months away), else
+    its number; the plain grey tile when the show has no wide picture. Hidden from screen readers;
+    the row's text carries the date. An episode with its own picture is unchanged."""
+
+    BACKDROP = "https://image.tmdb.org/t/p/w1280/wide.jpg"
+
+    def setUp(self):
+        TitleEpisodeBrowserTests.setUp(self)
+
+    def _details(self, backdrop=BACKDROP):
+        return {**TitleEpisodeBrowserTests._details(self, number_of_seasons=1), "backdrop_url": backdrop}
+
+    def _tv_details(self):
+        return TitleEpisodeBrowserTests._tv_details(self)
+
+    def _tile(self, **kwargs):
+        from django.template import Context, Template
+
+        args = {"number": 5, "backdrop": "", "aired": None, "upcoming": False, **kwargs}
+        return Template("{% load tracker_extras %}{% episode_blank_tile number backdrop aired upcoming %}").render(Context(args))
+
+    def test_the_tile_on_its_own(self):
+        from django.utils import timezone
+
+        today = timezone.localdate()
+        soon = today + timedelta(days=6)
+        html = self._tile(aired=soon, upcoming=True, backdrop=self.BACKDROP)
+        self.assertIn('aria-hidden="true"', html)
+        self.assertIn('<span class="ep-blank-month">' + soon.strftime("%b") + "</span>", html)
+        self.assertIn(f'<span class="ep-blank-big">{soon.day}</span>', html)
+        self.assertIn('src="https://image.tmdb.org/t/p/w300/wide.jpg"', html)
+        self.assertIn('loading="lazy"', html)
+        # 11 months or more away: the year joins the month.
+        far = (today.replace(day=1) + timedelta(days=31 * 11 + 5)).replace(day=min(today.day, 28))
+        if far.day < today.day:
+            far = far + timedelta(days=today.day - far.day)
+        self.assertIn(f'<span class="ep-blank-month">{far.strftime("%b")} {far.year}</span>', self._tile(aired=far, upcoming=True))
+        near = today + timedelta(days=300)
+        self.assertNotIn(str(near.year) + "<", self._tile(aired=near, upcoming=True).replace(f">{near.day}<", "><"))
+        # No date, or out already: the number. No wide picture: no picture at all.
+        for html in (self._tile(), self._tile(aired=today - timedelta(days=3), upcoming=False)):
+            self.assertIn('<span class="ep-blank-big">5</span>', html)
+            self.assertNotIn("ep-blank-month", html)
+            self.assertNotIn("<img", html)
+
+    def _episodes(self, mock_details, mock_season, backdrop=BACKDROP):
+        from django.utils import timezone
+
+        mock_details.return_value = self._details(backdrop)
+        self.soon = timezone.localdate() + timedelta(days=6)
+        mock_season.return_value = {"episodes": [
+            {"episode_number": 1, "name": "Own Picture", "still_url": "https://image.tmdb.org/t/p/w500/still1.jpg", "air_date": "2020-01-01", "vote_average": None},
+            {"episode_number": 2, "name": "Out Bare", "still_url": None, "air_date": "2020-01-08", "vote_average": None},
+            {"episode_number": 3, "name": "Coming", "still_url": None, "air_date": self.soon.isoformat(), "vote_average": None},
+            {"episode_number": 4, "name": "Undated", "still_url": None, "air_date": None, "vote_average": None},
+        ]}
+
+    @patch("tracker.integrations.tmdb.get_season_details")
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[])
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_the_episode_list(self, mock_details, mock_credits, mock_similar, mock_season):
+        self._episodes(mock_details, mock_season)
+        html = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        rows = {n: html.split(f'data-episode="1-{n}"', 1)[1].split('class="ep-col-act"', 1)[0] for n in (1, 2, 3, 4)}
+        # Its own picture: unchanged, no tile.
+        self.assertIn("/t/p/w342/still1.jpg", rows[1])
+        self.assertNotIn("ep-blank", rows[1])
+        # Out but no picture: the number on the blurred show picture, its description as before.
+        self.assertIn('<span class="ep-blank-big">2</span>', rows[2])
+        self.assertIn("/t/p/w300/wide.jpg", rows[2])
+        # Not out yet: the date in the tile, one grey "In 6 days" line, no amber pill, no "Airs".
+        self.assertIn(f'<span class="ep-blank-big">{self.soon.day}</span>', rows[3])
+        self.assertIn('<p class="ep-row-desc">In 6 days<span class="sr-only">, ' + self.soon.strftime("%B") + f" {self.soon.day}</span></p>", rows[3])
+        self.assertNotIn("chip-primary", rows[3])
+        self.assertNotIn("Airs ", rows[3])
+        # ...and not again under the name on phones (the wide-screen date column stays).
+        self.assertNotIn(self.soon.strftime("%b") + f" {self.soon.day}, {self.soon.year}", rows[3])
+        self.assertIn(f'ep-col-date">{self.soon.strftime("%b")} {self.soon.day}<', html.split('data-episode="1-3"', 1)[1])
+        # No date: the number and "No date yet".
+        self.assertIn('<span class="ep-blank-big">4</span>', rows[4])
+        self.assertIn('<p class="ep-row-desc">No date yet</p>', rows[4])
+        # One picture address for the whole list, and no coloured gradient left.
+        self.assertEqual(set(re.findall(r'class="ep-blank-art" src="([^"]*)"', html)), {"https://image.tmdb.org/t/p/w300/wide.jpg"})
+        self.assertNotIn("ep-row-art relative grad", html)
+        self.assertNotIn("ep-row + .ep-row", html)
+
+    @patch("tracker.integrations.tmdb.get_season_details")
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[])
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_a_show_without_a_wide_picture_gets_the_grey_tile(self, mock_details, mock_credits, mock_similar, mock_season):
+        self._episodes(mock_details, mock_season, backdrop=None)
+        html = self.client.get(reverse("title_detail", args=[self.title.pk])).content.decode()
+        self.assertEqual(html.count('class="ep-blank"'), 3)
+        self.assertNotIn("ep-blank-art", html)
+        self.assertIn('<span class="ep-blank-big">4</span>', html)
+
+    @patch("tracker.integrations.tmdb.get_season_details")
+    @patch("tracker.integrations.tmdb.get_similar", return_value=[])
+    @patch("tracker.integrations.tmdb.get_credits", return_value=[])
+    @patch("tracker.integrations.tmdb.get_full_details")
+    def test_a_show_not_in_the_library(self, mock_details, mock_credits, mock_similar, mock_season):
+        self._episodes(mock_details, mock_season)
+        self.title.delete()
+        resp = self.client.get(reverse("title_preview", args=["tv", 99]))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode()
+        if 'data-episode="1-3"' not in html:
+            # The preview page loads its episode list in a second request.
+            html = self.client.get(reverse("title_preview_episodes", args=["tv", 99])).content.decode()
+        self.assertIn(f'<span class="ep-blank-big">{self.soon.day}</span>', html)
+        self.assertIn("/t/p/w300/wide.jpg", html)
+        self.assertIn('<p class="ep-row-desc">No date yet</p>', html)
+
+    def test_the_episode_page(self):
+        from django.utils import timezone
+
+        soon = timezone.localdate() + timedelta(days=6)
+        season = {"episodes": [
+            {"episode_number": 1, "name": "One", "overview": "", "still_url": "https://image.tmdb.org/t/p/w500/s1.jpg", "air_date": "2020-01-01", "runtime": 30, "vote_average": None, "directors": [], "writers": [], "guest_stars": []},
+            {"episode_number": 2, "name": "Two", "overview": "", "still_url": None, "air_date": "2020-01-08", "runtime": 30, "vote_average": None, "directors": [], "writers": [], "guest_stars": []},
+            {"episode_number": 3, "name": "Three", "overview": "", "still_url": None, "air_date": soon.isoformat(), "runtime": 30, "vote_average": None, "directors": [], "writers": [], "guest_stars": []},
+        ]}
+        with patch("tracker.integrations.tmdb.get_full_details", return_value={"name": "Silo", "networks": [], "backdrop_url": self.BACKDROP}), \
+             patch("tracker.integrations.tmdb.get_season_details", return_value=season), \
+             patch("tracker.integrations.tmdb.get_credits", return_value=[]):
+            html = self.client.get(reverse("episode_detail", args=[self.title.pk, 1, 2])).content.decode()
+        nav = html.split('class="ep-nav"', 1)[1].split('class="tl-body"', 1)[0]
+        # Previous has its own picture; next isn't out: its date on the show's blurred picture.
+        self.assertIn("/t/p/w300/s1.jpg", nav)
+        self.assertIn(f'<span class="ep-blank-big">{soon.day}</span>', nav)
+        grid = html.split('class="ep-grid"', 1)[1]
+        self.assertIn('<span class="ep-blank-big">2</span>', grid)
+        self.assertIn(f'<span class="ep-blank-big">{soon.day}</span>', grid)
+        self.assertIn("/t/p/w300/wide.jpg", grid)

@@ -12,7 +12,7 @@ Same header and rows as watched_menu_panel.html (title/close bar, then
 .menu-opt rows: the list name, a check on the right when the title is on
 it - the dropdown look of mockup 49), so the menus read as one family.
 {% endcomment %}
-<div class="relative flex-1" id="list-popover-{{ title.pk }}-{{ uid }}" x-data="{
+<div class="relative flex-1 pa-l" id="list-popover-{{ title.pk }}-{{ uid }}" x-data="{
   open: false,
   togglePanel(button) {
     this.open = !this.open;
@@ -25,14 +25,14 @@ it - the dropdown look of mockup 49), so the menus read as one family.
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    title="Add to list" aria-label="Add to list"
-    class="w-full h-8 rounded-md flex items-center justify-center
+    {% with n=in_list_ids|length %}aria-label="{% if n %}On {{ n }} list{{ n|pluralize }}{% else %}Add to list{% endif %}" data-tip="{% if n %}On {{ n }} list{{ n|pluralize }}{% else %}Add to list{% endif %}" data-on="{{ n }}"{% endwith %}
+    class="pa-btn pa-list w-full h-8 rounded-md flex items-center justify-center
       {% if in_list_ids %}bg-primary/20 text-primary hover:bg-primary/30{% else %}text-white/80 hover:text-white hover:bg-white/10{% endif %}"
-  >{% icon "list-checks" "w-4 h-4" %}</button>
+  >{% poster_action_icons "list" %}<span class="pa-label">{% with n=in_list_ids|length %}{% if n %}On {{ n }} list{{ n|pluralize }}{% else %}Add to list{% endif %}{% endwith %}</span></button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
-    class="fixed z-50 w-72 menu-surface p-2"
+    popover="manual" x-effect="syncPopover($el, open)" class="fixed z-50 w-72 menu-surface p-2"
   >
     <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
       <div class="min-w-0">
@@ -49,7 +49,7 @@ it - the dropdown look of mockup 49), so the menus read as one family.
           hx-vals='{"title_id": "{{ title.pk }}"}'
           hx-target="closest div[id^='list-popover-']"
           hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          aria-pressed="{% if list.id in in_list_ids %}true{% else %}false{% endif %}"
+          aria-pressed="{% if list.id in in_list_ids %}true{% else %}false{% endif %}" data-opt="list" data-list="{{ list.id }}" data-add="{% url 'add_to_list' list.id %}"
           class="menu-opt{% if list.id in in_list_ids %} is-on{% endif %}"
         >
           <span class="menu-opt-text">{{ list.name }}</span>

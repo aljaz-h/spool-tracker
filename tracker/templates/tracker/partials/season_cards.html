@@ -39,7 +39,7 @@
     },
     page(dir) {
       const r = this.$refs.row;
-      const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const smooth = document.body.dataset.animations === 'on' || !matchMedia('(prefers-reduced-motion: reduce)').matches;
       r.scrollBy({ left: dir * Math.max(r.clientWidth * 0.8, 160), behavior: smooth ? 'smooth' : 'auto' });
     },
     reveal(el, center) {

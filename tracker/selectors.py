@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta
 from functools import reduce
 
 from django.conf import settings
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, Subquery, Sum
 from django.db.models import Value
 from django.db.models.functions import Coalesce, ExtractDay, ExtractHour, ExtractMonth, Replace
 from django.template.defaultfilters import time as django_time_filter
@@ -761,11 +761,10 @@ def up_next(profile, limit=3):
     """Dashboard's "Up Next" card. Matches calendar_releases()'s default
     scope - any WatchProgress status, or plain watch history, not just
     WATCHING (see calendar_releases()'s docstring for why WATCHING alone
-    isn't enough in practice). .distinct() is required here, unlike the
-    old WatchProgress-only query: WatchProgress is at most one row per
-    profile+title, but WatchEvent isn't (every episode watched is its own
-    row), so joining through it can multiply-match the same
-    ReleaseSchedule row once per watch event without it.
+    isn't enough in practice). The profile's titles are matched with
+    IN (subquery), not a join: WatchEvent has a row per episode watched,
+    so joining through it matched the same ReleaseSchedule row once per
+    watch event and needed .distinct() to fold them back.
 
     Each show is listed once, on its next release day. Multiple episodes
     of the same title releasing on that day (a full-season drop) are collapsed into a single card with a
@@ -776,15 +775,21 @@ def up_next(profile, limit=3):
 
     def _compute():
         _FETCH_MULTIPLIER = 20
+        # The profile's titles as IN (subquery) rather than a join through
+        # WatchEvent: the join matched every release once per watched
+        # episode and then needed DISTINCT over every selected column to
+        # fold them back (~40ms live, 0.213.0). The subqueries can't
+        # multiply rows, so no DISTINCT. "id" breaks release_date ties so
+        # the order is stable.
         qs = (
             ReleaseSchedule.objects.filter(
-                Q(title__watch_progress__profile=profile) | Q(title__watch_events__profile=profile),
+                Q(title_id__in=WatchProgress.objects.filter(profile=profile).values("title_id"))
+                | Q(title_id__in=WatchEvent.objects.filter(profile=profile).values("title_id")),
                 release_date__gte=timezone.now(),
             )
             .exclude(release_type=ReleaseSchedule.ReleaseType.DIGITAL_RELEASE)
             .select_related("title", "episode")
-            .order_by("release_date")
-            .distinct()[: limit * _FETCH_MULTIPLIER]
+            .order_by("release_date", "id")[: limit * _FETCH_MULTIPLIER]
         )
         groups = []
         group_index = {}
@@ -1119,11 +1124,20 @@ def seen_tmdb_keys(profile):
     watched (any play), finished or dropped - what a recommendation must
     never offer again. Anime counts as "tv", the way TMDB lists it."""
     keys = set()
-    rows = Title.objects.filter(
-        Q(watch_events__profile=profile)
-        | Q(watch_progress__profile=profile, watch_progress__status__in=[
-            WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED])
-    ).values_list("media_type", "external_ids").distinct()
+    # IN (subquery), not a join: joining WatchEvent gave one row per play
+    # and needed DISTINCT plus a sort by name to fold them (~40ms live,
+    # 0.213.0). Each title now comes back once, unsorted.
+    rows = (
+        Title.objects.filter(
+            Q(id__in=WatchEvent.objects.filter(profile=profile).values("title_id"))
+            | Q(id__in=WatchProgress.objects.filter(
+                profile=profile,
+                status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED],
+            ).values("title_id"))
+        )
+        .order_by()
+        .values_list("media_type", "external_ids")
+    )
     for media_type, external_ids in rows:
         tmdb_id = (external_ids or {}).get("tmdb")
         if tmdb_id:
@@ -3462,7 +3476,7 @@ def title_watch_count(profile, title):
     return min(counts) if counts else plain_watch_count(profile, title)
 
 
-def _badge_watch_counts(profile, titles):
+def _badge_watch_counts(profile, titles, plain_counts=None):
     """Batched watched-button badge counts (the checkmark's ×N) for
     poster_action_context/discover_action_context - a movie's is its
     plain-event count (plain_watch_count, unchanged - also what the
@@ -3483,12 +3497,13 @@ def _badge_watch_counts(profile, titles):
     quick-marked via the plain checkmark instead of ever opening the
     episode browser), matching a movie's own behavior in that case."""
     title_ids = [t.pk for t in titles]
-    plain_counts = dict(
-        WatchEvent.objects.filter(profile=profile, title_id__in=title_ids, episode__isnull=True)
-        .values("title_id")
-        .annotate(n=Count("id"))
-        .values_list("title_id", "n")
-    )
+    if plain_counts is None:  # (discover_action_context counts them in its own title query)
+        plain_counts = dict(
+            WatchEvent.objects.filter(profile=profile, title_id__in=title_ids, episode__isnull=True)
+            .values("title_id")
+            .annotate(n=Count("id"))
+            .values_list("title_id", "n")
+        )
     show_ids = [t.pk for t in titles if t.media_type != MediaType.MOVIE]
     episode_counts_by_title = {}
     for title_id, n in (
@@ -3874,12 +3889,30 @@ def poster_action_context(profile, titles):
     ).values_list("title_id", "watchlist_id"):
         list_membership[title_id].add(list_id)
 
+    # Movies that aren't out yet (0.213.0): their poster offers only "Add
+    # to list" until watched. The date is TMDB's own release date, which
+    # release_sync keeps as the MOVIE_RELEASE row; without a row it counts
+    # as out, like the title page (views._awaiting_release).
+    movie_ids = [t.pk for t in titles if t.media_type == MediaType.MOVIE]
+    upcoming_titles = (
+        set(
+            ReleaseSchedule.objects.filter(
+                title_id__in=movie_ids,
+                release_type=ReleaseSchedule.ReleaseType.MOVIE_RELEASE,
+                release_date__date__gt=timezone.localdate(),
+            ).values_list("title_id", flat=True)
+        )
+        if movie_ids
+        else set()
+    )
+
     return {
         "watched_by_title": watched_by_title,
         "watch_count_by_title": watch_count_by_title,
         "in_progress_by_title": in_progress_by_title,
         "my_lists": my_lists,
         "list_membership": list_membership,
+        "upcoming_titles": upcoming_titles,
     }
 
 
@@ -3950,7 +3983,20 @@ def discover_action_context(profile, items):
     wanted_pairs = {(str(item["tmdb_id"]), item["media_type"]) for item in items}
     if wanted_pairs:
         tmdb_ids = {tmdb_id for tmdb_id, _ in wanted_pairs}
-        for title in Title.objects.filter(external_ids__tmdb__in=tmdb_ids):
+        # The profile's own state rides along (0.213.0): watched at all, the
+        # plain plays and completed, as subqueries of this one query instead
+        # of three more round trips (the Discover hero asks this too now).
+        plays = WatchEvent.objects.filter(profile=profile, title=OuterRef("pk"))
+        for title in Title.objects.filter(external_ids__tmdb__in=tmdb_ids).annotate(
+            seen_by_profile=Exists(plays),
+            plain_plays=Coalesce(
+                Subquery(plays.filter(episode__isnull=True).order_by().values("title").annotate(n=Count("id")).values("n")[:1]),
+                0,
+            ),
+            completed_by_profile=Exists(
+                WatchProgress.objects.filter(profile=profile, title=OuterRef("pk"), status=WatchProgress.Status.COMPLETED)
+            ),
+        ):
             pair = (title.external_ids.get("tmdb"), title.external_ids.get("tmdb_kind"))
             if pair in wanted_pairs:
                 tier1_by_key[pair] = title
@@ -3988,26 +4034,39 @@ def discover_action_context(profile, items):
 
     matched_titles = [t for t in matched_title_by_key.values() if t is not None]
     title_ids = [t.pk for t in matched_titles]
-    watched_title_ids = set(
-        WatchEvent.objects.filter(profile=profile, title_id__in=title_ids)
-        .order_by()
-        .values_list("title_id", flat=True)
-        .distinct()
-    )
+    # Tier 1 titles carry their state already; the few tier 2 ones are asked.
+    late_ids = [t.pk for t in matched_titles if not hasattr(t, "seen_by_profile")]
+    watched_title_ids = {t.pk for t in matched_titles if getattr(t, "seen_by_profile", False)}
+    plain_counts = {t.pk: t.plain_plays for t in matched_titles if getattr(t, "plain_plays", 0)}
+    completed_title_ids = {t.pk for t in matched_titles if getattr(t, "completed_by_profile", False)}
+    if late_ids:
+        watched_title_ids |= set(
+            WatchEvent.objects.filter(profile=profile, title_id__in=late_ids)
+            .order_by()
+            .values_list("title_id", flat=True)
+            .distinct()
+        )
+        plain_counts.update(
+            WatchEvent.objects.filter(profile=profile, title_id__in=late_ids, episode__isnull=True)
+            .values("title_id")
+            .annotate(n=Count("id"))
+            .values_list("title_id", "n")
+        )
     # The checkmark's ×N badge - same _badge_watch_counts poster_action_context
     # uses, see its own docstring for the movie/show distinction.
-    badge_counts_by_title = _badge_watch_counts(profile, matched_titles)
+    badge_counts_by_title = _badge_watch_counts(profile, matched_titles, plain_counts=plain_counts)
     # Same "watched but not COMPLETED" distinction poster_action_context's
     # own in_progress_by_title makes (see its docstring) - kept here too
     # since discover_tile.html reuses that exact button/popover for any
     # matched title, same misleading "green check = done" issue applies
     # equally to a partway-through show surfacing again on Trending/
     # Popular or a "similar titles" row.
-    completed_title_ids = set(
-        WatchProgress.objects.filter(
-            profile=profile, title_id__in=title_ids, status=WatchProgress.Status.COMPLETED
-        ).values_list("title_id", flat=True)
-    )
+    if late_ids:
+        completed_title_ids |= set(
+            WatchProgress.objects.filter(
+                profile=profile, title_id__in=late_ids, status=WatchProgress.Status.COMPLETED
+            ).values_list("title_id", flat=True)
+        )
     list_membership_by_title = {}
     for title_id, list_id in WatchListItem.objects.filter(
         watchlist__profile=profile, title_id__in=title_ids

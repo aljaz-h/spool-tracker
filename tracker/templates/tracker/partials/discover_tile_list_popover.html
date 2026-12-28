@@ -5,7 +5,7 @@ Same header+icon-row layout as watched_menu_panel.html - see
 poster_card_list_popover.html's own comment for why the two popovers
 now share this shape instead of the old plain chip list.
 {% endcomment %}
-<div class="relative flex-1" x-data="{
+<div class="relative flex-1 pa-l" x-data="{
   open: false,
   togglePanel(button) {
     this.open = !this.open;
@@ -18,13 +18,13 @@ now share this shape instead of the old plain chip list.
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    title="Add to list" aria-label="Add to list"
-    class="w-full h-8 rounded-md flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10"
-  >{% icon "list-checks" "w-4 h-4" %}</button>
+    aria-label="Add to list" data-tip="Add to list" data-on="0"
+    class="pa-btn pa-list w-full h-8 rounded-md flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10"
+  >{% poster_action_icons "list" %}<span class="pa-label">Add to list</span></button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
-    class="fixed z-50 w-72 menu-surface p-2"
+    popover="manual" x-effect="syncPopover($el, open)" class="fixed z-50 w-72 menu-surface p-2"
   >
     <div class="flex items-start justify-between px-2 pt-1 pb-2 mb-1">
       <div class="min-w-0">
@@ -40,6 +40,7 @@ now share this shape instead of the old plain chip list.
           hx-post="{% url 'title_preview_add_to_list' media_type tmdb_id list.id %}"
           hx-target="closest div.relative"
           hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
+          aria-pressed="false" data-opt="list"
           class="menu-opt"
         >
           <span class="menu-opt-text">{{ list.name }}</span>
