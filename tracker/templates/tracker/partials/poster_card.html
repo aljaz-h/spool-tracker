@@ -124,7 +124,7 @@ to avoid triggering navigation.
           </span>
         {% endif %}
       </a>
-      <div class="discover-tile-reveal-actions card-actions">
+      <div class="discover-tile-reveal-actions card-actions"{% if title.pk in upcoming_titles %} data-unreleased{% endif %}>
         {% include "tracker/partials/poster_card_watched_button.html" with title=title watched=w watch_count=wc in_progress=ip %}
         {% include "tracker/partials/poster_card_list_popover.html" with title=title my_lists=my_lists in_list_ids=list_membership|get_item:title.pk %}
       </div>

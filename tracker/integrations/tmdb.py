@@ -595,6 +595,8 @@ def _normalize_result(item, media_type):
         "genre_ids": item.get("genre_ids") or [],
         "name": title or "Untitled",
         "year": date[:4] if date else None,
+        # The raw date, for a movie that isn't out yet (tracker_extras.not_out_yet).
+        "release_date": date or None,
         "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,
         "backdrop_url": f"{BACKDROP_BASE}{item['backdrop_path']}" if item.get("backdrop_path") else None,
         "vote_average": item.get("vote_average"),

@@ -23682,7 +23682,9 @@ class PosterCardWatchedButtonPopoverTests(TestCase):
         WatchListItem.objects.create(watchlist=self.watchlist, title=show)
         resp = self.client.get(reverse("list_detail", args=[self.watchlist.pk]))
         self.assertContains(resp, "bg-info/20 text-info")
-        self.assertContains(resp, "Watching. Manage plays")
+        # 0.213.0: the poster button names its state (aria-label and tooltip), no native title.
+        self.assertContains(resp, 'aria-label="Watching"')
+        self.assertContains(resp, 'data-state="watching"')
         self.assertNotContains(resp, "bg-success/20 text-success")
 
     def test_a_fully_completed_show_still_gets_the_green_check(self):
@@ -23693,7 +23695,8 @@ class PosterCardWatchedButtonPopoverTests(TestCase):
         WatchListItem.objects.create(watchlist=self.watchlist, title=show)
         resp = self.client.get(reverse("list_detail", args=[self.watchlist.pk]))
         self.assertContains(resp, "bg-success/20 text-success")
-        self.assertContains(resp, "Watched. Manage plays")
+        self.assertContains(resp, 'aria-label="Watched"')
+        self.assertContains(resp, 'data-state="watched"')
         self.assertNotContains(resp, "bg-info/20 text-info")
 
     def test_a_watched_movie_always_gets_the_green_check(self):
@@ -50452,3 +50455,99 @@ class HistoryEpisodeGroups0212Tests(TestCase):
         self.assertNotContains(self.client.get(reverse("history")), f"hist-day-{oldest_day}")
         self.client.post(reverse("history_group_remove"), {"ids": str(newest.pk)})
         self.assertContains(self.client.get(reverse("history")), f"hist-day-{oldest_day}")
+
+
+class PosterButtons0213Tests(TestCase):
+    """0.213.0 part 2 (mockup 54): the poster buttons' state, names and the not-out-yet movie flag."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("posterbuttons", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Pb")
+
+    def _movie(self, name="Upcoming", **kw):
+        return Title.objects.create(media_type=MediaType.MOVIE, name=name, year=2024, **kw)
+
+    def test_not_out_yet_needs_a_future_release_date_of_a_movie(self):
+        from .templatetags.tracker_extras import not_out_yet
+
+        today = _tz.localdate()
+        future, past = (today + timedelta(days=3)).isoformat(), (today - timedelta(days=3)).isoformat()
+        self.assertTrue(not_out_yet({"media_type": "movie", "release_date": future}))
+        self.assertFalse(not_out_yet({"media_type": "movie", "release_date": today.isoformat()}))
+        self.assertFalse(not_out_yet({"media_type": "movie", "release_date": past}))
+        self.assertFalse(not_out_yet({"media_type": "movie"}))  # no date (or a list cached before 0.213.0): out
+        self.assertFalse(not_out_yet({"media_type": "movie", "release_date": "soon"}))
+        self.assertFalse(not_out_yet({"media_type": "tv", "release_date": future}))
+
+    def test_tmdb_results_keep_the_raw_release_date(self):
+        movie = tmdb._normalize_result({"id": 1, "title": "A", "release_date": "2031-05-02"}, "movie")
+        show = tmdb._normalize_result({"id": 2, "name": "B", "first_air_date": "2030-01-01"}, "tv")
+        undated = tmdb._normalize_result({"id": 3, "title": "C", "release_date": ""}, "movie")
+        self.assertEqual((movie["release_date"], movie["year"]), ("2031-05-02", "2031"))
+        self.assertEqual(show["release_date"], "2030-01-01")
+        self.assertIsNone(undated["release_date"])
+
+    def test_upcoming_titles_are_movies_with_a_future_release_row(self):
+        now = _tz.now()
+        upcoming = self._movie("Later")
+        out = self._movie("Out")
+        undated = self._movie("Undated")
+        show = Title.objects.create(media_type=MediaType.TV, name="Show", year=2024)
+        for title, when in ((upcoming, now + timedelta(days=20)), (out, now - timedelta(days=20)), (show, now + timedelta(days=20))):
+            ReleaseSchedule.objects.create(title=title, release_type=ReleaseSchedule.ReleaseType.MOVIE_RELEASE, release_date=when)
+        ReleaseSchedule.objects.create(title=out, release_type=ReleaseSchedule.ReleaseType.DIGITAL_RELEASE, release_date=now + timedelta(days=9))
+        ctx = selectors.poster_action_context(self.profile, [upcoming, out, undated, show])
+        self.assertEqual(ctx["upcoming_titles"], {upcoming.pk})
+        self.assertEqual(selectors.poster_action_context(self.profile, [])["upcoming_titles"], set())
+
+    def _card(self, title, **ctx):
+        base = selectors.poster_action_context(self.profile, [title])
+        base.update(ctx)
+        return render_to_string("tracker/partials/poster_card.html", {"title": title, "active_profile": self.profile, **base})
+
+    def test_poster_card_names_each_state(self):
+        film = self._movie("Plain")
+        html = self._card(film)
+        self.assertIn('aria-label="Mark watched"', html)
+        self.assertIn('data-state="none"', html)
+        self.assertIn('aria-label="Add to list"', html)
+        self.assertIn('data-on="0"', html)
+        self.assertNotIn("data-unreleased", html)
+        # Every state's icon is in the markup; the menus are top-layer popovers.
+        self.assertEqual(html.count('class="pa-ico'), 4)
+        self.assertEqual(html.count('popover="manual"'), 2)
+        for i in range(3):
+            WatchEvent.objects.create(profile=self.profile, title=film, watched_at=_tz.now() - timedelta(days=i + 1))
+        for name in ("One", "Two"):
+            WatchListItem.objects.create(watchlist=WatchList.objects.create(profile=self.profile, name=name), title=film)
+        html = self._card(film)
+        self.assertIn('aria-label="Watched 3 times"', html)
+        self.assertIn("Watched 3&times;</span>", html)
+        self.assertIn('data-state="watched" data-count="3" data-media="movie"', html)
+        self.assertIn('aria-label="On 2 lists"', html)
+        self.assertIn(">On 2 lists</span>", html)
+        self.assertIn('data-on="2"', html)
+        # The list menu's rows change the button at once (static/js/actions.js).
+        self.assertEqual(html.count('data-opt="list"'), WatchList.objects.filter(profile=self.profile).count())
+
+    def test_a_movie_not_out_yet_is_flagged_on_the_action_bar(self):
+        film = self._movie("Soon")
+        ReleaseSchedule.objects.create(title=film, release_type=ReleaseSchedule.ReleaseType.MOVIE_RELEASE,
+                                       release_date=_tz.now() + timedelta(days=30))
+        html = self._card(film)
+        self.assertIn('card-actions" data-unreleased>', html)
+        # The watched button stays in the markup (CSS hides it while unwatched), so an answer never needs the date.
+        self.assertIn('data-state="none"', html)
+
+    def test_discover_tile_flags_a_movie_not_out_yet_and_carries_its_key(self):
+        future = (_tz.localdate() + timedelta(days=12)).isoformat()
+        ctx = {"active_profile": self.profile, "my_lists": [WatchList.objects.create(profile=self.profile, name="Picks")], "discover_title_by_key": {}, "discover_watched": {}, "discover_watch_count": {},
+               "discover_in_progress": {}, "discover_list_membership": {}}
+        item = {"tmdb_id": 77, "media_type": "movie", "name": "Soon", "year": "2031", "release_date": future, "poster_url": None}
+        html = render_to_string("tracker/partials/discover_tile.html", {"item": item, **ctx})
+        self.assertIn("data-unreleased", html)
+        self.assertIn('data-title-key="movie:77"', html)
+        self.assertIn('aria-label="Mark watched"', html)
+        self.assertIn('data-opt="list"', html)
+        item = {**item, "release_date": None}
+        self.assertNotIn("data-unreleased", render_to_string("tracker/partials/discover_tile.html", {"item": item, **ctx}))

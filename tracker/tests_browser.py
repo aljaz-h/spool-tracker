@@ -2110,3 +2110,330 @@ class DiscoverGridBrowserTests(_DiscoverCase):
                 self.assertTrue(posters, self.images[:5])
                 self.assertIn(f"/{expect}/", posters[-1])
                 page.context.close()
+
+
+class PosterButtonsBrowserTests(_DiscoverCase):
+    """0.213.0 part 2 (mockup 54): the buttons on a poster follow the poster's own width (a container query on
+    .media-card-art). Eight tiles in every state, tracked and not, at widths from a phone's 90px to 250px."""
+
+    results = 9
+    # Index in the grid -> what the tile is. Tracked tiles get a Title matched by its TMDB id.
+    CASES = [
+        "untracked", "on_list", "watched_on_list", "watched_3", "watching", "unreleased", "unreleased_on_list",
+        "watched_12", "unreleased_watched",
+    ]
+
+    def setUp(self):
+        super().setUp()
+        future = (timezone.localdate() + timedelta(days=40)).isoformat()
+        self.page_results[3]["media_type"] = "movie"
+        self.page_results[4]["media_type"] = "tv"
+        for i in (5, 6, 8):
+            self.page_results[i]["release_date"] = future
+        self.page_results[5]["name"] = "A Long Upcoming Film Name"
+        lst = WatchList.objects.create(profile=self.profile, name="Weekend")
+        lst2 = WatchList.objects.create(profile=self.profile, name="Later")
+        now = timezone.now()
+        for i, case in enumerate(self.CASES):
+            if case in ("untracked", "unreleased"):
+                continue
+            r = self.page_results[i]
+            kind = "tv" if r["media_type"] == "tv" else "movie"
+            title = Title.objects.create(
+                media_type=MediaType.TV if kind == "tv" else MediaType.MOVIE, name=r["name"], year=2024,
+                external_ids={"tmdb": str(r["tmdb_id"]), "tmdb_kind": kind},
+            )
+            plays = {"watched_on_list": 1, "watched_3": 3, "watching": 1, "watched_12": 12, "unreleased_watched": 1}.get(case, 0)
+            for n in range(plays):
+                WatchEvent.objects.create(profile=self.profile, title=title, watched_at=now - timedelta(days=n + 1))
+            if case in ("on_list", "watched_on_list"):
+                WatchListItem.objects.create(watchlist=lst, title=title)
+            if case == "unreleased_on_list":
+                WatchListItem.objects.create(watchlist=lst, title=title)
+                WatchListItem.objects.create(watchlist=lst2, title=title)
+
+    # Every tile's buttons: what shows, their size, whether the text fits, and who owns the points just outside
+    # each button (its tap area) - the button itself, never its neighbour.
+    _MEASURE = """() => [...document.querySelectorAll('.discover-panel .discover-grid > .discover-tile')].map(tile => {
+        tile.classList.add('tile-hover');
+        const art = tile.querySelector('.media-card-art').getBoundingClientRect();
+        const shown = [...tile.querySelectorAll('.card-actions .pa-btn')].filter(b => b.offsetParent && getComputedStyle(b.parentElement).display !== 'none');
+        const buttons = shown.map(b => {
+            const r = b.getBoundingClientRect(); const label = b.querySelector('.pa-label');
+            const icons = [...b.querySelectorAll('.pa-ico')].filter(i => getComputedStyle(i).display !== 'none');
+            const cy = r.top + r.height / 2, cx = r.left + r.width / 2, pad = Math.max(0, (44 - r.height) / 2);
+            const owns = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && e.closest('.pa-btn') === b; };
+            return {kind: b.classList.contains('pa-watch') ? 'watch' : 'list', w: r.width, h: r.height, left: r.left, right: r.right,
+                top: r.top, bottom: r.bottom, inside: r.left >= art.left - 0.5 && r.right <= art.right + 0.5 && r.bottom <= art.bottom + 0.5,
+                label: label && getComputedStyle(label).display !== 'none' ? label.textContent.trim() : '',
+                // Text never cut or wrapped: every visible part inside the button, the name on one line.
+                fits: [...icons, ...(label && getComputedStyle(label).display !== 'none' ? [label] : [])].every(c => { const q = c.getBoundingClientRect();
+                    return q.left >= r.left - 0.5 && q.right <= r.right + 0.5 && q.top >= r.top - 0.5 && q.bottom <= r.bottom + 0.5 && c.getClientRects().length === 1; })
+                    && (!label || getComputedStyle(label).display === 'none' || label.scrollWidth <= Math.ceil(label.getBoundingClientRect().width) + 0.5),
+                icons: icons.length, state: b.dataset.state || b.dataset.on, name: b.getAttribute('aria-label'), tip: b.dataset.tip,
+                bg: getComputedStyle(b).backgroundColor, color: getComputedStyle(b).color,
+                tap: [owns(r.left - 3, cy), owns(r.right + 3, cy), owns(cx, r.top - pad + 1), owns(cx, r.bottom + pad - 1)]};
+        });
+        const mark = tile.querySelector('.card-state');
+        return {buttons, art: art.width, mark: mark ? getComputedStyle(mark).opacity : null};
+    })"""
+
+    def _at(self, page, width):
+        page.evaluate("""w => { const g = document.querySelector('.discover-panel .discover-grid');
+            g.style.gridTemplateColumns = `repeat(9, ${w}px)`; }""", width)
+        page.wait_for_timeout(50)
+        return page.evaluate(self._MEASURE)
+
+    def test_every_state_at_every_poster_width(self):
+        shots = os.environ.get("SPOOL_SHOTS_DIR")
+        for light in (False, True):
+            page = self._discover(width=2900, height=1000, light=light)
+            page.evaluate("() => document.querySelectorAll('.discover-hero, .discover-shelf').forEach(e => e.remove())")
+            for width in (90, 120, 147, 148, 165, 189, 190, 250):
+                with self.subTest(light=light, width=width):
+                    tiles = self._at(page, width)
+                    self.assertEqual(len(tiles), len(self.CASES))
+                    for case, tile in zip(self.CASES, tiles):
+                        self.assertAlmostEqual(tile["art"], width, delta=1)
+                        kinds = [b["kind"] for b in tile["buttons"]]
+                        unreleased = case in ("unreleased", "unreleased_on_list")
+                        self.assertEqual(kinds, ["list"] if unreleased else ["watch", "list"], case)
+                        size = 40 if width >= 190 else 36
+                        for b in tile["buttons"]:
+                            self.assertAlmostEqual(b["h"], size, delta=0.5, msg=(case, b))
+                            self.assertTrue(b["fits"], (case, b))
+                            self.assertTrue(b["inside"], (case, b))
+                            self.assertTrue(all(b["tap"]), (case, b))
+                            self.assertTrue(b["name"], (case, b))
+                        if len(tile["buttons"]) == 2:
+                            a, b = tile["buttons"]
+                            self.assertGreaterEqual(b["left"] - a["right"], 8 - 0.5, case)
+                        if width < 148:
+                            # Two round icons (or only the list one), bottom right; the names are tooltips.
+                            for b in tile["buttons"]:
+                                self.assertAlmostEqual(b["w"], 36, delta=0.5, msg=(case, b))
+                                self.assertEqual(b["label"], "", case)
+                                self.assertEqual(b["tip"], b["name"], case)
+                                self.assertEqual(b["icons"], 1, (case, b))
+                        watch = tile["buttons"][0]
+                        lst = tile["buttons"][-1]
+                        expect = {
+                            "untracked": ("none", "Mark watched"), "on_list": ("none", "Mark watched"),
+                            "watched_on_list": ("watched", "Watched"), "watched_3": ("watched", "Watched 3\u00d7"),
+                            "watching": ("watching", "Watching"), "watched_12": ("watched", "Watched 12\u00d7"),
+                            "unreleased_watched": ("watched", "Watched"),
+                        }.get(case)
+                        if expect:
+                            self.assertEqual(watch["state"], expect[0], case)
+                            self.assertEqual(watch["label"], expect[1] if width >= 148 else "", (case, width))
+                            # Mark watched has a check only from 190px; Watched and Watching always show theirs.
+                            self.assertEqual(watch["icons"], 0 if expect[0] == "none" and 148 <= width < 190 else 1, (case, width))
+                        if case == "watched_3":
+                            self.assertEqual(watch["name"], "Watched 3 times")
+                        on = {"on_list": 1, "watched_on_list": 1, "unreleased_on_list": 2}.get(case, 0)
+                        self.assertEqual(lst["state"], str(on), case)
+                        self.assertEqual(lst["name"], f"On {on} list{'s' if on > 1 else ''}" if on else "Add to list", case)
+                        if unreleased:
+                            self.assertEqual(lst["label"], (lst["name"] if width >= 148 else ""), case)
+                            if width >= 148:
+                                self.assertGreater(lst["w"], width - 14, case)
+                        else:
+                            self.assertEqual(lst["label"], "", case)
+                            self.assertAlmostEqual(lst["w"], size, delta=0.5, msg=case)
+                        if case in ("watched_on_list", "watched_3", "watching"):
+                            self.assertEqual(tile["mark"], "0", case)
+                    if shots:
+                        page.locator(".discover-panel .discover-grid").screenshot(
+                            path=str(Path(shots) / f"buttons-{width}px-{'light' if light else 'dark'}.png"))
+            page.context.close()
+
+    def test_the_discover_list_layout_keeps_its_buttons(self):
+        page = self._discover(width=1440, height=900)
+        page.evaluate("() => { document.documentElement.dataset.discoverLayout = 'list'; }")
+        page.wait_for_timeout(100)
+        tile = page.locator(".discover-panel .discover-grid > .discover-tile").nth(3)
+        tile.hover()
+        look = page.evaluate("""t => [...t.querySelectorAll('.card-actions .pa-btn')].map(b => {
+            const r = b.getBoundingClientRect(); const label = b.querySelector('.pa-label');
+            return {h: Math.round(r.height), radius: getComputedStyle(b).borderTopLeftRadius, label: getComputedStyle(label).display,
+                    count: b.querySelector('.pa-x') ? getComputedStyle(b.querySelector('.pa-x')).display : null}; })""", tile.element_handle())
+        # The old look: 32px (h-8) rounded-md (8px in this theme) cells, no names, the x3 count on the watched one.
+        self.assertEqual([(b["h"], b["radius"], b["label"]) for b in look], [(32, "8px", "none"), (32, "8px", "none")])
+        self.assertNotIn(look[0]["count"], (None, "none"))
+        # Its menus still open whole, over the page.
+        tile.locator(".pa-list").click()
+        page.wait_for_timeout(250)
+        info = page.evaluate(PosterMenusBrowserTests._OPEN_PANEL, tile.locator(".pa-list").element_handle())
+        self.assertTrue(info["open"] and info["hit"], info)
+
+    def test_icon_buttons_name_themselves_on_hover_and_keyboard_focus(self):
+        page = self._discover(width=1440, height=900)
+        page.evaluate("""() => document.querySelector('.discover-panel .discover-grid').style.gridTemplateColumns = 'repeat(9, 120px)'""")
+        tile = page.locator(".discover-panel .discover-grid > .discover-tile").nth(3)
+        tile.hover()
+        button = tile.locator(".pa-watch")
+        button.hover()
+        page.wait_for_timeout(250)
+        tip = lambda: page.evaluate("b => { const s = getComputedStyle(b, '::after'); return [s.content, s.visibility]; }", button.element_handle())
+        self.assertEqual(tip(), ['"Watched 3 times"', "visible"])
+        page.mouse.move(5, 5)
+        page.keyboard.press("Tab")
+        button.focus()
+        page.wait_for_timeout(100)
+        # Focus on the poster's buttons shows them, and the focused one is named.
+        self.assertTrue(page.evaluate("b => b.closest('.discover-tile').classList.contains('tile-focus')", button.element_handle()))
+        self.assertEqual(page.evaluate("b => getComputedStyle(b.closest('.card-actions')).opacity", button.element_handle()), "1")
+
+
+class PosterMenusBrowserTests(_DiscoverCase):
+    """0.213.0 part 2: the poster buttons open the same menus as before, on Home, Discover, Search and a list.
+    Mark, undo and add to a list each show at once and stay after the answer. The menus are top-layer popovers:
+    never clipped by a sideways-scrolling row or covered by the next poster, although each poster is a container."""
+
+    results = 6
+
+    def setUp(self):
+        super().setUp()
+        self.watchlist = WatchList.objects.create(profile=self.profile, name="Watchlist", is_watchlist=True)
+        self.weekend = WatchList.objects.create(profile=self.profile, name="Weekend")
+        self.films = []
+        for i in range(1, 9):
+            film = Title.objects.create(media_type=MediaType.MOVIE, name=f"Menu Film {i}", year=2020,
+                                        external_ids={"tmdb": str(500 + i), "tmdb_kind": "movie"})
+            WatchListItem.objects.create(watchlist=self.watchlist, title=film)
+            self.films.append(film)
+        # Marking a movie watched takes it off the Watchlist: the list page round trip uses a list of its own.
+        self.picks = WatchList.objects.create(profile=self.profile, name="Picks")
+        WatchListItem.objects.create(watchlist=self.picks, title=self.films[1])
+        # Discover: the first tile is a tracked title, the second one isn't (made on the first click, without TMDB).
+        self.page_results[0].update(tmdb_id=504, name="Menu Film 4")
+
+        def preview_title(media_type, tmdb_id):
+            found = Title.objects.filter(external_ids__tmdb=str(tmdb_id)).first()
+            return found or Title.objects.create(media_type=MediaType.MOVIE, name=f"Title {tmdb_id}", year=2024,
+                                                 external_ids={"tmdb": str(tmdb_id), "tmdb_kind": "movie"})
+        patcher = patch("tracker.views._get_or_create_preview_title", side_effect=preview_title)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    _OPEN_PANEL = """b => { const panel = b.parentElement.querySelector(':scope > [x-ref="panel"]');
+        const r = panel.getBoundingClientRect(); const pts = [[r.left + 12, r.top + 12], [r.right - 12, r.bottom - 12], [r.left + r.width / 2, r.top + r.height / 2]];
+        return {open: panel.matches(':popover-open'), w: r.width, h: r.height,
+                hit: pts.every(([x, y]) => { const e = document.elementFromPoint(x, y); return !!e && panel.contains(e); }),
+                onScreen: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight}; }"""
+
+    def _open(self, page, tile, kind):
+        tile.scroll_into_view_if_needed()
+        tile.locator(".media-card-art").hover()
+        button = tile.locator(f".card-actions .pa-{kind}")
+        button.click()
+        page.wait_for_timeout(250)
+        info = page.evaluate(self._OPEN_PANEL, button.element_handle())
+        self.assertTrue(info["open"], info)
+        self.assertTrue(info["hit"], info)
+        self.assertTrue(info["onScreen"], info)
+        return button
+
+    def _item(self, tile, text):
+        return tile.locator(f'[x-ref="panel"] .menu-opt:has-text("{text}")').first
+
+    def _settle(self, page):
+        page.wait_for_function("() => !document.querySelector('.htmx-request, [aria-busy=\"true\"]')")
+        page.wait_for_timeout(200)
+
+    # What the clicked poster's buttons showed when the request left: actions.js has changed them by then
+    # (its listener runs first), and the server hasn't answered yet.
+    _WATCH_SENDS = """() => { window.__sent = [];
+        document.addEventListener('htmx:beforeRequest', e => { const a = e.detail.elt.closest('.card-actions'); if (!a) return;
+            window.__sent.push({state: a.querySelector('.pa-watch')?.dataset.state, label: a.querySelector('.pa-watch .pa-label')?.textContent.trim(),
+                on: a.querySelector('.pa-list')?.dataset.on, name: a.querySelector('.pa-list')?.getAttribute('aria-label')}); }); }"""
+
+    def _sent(self, page):
+        return page.evaluate("() => window.__sent.at(-1)")
+
+    def _round_trip(self, page, tile, title_name):
+        page.evaluate(self._WATCH_SENDS)
+        # Mark watched: the button says Watched at the click, and still after the answer.
+        button = self._open(page, tile, "watch")
+        self.assertEqual(button.get_attribute("data-state"), "none")
+        self._item(tile, "Watched now").click()
+        self.assertEqual(self._sent(page), {**self._sent(page), "state": "watched", "label": "Watched"})
+        self._settle(page)
+        self.assertEqual(tile.locator(".pa-watch").get_attribute("data-state"), "watched")
+        self.assertEqual(tile.locator(".pa-watch .pa-label").text_content().strip(), "Watched")
+        title = Title.objects.get(name=title_name)
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile, title=title).count(), 1)
+        # Undo: Remove last watched from the watched menu.
+        self._open(page, tile, "watch")
+        self._item(tile, "Remove last watched").click()
+        self.assertEqual(self._sent(page)["state"], "none")
+        self._settle(page)
+        self.assertEqual(tile.locator(".pa-watch").get_attribute("data-state"), "none")
+        self.assertEqual(tile.locator(".pa-watch .pa-label").text_content().strip(), "Mark watched")
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile, title=title).count(), 0)
+        # Add to a list: the list button turns amber and is named "On N lists" at once, the same size.
+        before = int(tile.locator(".pa-list").get_attribute("data-on"))
+        size = tile.locator(".pa-list").bounding_box()
+        self._open(page, tile, "list")
+        self._item(tile, "Weekend").click()
+        sent = self._sent(page)
+        self.assertEqual(sent["on"], str(before + 1))
+        self.assertEqual(sent["name"], f"On {before + 1} list{'' if before == 0 else 's'}")
+        self._settle(page)
+        on = WatchListItem.objects.filter(watchlist__profile=self.profile, title=title).count()
+        self.assertTrue(WatchListItem.objects.filter(watchlist=self.weekend, title=title).exists())
+        lst = tile.locator(".pa-list")
+        self.assertEqual(lst.get_attribute("data-on"), str(on))
+        self.assertEqual(lst.get_attribute("aria-label"), f"On {on} list{'' if on == 1 else 's'}")
+        after = lst.bounding_box()
+        self.assertEqual((round(after["width"]), round(after["height"])), (round(size["width"]), round(size["height"])))
+        # Amber: the whole round button from 148px, only the icon on a smaller poster (mockup 54).
+        look = page.evaluate("""b => { const cs = getComputedStyle(b); return {bg: cs.backgroundColor, color: cs.color,
+            art: b.closest('.media-card-art').getBoundingClientRect().width}; }""", lst.element_handle())
+        primary = page.evaluate("() => { const d = document.createElement('div'); d.style.background = 'var(--color-primary)'; document.body.appendChild(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; }")
+        self.assertEqual(look["bg"] if look["art"] >= 148 else look["color"], primary, look)
+
+    def test_mark_undo_and_add_to_a_list_on_every_page(self):
+        pages = [
+            ("/", ".dash-tile:has(#dash-watchlist) .discover-tile:has-text('Menu Film 1')", "Menu Film 1"),
+            (f"/lists/{self.picks.pk}/", ".discover-tile:has-text('Menu Film 2')", "Menu Film 2"),
+            ("/search/?q=Menu+Film+3", "#sr-library-tile .discover-tile", "Menu Film 3"),
+            ("/movies/trending/", ".discover-panel .discover-grid > .discover-tile:has-text('Menu Film 4')", "Menu Film 4"),
+            ("/movies/trending/", ".discover-panel .discover-grid > .discover-tile:has-text('Title 2')", "Title 2"),
+        ]
+        for path, selector, name in pages:
+            with self.subTest(path=path):
+                page = self._discover(width=1440, height=900, path=path) if path.startswith("/movies") else self._page(1440, 900)
+                if not path.startswith("/movies"):
+                    page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+                tile = page.locator(selector).first
+                self.assertIn(name, tile.text_content())
+                self._round_trip(page, tile, name)
+                page.context.close()
+
+    def test_menus_open_whole_on_the_first_and_last_poster_of_a_row(self):
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                options = {"is_mobile": True, "has_touch": True} if width == 390 else {}
+                page = self._page(width, 844 if width == 390 else 900, **options)
+                page.goto(f"{self.live_server_url}/", wait_until="networkidle")
+                tiles = page.locator(".dash-tile:has(#dash-watchlist) .discover-tile")
+                for index in (0, tiles.count() - 1):
+                    tile = tiles.nth(index)
+                    tile.scroll_into_view_if_needed()
+                    if width == 390:
+                        tile.locator(".media-card-art .poster").tap()  # the first tap shows the buttons
+                        page.wait_for_timeout(200)
+                        tile.locator(".pa-list").tap()
+                    else:
+                        tile.locator(".media-card-art").hover()
+                        tile.locator(".pa-list").click()
+                    page.wait_for_timeout(250)
+                    info = page.evaluate(self._OPEN_PANEL, tile.locator(".pa-list").element_handle())
+                    self.assertTrue(info["open"] and info["hit"] and info["onScreen"], (index, info))
+                    self.assertGreater(info["h"], 80)
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(250)
+                    self.assertFalse(page.evaluate("b => b.parentElement.querySelector(':scope > [x-ref=\"panel\"]').matches(':popover-open')",
+                                                   tile.locator(".pa-list").element_handle()))
+                page.context.close()

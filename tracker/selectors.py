@@ -3888,12 +3888,30 @@ def poster_action_context(profile, titles):
     ).values_list("title_id", "watchlist_id"):
         list_membership[title_id].add(list_id)
 
+    # Movies that aren't out yet (0.213.0): their poster offers only "Add
+    # to list" until watched. The date is TMDB's own release date, which
+    # release_sync keeps as the MOVIE_RELEASE row; without a row it counts
+    # as out, like the title page (views._awaiting_release).
+    movie_ids = [t.pk for t in titles if t.media_type == MediaType.MOVIE]
+    upcoming_titles = (
+        set(
+            ReleaseSchedule.objects.filter(
+                title_id__in=movie_ids,
+                release_type=ReleaseSchedule.ReleaseType.MOVIE_RELEASE,
+                release_date__date__gt=timezone.localdate(),
+            ).values_list("title_id", flat=True)
+        )
+        if movie_ids
+        else set()
+    )
+
     return {
         "watched_by_title": watched_by_title,
         "watch_count_by_title": watch_count_by_title,
         "in_progress_by_title": in_progress_by_title,
         "my_lists": my_lists,
         "list_membership": list_membership,
+        "upcoming_titles": upcoming_titles,
     }
 
 

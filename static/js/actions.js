@@ -382,7 +382,43 @@
     }
   }
 
+  // 0.213.0: a poster's watched and list buttons (poster_card_watched_button.html,
+  // poster_card_list_popover.html). Their look follows data-state/data-on (app.css),
+  // the name is the .pa-label text plus aria-label and the tooltip.
+  function posterName(rec, button, text) {
+    const span = button.querySelector('.pa-label');
+    if (span) rec.text(span.firstChild || span, text);
+    rec.attr(button, 'aria-label', text);
+    rec.attr(button, 'data-tip', text);
+  }
+  function posterPlays(rec, button, count) {
+    rec.attr(button, 'data-count', String(count));
+    if (count <= 0) {
+      rec.attr(button, 'data-state', 'none');
+      posterName(rec, button, 'Mark watched');
+      return;
+    }
+    rec.attr(button, 'data-state', 'watched');
+    posterName(rec, button, count > 1 ? `Watched ${count}\u00d7` : 'Watched');
+    rec.attr(button, 'aria-label', count > 1 ? `Watched ${count} times` : 'Watched');
+    rec.attr(button, 'data-tip', count > 1 ? `Watched ${count} times` : 'Watched');
+  }
+  function posterLists(rec, elt) {
+    const { button } = menuOf(elt);
+    if (!button || !button.classList.contains('pa-list')) return;
+    const panel = elt.closest('[x-ref="panel"]');
+    const on = panel ? panel.querySelectorAll('.menu-opt[aria-pressed="true"]').length : 0;
+    rec.attr(button, 'data-on', String(on));
+    posterName(rec, button, on ? `On ${on} list${on === 1 ? '' : 's'}` : 'Add to list');
+  }
+
   function showDone(rec, button) {
+    if (button.classList.contains('pa-watch')) {
+      // A movie counts one more play; a show is "Watched" (the answer brings its count).
+      const plays = number(button.dataset.count);
+      posterPlays(rec, button, button.dataset.media === 'movie' ? plays + 1 : Math.max(1, plays));
+      return;
+    }
     if (button.classList.contains('ep-check')) {
       rec.cls(button, 'is-done', true);
       rec.cls(button, 'is-later', false);
@@ -456,6 +492,7 @@
       rec.attr(elt, 'aria-pressed', on ? 'true' : 'false');
       rec.cls(elt, 'is-on', on);
       if (!on) rec.remove(elt.querySelector('.menu-opt-check'));
+      posterLists(rec, elt);
     },
     'notif-read': (rec, form) => {
       const r = form.closest('.ntf-row, .notification-row, li');
@@ -482,6 +519,10 @@
     }
     if (button) {
       if (button.classList.contains('tl-status')) moviePlays(rec, button, delta); // the title page's movie button
+      // A movie poster's count; a show's poster count is per episode, so its answer shows it.
+      else if (button.classList.contains('pa-watch') && button.dataset.media === 'movie') {
+        posterPlays(rec, button, Math.max(0, number(button.dataset.count) + delta));
+      }
       return; // other watched menus (poster cards): the answer shows it
     }
     // The episode page: "Watched ×N" next to Watch again.

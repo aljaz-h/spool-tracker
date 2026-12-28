@@ -27,6 +27,17 @@ migration/env step or breaking an existing workflow.
   one. Every logo is scaled to fill the same box, so a small logo file
   reads as big as a large one. A show that was only watched or synced,
   never opened in Spool, has its logo fetched from Home (once).
+- New buttons on every poster (mockup 54) on Home, Discover, Search and
+  lists, also for titles you don't track yet. They size with the poster,
+  not the window: from 190px a light "Mark watched" pill with a check and
+  a round list button, from 148px the same a bit smaller without the
+  check, below that two round icon buttons. Watched shows a dark pill with
+  a green check ("Watched", "Watched 3×"), Watching a blue play; the list
+  button turns amber on a list ("On 2 lists"). A movie that isn't out yet
+  and that you haven't watched offers only "Add to list" (or "On 1 list")
+  over the full width. The corner mark hides while the buttons show, every
+  tap area is at least 44px, icon-only buttons are named by a tooltip, and
+  a change shows at once and keeps the button's size.
 
 ### Fixed
 - Discover no longer hides a last row that isn't full: those titles
@@ -36,6 +47,10 @@ migration/env step or breaking an existing workflow.
   kept).
 
 ### Changed
+- The menus of the poster buttons open in the browser's top layer, so a
+  scrolling row or the next poster never cuts them off.
+- Continue watching cards, the Discover list layout and the person
+  page's table keep their own buttons.
 - Home's hero is taller on wide screens (50rem, was 43rem), and its
   picture runs on behind the Continue watching row, fading into the page
   on a smooth curve, so where it ends no longer shows as a line.

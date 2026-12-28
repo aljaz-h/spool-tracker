@@ -5569,6 +5569,286 @@ svg.ph {
   }
 }
 
+/* 0.213.0: the buttons on every poster (mockup 54). Their size follows the
+   poster's own width, not the screen's: the art box is a size container
+   ("poster"), and every rule of the new look sits in @container poster,
+   so the same partials keep their old look where there is no such
+   container (the Discover list layout, the person page's table).
+   - 190px and up: a light 40px "Mark watched" pill with a check, and a
+     round list button.
+   - 148 to 189px: the same at 36px, 12.5px text, no check on Mark watched.
+   - Under 148px: two round 36px icon buttons, bottom right.
+   The state is an attribute (data-state none/watched/watching on the
+   watched button, data-on = how many lists on the list button) and every
+   icon is in the markup (poster_action_icons.html), so an instant change
+   (static/js/actions.js) never needs new markup and never changes the
+   size. A movie that isn't out yet and isn't watched ([data-unreleased],
+   set on .card-actions, which no answer replaces) shows only the list
+   button, over the full width.
+   The menus are top-layer popovers (base.html syncPopover): a container is
+   the containing block of a fixed panel, which would clip it. */
+.media-card:not(.cw-card) > .media-card-art {
+  container: poster / inline-size;
+}
+[data-discover-layout="list"] .discover-grid .media-card-art {
+  container-type: normal;
+}
+.pa-btn .pa-ico {
+  display: inline-flex;
+  flex: none;
+}
+/* Outside a poster: the old icon-only look, the label and new icons hidden. */
+.pa-btn .pa-label,
+.pa-btn .pa-ico.pa-ico-playf,
+.pa-watch[data-state="watching"] .pa-ico.pa-ico-check,
+.pa-watch:not([data-state="watching"]) .pa-ico.pa-ico-play {
+  display: none;
+}
+/* The top-layer menus: none of the browser's own popover look. */
+.menu-surface[popover] {
+  inset: auto;
+  margin: 0;
+  color: var(--color-base-content);
+  overflow: visible;
+}
+
+@container poster (width >= 0px) {
+  .card-actions {
+    --pa-h: 2.25rem;
+    --pa-light: rgb(250 250 250 / 0.96);
+    --pa-light-hover: rgb(255 255 255);
+    --pa-light-ink: rgb(20 20 22);
+    --pa-dark: rgb(20 20 22 / 0.82);
+    --pa-dark-hover: rgb(44 44 48 / 0.9);
+    --pa-dark-ink: rgb(250 250 250);
+    left: 0.3125rem;
+    right: 0.3125rem;
+    bottom: 0.3125rem;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    pointer-events: none;
+  }
+  .card-actions > .pa-w,
+  .card-actions > .pa-l {
+    flex: none;
+    pointer-events: none;
+  }
+  /* The menus inherit pointer-events from the bar: they must take clicks. */
+  .card-actions [x-ref="panel"] {
+    pointer-events: auto;
+  }
+  .discover-tile:is(.tile-hover, .tile-focus) .card-actions .pa-btn,
+  .card-actions:has([aria-expanded="true"]) .pa-btn {
+    pointer-events: auto;
+  }
+  .card-actions:has([aria-expanded="true"]) {
+    opacity: 1;
+  }
+  .card-actions .pa-btn {
+    position: relative;
+    width: var(--pa-h);
+    height: var(--pa-h);
+    min-width: 0;
+    padding: 0;
+    gap: 0.375rem;
+    border-radius: 9999px;
+    background: var(--pa-dark);
+    color: var(--pa-dark-ink);
+    font-size: 0.78125rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    /* A faint ring keeps a dark button apart from a dark poster. */
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 2px 10px rgb(0 0 0 / 0.35);
+  }
+  .card-actions .pa-btn:hover {
+    background: var(--pa-dark-hover);
+    color: var(--pa-dark-ink);
+  }
+  .card-actions .pa-btn:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+  /* The tap area: at least 44px, also where the button looks smaller. The
+     8px gap gives each button 4px on its side, so two areas never overlap. */
+  .card-actions .pa-btn::before {
+    content: "";
+    position: absolute;
+    inset: calc((var(--pa-h) - 2.75rem) / 2) -0.25rem;
+  }
+  .card-actions .pa-btn .pa-x,
+  .card-actions .pa-btn .pa-ico-play {
+    display: none;
+  }
+  .card-actions .pa-watch[data-state="watched"] .pa-ico-check {
+    color: var(--color-success);
+  }
+  .card-actions .pa-watch[data-state="watching"] .pa-ico-playf {
+    display: inline-flex;
+    color: var(--color-info);
+  }
+  .card-actions .pa-list:not([data-on="0"]) {
+    color: var(--color-primary);
+  }
+  /* The name of an icon-only button (0.210.3's tooltip): on hover where there
+     is hover, and on keyboard focus; never while its menu is open. */
+  .card-actions .pa-btn::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 0.5rem);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 0.3125rem 0.625rem;
+    border-radius: 0.5rem;
+    background: var(--color-base-300);
+    color: var(--color-base-content);
+    box-shadow: 0 4px 12px rgb(var(--shadow-rgb) / 0.35);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .card-actions .pa-list::after {
+    left: auto;
+    right: 0;
+    transform: none;
+  }
+  @media (hover: hover) {
+    .card-actions .pa-btn:hover::after {
+      opacity: 1;
+      visibility: visible;
+    }
+  }
+  .card-actions .pa-btn:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+  }
+  .card-actions .pa-btn[aria-expanded="true"]::after {
+    opacity: 0;
+    visibility: hidden;
+  }
+  /* The watched or watching mark in the corner would say it twice. */
+  .discover-tile:is(.tile-hover, .tile-focus) .card-state,
+  .media-card-art:has(.card-actions [aria-expanded="true"]) .card-state {
+    opacity: 0;
+  }
+  /* A not-out-yet movie that isn't watched: only the list button. */
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) > .pa-w {
+    display: none;
+  }
+}
+/* The hovered or focused poster paints above its neighbours (each art box is
+   a container, so its own stacking context): the tooltips stay on top. */
+.discover-tile:is(.tile-hover, .tile-focus) > .media-card-art {
+  z-index: 2;
+}
+
+@container poster (width >= 148px) {
+  .card-actions {
+    justify-content: stretch;
+  }
+  .card-actions > .pa-w {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .card-actions > .pa-w > .pa-btn {
+    width: 100%;
+    padding: 0 0.625rem;
+  }
+  .card-actions .pa-watch .pa-label {
+    display: inline;
+  }
+  .card-actions .pa-watch::after {
+    content: none;
+  }
+  .card-actions .pa-watch[data-state="none"] {
+    background: var(--pa-light);
+    color: var(--pa-light-ink);
+  }
+  .card-actions .pa-watch[data-state="none"]:hover {
+    background: var(--pa-light-hover);
+    color: var(--pa-light-ink);
+  }
+  /* "Mark watched" fits without its check here. */
+  .card-actions .pa-watch[data-state="none"] .pa-ico-check {
+    display: none;
+  }
+  .card-actions .pa-ico svg {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+  .card-actions .pa-list:not([data-on="0"]) {
+    background: var(--color-primary);
+    color: var(--color-primary-content);
+  }
+  .card-actions .pa-list:not([data-on="0"]):hover {
+    background: color-mix(in oklab, var(--color-primary) 88%, white);
+    color: var(--color-primary-content);
+  }
+  /* Not out yet: "Add to list" (light) or "On 1 list" (dark) over the full width. */
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) > .pa-l {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list {
+    width: 100%;
+    padding: 0 0.625rem;
+    background: var(--pa-light);
+    color: var(--pa-light-ink);
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list:not([data-on="0"]) {
+    background: var(--pa-dark);
+    color: var(--pa-dark-ink);
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list .pa-label {
+    display: inline;
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list .pa-ico {
+    display: none;
+  }
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list::after {
+    content: none;
+  }
+}
+
+@container poster (width >= 190px) {
+  .card-actions {
+    --pa-h: 2.5rem;
+    left: 0.375rem;
+    right: 0.375rem;
+    bottom: 0.375rem;
+  }
+  .card-actions .pa-btn {
+    font-size: 0.875rem;
+  }
+  .card-actions .pa-ico svg {
+    width: 1rem;
+    height: 1rem;
+  }
+  .card-actions .pa-watch[data-state="none"] .pa-ico-check,
+  .card-actions[data-unreleased]:has(.pa-watch[data-state="none"]) .pa-list .pa-ico {
+    display: inline-flex;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body[data-animations="on"] .card-actions .pa-btn {
+    transition: background-color var(--motion-menu) ease, color var(--motion-menu) ease;
+  }
+  body[data-animations="on"] .card-state {
+    transition: opacity var(--motion-menu) ease;
+  }
+}
+
 /* Episode rows (title_episodes.html, ui/episode_row.html; mockup 07):
    still, "N. Name" over its description, then date, runtime, score and the
    household's avatars in fixed columns so they line up row to row, and

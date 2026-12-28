@@ -366,7 +366,22 @@
     // wider than the caller's figure, and the bottom edge is the phone dock
     // bar's top while that bar shows (it sits over the bottom of the screen).
     // When neither side has room the panel takes the roomier side and scrolls.
+    // 0.213.0: the poster menus are popover="manual" panels, shown in the
+    // browser's top layer while their Alpine `open` is true (x-effect on the
+    // panel). The poster art is a size container (app.css), and a container
+    // would otherwise be the panel's containing block: the menu would be
+    // clipped by a scrolling row and covered by the next poster. The panel
+    // stays where it is in the DOM, so htmx targets and click-outside work
+    // as before. Without popover support it stays a plain fixed panel.
+    window.syncPopover = (panel, open) => {
+      if (!panel || typeof panel.showPopover !== 'function') return;
+      try {
+        if (open && !panel.matches(':popover-open')) panel.showPopover();
+        else if (!open && panel.matches(':popover-open')) panel.hidePopover();
+      } catch (e) { /* already in that state, or no longer in the page */ }
+    };
     window.positionPopover = (button, panel, width, preferAbove = false, align = 'left') => {
+      if (panel.hasAttribute('popover')) window.syncPopover(panel, true);
       const margin = 8;
       const rect = button.getBoundingClientRect();
       panel.style.maxHeight = '';
@@ -394,6 +409,22 @@
       } else {
         panel.style.top = (rect.bottom + 6) + 'px';
         panel.style.bottom = 'auto';
+      }
+      // A containing block other than the screen (an ancestor with
+      // containment or a transform, where the top layer isn't there): move
+      // the panel by however far it landed from where it was meant to be.
+      const want = panel.getBoundingClientRect();
+      const left = parseFloat(panel.style.left);
+      const dx = want.left - left;
+      if (Math.abs(dx) > 0.5) panel.style.left = (left - dx) + 'px';
+      if (panel.style.top !== 'auto') {
+        const top = parseFloat(panel.style.top);
+        const dy = want.top - top;
+        if (Math.abs(dy) > 0.5) panel.style.top = (top - dy) + 'px';
+      } else {
+        const bottom = parseFloat(panel.style.bottom);
+        const dy = (window.innerHeight - want.bottom) - bottom;
+        if (Math.abs(dy) > 0.5) panel.style.bottom = (bottom - dy) + 'px';
       }
     };
     // Filters popovers stay put on screen while the page scrolls (they are

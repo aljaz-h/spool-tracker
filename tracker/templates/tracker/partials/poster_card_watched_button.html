@@ -24,7 +24,7 @@ itself (watched_menu_panel.html) is unchanged either way - same
 rewatch/undo/history actions apply regardless of completion state.
 {% endcomment %}
 {% if watched %}
-<div class="relative {% if footer or compact %}flex-none{% else %}flex-1{% endif %}" id="watched-popover-{{ title.pk }}" x-data="{
+<div class="relative {% if footer or compact %}flex-none{% else %}flex-1 pa-w{% endif %}" id="watched-popover-{{ title.pk }}" x-data="{
   open: false,
   togglePanel(button) {
     this.open = !this.open;
@@ -38,20 +38,20 @@ rewatch/undo/history actions apply regardless of completion state.
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    title="{% if in_progress %}Watching. Manage plays{% else %}Watched. Manage plays{% endif %}"
-    {% if footer %}aria-label="Mark next episode watched: {% if meta %}{{ meta }}{% else %}{{ status_label }}{% endif %}"{% endif %}
-    class="{% if footer %}cw-mark{% elif compact %}w-10 self-stretch min-h-8 rounded-md border flex-none flex items-center justify-center gap-0.5 transition-colors {% if in_progress %}bg-info/90 border-info/60 text-info-content{% else %}bg-success/90 border-success/60 text-success-content{% endif %}{% else %}w-full h-8 rounded-md flex items-center justify-center gap-1 {% if in_progress %}bg-info/20 text-info hover:bg-info/30{% else %}bg-success/20 text-success hover:bg-success/30{% endif %}{% endif %}"
-  >{% if footer %}{% include "tracker/partials/cw_footer_label.html" %}{% else %}{% if in_progress %}{% icon "play" "w-4 h-4" %}{% else %}{% icon "check" "w-4 h-4" %}{% endif %}{% if watch_count > 1 %}<span class="tabular-nums {% if compact %}text-[9px]{% else %}text-[10px]{% endif %}">&times;{{ watch_count }}</span>{% endif %}{% endif %}</button>
+    {% if footer or compact %}title="{% if in_progress %}Watching. Manage plays{% else %}Watched. Manage plays{% endif %}"{% endif %}
+    {% if footer %}aria-label="Mark next episode watched: {% if meta %}{{ meta }}{% else %}{{ status_label }}{% endif %}"{% elif not compact %}aria-label="{% if in_progress %}Watching{% elif watch_count > 1 %}Watched {{ watch_count }} times{% else %}Watched{% endif %}" data-tip="{% if in_progress %}Watching{% elif watch_count > 1 %}Watched {{ watch_count }} times{% else %}Watched{% endif %}" data-state="{% if in_progress %}watching{% else %}watched{% endif %}" data-count="{{ watch_count|default:1 }}" data-media="{{ title.media_type }}"{% endif %}
+    class="{% if footer %}cw-mark{% elif compact %}w-10 self-stretch min-h-8 rounded-md border flex-none flex items-center justify-center gap-0.5 transition-colors {% if in_progress %}bg-info/90 border-info/60 text-info-content{% else %}bg-success/90 border-success/60 text-success-content{% endif %}{% else %}pa-btn pa-watch w-full h-8 rounded-md flex items-center justify-center gap-1 {% if in_progress %}bg-info/20 text-info hover:bg-info/30{% else %}bg-success/20 text-success hover:bg-success/30{% endif %}{% endif %}"
+  >{% if footer %}{% include "tracker/partials/cw_footer_label.html" %}{% elif compact %}{% if in_progress %}{% icon "play" "w-4 h-4" %}{% else %}{% icon "check" "w-4 h-4" %}{% endif %}{% if watch_count > 1 %}<span class="tabular-nums text-[9px]">&times;{{ watch_count }}</span>{% endif %}{% else %}{% include "tracker/partials/poster_action_icons.html" with kind="watch" %}{% if watch_count > 1 %}<span class="pa-x tabular-nums text-[10px]">&times;{{ watch_count }}</span>{% endif %}<span class="pa-label">{% if in_progress %}Watching{% elif watch_count > 1 %}Watched {{ watch_count }}&times;{% else %}Watched{% endif %}</span>{% endif %}</button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
-    class="fixed z-50 w-72 menu-surface p-2"
+    popover="manual" x-effect="syncPopover($el, open)" class="fixed z-50 w-72 menu-surface p-2"
   >
     {% include "tracker/partials/watched_menu_panel.html" with title=title %}
   </div>
 </div>
 {% else %}
-<div class="relative {% if footer or compact %}flex-none{% else %}flex-1{% endif %}" id="watched-btn-{{ title.pk }}-{{ uid }}" x-data="{
+<div class="relative {% if footer or compact %}flex-none{% else %}flex-1 pa-w{% endif %}" id="watched-btn-{{ title.pk }}-{{ uid }}" x-data="{
   open: false,
   showCustom: false,
   togglePanel(button) {
@@ -66,14 +66,14 @@ rewatch/undo/history actions apply regardless of completion state.
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    title="Mark as watched"
-    {% if footer %}aria-label="Mark next episode watched: {% if meta %}{{ meta }}{% else %}{{ status_label }}{% endif %}"{% endif %}
-    class="{% if footer %}cw-mark{% elif compact %}w-10 self-stretch min-h-8 rounded-md border flex-none flex items-center justify-center transition-colors bg-black/55 border-white/15 text-white/85 hover:bg-black/75 hover:border-white/30{% else %}w-full h-8 rounded-md flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10{% endif %}"
-  >{% if footer %}{% include "tracker/partials/cw_footer_label.html" %}{% else %}{% icon "check" "w-4 h-4" %}{% endif %}</button>
+    {% if footer or compact %}title="Mark as watched"{% endif %}
+    {% if footer %}aria-label="Mark next episode watched: {% if meta %}{{ meta }}{% else %}{{ status_label }}{% endif %}"{% elif not compact %}aria-label="Mark watched" data-tip="Mark watched" data-state="none" data-count="0" data-media="{{ title.media_type }}"{% endif %}
+    class="{% if footer %}cw-mark{% elif compact %}w-10 self-stretch min-h-8 rounded-md border flex-none flex items-center justify-center transition-colors bg-black/55 border-white/15 text-white/85 hover:bg-black/75 hover:border-white/30{% else %}pa-btn pa-watch w-full h-8 rounded-md flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10{% endif %}"
+  >{% if footer %}{% include "tracker/partials/cw_footer_label.html" %}{% elif compact %}{% icon "check" "w-4 h-4" %}{% else %}{% include "tracker/partials/poster_action_icons.html" with kind="watch" %}<span class="pa-label">Mark watched</span>{% endif %}</button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"
-    class="first-watch-panel fixed z-50 w-72 menu-surface p-2"
+    popover="manual" x-effect="syncPopover($el, open)" class="first-watch-panel fixed z-50 w-72 menu-surface p-2"
   >
     {% url 'title_mark_watched' title.pk as mark_watched_url %}
     {% include "tracker/partials/first_watch_menu_panel.html" with mark_watched_url=mark_watched_url title=title %}

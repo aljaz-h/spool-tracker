@@ -1,3 +1,4 @@
+import datetime
 import re
 
 from django import template
@@ -276,6 +277,22 @@ def tmdb_key(item):
     item dict - "media_type:tmdb_id", matching how that selector builds
     discover_watched/discover_list_membership/discover_title_by_key."""
     return f"{item['media_type']}:{item['tmdb_id']}"
+
+
+@register.filter
+def not_out_yet(item):
+    """A TMDB result (discover_tile.html) for a movie that is not out yet:
+    its raw release_date is later than today. Without a date it counts as
+    out, the same rule as the title page (views._awaiting_release). Lists
+    cached before 0.213.0 carry no release_date and count as out."""
+    if (item or {}).get("media_type") != "movie":
+        return False
+    raw = (item or {}).get("release_date") or ""
+    try:
+        released = datetime.date.fromisoformat(raw[:10])
+    except ValueError:
+        return False
+    return released > timezone.localdate()
 
 
 @register.filter
