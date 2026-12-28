@@ -17,7 +17,7 @@
     aria-haspopup="true"
     aria-label="Mark watched" data-tip="Mark watched" data-state="none" data-count="0" data-media="{{ media_type }}"
     class="pa-btn pa-watch w-full h-8 rounded-md flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10"
-  >{% include "tracker/partials/poster_action_icons.html" with kind="watch" %}<span class="pa-label">Mark watched</span></button>
+  >{% poster_action_icons "watch" %}<span class="pa-label">Mark watched</span></button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"

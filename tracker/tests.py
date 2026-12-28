@@ -25250,8 +25250,25 @@ class DiscoverActionContextSelectorTests(TestCase):
                 media_type=MediaType.MOVIE, name=f"Title {i}", year=2020,
                 external_ids={"tmdb": str(i), "tmdb_kind": "movie"},
             )
-        with self.assertNumQueries(6):
+        # 0.213.0: 3 (was 6) - watched, the plain plays and completed ride along in tier1's query.
+        with self.assertNumQueries(3):
             selectors.discover_action_context(self.profile, items)
+
+    def test_state_comes_with_the_title_query_and_the_tier2_fallback_alike(self):
+        tier1 = Title.objects.create(media_type=MediaType.MOVIE, name="One", year=2020, external_ids={"tmdb": "1", "tmdb_kind": "movie"})
+        tier2 = Title.objects.create(media_type=MediaType.TV, name="Two", year=2020, external_ids={"tmdb": "2"})
+        for _ in range(3):
+            WatchEvent.objects.create(profile=self.profile, title=tier1, watched_at=_tz.now())
+        WatchEvent.objects.create(profile=self.profile, title=tier2, watched_at=_tz.now())
+        WatchProgress.objects.create(profile=self.profile, title=tier2, status=WatchProgress.Status.COMPLETED)
+        other = Profile.objects.create(user=User.objects.create_user("discoverother", password="pass12345"), display_name="Other")
+        WatchEvent.objects.create(profile=other, title=tier1, watched_at=_tz.now())
+        context = selectors.discover_action_context(self.profile, [self._item(1, "movie"), self._item(2, "tv"), self._item(3, "movie")])
+        self.assertEqual(context["discover_watched"], {"movie:1": True, "tv:2": True, "movie:3": False})
+        self.assertEqual(context["discover_watch_count"], {"movie:1": 3, "tv:2": 1, "movie:3": 0})
+        self.assertEqual(context["discover_in_progress"], {"movie:1": False, "tv:2": False, "movie:3": False})
+        # Another profile's plays don't count.
+        self.assertEqual(selectors.discover_action_context(other, [self._item(1, "movie")])["discover_watch_count"], {"movie:1": 1})
 
     def test_tier2_self_heal_writes_only_the_titles_it_actually_matches(self):
         # The self-heal save() is the one part of this function that still
@@ -44726,7 +44743,7 @@ class PhoneHeroImageTests(TestCase):
         from django.template.loader import render_to_string
 
         items = [
-            {"tmdb_id": n, "name": f"T{n}", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{n}.jpg", "poster_url": f"https://image.tmdb.org/t/p/w500/p{n}.jpg"}
+            {"tmdb_id": n, "media_type": "movie", "name": f"T{n}", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{n}.jpg", "poster_url": f"https://image.tmdb.org/t/p/w500/p{n}.jpg"}
             for n in (1, 2, 3)
         ]
         html = render_to_string("tracker/partials/discover_hero.html", {"hero_items": items, "type_key": "movie"})
@@ -44734,9 +44751,10 @@ class PhoneHeroImageTests(TestCase):
         self.assertNotIn(' src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html)
         self.assertIn('data-src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html)
         self.assertNotIn("background-image", html)
-        # The posters are hidden on phones: an empty source there, and none jumps the queue.
-        self.assertIn('<source media="(max-width: 63.99rem)"', html)
-        self.assertNotIn('<img src="https://image.tmdb.org/t/p/w342/p1.jpg" alt="" fetchpriority="high"', html)
+        # 0.213.0: the big poster is gone (it had an empty phone source); the trending row's small
+        # posters use a small file, and none jumps the queue.
+        self.assertIn('<img src="https://image.tmdb.org/t/p/w154/p1.jpg"', html)
+        self.assertNotIn('fetchpriority="high"', html.split('class="dh-row-wrap')[1])
 
     def test_directed_by_waits_with_a_skeleton_only_on_movie_pages(self):
         from django.template.loader import render_to_string

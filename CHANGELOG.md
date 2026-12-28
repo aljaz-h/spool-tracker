@@ -84,6 +84,9 @@ migration/env step or breaking an existing workflow.
   old picture stays until the new one is there. The slides stop while
   the pointer or focus is in the hero, while the tab is hidden and while
   one of its menus is open.
+- Discover looks up what you watched, how often and what you finished
+  in the same query that finds the titles (was four queries, about 1.5 ms
+  less per page), and the poster buttons' icons are drawn once and reused.
 
 ## [0.212.1] - 2026-12-27
 

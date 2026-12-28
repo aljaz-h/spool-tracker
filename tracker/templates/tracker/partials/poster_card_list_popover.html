@@ -28,7 +28,7 @@ it - the dropdown look of mockup 49), so the menus read as one family.
     {% with n=in_list_ids|length %}aria-label="{% if n %}On {{ n }} list{{ n|pluralize }}{% else %}Add to list{% endif %}" data-tip="{% if n %}On {{ n }} list{{ n|pluralize }}{% else %}Add to list{% endif %}" data-on="{{ n }}"{% endwith %}
     class="pa-btn pa-list w-full h-8 rounded-md flex items-center justify-center
       {% if in_list_ids %}bg-primary/20 text-primary hover:bg-primary/30{% else %}text-white/80 hover:text-white hover:bg-white/10{% endif %}"
-  >{% include "tracker/partials/poster_action_icons.html" with kind="list" %}<span class="pa-label">{% with n=in_list_ids|length %}{% if n %}On {{ n }} list{{ n|pluralize }}{% else %}Add to list{% endif %}{% endwith %}</span></button>
+  >{% poster_action_icons "list" %}<span class="pa-label">{% with n=in_list_ids|length %}{% if n %}On {{ n }} list{{ n|pluralize }}{% else %}Add to list{% endif %}{% endwith %}</span></button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"

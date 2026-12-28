@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta
 from functools import reduce
 
 from django.conf import settings
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, Subquery, Sum
 from django.db.models import Value
 from django.db.models.functions import Coalesce, ExtractDay, ExtractHour, ExtractMonth, Replace
 from django.template.defaultfilters import time as django_time_filter
@@ -3476,7 +3476,7 @@ def title_watch_count(profile, title):
     return min(counts) if counts else plain_watch_count(profile, title)
 
 
-def _badge_watch_counts(profile, titles):
+def _badge_watch_counts(profile, titles, plain_counts=None):
     """Batched watched-button badge counts (the checkmark's ×N) for
     poster_action_context/discover_action_context - a movie's is its
     plain-event count (plain_watch_count, unchanged - also what the
@@ -3497,12 +3497,13 @@ def _badge_watch_counts(profile, titles):
     quick-marked via the plain checkmark instead of ever opening the
     episode browser), matching a movie's own behavior in that case."""
     title_ids = [t.pk for t in titles]
-    plain_counts = dict(
-        WatchEvent.objects.filter(profile=profile, title_id__in=title_ids, episode__isnull=True)
-        .values("title_id")
-        .annotate(n=Count("id"))
-        .values_list("title_id", "n")
-    )
+    if plain_counts is None:  # (discover_action_context counts them in its own title query)
+        plain_counts = dict(
+            WatchEvent.objects.filter(profile=profile, title_id__in=title_ids, episode__isnull=True)
+            .values("title_id")
+            .annotate(n=Count("id"))
+            .values_list("title_id", "n")
+        )
     show_ids = [t.pk for t in titles if t.media_type != MediaType.MOVIE]
     episode_counts_by_title = {}
     for title_id, n in (
@@ -3982,7 +3983,20 @@ def discover_action_context(profile, items):
     wanted_pairs = {(str(item["tmdb_id"]), item["media_type"]) for item in items}
     if wanted_pairs:
         tmdb_ids = {tmdb_id for tmdb_id, _ in wanted_pairs}
-        for title in Title.objects.filter(external_ids__tmdb__in=tmdb_ids):
+        # The profile's own state rides along (0.213.0): watched at all, the
+        # plain plays and completed, as subqueries of this one query instead
+        # of three more round trips (the Discover hero asks this too now).
+        plays = WatchEvent.objects.filter(profile=profile, title=OuterRef("pk"))
+        for title in Title.objects.filter(external_ids__tmdb__in=tmdb_ids).annotate(
+            seen_by_profile=Exists(plays),
+            plain_plays=Coalesce(
+                Subquery(plays.filter(episode__isnull=True).order_by().values("title").annotate(n=Count("id")).values("n")[:1]),
+                0,
+            ),
+            completed_by_profile=Exists(
+                WatchProgress.objects.filter(profile=profile, title=OuterRef("pk"), status=WatchProgress.Status.COMPLETED)
+            ),
+        ):
             pair = (title.external_ids.get("tmdb"), title.external_ids.get("tmdb_kind"))
             if pair in wanted_pairs:
                 tier1_by_key[pair] = title
@@ -4020,26 +4034,39 @@ def discover_action_context(profile, items):
 
     matched_titles = [t for t in matched_title_by_key.values() if t is not None]
     title_ids = [t.pk for t in matched_titles]
-    watched_title_ids = set(
-        WatchEvent.objects.filter(profile=profile, title_id__in=title_ids)
-        .order_by()
-        .values_list("title_id", flat=True)
-        .distinct()
-    )
+    # Tier 1 titles carry their state already; the few tier 2 ones are asked.
+    late_ids = [t.pk for t in matched_titles if not hasattr(t, "seen_by_profile")]
+    watched_title_ids = {t.pk for t in matched_titles if getattr(t, "seen_by_profile", False)}
+    plain_counts = {t.pk: t.plain_plays for t in matched_titles if getattr(t, "plain_plays", 0)}
+    completed_title_ids = {t.pk for t in matched_titles if getattr(t, "completed_by_profile", False)}
+    if late_ids:
+        watched_title_ids |= set(
+            WatchEvent.objects.filter(profile=profile, title_id__in=late_ids)
+            .order_by()
+            .values_list("title_id", flat=True)
+            .distinct()
+        )
+        plain_counts.update(
+            WatchEvent.objects.filter(profile=profile, title_id__in=late_ids, episode__isnull=True)
+            .values("title_id")
+            .annotate(n=Count("id"))
+            .values_list("title_id", "n")
+        )
     # The checkmark's ×N badge - same _badge_watch_counts poster_action_context
     # uses, see its own docstring for the movie/show distinction.
-    badge_counts_by_title = _badge_watch_counts(profile, matched_titles)
+    badge_counts_by_title = _badge_watch_counts(profile, matched_titles, plain_counts=plain_counts)
     # Same "watched but not COMPLETED" distinction poster_action_context's
     # own in_progress_by_title makes (see its docstring) - kept here too
     # since discover_tile.html reuses that exact button/popover for any
     # matched title, same misleading "green check = done" issue applies
     # equally to a partway-through show surfacing again on Trending/
     # Popular or a "similar titles" row.
-    completed_title_ids = set(
-        WatchProgress.objects.filter(
-            profile=profile, title_id__in=title_ids, status=WatchProgress.Status.COMPLETED
-        ).values_list("title_id", flat=True)
-    )
+    if late_ids:
+        completed_title_ids |= set(
+            WatchProgress.objects.filter(
+                profile=profile, title_id__in=late_ids, status=WatchProgress.Status.COMPLETED
+            ).values_list("title_id", flat=True)
+        )
     list_membership_by_title = {}
     for title_id, list_id in WatchListItem.objects.filter(
         watchlist__profile=profile, title_id__in=title_ids

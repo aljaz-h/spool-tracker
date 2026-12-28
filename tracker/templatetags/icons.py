@@ -12,6 +12,7 @@ _ICON_DIR = Path(settings.BASE_DIR) / "static" / "icons"
 _ID_COUNTER = itertools.count()
 _ID_RE = re.compile(r'\bid="([^"]+)"')
 _SVG_CACHE = {}
+_OUT_CACHE = {}
 
 
 def _read_svg(name):
@@ -52,7 +53,14 @@ def _uniquify_ids(svg):
 
 @register.simple_tag
 def icon(name, css_class="w-4 h-4"):
-    svg = _uniquify_ids(_read_svg(name))
+    # An icon without ids comes out the same every time: kept, like the file
+    # (a Discover page draws about 300 of them).
+    if not settings.DEBUG and name in _SVG_CACHE:  # (cleared together)
+        out = _OUT_CACHE.get((name, css_class))
+        if out is not None:
+            return out
+    raw = _read_svg(name)
+    svg = _uniquify_ids(raw)
     # Match bare "<svg" so the class lands right whatever follows it.
     # aria-hidden/focusable="false" once here instead of at each of the
     # ~100 call sites - every one of these is decorative (the accessible
@@ -67,5 +75,24 @@ def icon(name, css_class="w-4 h-4"):
     # get no stroke and are left exactly as drawn.
     if 'viewBox="0 0 256 256"' in svg and not name.endswith("-fill"):
         css_class = f"ph {css_class}"
-    svg = svg.replace("<svg", f'<svg class="{css_class}" aria-hidden="true" focusable="false"', 1)
-    return mark_safe(svg)
+    svg = mark_safe(svg.replace("<svg", f'<svg class="{css_class}" aria-hidden="true" focusable="false"', 1))
+    if not settings.DEBUG and svg is not raw and not _ID_RE.search(raw):
+        _OUT_CACHE[(name, css_class)] = svg
+    return svg
+
+
+@register.simple_tag
+def poster_action_icons(kind):
+    """The poster buttons' icons (0.213.0): every state's icon is in the
+    markup and app.css shows the one that fits the button's data-state, so
+    an instant change (static/js/actions.js) is an attribute and a text,
+    never new markup. pa-ico-play is the old outline play the Discover list
+    layout keeps; pa-ico-playf the filled one of the poster buttons. A tag,
+    not an include: it's on every poster, twice."""
+    if kind == "watch":
+        return mark_safe(
+            f'<span class="pa-ico pa-ico-check">{icon("check")}</span>'
+            f'<span class="pa-ico pa-ico-play">{icon("play")}</span>'
+            f'<span class="pa-ico pa-ico-playf">{icon("play-fill")}</span>'
+        )
+    return mark_safe(f'<span class="pa-ico">{icon("list-checks")}</span>')
