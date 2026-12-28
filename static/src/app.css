@@ -5849,6 +5849,351 @@ svg.ph {
   }
 }
 
+/* 0.213.0 (mockup 56): the Discover hero's trending row and its round
+   buttons (discover_hero.html, static/js/discover_hero.js).
+   The row sits bottom right, its bottom on the buttons' bottom. The current
+   poster is about twice as wide as the others (--dh-b, --dh-s), the others
+   a bit darker; a white line along its foot fills up until the next slide.
+   The text column leaves room for the row, so the two never touch. Below
+   1024px the row goes under the buttons and scrolls sideways. */
+.discover-hero {
+  --dh-s: 56px;
+  --dh-b: 108px;
+  --dh-gap: 8px;
+  --dh-row: calc((var(--dh-n, 1) - 1) * (var(--dh-s) + var(--dh-gap)) + var(--dh-b));
+}
+@media (min-width: 64rem) and (max-width: 79.99rem) {
+  .discover-hero {
+    --dh-s: 44px;
+    --dh-b: 84px;
+    --dh-gap: 6px;
+  }
+}
+@media (min-width: 120rem) {
+  .discover-hero {
+    --dh-s: 64px;
+    --dh-b: 124px;
+    --dh-gap: 10px;
+  }
+}
+@media (max-width: 63.99rem) {
+  .discover-hero {
+    --dh-s: 54px;
+    --dh-b: 104px;
+  }
+}
+.discover-hero .dash-hero-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.discover-hero .dash-hero-overview {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media (min-width: 64rem) {
+  .discover-hero.has-row .discover-hero-body > * {
+    max-width: min(40rem, 100% - var(--dh-row) - 3rem);
+  }
+  .discover-hero.has-row .discover-hero-body > .dh-acts {
+    max-width: none;
+  }
+}
+.dh-row-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4rem;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.dh-row {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--dh-gap);
+  pointer-events: auto;
+}
+.dh-p {
+  position: relative;
+  flex: none;
+  width: var(--dh-s);
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+  transform-origin: bottom center;
+  outline: none;
+}
+.dh-p.is-big {
+  width: var(--dh-b);
+}
+.dh-p-art {
+  display: block;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--color-base-300);
+  filter: brightness(0.6);
+}
+.dh-p-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dh-p-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0.25rem;
+  overflow: hidden;
+  color: var(--color-ink-dim);
+  font-size: 0.625rem;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.dh-p.is-cur .dh-p-art {
+  filter: none;
+}
+/* Pointed at or focused: full brightness, a white outline, its name above. */
+.dh-p:is(:hover, :focus-visible) {
+  z-index: 3;
+}
+.dh-p:is(:hover, :focus-visible) .dh-p-art {
+  filter: none;
+  box-shadow: 0 0 0 2px rgb(255 255 255), 0 14px 30px rgb(0 0 0 / 0.55);
+}
+.dh-p-label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 0.5625rem);
+  translate: -50% 0;
+  padding: 0.5rem 0.8125rem;
+  border-radius: 0.75rem;
+  background: var(--color-base-300);
+  color: var(--color-base-content);
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / 0.4);
+  text-align: left;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.dh-p-label b {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.dh-p-label small {
+  display: block;
+  color: var(--color-ink-dim);
+  font-size: 0.78125rem;
+}
+.dh-p:is(:hover, :focus-visible) .dh-p-label {
+  opacity: 1;
+  visibility: visible;
+}
+/* The first and the last two keep their name inside the screen. */
+.dh-p:first-child .dh-p-label {
+  left: 0;
+  translate: none;
+}
+.dh-p:nth-last-child(-n + 2) .dh-p-label {
+  left: auto;
+  right: 0;
+  translate: none;
+}
+.dh-p-line {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 9px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 0.32);
+  opacity: 0;
+}
+.dh-p.is-cur .dh-p-line {
+  opacity: 1;
+}
+.dh-p-line > span {
+  display: block;
+  height: 100%;
+  border-radius: 9px;
+  background: rgb(255 255 255);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+/* With animations on: the lift, the growing and the fades. Off: none of
+   them, and no moving line. */
+@media (prefers-reduced-motion: no-preference) {
+  body[data-animations="on"] .dh-p {
+    transition: translate 0.18s ease-out, scale 0.18s ease-out, width 0.28s ease-out;
+  }
+  body[data-animations="on"] .dh-p-art {
+    transition: filter 0.18s ease, box-shadow 0.18s ease;
+  }
+  body[data-animations="on"] .dh-p-label {
+    transition: opacity 0.15s ease, visibility 0.15s;
+  }
+  body[data-animations="on"] .dh-p:is(:hover, :focus-visible) {
+    translate: 0 -8px;
+    scale: 1.14;
+  }
+  body[data-animations="on"] .dh-p.is-big:is(:hover, :focus-visible) {
+    translate: 0 -4px;
+    scale: 1;
+  }
+  /* The label keeps its own size inside the lifted poster. */
+  body[data-animations="on"] .dh-p:not(.is-big):is(:hover, :focus-visible) .dh-p-label {
+    scale: 0.8772;
+    transform-origin: bottom center;
+  }
+}
+body:not([data-animations="on"]) .dh-p-line {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dh-p-line {
+    display: none;
+  }
+}
+/* Phones and tablets: the row under the buttons, swiped sideways; no names. */
+@media (max-width: 63.99rem) {
+  .discover-hero.has-row {
+    height: clamp(640px, 88svh, 820px);
+  }
+  .discover-hero.has-row .discover-hero-body {
+    padding-bottom: calc(var(--dh-b) * 1.5 + 2.5rem);
+  }
+  .dh-row-wrap {
+    bottom: 1.25rem;
+    justify-content: flex-start;
+  }
+  .dh-row {
+    width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding: 4px 4px 4px;
+  }
+  .dh-row::-webkit-scrollbar {
+    display: none;
+  }
+  .dh-p-label {
+    display: none;
+  }
+}
+
+/* The hero's buttons: the title page's round 44px ones (0.210.3), after the
+   amber View details. They are the posters' own partials, so their state
+   attributes (data-state, data-on) pick the look here too. */
+.dh-acts {
+  align-items: center;
+  gap: 0.625rem;
+  flex-wrap: wrap;
+}
+.dh-acts > .pa-w,
+.dh-acts > .pa-l {
+  flex: none;
+}
+.dh-acts .pa-btn,
+.dh-acts .dh-trailer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--color-base-300) 88%, transparent);
+  color: var(--color-base-content);
+}
+.dh-acts .pa-btn:hover,
+.dh-acts .dh-trailer:hover {
+  background: color-mix(in srgb, var(--color-base-300) 88%, transparent);
+  color: var(--color-base-content);
+  filter: brightness(1.12);
+}
+.dh-acts .pa-btn:focus-visible,
+.dh-acts .dh-trailer:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.dh-acts .pa-btn svg,
+.dh-acts .dh-trailer svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.dh-acts .pa-btn .pa-x,
+.dh-acts .pa-watch .pa-ico.pa-ico-play {
+  display: none;
+}
+.dh-acts .pa-watch[data-state="watched"] .pa-ico-check {
+  color: var(--color-success);
+}
+.dh-acts .pa-watch[data-state="watching"] .pa-ico.pa-ico-playf {
+  display: inline-flex;
+  color: var(--color-info);
+}
+.dh-acts .pa-list:not([data-on="0"]) {
+  color: var(--color-primary);
+}
+/* A movie that isn't out yet and isn't watched has no watched button. */
+.dh-acts[data-unreleased]:has(.pa-watch[data-state="none"]) > .pa-w {
+  display: none;
+}
+/* Their names: the title page's tooltip, on hover where there is hover and
+   on keyboard focus; never while the button's menu is open. */
+.dh-acts .pa-btn::after,
+.dh-acts .dh-trailer::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.3125rem 0.625rem;
+  border-radius: 0.5rem;
+  background: var(--color-base-300);
+  color: var(--color-base-content);
+  box-shadow: 0 4px 12px rgb(var(--shadow-rgb) / 0.35);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 5;
+}
+@media (hover: hover) {
+  .dh-acts .pa-btn:hover::after,
+  .dh-acts .dh-trailer:hover::after {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+.dh-acts .pa-btn:focus-visible::after,
+.dh-acts .dh-trailer:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+.dh-acts .pa-btn[aria-expanded="true"]::after {
+  opacity: 0;
+  visibility: hidden;
+}
+
 /* Episode rows (title_episodes.html, ui/episode_row.html; mockup 07):
    still, "N. Name" over its description, then date, runtime, score and the
    household's avatars in fixed columns so they line up row to row, and
@@ -10591,29 +10936,6 @@ html[data-theme] {
     background: var(--color-base-content);
   }
 
-  /* Mockup 04: the title's own poster, bottom right of the hero (wide
-     screens only). Decorative - the View details button is the link. */
-  .discover-hero-poster {
-    display: none;
-  }
-  @media (min-width: 1024px) {
-    .discover-hero-poster {
-      display: block;
-      position: absolute;
-      right: 2.5rem;
-      bottom: 3.5rem;
-      width: 14rem;
-      aspect-ratio: 2 / 3;
-      border-radius: 11px;
-      overflow: hidden;
-      box-shadow: 0 1.5rem 3rem rgb(var(--scrim-rgb) / 0.6);
-    }
-    .discover-hero-poster img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-  }
   .discover-hero .dash-hero-title {
     font-size: clamp(2rem, 4.5vw, 3.5rem);
   }

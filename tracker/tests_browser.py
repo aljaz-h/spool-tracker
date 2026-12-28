@@ -2437,3 +2437,335 @@ class PosterMenusBrowserTests(_DiscoverCase):
                     self.assertFalse(page.evaluate("b => b.parentElement.querySelector(':scope > [x-ref=\"panel\"]').matches(':popover-open')",
                                                    tile.locator(".pa-list").element_handle()))
                 page.context.close()
+
+
+class DiscoverHeroBrowserTests(_DiscoverCase):
+    """0.213.0 part 3 (mockup 56): the trending row in the Movies / TV shows / Anime hero. The browser's clock is
+    installed, so the 6-second slides and the 220 ms pointing delay run on demand."""
+
+    hero = 10
+    results = 8
+
+    def setUp(self):
+        super().setUp()
+        # The first hero title is also the first tile of the grid: the two share their buttons' state.
+        self.page_results[0].update(tmdb_id=901, name="Hero 901")
+        self.hero_results[0]["name"] = "Hero 901"
+
+        def preview_title(media_type, tmdb_id):
+            found = Title.objects.filter(external_ids__tmdb=str(tmdb_id)).first()
+            return found or Title.objects.create(media_type=MediaType.MOVIE, name=f"Hero {tmdb_id}", year=2024,
+                                                 external_ids={"tmdb": str(tmdb_id), "tmdb_kind": "movie"})
+        patcher = patch("tracker.views._get_or_create_preview_title", side_effect=preview_title)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _hero(self, width=1440, height=900, path="/movies/trending/", animations=False, **options):
+        if animations:
+            Profile.objects.filter(pk=self.profile.pk).update(animations_enabled=True)
+        page = self._page(width=width, height=height, **options)
+        page.clock.install()
+
+        def serve(route):
+            self.images.append(route.request.url)
+            route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False))
+        page.route("https://image.tmdb.org/**", serve)
+        page.goto(f"{self.live_server_url}{path}")
+        page.wait_for_selector(".discover-hero .discover-hero-slide")
+        page.clock.run_for(500)
+        page.wait_for_timeout(200)
+        self._assert_css_loaded(page)
+        return page
+
+    _STATE = """() => { const h = document.querySelector('.discover-hero'); const d = Alpine.$data(h);
+        const slides = [...h.querySelectorAll('.discover-hero-slide')];
+        return {i: d.i, big: d.big, active: slides.findIndex(s => s.hasAttribute('data-active')),
+                widths: [...h.querySelectorAll('.dh-p')].map(p => p.offsetWidth),  // the layout width (the lift scales on top)
+                current: [...h.querySelectorAll('.dh-p')].findIndex(p => p.getAttribute('aria-current') === 'true'),
+                scrollY: scrollY}; }"""
+
+    def _state(self, page):
+        return page.evaluate(self._STATE)
+
+    def _poster(self, page, k):
+        return page.locator(".discover-hero .dh-p").nth(k)
+
+    def test_the_row_replaces_the_old_hero_parts_at_every_width(self):
+        sizes = {1024: (44, 84), 1280: (56, 108), 1440: (56, 108), 1920: (64, 124), 2560: (64, 124)}
+        for width, (small, big) in sizes.items():
+            with self.subTest(width=width):
+                page = self._hero(width=width, height=900)
+                self.assertEqual(page.locator(".discover-hero .dash-hero-eyebrow, .discover-hero-poster, .discover-hero .discover-hero-dash").count(), 0)
+                row = page.locator(".discover-hero .dh-row")
+                self.assertEqual(row.get_attribute("aria-label"), "Trending this week")
+                self.assertEqual(page.locator(".discover-hero .dh-p").count(), 10)
+                self.assertEqual(self._poster(page, 6).get_attribute("aria-label"), "Slide 7 of 10, Hero 907")
+                state = self._state(page)
+                self.assertEqual(state["widths"], [big] + [small] * 9)
+                self.assertEqual(state["current"], 0)
+                geo = page.evaluate("""() => { const h = document.querySelector('.discover-hero');
+                    const slide = h.querySelector('.discover-hero-slide[data-active]');
+                    const row = h.querySelector('.dh-row').getBoundingClientRect();
+                    const acts = slide.querySelector('.dh-acts').getBoundingClientRect();
+                    const text = [...slide.querySelectorAll('.discover-hero-body > :not(.dh-acts), .dh-acts > *')].map(e => e.getBoundingClientRect());
+                    return {rowBottom: row.bottom, actsBottom: acts.bottom, rowLeft: row.left, rowRight: row.right,
+                            textRight: Math.max(...text.map(r => r.right)), vw: innerWidth}; }""")
+                # The row's foot lines up with the buttons' foot, and never touches the text.
+                self.assertAlmostEqual(geo["rowBottom"], geo["actsBottom"], delta=2)
+                self.assertGreaterEqual(geo["rowLeft"] - geo["textRight"], 24, geo)
+                self.assertLessEqual(geo["rowRight"], geo["vw"])
+                page.context.close()
+
+    def test_the_hero_buttons_are_round_and_named(self):
+        page = self._hero()
+        acts = page.locator(".discover-hero-slide[data-active] .dh-acts")
+        names = acts.evaluate("""a => [...a.children].flatMap(c => c.matches('a, button') ? [c] : [...c.querySelectorAll(':scope > button')])
+            .map(b => [b.getAttribute('aria-label') || b.textContent.trim(), Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)])""")
+        self.assertEqual([n[0] for n in names], ["View details", "Mark watched", "Add to list", "Watch trailer"])
+        self.assertEqual([n[1:] for n in names[1:]], [[44, 44]] * 3)
+        acts.locator(".dh-trailer").hover()
+        page.wait_for_timeout(100)
+        tip = acts.locator(".dh-trailer").evaluate("b => { const s = getComputedStyle(b, '::after'); return [s.content, s.visibility]; }")
+        self.assertEqual(tip, ['"Watch trailer"', "visible"])
+        self.assertEqual(acts.locator(".dh-trailer").get_attribute("href"), "https://www.youtube.com/watch?v=abc")
+
+    def test_slides_turn_every_six_seconds_and_stop_while_pointed_at_or_a_menu_is_open(self):
+        page = self._hero(animations=True)
+        page.mouse.move(5, 890)  # below the hero, over the grid
+        page.clock.run_for(3000)
+        fill = page.evaluate("() => document.querySelector('.dh-p.is-cur .dh-p-line > span').style.transform")
+        # 500 ms went by while the page loaded: 3.5 of 6 seconds.
+        self.assertRegex(fill, r"scaleX\(0\.(5|6)")
+        page.clock.run_for(3200)
+        self.assertEqual(self._state(page)["i"], 1)
+        self.assertEqual(self._state(page)["widths"][:2], [56, 108])
+        # The pointer in the hero: nothing changes, the line stops.
+        page.locator(".discover-hero-slide[data-active] .dash-hero-title").hover()
+        line = page.evaluate("() => document.querySelector('.dh-p.is-cur .dh-p-line > span').style.transform")
+        page.clock.run_for(9000)
+        self.assertEqual(self._state(page)["i"], 1)
+        self.assertEqual(page.evaluate("() => document.querySelector('.dh-p.is-cur .dh-p-line > span').style.transform"), line)
+        # A menu of the hero open for longer than 6 seconds, the pointer gone: still nothing changes.
+        page.locator(".discover-hero-slide[data-active] .dh-acts .pa-list").click()
+        page.mouse.move(5, 890)
+        page.clock.run_for(9000)
+        self.assertEqual(self._state(page)["i"], 1)
+        page.keyboard.press("Escape")
+        page.mouse.move(5, 890)
+        page.evaluate("() => document.activeElement && document.activeElement.blur()")
+        page.clock.run_for(6500)
+        why = page.evaluate("() => { const d = Alpine.$data(document.querySelector('.discover-hero')); return {hover: d.hover, focus: d.focus, menu: d.menuOpen(), want: d.want, el: d.elapsed, active: document.activeElement.className}; }")
+        self.assertEqual(self._state(page)["i"], 2, why)
+
+    def test_pointing_changes_the_hero_after_a_moment_without_resizing_the_row(self):
+        page = self._hero(animations=True)
+        self._poster(page, 6).hover()
+        page.clock.run_for(100)
+        self.assertEqual(self._state(page)["i"], 0)
+        page.wait_for_timeout(150)
+        label = self._poster(page, 6).locator(".dh-p-label")
+        self.assertEqual(label.evaluate("e => getComputedStyle(e).visibility"), "visible")
+        self.assertEqual(label.evaluate("e => [...e.children].map(c => c.textContent.trim())"), ["Hero 907", "#7 this week"])
+        page.wait_for_timeout(300)  # (the lift is a CSS transition, on real time)
+        lifted = self._poster(page, 6).evaluate("e => [getComputedStyle(e).translate, getComputedStyle(e.querySelector('.dh-p-art')).filter]")
+        self.assertEqual(lifted[0], "0px -8px")
+        self.assertIn(lifted[1], ("none", "brightness(1)"))
+        page.clock.run_for(200)
+        page.wait_for_timeout(100)
+        state = self._state(page)
+        self.assertEqual((state["i"], state["active"], state["current"]), (6, 6, 6))
+        # No poster changes its width while the pointer is in the row.
+        self.assertEqual(state["widths"], [108] + [56] * 9)
+        page.mouse.move(5, 890)
+        page.wait_for_timeout(400)  # (the grow is a 0.28 s transition)
+        self.assertEqual(self._state(page)["widths"], [56] * 6 + [108] + [56] * 3)
+
+    def test_crossing_the_row_quickly_changes_nothing(self):
+        page = self._hero()
+        for k in range(1, 10):
+            self._poster(page, k).hover()
+            page.clock.run_for(60)
+        page.mouse.move(5, 890)
+        page.clock.run_for(500)
+        state = self._state(page)
+        self.assertEqual((state["i"], state["big"], state["active"]), (0, 0, 0))
+
+    def test_a_click_picks_and_a_click_on_the_current_one_opens_it(self):
+        page = self._hero()
+        self._poster(page, 3).click()
+        page.wait_for_timeout(100)
+        state = self._state(page)
+        self.assertEqual((state["i"], state["big"]), (3, 3))
+        self.assertEqual(state["widths"][3], 108)
+        self._poster(page, 3).click()
+        page.wait_for_url("**/titles/preview/movie/904/**")
+
+    def test_keyboard_moves_between_posters_and_enter_picks(self):
+        page = self._hero()
+        self._poster(page, 0).focus()
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        focused = page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+        self.assertEqual(focused, "Slide 3 of 10, Hero 903")
+        self.assertEqual(self._poster(page, 2).locator(".dh-p-label").evaluate("e => getComputedStyle(e).visibility"), "visible")
+        self.assertEqual(self._state(page)["i"], 0)
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(100)
+        self.assertEqual(self._state(page)["i"], 2)
+        self.assertEqual(self._poster(page, 2).get_attribute("aria-current"), "true")
+        page.keyboard.press("Enter")
+        page.wait_for_url("**/titles/preview/movie/903/**")
+
+    def test_marking_watched_in_the_hero_shows_in_the_grid_and_back(self):
+        page = self._hero()
+        page.wait_for_selector(".discover-panel .discover-grid .discover-tile")
+        hero = page.locator(".discover-hero-slide[data-active] .dh-acts")
+        tile = page.locator('.discover-panel .discover-grid > .discover-tile[data-title-key="movie:901"]')
+        hero.locator(".pa-watch").click()
+        page.clock.run_for(300)
+        hero.locator('[x-ref="panel"] .menu-opt:has-text("Watched now")').click()
+        self.assertEqual(tile.locator(".pa-watch").get_attribute("data-state"), "watched")
+        page.clock.run_for(500)
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        page.wait_for_timeout(200)
+        self.assertEqual(hero.locator(".pa-watch").get_attribute("data-state"), "watched")
+        self.assertEqual(tile.locator(".pa-watch").get_attribute("data-state"), "watched")
+        # The grid's copy is the server's own button with its watched menu.
+        self.assertEqual(tile.locator('.pa-watch ~ [x-ref="panel"] .menu-opt:has-text("Remove last watched")').count(), 1)
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 1)
+        # And back: undo from the grid's tile shows in the hero.
+        page.mouse.move(5, 5)
+        tile.locator(".media-card-art").hover()
+        tile.locator(".pa-watch").click()
+        page.clock.run_for(300)
+        tile.locator('[x-ref="panel"] .menu-opt:has-text("Remove last watched")').click()
+        self.assertEqual(hero.locator(".pa-watch").get_attribute("data-state"), "none")
+        page.clock.run_for(500)
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        page.wait_for_timeout(200)
+        self.assertEqual(hero.locator(".pa-watch").get_attribute("data-state"), "none")
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 0)
+
+    def test_phones_swipe_the_row_below_the_buttons(self):
+        for width, height in ((820, 1180), (390, 844), (360, 780)):
+            with self.subTest(width=width):
+                page = self._hero(width=width, height=height, is_mobile=True, has_touch=True)
+                geo = page.evaluate("""() => { const h = document.querySelector('.discover-hero');
+                    const row = h.querySelector('.dh-row'); const acts = h.querySelector('.discover-hero-slide[data-active] .dh-acts');
+                    return {rowTop: row.getBoundingClientRect().top, actsBottom: acts.getBoundingClientRect().bottom,
+                            scrolls: row.scrollWidth > row.clientWidth, overflow: getComputedStyle(row).overflowX,
+                            label: getComputedStyle(h.querySelector('.dh-p-label')).display}; }""")
+                self.assertGreater(geo["rowTop"], geo["actsBottom"])
+                # 820 px: all ten fit; narrower, the row scrolls sideways.
+                self.assertEqual(geo["overflow"], "auto")
+                self.assertEqual(geo["scrolls"], width < 800)
+                self.assertEqual(geo["label"], "none")
+                before = self._state(page)["scrollY"]
+                # Swiping the row doesn't change the slide.
+                page.evaluate("() => document.querySelector('.dh-row').scrollBy(200, 0)")
+                page.wait_for_timeout(100)
+                self.assertEqual(self._state(page)["i"], 0)
+                # A tap picks; the current poster is scrolled into view sideways, the page doesn't move.
+                self._poster(page, 8).tap()
+                page.clock.run_for(400)
+                page.wait_for_timeout(100)
+                state = self._state(page)
+                self.assertEqual((state["i"], state["big"]), (8, 8))
+                self.assertEqual(state["scrollY"], before)
+                seen = page.evaluate("""() => { const row = document.querySelector('.dh-row').getBoundingClientRect();
+                    const p = document.querySelectorAll('.dh-p')[8].getBoundingClientRect(); return p.left >= row.left - 1 && p.right <= row.right + 1; }""")
+                self.assertTrue(seen)
+                self._poster(page, 8).tap()
+                page.wait_for_url("**/titles/preview/movie/909/**")
+                page.context.close()
+
+    def test_tv_and_anime_have_the_row_too(self):
+        for path in ("/tv/trending/", "/anime/trending/"):
+            with self.subTest(path=path):
+                page = self._hero(path=path)
+                self.assertEqual(page.locator(".discover-hero .dh-p").count(), 10)
+                page.context.close()
+
+
+class DiscoverHeroEdgeBrowserTests(_DiscoverCase):
+    """The trending row with 3 slides, with 1 (no row), long texts, a missing poster or background, animations off."""
+
+    hero = 3
+
+    def setUp(self):
+        super().setUp()
+        self.hero_results[0]["name"] = "An Extraordinarily Long Title That Goes On And On Past Any Reasonable Length"
+        self.hero_results[0]["overview"] = "A very long description. " * 30
+        self.hero_results[1]["poster_url"] = None
+        self.hero_results[2]["backdrop_url"] = "https://image.tmdb.org/t/p/w1280/missing.jpg"
+
+    def _hero(self, width=1440):
+        page = self._page(width=width, height=900)
+        page.clock.install()
+
+        def serve(route):
+            if "missing" in route.request.url:
+                route.fulfill(status=404, body="")
+            else:
+                route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False))
+        page.route("https://image.tmdb.org/**", serve)
+        page.goto(f"{self.live_server_url}/movies/trending/")
+        page.wait_for_selector(".discover-hero .discover-hero-slide")
+        page.clock.run_for(500)
+        page.wait_for_timeout(200)
+        return page
+
+    def test_three_slides_long_texts_and_missing_images(self):
+        for width in (1024, 1440):
+            with self.subTest(width=width):
+                page = self._hero(width)
+                self.assertEqual(page.locator(".discover-hero .dh-p").count(), 3)
+                # The missing poster keeps its place, with the name.
+                self.assertEqual(page.locator(".dh-p").nth(1).locator(".dh-p-missing").count(), 1)
+                self.assertEqual(page.locator(".dh-p").nth(1).evaluate("e => Math.round(e.querySelector('.dh-p-art').getBoundingClientRect().height)"),
+                                 page.locator(".dh-p").nth(2).evaluate("e => Math.round(e.querySelector('.dh-p-art').getBoundingClientRect().height)"))
+                # The label of a long name is cut.
+                label = page.locator(".dh-p").nth(0).locator(".dh-p-label b").text_content()
+                self.assertLessEqual(len(label), 30)
+                spots = []
+                for k in range(3):
+                    if k:  # (a click on the current one would open it)
+                        page.locator(".dh-p").nth(k).click()
+                    page.clock.run_for(400)
+                    page.wait_for_timeout(100)
+                    spots.append(page.evaluate("""() => { const s = document.querySelector('.discover-hero-slide[data-active]');
+                        const a = s.querySelector('.dh-acts').getBoundingClientRect(); const r = document.querySelector('.dh-row').getBoundingClientRect();
+                        const t = [...s.querySelectorAll('.discover-hero-body > :not(.dh-acts), .dh-acts > *')].map(e => e.getBoundingClientRect());
+                        return {acts: Math.round(a.top), row: Math.round(r.top + r.height), top: Math.min(...t.map(x => x.top)),
+                                textRight: Math.max(...t.map(x => x.right)), rowLeft: r.left}; }"""))
+                # Nothing moves when the slide changes: the buttons and the row stay where they are.
+                self.assertEqual({s["acts"] for s in spots}, {spots[0]["acts"]})
+                self.assertEqual({s["row"] for s in spots}, {spots[0]["row"]})
+                for s in spots:
+                    self.assertGreaterEqual(s["top"], 0)
+                    self.assertGreaterEqual(s["rowLeft"] - s["textRight"], 24, s)
+                # A slide whose background failed still comes up.
+                self.assertEqual(page.evaluate("() => Alpine.$data(document.querySelector('.discover-hero')).i"), 2)
+                page.context.close()
+
+    def test_animations_off_no_lift_and_no_moving_line(self):
+        page = self._hero()
+        page.locator(".dh-p").nth(1).hover()
+        page.wait_for_timeout(100)
+        look = page.locator(".dh-p").nth(1).evaluate("""e => [getComputedStyle(e).translate, getComputedStyle(e).transitionDuration,
+            getComputedStyle(document.querySelector('.dh-p-line')).display, getComputedStyle(e.querySelector('.dh-p-label')).visibility]""")
+        self.assertEqual(look, ["none", "0s", "none", "visible"])
+        page.clock.run_for(400)
+        self.assertEqual(page.evaluate("() => Alpine.$data(document.querySelector('.discover-hero')).i"), 1)
+
+
+class DiscoverHeroOneSlideBrowserTests(_DiscoverCase):
+    hero = 1
+
+    def test_one_slide_has_no_row(self):
+        page = self._page(width=1440, height=900)
+        page.route("https://image.tmdb.org/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False)))
+        page.goto(f"{self.live_server_url}/movies/trending/", wait_until="networkidle")
+        page.wait_for_selector(".discover-hero .discover-hero-slide")
+        self.assertEqual(page.locator(".discover-hero .dh-row").count(), 0)
+        self.assertEqual(page.locator(".discover-hero .dh-acts .pa-btn").count(), 2)

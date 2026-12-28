@@ -385,6 +385,18 @@
   // 0.213.0: a poster's watched and list buttons (poster_card_watched_button.html,
   // poster_card_list_popover.html). Their look follows data-state/data-on (app.css),
   // the name is the .pa-label text plus aria-label and the tooltip.
+  // The same title's buttons elsewhere on the page (0.213.0): the Discover hero and the grid's tile
+  // share a data-title-key, and a change in one shows in the other.
+  const KINDS = ['pa-watch', 'pa-list'];
+  function twins(button) {
+    const box = button.closest('[data-title-key]');
+    const kind = KINDS.find((k) => button.classList.contains(k));
+    if (!box || !kind) return [];
+    return [...document.querySelectorAll(`[data-title-key="${CSS.escape(box.dataset.titleKey)}"]`)]
+      .filter((b) => b !== box)
+      .map((b) => b.querySelector(`.${kind}`))
+      .filter(Boolean);
+  }
   function posterName(rec, button, text) {
     const span = button.querySelector('.pa-label');
     if (span) rec.text(span.firstChild || span, text);
@@ -392,25 +404,46 @@
     rec.attr(button, 'data-tip', text);
   }
   function posterPlays(rec, button, count) {
-    rec.attr(button, 'data-count', String(count));
-    if (count <= 0) {
-      rec.attr(button, 'data-state', 'none');
-      posterName(rec, button, 'Mark watched');
-      return;
-    }
-    rec.attr(button, 'data-state', 'watched');
-    posterName(rec, button, count > 1 ? `Watched ${count}\u00d7` : 'Watched');
-    rec.attr(button, 'aria-label', count > 1 ? `Watched ${count} times` : 'Watched');
-    rec.attr(button, 'data-tip', count > 1 ? `Watched ${count} times` : 'Watched');
+    [button, ...twins(button)].forEach((b) => {
+      rec.attr(b, 'data-count', String(count));
+      if (count <= 0) {
+        rec.attr(b, 'data-state', 'none');
+        posterName(rec, b, 'Mark watched');
+        return;
+      }
+      rec.attr(b, 'data-state', 'watched');
+      posterName(rec, b, count > 1 ? `Watched ${count}\u00d7` : 'Watched');
+      rec.attr(b, 'aria-label', count > 1 ? `Watched ${count} times` : 'Watched');
+      rec.attr(b, 'data-tip', count > 1 ? `Watched ${count} times` : 'Watched');
+    });
   }
   function posterLists(rec, elt) {
     const { button } = menuOf(elt);
     if (!button || !button.classList.contains('pa-list')) return;
     const panel = elt.closest('[x-ref="panel"]');
     const on = panel ? panel.querySelectorAll('.menu-opt[aria-pressed="true"]').length : 0;
-    rec.attr(button, 'data-on', String(on));
-    posterName(rec, button, on ? `On ${on} list${on === 1 ? '' : 's'}` : 'Add to list');
+    [button, ...twins(button)].forEach((b) => {
+      rec.attr(b, 'data-on', String(on));
+      posterName(rec, b, on ? `On ${on} list${on === 1 ? '' : 's'}` : 'Add to list');
+    });
   }
+  // The server's answer for one of them (a new watched or list button, with its menu) goes to its twins
+  // as well, so their menus offer the right choices too.
+  document.addEventListener('htmx:load', (e) => {
+    const wrap = e.detail?.elt;
+    if (!(wrap instanceof Element) || !wrap.matches('.pa-w, .pa-l') || wrap.dataset.mirror) return;
+    const button = wrap.querySelector(':scope > .pa-btn');
+    if (!button) return;
+    twins(button).forEach((twin) => {
+      const old = twin.closest('.pa-w, .pa-l');
+      if (!old) return;
+      const copy = wrap.cloneNode(true);
+      copy.dataset.mirror = '1';
+      copy.classList.remove('htmx-added', 'htmx-settling', 'htmx-swapping', 'htmx-request');
+      old.replaceWith(copy);
+      htmx.process(copy);
+    });
+  });
 
   function showDone(rec, button) {
     if (button.classList.contains('pa-watch')) {

@@ -1,43 +1,33 @@
 {% load tracker_extras icons %}
-{# The Discover hero, loaded after the page (discover.html asks for it with ?_part=hero). context: hero_items, type_key, my_lists, page_title, page_blurb. Nothing to show (TMDB down or no backdrops): just the blurb; the page title lives in discover.html's toolbar. #}
+{# The Discover hero, loaded after the page (discover.html asks for it with ?_part=hero). context: hero_items, hero_actions (selectors.discover_action_context for hero_items, empty when signed out), type_key, my_lists, page_title, page_blurb. Nothing to show (TMDB down or no backdrops): just the blurb; the page title lives in discover.html's toolbar. #}
 {% if hero_items %}
     {% comment %}
-      The most popular titles for this page's type, rotating every 6 seconds
-      (also with reduced motion, by choice). Text sits on a
-      left-to-right dark gradient over the TMDB backdrop. Only the first
-      backdrop loads with the page; each later one gets its src (prime) one
-      slide ahead of being shown, so a phone downloads one image, not all.
+      0.213.0 (mockup 56): the most popular titles for this page's type, one
+      slide each, and bottom right a row with all their posters (the trending
+      row, static/js/discover_hero.js runs it). Only the first backdrop loads
+      with the page; each later one gets its src (prime) one slide ahead, or
+      at once when its poster is pointed at.
+      The buttons are the posters' own (poster_card_watched_button.html and
+      the list popover; the preview ones for a title that isn't tracked yet),
+      drawn as the title page's round buttons. data-title-key ties them to
+      the same title's tile in the grid below: a change in one shows in both
+      (static/js/actions.js).
     {% endcomment %}
+    {% with n=hero_items|length %}
     <section
-      class="discover-hero bleed mb-8"
-      aria-roledescription="carousel" aria-label="Trending now"
-      x-data="{
-        i: 0, n: {{ hero_items|length }}, timer: null,
-        go(k) { this.i = k; this.prime(k); this.prime((k + 1) % this.n); this.restart(); },
-        prime(k) {
-          const img = this.$root.querySelectorAll('.discover-hero-art')[k];
-          if (!img || !img.dataset.src) return;
-          if (img.dataset.srcset) img.srcset = img.dataset.srcset;
-          img.src = img.dataset.src;
-          delete img.dataset.src;
-        },
-        destroy() { clearInterval(this.timer); },
-        restart() {
-          clearInterval(this.timer);
-          if (this.n < 2) return;
-          this.timer = setInterval(() => { this.i = (this.i + 1) % this.n; this.prime((this.i + 1) % this.n); }, 6000);
-        },
-      }"
-      x-init="restart(); $nextTick(() => { const first = $root.querySelector('.discover-hero-art'); if (first && !first.complete) first.addEventListener('load', () => prime(1), { once: true }); else prime(1); })"
-      @mouseenter="clearInterval(timer)" @mouseleave="restart()" @focusin="clearInterval(timer)" @focusout="restart()"
+      class="discover-hero bleed mb-8{% if n > 1 %} has-row{% endif %}"
+      aria-label="Trending now"
+      style="--dh-n: {{ n }}"
+      x-data="discoverHero({{ n }})"
+      @mouseenter="hover = true" @mouseleave="hover = false"
+      @focusin="focus = true" @focusout="focus = $root.contains($event.relatedTarget)"
     >
       {% for h in hero_items %}
         {% url 'title_preview' type_key h.tmdb_id as hero_url %}
+        {% with key=h|tmdb_key %}{% with matched=hero_actions.discover_title_by_key|get_item:key %}
         <div class="discover-hero-slide" {% if forloop.first %}data-active{% endif %} :data-active="i === {{ forloop.counter0 }} ? '' : null" :aria-hidden="i !== {{ forloop.counter0 }}">
-          {% if forloop.first %}{% hero_img h.backdrop_url 'class="discover-hero-art"' %}{% else %}<img class="discover-hero-art" alt="" data-src="{{ h.backdrop_url|hero_src }}" data-srcset="{{ h.backdrop_url|hero_srcset }}" sizes="{% hero_sizes %}">{% endif %}
+          {% if forloop.first %}{% hero_img h.backdrop_url 'class="discover-hero-art"' %}{% elif h.backdrop_url %}<img class="discover-hero-art" alt="" data-src="{{ h.backdrop_url|hero_src }}" data-srcset="{{ h.backdrop_url|hero_srcset }}" sizes="{% hero_sizes %}">{% else %}<img class="discover-hero-art" alt="" hidden>{% endif %}
           <div class="discover-hero-body page">
-            {% if h.poster_url %}<a href="{{ hero_url }}" class="discover-hero-poster" tabindex="-1" aria-hidden="true"><picture><source media="(max-width: 63.99rem)" srcset="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><img src="{{ h.poster_url|poster_size:"w342" }}" alt="" loading="lazy"></picture></a>{% endif %}
-            <p class="dash-hero-eyebrow">#{{ forloop.counter }} trending this week</p>
             <h2 class="dash-hero-title">{{ h.name }}</h2>
             <div class="dash-hero-meta">
               {% if h.vote_average %}<span class="dash-hero-score" title="TMDB score">{{ h.vote_average|floatformat:1 }}</span>{% endif %}
@@ -50,29 +40,48 @@
             </div>
             {% if h.overview %}<p class="dash-hero-overview">{{ h.overview }}</p>{% endif %}
             {% if h.credit_people %}
-              <p class="mt-3 text-[14px] text-ink-dim">{{ h.credit_label }}
-                {% for d in h.credit_people %}{% if d.tmdb_person_id %}<a href="{% url 'person_detail' d.tmdb_person_id %}" class="font-medium text-base-content hover:text-primary" :tabindex="i === {{ forloop.parentloop.counter0 }} ? 0 : -1">{{ d.name }}</a>{% else %}<span class="font-medium text-base-content">{{ d.name }}</span>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}
+              <p class="mt-3 text-[14px] text-ink-dim dh-credits">{{ h.credit_label }}
+                {% for d in h.credit_people %}{% if d.tmdb_person_id %}<a href="{% url 'person_detail' d.tmdb_person_id %}" class="font-medium text-base-content hover:text-primary">{{ d.name }}</a>{% else %}<span class="font-medium text-base-content">{{ d.name }}</span>{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}
               </p>
             {% endif %}
-            <div class="mt-5 flex flex-wrap items-center gap-2">
-              <a href="{{ hero_url }}" class="btn btn-primary min-h-11" :tabindex="i === {{ forloop.counter0 }} ? 0 : -1">View details</a>
-              {% include "tracker/partials/discover_hero_lists.html" with slide=forloop.counter0 %}
+            <div class="mt-5 flex dh-acts" data-title-key="{{ key }}"{% if h|not_out_yet %} data-unreleased{% endif %}>
+              <a href="{{ hero_url }}" class="btn btn-primary min-h-11 rounded-full px-5" data-hero-open>View details</a>
+              {% if matched %}
+                {% include "tracker/partials/poster_card_watched_button.html" with title=matched watched=hero_actions.discover_watched|get_item:key watch_count=hero_actions.discover_watch_count|get_item:key in_progress=hero_actions.discover_in_progress|get_item:key %}
+                {% include "tracker/partials/poster_card_list_popover.html" with title=matched my_lists=my_lists in_list_ids=hero_actions.discover_list_membership|get_item:key %}
+              {% elif hero_actions %}
+                {% include "tracker/partials/discover_tile_watched_button.html" with media_type=h|preview_media_type tmdb_id=h.tmdb_id name=h.name %}
+                {% include "tracker/partials/discover_tile_list_popover.html" with media_type=h|preview_media_type tmdb_id=h.tmdb_id my_lists=my_lists name=h.name %}
+              {% endif %}
               {% if h.trailer_key %}
-                <a href="https://www.youtube.com/watch?v={{ h.trailer_key }}" target="_blank" rel="noopener noreferrer" class="btn btn-soft min-h-11" :tabindex="i === {{ forloop.counter0 }} ? 0 : -1">{% icon "play" "ico-sm w-4 h-4" %}Trailer</a>
+                <a href="https://www.youtube.com/watch?v={{ h.trailer_key }}" target="_blank" rel="noopener noreferrer" class="dh-trailer" aria-label="Watch trailer" data-tip="Watch trailer">{% icon "youtube-logo" %}</a>
               {% endif %}
             </div>
           </div>
         </div>
+        {% endwith %}{% endwith %}
       {% endfor %}
-      {% if hero_items|length > 1 %}
-        <div class="page absolute inset-x-0 bottom-1 flex items-center justify-end gap-1 z-10">
-          {% for h in hero_items %}
-            <button type="button" class="discover-hero-dash" :aria-current="i === {{ forloop.counter0 }}" @click="go({{ forloop.counter0 }})" aria-label="Show {{ h.name }}"></button>
-          {% endfor %}
+      {% if n > 1 %}
+        <div class="dh-row-wrap page">
+          <div class="dh-row" role="group" aria-label="Trending this week" @mouseenter="inRow = true" @mouseleave="leaveRow()" @keydown="key($event)">
+            {% for h in hero_items %}
+              <button type="button" class="dh-p{% if forloop.first %} is-cur is-big{% endif %}"
+                :class="{ 'is-cur': i === {{ forloop.counter0 }}, 'is-big': big === {{ forloop.counter0 }} }"
+                aria-label="Slide {{ forloop.counter }} of {{ n }}, {{ h.name }}"
+                {% if forloop.first %}aria-current="true" tabindex="0"{% else %}tabindex="-1"{% endif %}
+                :aria-current="i === {{ forloop.counter0 }} ? 'true' : null" :tabindex="i === {{ forloop.counter0 }} ? 0 : -1"
+                @pointerenter="point({{ forloop.counter0 }}, $event)" @pointerleave="unpoint()" @click="pick({{ forloop.counter0 }})">
+                <span class="dh-p-art">{% if h.poster_url %}<img src="{{ h.poster_url|poster_size:"w154" }}" srcset="{{ h.poster_url|poster_srcset_row }}" {% if forloop.first %}sizes="{% hero_row_sizes True %}"{% else %}sizes="{% hero_row_sizes False %}"{% endif %} :sizes="big === {{ forloop.counter0 }} ? '{% hero_row_sizes True %}' : '{% hero_row_sizes False %}'" width="154" height="231" alt="" decoding="async">{% else %}<span class="dh-p-missing">{{ h.name|truncatechars:30 }}</span>{% endif %}</span>
+                <span class="dh-p-label" aria-hidden="true"><b>{{ h.name|truncatechars:30 }}</b><small>#{{ forloop.counter }} this week</small></span>
+                <span class="dh-p-line" aria-hidden="true"><span></span></span>
+              </button>
+            {% endfor %}
+          </div>
         </div>
       {% endif %}
       {% include "tracker/partials/hero_mark.html" %}
     </section>
+    {% endwith %}
 {% else %}
 {# No hero (TMDB down, or nothing with a backdrop): the toolbar below still carries the page title. #}
 <p class="page-subtitle mb-6">{{ page_blurb }}</p>

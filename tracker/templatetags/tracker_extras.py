@@ -207,6 +207,28 @@ def hero_sizes():
     return HERO_SIZES
 
 
+# The Discover hero's trending row (0.213.0): a poster's width there, the
+# current one (big) or one of the others; must match app.css's --dh-b/--dh-s.
+HERO_ROW_SIZES = {
+    True: "(max-width: 1023px) 104px, (max-width: 1279px) 84px, (max-width: 1919px) 108px, 124px",
+    False: "(max-width: 1023px) 54px, (max-width: 1279px) 44px, (max-width: 1919px) 56px, 64px",
+}
+
+
+@register.simple_tag
+def hero_row_sizes(big):
+    return HERO_ROW_SIZES[bool(big)]
+
+
+@register.filter
+def poster_srcset_row(url):
+    """The trending row's small posters: w92 to w342, so a 44px poster on a
+    1x screen loads the 92px file and a big one on a 2x screen the 342px one."""
+    if not url or "/t/p/w500/" not in url:
+        return ""
+    return ", ".join(f"{url.replace('/t/p/w500/', f'/t/p/w{w}/', 1)} {w}w" for w in (92, 154, 185, 342))
+
+
 # The fallback for titles and episodes with no artwork yet: one of eight
 # dark flat tones (the mockup's old poster palette, p1..p8), picked by pk so
 # neighbouring cards differ. Flat since 0.207.1 - no gradients on cards,

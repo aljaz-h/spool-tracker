@@ -1395,6 +1395,11 @@ def discover(request, media_type, category):
     }
     for item in context["hero_items"]:
         item["genre_name"] = next((genre_names_by_id[g] for g in item.get("genre_ids") or [] if g in genre_names_by_id), "")
+    # The hero's own watched and list buttons (0.213.0): the same batched
+    # lookup as the grid's tiles, from the database only.
+    context["hero_actions"] = (
+        selectors.discover_action_context(profile, context["hero_items"]) if profile and context["hero_items"] else {}
+    )
     # The Filters button's badge and the drawer's "N active": one per filter
     # that has a value (genres count once however many are picked).
     context["active_filter_count"] = sum(

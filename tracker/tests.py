@@ -39548,12 +39548,12 @@ class DiscoverPageLayoutTests(TestCase):
 
     def test_hero_shows_on_page_one_only_with_its_actions(self):
         html = self._get("movies", "trending", _part="hero")[0].content.decode()
-        self.assertIn("#1 trending this week", html)
+        self.assertIn('aria-label="Trending now"', html)  # 0.213.0: was the "#1 trending this week" eyebrow
         self.assertIn("View details", html)
         self.assertIn("Add to list", html)
         self.assertIn("https://www.youtube.com/watch?v=abc123", html)
         self.assertIn("2h 36m", html)
-        self.assertNotIn("trending this week", self._get("movies", "trending", page=2, _part="hero")[0].content.decode())
+        self.assertNotIn("Trending now", self._get("movies", "trending", page=2, _part="hero")[0].content.decode())
 
     def test_each_page_asks_for_40_titles(self):
         # 0.213.0: 8 across x 5 rows (was 35, 7 x 5).
@@ -50551,3 +50551,90 @@ class PosterButtons0213Tests(TestCase):
         self.assertIn('data-opt="list"', html)
         item = {**item, "release_date": None}
         self.assertNotIn("data-unreleased", render_to_string("tracker/partials/discover_tile.html", {"item": item, **ctx}))
+
+
+class DiscoverHeroRow0213Tests(TestCase):
+    """0.213.0 part 3 (mockup 56): the trending row in the Movies / TV shows / Anime hero, and the hero's buttons."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.user = User.objects.create_user("herorow", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="HeroRow")
+        self.client.login(username="herorow", password="pass12345")
+        for target in ("tracker.integrations.tmdb.genres", "tracker.integrations.tmdb.watch_provider_catalog"):
+            patcher = patch(target, return_value=[])
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _items(self, n):
+        return [{"tmdb_id": k, "media_type": "movie", "name": f"Trend {k}", "year": "2026", "genre_ids": [],
+                 "poster_url": f"https://image.tmdb.org/t/p/w500/p{k}.jpg", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{k}.jpg",
+                 "vote_average": 7.0, "overview": "Story."} for k in range(1, n + 1)]
+
+    def _hero(self, items):
+        with patch("tracker.integrations.tmdb.hero_titles", return_value=items):
+            return self.client.get(reverse("movies", args=["trending"]), {"_part": "hero"}).content.decode()
+
+    def test_row_srcset_and_sizes_follow_the_css(self):
+        from .templatetags.tracker_extras import HERO_ROW_SIZES, poster_srcset_row
+
+        self.assertEqual(poster_srcset_row("https://image.tmdb.org/t/p/w500/a.jpg"),
+                         "https://image.tmdb.org/t/p/w92/a.jpg 92w, https://image.tmdb.org/t/p/w154/a.jpg 154w, "
+                         "https://image.tmdb.org/t/p/w185/a.jpg 185w, https://image.tmdb.org/t/p/w342/a.jpg 342w")
+        self.assertEqual(poster_srcset_row(None), "")
+        self.assertEqual(poster_srcset_row("https://example.com/a.jpg"), "")
+        # The sizes name the same widths as app.css's --dh-s / --dh-b at each breakpoint.
+        css = (Path(django_settings.BASE_DIR) / "static/src/app.css").read_text(encoding="utf-8")
+        for var, big in (("--dh-b", True), ("--dh-s", False)):
+            in_css = {int(w) for w in re.findall(rf"{var}: (\d+)px;", css)}
+            in_sizes = {int(w) for w in re.findall(r"(\d+)px", HERO_ROW_SIZES[big])} - {1023, 1279, 1919}  # (the breakpoints)
+            self.assertEqual(in_css, in_sizes, var)
+
+    def test_ten_slides_have_a_row_of_named_poster_buttons(self):
+        html = self._hero(self._items(10))
+        self.assertNotIn("trending this week", html)  # the old amber eyebrow
+        self.assertNotIn("discover-hero-poster", html)
+        self.assertIn('aria-label="Trending this week"', html)
+        self.assertEqual(html.count('<button type="button" class="dh-p'), 10)
+        self.assertIn('aria-label="Slide 7 of 10, Trend 7"', html)
+        self.assertEqual(html.count(' aria-current="true"'), 1)
+        self.assertIn("<small>#7 this week</small>", html)
+        # Only the first backdrop loads with the page; the others wait in data-src.
+        self.assertIn('src="https://image.tmdb.org/t/p/w1280/b1.jpg"', html)
+        self.assertIn('data-src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html)
+        self.assertNotIn('src="https://image.tmdb.org/t/p/w1280/b2.jpg"', html.replace('data-src="https://image.tmdb.org/t/p/w1280/b2.jpg"', ""))
+        # The small posters: a small file with its space kept.
+        self.assertIn('<img src="https://image.tmdb.org/t/p/w154/p7.jpg"', html)
+        self.assertEqual(html.count('width="154" height="231"'), 10)
+
+    def test_one_slide_has_no_row(self):
+        html = self._hero(self._items(1))
+        self.assertIn('aria-label="Trending now"', html)
+        self.assertNotIn("dh-row", html)
+
+    def test_a_missing_poster_keeps_its_place_with_the_name(self):
+        items = self._items(3)
+        items[1]["poster_url"] = None
+        items[2]["name"] = "An Extraordinarily Long Title That Goes On And On"
+        html = self._hero(items)
+        self.assertIn('<span class="dh-p-missing">Trend 2</span>', html)
+        self.assertIn("<b>An Extraordinarily Long Title…</b>", html)
+
+    def test_hero_buttons_are_the_posters_own_and_carry_the_title_key(self):
+        film = Title.objects.create(media_type=MediaType.MOVIE, name="Trend 1", year=2026, external_ids={"tmdb": "1", "tmdb_kind": "movie"})
+        WatchEvent.objects.create(profile=self.profile, title=film, watched_at=_tz.now())
+        items = self._items(3)
+        items[0]["trailer_key"] = "abc"
+        items[1]["release_date"] = (_tz.localdate() + timedelta(days=30)).isoformat()
+        html = self._hero(items)
+        self.assertIn('data-title-key="movie:1"', html)
+        self.assertIn('data-title-key="movie:2" data-unreleased', html)
+        # Tracked and watched: the poster's own watched button; untracked: the preview's.
+        first = html.split('data-title-key="movie:1"')[1].split("data-title-key=")[0]
+        self.assertIn('data-state="watched"', first)
+        self.assertIn('aria-label="Watch trailer"', first)
+        second = html.split('data-title-key="movie:2"')[1].split("data-title-key=")[0]
+        self.assertIn('aria-label="Mark watched"', second)
+        self.assertNotIn("youtube.com", second)

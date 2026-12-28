@@ -38,6 +38,19 @@ migration/env step or breaking an existing workflow.
   over the full width. The corner mark hides while the buttons show, every
   tap area is at least 44px, icon-only buttons are named by a tooltip, and
   a change shows at once and keeps the button's size.
+- A trending row in the hero of Movies, TV shows and Anime (mockup 56):
+  bottom right, the posters of all slides, the current one twice as wide
+  with a white line that fills up until the next slide. Point at a poster
+  to see its name and place, and after a moment the hero changes to it
+  (crossing the row quickly changes nothing); click to pick one, click
+  the current one to open it. Arrow keys move between them. On phones
+  and tablets the row sits below the buttons and swipes sideways. It
+  replaces the "#1 trending this week" label, the big poster and the
+  dashes.
+- The hero's buttons are the title page's round ones: watched (green when
+  watched, blue play when watching, none for a movie not out yet), list
+  (amber when on a list), and the trailer. A change shows at once in the
+  hero and on the same title in the grid below, and the other way round.
 
 ### Fixed
 - Discover no longer hides a last row that isn't full: those titles
@@ -66,6 +79,11 @@ migration/env step or breaking an existing workflow.
 - Faster Up Next and recommendations: the two lookups of "titles this
   profile watched" no longer join every play and remove the duplicates
   afterwards (about 40 ms each on a real database). Same results.
+- The hero loads only its first picture with the page; the next one
+  loads a slide ahead (or at once when you point at its poster), and the
+  old picture stays until the new one is there. The slides stop while
+  the pointer or focus is in the hero, while the tab is hidden and while
+  one of its menus is open.
 
 ## [0.212.1] - 2026-12-27
 
