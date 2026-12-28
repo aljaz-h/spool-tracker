@@ -27,6 +27,7 @@
     inRow: false,
     elapsed: 0,
     want: -1, // a slide waiting for its background
+    wantGrow: false, // ...and whether it grows when it comes (a click asked for it)
     last: 0,
     raf: 0,
     pointTimer: 0,
@@ -77,13 +78,31 @@
 
     // Show slide k once its background is there (or has failed).
     go(k, grow = false) {
-      if (this.menuOpen() || k === this.want) return;
-      if (k === this.i) { if (grow) this.big = k; return; }
+      if (this.menuOpen()) return;
+      if (k === this.i) {
+        // Back to the shown one: a slide still loading no longer comes.
+        this.want = -1;
+        this.wantGrow = false;
+        if (grow) this.big = k;
+        return;
+      }
+      if (k === this.want) { this.wantGrow = this.wantGrow || grow; return; }
       this.prime(k);
       const img = this.art(k);
       if (img && img.getAttribute('src') && !img.complete) {
         this.want = k;
-        const done = () => { if (this.want === k) this.show(k, grow); };
+        this.wantGrow = grow;
+        const done = () => {
+          if (this.want !== k) return;
+          if (this.menuOpen()) {
+            // A menu opened meanwhile: nothing changes under it.
+            this.want = -1;
+            this.wantGrow = false;
+            if (!this.inRow) this.big = this.i;
+            return;
+          }
+          this.show(k, this.wantGrow);
+        };
         img.addEventListener('load', done, { once: true });
         img.addEventListener('error', done, { once: true });
         return;
@@ -94,6 +113,7 @@
       const old = this.poster(this.i)?.querySelector('.dh-p-line > span');
       if (old) old.style.transform = 'scaleX(0)';
       this.want = -1;
+      this.wantGrow = false;
       this.i = k;
       this.elapsed = 0;
       if (grow || !this.inRow) this.big = k;
@@ -101,6 +121,13 @@
       this.reveal(k);
     },
 
+    // The pointer in the hero or the row: a mouse or a pen. A touch only
+    // taps (pick), it doesn't stay anywhere.
+    enter(e, what) { if (e.pointerType !== 'touch') this[what] = true; },
+    // Keyboard focus stops the slides; a click's focus doesn't (the pointer
+    // leaving is what counts then).
+    focusIn(e) { this.focus = e.target.matches(':focus-visible'); },
+    focusOut(e) { if (!this.$root.contains(e.relatedTarget)) this.focus = false; },
     // Pointer on a poster (a mouse or a pen; a touch is a tap, handled by pick).
     point(k, e) {
       if (e && e.pointerType === 'touch') return;

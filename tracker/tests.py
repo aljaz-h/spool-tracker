@@ -50622,6 +50622,15 @@ class DiscoverHeroRow0213Tests(TestCase):
         self.assertIn('<span class="dh-p-missing">Trend 2</span>', html)
         self.assertIn("<b>An Extraordinarily Long Title…</b>", html)
 
+    def test_hero_titles_keep_the_release_date(self):
+        raw = {"id": 5, "title": "Soon", "release_date": "2031-05-02", "backdrop_path": "/b.jpg", "poster_path": "/p.jpg"}
+        with patch("tracker.integrations.tmdb.discover", return_value={"results": [tmdb._normalize_result(raw, "movie")]}), \
+                patch("tracker.integrations.tmdb._list_request", return_value={}), \
+                patch("tracker.integrations.tmdb.get_directors", return_value=[]), \
+                patch("tracker.integrations.tmdb.get_trailer", return_value=None):
+            items = tmdb.hero_titles("movie", api_key="k")
+        self.assertEqual([i["release_date"] for i in items], ["2031-05-02"])
+
     def test_hero_buttons_are_the_posters_own_and_carry_the_title_key(self):
         film = Title.objects.create(media_type=MediaType.MOVIE, name="Trend 1", year=2026, external_ids={"tmdb": "1", "tmdb_kind": "movie"})
         WatchEvent.objects.create(profile=self.profile, title=film, watched_at=_tz.now())

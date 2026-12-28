@@ -19,8 +19,8 @@
       aria-label="Trending now"
       style="--dh-n: {{ n }}"
       x-data="discoverHero({{ n }})"
-      @mouseenter="hover = true" @mouseleave="hover = false"
-      @focusin="focus = true" @focusout="focus = $root.contains($event.relatedTarget)"
+      @pointerenter="enter($event, 'hover')" @pointerleave="hover = false"
+      @focusin="focusIn($event)" @focusout="focusOut($event)"
     >
       {% for h in hero_items %}
         {% url 'title_preview' type_key h.tmdb_id as hero_url %}
@@ -63,7 +63,7 @@
       {% endfor %}
       {% if n > 1 %}
         <div class="dh-row-wrap page">
-          <div class="dh-row" role="group" aria-label="Trending this week" @mouseenter="inRow = true" @mouseleave="leaveRow()" @keydown="key($event)">
+          <div class="dh-row" role="group" aria-label="Trending this week" @pointerenter="enter($event, 'inRow')" @pointerleave="leaveRow()" @keydown="key($event)">
             {% for h in hero_items %}
               <button type="button" class="dh-p{% if forloop.first %} is-cur is-big{% endif %}"
                 :class="{ 'is-cur': i === {{ forloop.counter0 }}, 'is-big': big === {{ forloop.counter0 }} }"

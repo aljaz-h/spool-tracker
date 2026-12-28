@@ -2460,14 +2460,20 @@ class DiscoverHeroBrowserTests(_DiscoverCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _hero(self, width=1440, height=900, path="/movies/trending/", animations=False, **options):
+    def _hero(self, width=1440, height=900, path="/movies/trending/", animations=False, hold=(), **options):
+        """hold: backdrop names ("b905") whose answer waits in self.held until _release."""
         if animations:
             Profile.objects.filter(pk=self.profile.pk).update(animations_enabled=True)
         page = self._page(width=width, height=height, **options)
         page.clock.install()
+        self.held = {}
 
         def serve(route):
             self.images.append(route.request.url)
+            name = next((h for h in hold if f"/{h}.jpg" in route.request.url), None)
+            if name:
+                self.held.setdefault(name, []).append(route)
+                return
             route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False))
         page.route("https://image.tmdb.org/**", serve)
         page.goto(f"{self.live_server_url}{path}")
@@ -2552,7 +2558,6 @@ class DiscoverHeroBrowserTests(_DiscoverCase):
         self.assertEqual(self._state(page)["i"], 1)
         page.keyboard.press("Escape")
         page.mouse.move(5, 890)
-        page.evaluate("() => document.activeElement && document.activeElement.blur()")
         page.clock.run_for(6500)
         why = page.evaluate("() => { const d = Alpine.$data(document.querySelector('.discover-hero')); return {hover: d.hover, focus: d.focus, menu: d.menuOpen(), want: d.want, el: d.elapsed, active: document.activeElement.className}; }")
         self.assertEqual(self._state(page)["i"], 2, why)
@@ -2675,9 +2680,108 @@ class DiscoverHeroBrowserTests(_DiscoverCase):
                 seen = page.evaluate("""() => { const row = document.querySelector('.dh-row').getBoundingClientRect();
                     const p = document.querySelectorAll('.dh-p')[8].getBoundingClientRect(); return p.left >= row.left - 1 && p.right <= row.right + 1; }""")
                 self.assertTrue(seen)
-                self._poster(page, 8).tap()
-                page.wait_for_url("**/titles/preview/movie/909/**")
+                # A tap leaves nothing behind that stops the slides.
+                page.clock.run_for(6500)
+                self.assertEqual(self._state(page)["i"], 9)
+                self._poster(page, 9).tap()
+                page.wait_for_url("**/titles/preview/movie/910/**")
                 page.context.close()
+
+    def _release(self, page, name):
+        for route in self.held.pop(name):
+            route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(True))
+        page.wait_for_timeout(150)
+        page.clock.run_for(50)
+
+    def test_a_click_leaves_the_slides_running(self):
+        page = self._hero()
+        self._poster(page, 3).click()
+        page.clock.run_for(100)
+        self.assertEqual(self._state(page)["i"], 3)
+        page.mouse.move(5, 890)
+        page.clock.run_for(6500)
+        self.assertEqual(self._state(page)["i"], 4)
+
+    def test_only_the_first_backgrounds_load_and_a_pointed_one_starts_at_once(self):
+        page = self._hero()
+        backdrops = lambda: sorted({m for u in self.images for m in re.findall(r"/(b9\d\d)\.jpg", u)})
+        self.assertEqual(backdrops(), ["b901", "b902"])
+        self._poster(page, 6).hover()
+        page.clock.run_for(50)
+        page.wait_for_timeout(100)
+        self.assertIn("b907", backdrops())
+        self.assertEqual(self._state(page)["i"], 0)
+
+    def test_a_slow_background_keeps_the_old_slide_until_it_is_there(self):
+        page = self._hero(hold=("b905", "b907", "b909"))
+        # Pointed at, then clicked while its background loads: the old slide stays, then the new one
+        # comes, grown (the click asked for it) although the pointer is still in the row.
+        self._poster(page, 4).hover()
+        page.clock.run_for(300)
+        self._poster(page, 4).click()
+        page.clock.run_for(300)
+        state = self._state(page)
+        self.assertEqual((state["i"], state["active"], state["big"]), (0, 0, 0))
+        self._release(page, "b905")
+        state = self._state(page)
+        self.assertEqual((state["i"], state["active"], state["big"]), (4, 4, 4))
+        self.assertEqual(state["widths"][4], 108)
+        # Pointed at a slow one, then back at the current one: the slow one never comes.
+        self._poster(page, 6).hover()
+        page.clock.run_for(300)
+        self._poster(page, 4).hover()
+        page.clock.run_for(300)
+        self._release(page, "b907")
+        self.assertEqual(self._state(page)["i"], 4)
+        # Pointed at a slow one, then a menu opened before it came: nothing changes under the menu.
+        self._poster(page, 8).hover()
+        page.clock.run_for(300)
+        acts = page.locator(".discover-hero-slide[data-active] .dh-acts")
+        acts.locator(".pa-list").click()
+        page.clock.run_for(100)
+        self._release(page, "b909")
+        state = self._state(page)
+        self.assertEqual((state["i"], state["active"]), (4, 4))
+        self.assertEqual(acts.locator(".pa-list").get_attribute("aria-expanded"), "true")
+        page.keyboard.press("Escape")
+
+    def test_a_list_in_the_hero_shows_in_the_grid_and_back(self):
+        WatchList.objects.create(profile=self.profile, name="Weekend")
+        page = self._hero()
+        page.wait_for_selector(".discover-panel .discover-grid .discover-tile")
+        hero = page.locator(".discover-hero-slide[data-active] .dh-acts")
+        tile = page.locator('.discover-panel .discover-grid > .discover-tile[data-title-key="movie:901"]')
+        hero.locator(".pa-list").click()
+        page.clock.run_for(300)
+        hero.locator('[x-ref="panel"] [data-opt="list"]:has-text("Weekend")').click()
+        self.assertEqual(tile.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+        page.clock.run_for(500)
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        page.wait_for_timeout(200)
+        page.keyboard.press("Escape")
+        self.assertEqual(hero.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+        self.assertEqual(tile.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+        self.assertEqual(WatchListItem.objects.filter(watchlist__name="Weekend").count(), 1)
+        # And back: off the list from the grid's tile.
+        page.mouse.move(5, 5)
+        tile.locator(".media-card-art").hover()
+        tile.locator(".pa-list").click()
+        page.clock.run_for(300)
+        tile.locator('[x-ref="panel"] [data-opt="list"]:has-text("Weekend")').click()
+        self.assertEqual(hero.locator(".pa-list").get_attribute("aria-label"), "Add to list")
+        page.clock.run_for(500)
+        page.wait_for_function("() => !document.querySelector('.htmx-request')")
+        page.wait_for_timeout(200)
+        self.assertEqual(hero.locator(".pa-list").get_attribute("aria-label"), "Add to list")
+        self.assertEqual(WatchListItem.objects.filter(watchlist__name="Weekend").count(), 0)
+
+    def test_tab_goes_from_the_buttons_to_the_row(self):
+        page = self._hero()
+        page.locator(".discover-hero-slide[data-active] .dh-trailer").focus()
+        page.keyboard.press("Tab")
+        self.assertEqual(page.evaluate("() => document.activeElement.getAttribute('aria-label')"), "Slide 1 of 10, Hero 901")
+        page.keyboard.press("Tab")
+        self.assertFalse(page.evaluate("() => !!document.activeElement.closest('.discover-hero')"))
 
     def test_tv_and_anime_have_the_row_too(self):
         for path in ("/tv/trending/", "/anime/trending/"):
