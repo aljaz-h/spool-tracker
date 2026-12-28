@@ -2316,6 +2316,27 @@ class PosterMenusBrowserTests(_DiscoverCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_marking_a_watchlist_movie_watched_updates_its_list_button(self):
+        # Menu Film 4 is on the Watchlist only; marking it watched takes it off (sync_watchlist_removal).
+        page = self._discover(width=1440, height=900)
+        tile = page.locator('.discover-panel .discover-grid > .discover-tile[data-title-key="movie:504"]')
+        self.assertEqual(tile.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+        self._open(page, tile, "watch")
+        self._item(tile, "Watched now").click()
+        self._settle(page)
+        lists = tile.locator(".pa-list")
+        self.assertEqual((lists.get_attribute("aria-label"), lists.get_attribute("data-on")), ("Add to list", "0"))
+        self.assertFalse(WatchListItem.objects.filter(watchlist=self.watchlist, title=self.films[3]).exists())
+        # Its menu shows it off the Watchlist, and putting it back works.
+        page.mouse.move(5, 5)
+        self._open(page, tile, "list")
+        item = tile.locator(f'[x-ref="panel"] .menu-opt[data-list="{self.watchlist.pk}"]')
+        self.assertEqual(item.get_attribute("aria-pressed"), "false")
+        item.click()
+        self._settle(page)
+        self.assertTrue(WatchListItem.objects.filter(watchlist=self.watchlist, title=self.films[3]).exists())
+        self.assertEqual(tile.locator(".pa-list").get_attribute("aria-label"), "On 1 list")
+
     _OPEN_PANEL = """b => { const panel = b.parentElement.querySelector(':scope > [x-ref="panel"]');
         const r = panel.getBoundingClientRect(); const pts = [[r.left + 12, r.top + 12], [r.right - 12, r.bottom - 12], [r.left + r.width / 2, r.top + r.height / 2]];
         return {open: panel.matches(':popover-open'), w: r.width, h: r.height,
@@ -2873,3 +2894,124 @@ class DiscoverHeroOneSlideBrowserTests(_DiscoverCase):
         page.wait_for_selector(".discover-hero .discover-hero-slide")
         self.assertEqual(page.locator(".discover-hero .dh-row").count(), 0)
         self.assertEqual(page.locator(".discover-hero .dh-acts .pa-btn").count(), 2)
+
+class PosterTouchBrowserTests(PosterMenusBrowserTests):
+    """0.213.0: posters on a phone, with a real touchscreen (no mouse): the first tap shows the buttons, the
+    second opens the title; another poster or a tap elsewhere hides them; a button opens its menu, never the
+    page, and the buttons stay after it closes; a finger scrolling over a poster changes nothing.
+    Home, Movies, Search and a list, at 390 and 360 px, tracked and not tracked titles."""
+
+    # (this class reuses PosterMenusBrowserTests' titles and lists, not its tests)
+    test_mark_undo_and_add_to_a_list_on_every_page = None
+    test_menus_open_whole_on_the_first_and_last_poster_of_a_row = None
+    test_marking_a_watchlist_movie_watched_updates_its_list_button = None
+
+    def setUp(self):
+        super().setUp()
+        for target, value in (
+            ("tracker.integrations.tmdb.discover", lambda *a, **k: {"results": _fake_results(6, start=7001, prefix="Trend"), "page": 1, "total_pages": 1}),
+            ("tracker.integrations.tmdb.search", lambda *a, **k: {"results": _fake_results(4, start=8001, prefix="Found"), "corrected_query": None}),
+        ):
+            patcher = patch(target, side_effect=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # A second poster on the list, so "another poster takes over" is checked there too.
+        WatchListItem.objects.create(watchlist=self.picks, title=self.films[3])
+
+    _SHOWN = """t => { const a = t.querySelector('.card-actions'); return !!a && getComputedStyle(a).opacity === '1'
+        && getComputedStyle(a).pointerEvents !== 'none'; }"""
+
+    def _shown(self, tile):
+        tile.page.wait_for_timeout(250)
+        return tile.evaluate(self._SHOWN)
+
+    # A spot on screen with nothing to tap on (no link, button, field or poster).
+    _PLAIN_SPOT = """() => { for (let y = 70; y < innerHeight - 90; y += 13) for (let x = 3; x < innerWidth; x += 17) {
+        const e = document.elementFromPoint(x, y);
+        if (e && !e.closest('a, button, input, select, textarea, label, summary, [role=button], [tabindex]:not([tabindex^="-"]), [hx-get], [hx-post], [draggable=true], .discover-tile, nav, header, .dash-hero, .discover-hero')) return [x, y]; }
+        return null; }"""
+
+    def _tap_poster(self, tile):
+        tile.locator(".media-card-art .poster").first.tap()
+
+    def _menu(self, page, tile, kind):
+        button = tile.locator(f".card-actions .pa-{kind}")
+        url = page.url
+        button.tap()
+        page.wait_for_timeout(300)
+        self.assertEqual(page.url, url)
+        info = page.evaluate(self._OPEN_PANEL, button.element_handle())
+        self.assertTrue(info["open"] and info["onScreen"], (kind, info))
+        page.locator(":popover-open button[aria-label='Close']").first.tap()
+        page.wait_for_timeout(300)
+        self.assertFalse(page.evaluate("() => !!document.querySelector('[x-ref=\"panel\"]:popover-open')"))
+        self.assertTrue(self._shown(tile), f"{kind}: the buttons went away with the menu")
+
+    def _scroll_over(self, page, tile):
+        box = tile.locator(".media-card-art").bounding_box()
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.synthesizeScrollGesture", {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2,
+                                                    "yDistance": -160, "xDistance": 0, "gestureSourceType": "touch", "speed": 800})
+        cdp.detach()
+
+    PAGES = [
+        ("Home", "/", ".dash-tile:has(#dash-watchlist) .discover-tile", "Menu Film 1", ".dash-tile:has(#dash-trending) .discover-tile", "Trend 7001"),
+        ("Movies", "/movies/trending/", ".discover-panel .discover-grid > .discover-tile", "Menu Film 4", ".discover-panel .discover-grid > .discover-tile", "Title 2"),
+        ("Search", "/search/?q=Menu+Film+3", "#sr-library-tile .discover-tile", "Menu Film 3", "section:has(#sr-tmdb) .discover-tile", "Found 8001"),
+        ("List", None, ".discover-tile", "Menu Film 2", None, None),
+    ]
+
+    def _open_page(self, width, path):
+        page = self._page(width, 844 if width == 390 else 780, is_mobile=True, has_touch=True)
+        page.route("https://image.tmdb.org/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False)))
+        page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+        page.wait_for_timeout(300)
+        return page
+
+    def test_taps_on_posters(self):
+        for width in (390, 360):
+            for name, path, tracked_sel, tracked_name, other_sel, other_name in self.PAGES:
+                path = path or f"/lists/{self.picks.pk}/"
+                cases = [(tracked_sel, tracked_name)] + ([(other_sel, other_name)] if other_sel else [])
+                for selector, title in cases:
+                    with self.subTest(width=width, page=name, title=title):
+                        page = self._open_page(width, path)
+                        tile = page.locator(f"{selector}:has-text('{title}')").first
+                        tile.scroll_into_view_if_needed()
+                        url = page.url
+                        # A finger scrolling over the poster: nothing shows, nothing opens.
+                        self._scroll_over(page, tile)
+                        page.wait_for_timeout(300)
+                        self.assertEqual(page.url, url)
+                        self.assertFalse(self._shown(tile))
+                        tile.scroll_into_view_if_needed()
+                        # First tap: the buttons, not the page.
+                        self._tap_poster(tile)
+                        self.assertEqual(page.url, url)
+                        self.assertTrue(self._shown(tile))
+                        # Another poster takes over; a tap elsewhere hides them.
+                        others = page.locator(".discover-tile").filter(has_not_text=title)
+                        other = next((others.nth(i) for i in range(others.count()) if others.nth(i).is_visible()
+                                      and others.nth(i).locator(".media-card-art .poster").count()), None)
+                        self.assertIsNotNone(other, "no second poster on the page")
+                        if other is not None:
+                            other.scroll_into_view_if_needed()
+                            self._tap_poster(other)
+                            self.assertEqual(page.url, url)
+                            self.assertTrue(self._shown(other))
+                            self.assertFalse(self._shown(tile))
+                            spot = page.evaluate(self._PLAIN_SPOT)
+                            self.assertTrue(spot, "no plain spot to tap")
+                            page.touchscreen.tap(*spot)
+                            self.assertEqual(page.url, url)
+                            self.assertFalse(self._shown(other))
+                        tile.scroll_into_view_if_needed()
+                        self._tap_poster(tile)
+                        self.assertTrue(self._shown(tile))
+                        # Each button opens its menu, never the page; the buttons stay after it closes.
+                        self._menu(page, tile, "watch")
+                        self._menu(page, tile, "list")
+                        # The second tap on the same poster opens the title.
+                        self._tap_poster(tile)
+                        page.wait_for_url(lambda u: u != url, timeout=10000)
+                        page.context.close()

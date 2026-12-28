@@ -427,6 +427,37 @@
       posterName(rec, b, on ? `On ${on} list${on === 1 ? '' : 's'}` : 'Add to list');
     });
   }
+  // Marking a title finished took it off the Watchlist (middleware.WatchlistRemovalMiddleware): its
+  // list menus show it off that list, and their buttons count one list less.
+  document.body.addEventListener('spool:watchlist-removed', (e) => {
+    (e.detail?.items || []).forEach(({ title, list }) => {
+      document.querySelectorAll(`[id^="list-popover-${title}-"]`).forEach((wrap) => {
+        const item = wrap.querySelector(`.menu-opt[data-list="${list}"]`);
+        if (!item || item.getAttribute('aria-pressed') !== 'true') return;
+        item.setAttribute('aria-pressed', 'false');
+        item.classList.remove('is-on');
+        item.querySelector('.menu-opt-check')?.remove();
+        if (item.dataset.add) {
+          item.setAttribute('hx-post', item.dataset.add);
+          if (window.htmx) htmx.process(item);
+        }
+        const button = wrap.querySelector(':scope > .pa-list');
+        if (!button) return;
+        const on = wrap.querySelectorAll('.menu-opt[aria-pressed="true"]').length;
+        const name = on ? `On ${on} list${on === 1 ? '' : 's'}` : 'Add to list';
+        button.dataset.on = String(on);
+        button.setAttribute('aria-label', name);
+        button.setAttribute('data-tip', name);
+        const label = button.querySelector('.pa-label');
+        if (label) label.textContent = name;
+        if (!on) {  // (the old look, kept by the list layout: amber only while on a list)
+          button.classList.remove('bg-primary/20', 'text-primary', 'hover:bg-primary/30');
+          button.classList.add('text-white/80', 'hover:text-white', 'hover:bg-white/10');
+        }
+      });
+    });
+  });
+
   // The server's answer for one of them (a new watched or list button, with its menu) goes to its twins
   // as well, so their menus offer the right choices too.
   document.addEventListener('htmx:load', (e) => {

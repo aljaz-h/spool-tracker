@@ -81,6 +81,45 @@ class LastSeenMiddleware:
         return self.get_response(request)
 
 
+class WatchlistRemovalMiddleware:
+    """Marking a title finished takes it off the Watchlist (completion.sync_watchlist_removal).
+    On an htmx request the page hears about it through an HX-Trigger event,
+    "spool:watchlist-removed" {"items": [{"title": pk, "list": pk}]}, and static/js/actions.js
+    updates that title's list buttons and menus (0.213.0: the count on a poster no longer
+    waits for a reload)."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if not request.headers.get("HX-Request"):
+            return self.get_response(request)
+        import json
+
+        from .completion import watchlist_removals
+
+        token = watchlist_removals.set([])
+        try:
+            response = self.get_response(request)
+            removed = watchlist_removals.get()
+        finally:
+            watchlist_removals.reset(token)
+        if removed:
+            event = {"items": [{"title": t, "list": wl} for t, wl in removed]}
+            current = response.headers.get("HX-Trigger")
+            triggers = {}
+            if current:
+                try:
+                    triggers = json.loads(current)
+                except ValueError:
+                    triggers = {name.strip(): None for name in current.split(",") if name.strip()}
+                if not isinstance(triggers, dict):
+                    triggers = {}
+            triggers["spool:watchlist-removed"] = event
+            response.headers["HX-Trigger"] = json.dumps(triggers)
+        return response
+
+
 class HtmxFullPageMiddleware:
     """Makes htmx's boosted navigation (the main nav, see base.html) and its
     history-restore refetch look like ordinary page requests to the views.

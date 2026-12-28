@@ -302,7 +302,13 @@
         openTile = tile;
       });
     }
-    document.addEventListener('focusin', (e) => tileFromEvent(e)?.classList.add('tile-focus'));
+    // On a touch screen a tap focuses what it hits (the poster's link, a button) and that focus would keep
+    // the buttons up after a tap elsewhere: there only keyboard focus counts (0.213.0).
+    const touchOnly = window.matchMedia('(hover: none)').matches;
+    document.addEventListener('focusin', (e) => {
+      if (touchOnly && !e.target.matches(':focus-visible')) return;
+      tileFromEvent(e)?.classList.add('tile-focus');
+    });
     document.addEventListener('focusout', (e) => enteredTile(e)?.classList.remove('tile-focus'));
     // Owning the trigger as a plain class (instead of leaving it to
     // :hover/:focus-within) is what makes the restore fix trivial and

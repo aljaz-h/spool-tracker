@@ -50665,3 +50665,29 @@ class DiscoverHeroRow0213Tests(TestCase):
         second = html.split('data-title-key="movie:2"')[1].split("data-title-key=")[0]
         self.assertIn('aria-label="Mark watched"', second)
         self.assertNotIn("youtube.com", second)
+
+class WatchlistRemovalTrigger0213Tests(TestCase):
+    """0.213.0: an htmx request that takes a title off the Watchlist says so in HX-Trigger, so the
+    page's list buttons follow without a reload."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("wlremoval", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Wl")
+        self.client.force_login(self.user)
+        self.film = Title.objects.create(media_type=MediaType.MOVIE, name="Film", year=2020)
+        self.watchlist = ensure_watchlist(self.profile)
+        WatchListItem.objects.create(watchlist=self.watchlist, title=self.film)
+
+    def _mark(self, **headers):
+        return self.client.post(reverse("title_mark_watched", args=[self.film.pk]), **headers)
+
+    def test_an_htmx_mark_names_the_removed_watchlist_row(self):
+        response = self._mark(HTTP_HX_REQUEST="true")
+        trigger = json.loads(response.headers["HX-Trigger"])
+        self.assertEqual(trigger["spool:watchlist-removed"], {"items": [{"title": self.film.pk, "list": self.watchlist.pk}]})
+        self.assertFalse(WatchListItem.objects.filter(title=self.film).exists())
+
+    def test_nothing_removed_or_not_htmx_adds_nothing(self):
+        self._mark()  # a plain request: no header
+        response = self._mark(HTTP_HX_REQUEST="true")  # already off the Watchlist
+        self.assertNotIn("spool:watchlist-removed", response.headers.get("HX-Trigger", ""))

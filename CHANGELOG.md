@@ -53,6 +53,11 @@ migration/env step or breaking an existing workflow.
   hero and on the same title in the grid below, and the other way round.
 
 ### Fixed
+- Marking a Watchlist movie watched takes it off the Watchlist, and its
+  poster's list button now says so at once ("On 1 list" or "Add to
+  list"), without a reload.
+- On phones, a tap somewhere else now hides a poster's buttons; before,
+  the tapped poster kept them because it still had focus.
 - Discover no longer hides a last row that isn't full: those titles
   showed up on no page at all (5 of 35 on every page with 6 in a row).
 - Discover with several decades picked no longer skips titles between

@@ -49,7 +49,7 @@ it - the dropdown look of mockup 49), so the menus read as one family.
           hx-vals='{"title_id": "{{ title.pk }}"}'
           hx-target="closest div[id^='list-popover-']"
           hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
-          aria-pressed="{% if list.id in in_list_ids %}true{% else %}false{% endif %}" data-opt="list"
+          aria-pressed="{% if list.id in in_list_ids %}true{% else %}false{% endif %}" data-opt="list" data-list="{{ list.id }}" data-add="{% url 'add_to_list' list.id %}"
           class="menu-opt{% if list.id in in_list_ids %} is-on{% endif %}"
         >
           <span class="menu-opt-text">{{ list.name }}</span>
