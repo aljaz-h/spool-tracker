@@ -12,6 +12,34 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.213.0] - 2026-12-28
+
+### Added
+- Home's hero turns through your five newest Continue watching items
+  (every 8 seconds; it stops while the pointer or keyboard focus is on
+  it, and the dashes at the bottom right pick one). An item without wide
+  artwork is skipped, so a first show without a picture no longer hides
+  the hero.
+- Home's hero shows the title's logo, like the title page, when there is
+  one. Every logo is scaled to fill the same box, so a small logo file
+  reads as big as a large one. A show that was only watched or synced,
+  never opened in Spool, has its logo fetched from Home (once).
+
+### Changed
+- Home's hero is taller on wide screens (50rem, was 43rem), and its
+  picture runs on behind the Continue watching row, fading into the page
+  on a smooth curve, so where it ends no longer shows as a line.
+- Movies, TV and Anime: on wide screens the hero picture runs on further
+  below the hero, behind the toolbar and the top of the posters, so its
+  bottom edge no longer shows, and it fades out on the same smooth curve. On very wide screens it is no longer cut
+  to a thin, zoomed-in band: it keeps its whole height on the right and
+  fades out to the left.
+- The SPOOL wordmark in the top bar is smaller on desktop (36.6px, was
+  43px).
+- Faster Up Next and recommendations: the two lookups of "titles this
+  profile watched" no longer join every play and remove the duplicates
+  afterwards (about 40 ms each on a real database). Same results.
+
 ## [0.212.1] - 2026-12-27
 
 ### Changed

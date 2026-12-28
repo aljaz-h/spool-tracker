@@ -499,6 +499,125 @@ class BrowserLayoutTests(_BrowserCase):
                 page = self._page(width=width, height=height)
                 self._check_hero_menus(page, "/", ".dash-hero", "#dash-top ~ :not(script, style)", 0)
 
+    def _carousel_day(self):
+        # Three shows in Continue watching, newest first: a small 120x40
+        # logo, a wide 600x40 logo, and none (the text title).
+        shows = []
+        for n, (name, logo) in enumerate((("Kestrel Point", "small"), ("Harbour Light", "wide"), ("Crystal Depths", ""))):
+            title = self.show if n == 0 else Title.objects.create(media_type=MediaType.TV, name=name, year=2024)
+            ep1 = Episode.objects.create(title=title, season=1, episode=1, runtime_minutes=40)
+            # The second show's next episode has a very long name (it must not widen the hero on a phone).
+            Episode.objects.create(title=title, season=1, episode=2, runtime_minutes=40,
+                                   name="The Extraordinarily Long Night Before The Lighthouse Keeper Finally Came Home Again" if n == 1 else "")
+            when = timezone.now() - timedelta(days=1 + n)
+            WatchEvent.objects.create(profile=self.profile, title=title, episode=ep1, watched_at=when)
+            TitleFanartCache.objects.create(
+                title=title, backdrop_url=f"https://example.invalid/{n}.jpg", fetch_attempted=True,
+                clearlogo_url=f"https://example.invalid/logo-{logo}.svg" if logo else "")
+            WatchProgress.objects.create(profile=self.profile, title=title, current_episode=ep1,
+                                         status=WatchProgress.Status.WATCHING, last_activity_at=when)
+            shows.append(title)
+        return shows
+
+    @staticmethod
+    def _svg_route(svg):
+        return lambda route: route.fulfill(status=200, content_type="image/svg+xml", body=svg)
+
+    def _carousel_page(self, width, height):
+        page = self._page(width=width, height=height)
+        sizes = {"small": (120, 40), "wide": (600, 40)}
+        for key, (w, h) in sizes.items():
+            svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="{w}" height="{h}" fill="#e8b64c"/></svg>'
+            page.route(f"https://example.invalid/logo-{key}.svg", self._svg_route(svg))
+        page.clock.install()
+        page.goto(f"{self.live_server_url}/", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        return page
+
+    _SLIDES = """() => [...document.querySelectorAll('.dash-hero-slide')].map(s => {
+        const logo = s.querySelector('.dash-hero-logo'); const box = logo && logo.getBoundingClientRect();
+        const cs = logo && getComputedStyle(logo);
+        return {active: s.hasAttribute('data-active'), inert: s.inert, opacity: getComputedStyle(s).opacity,
+                name: s.querySelector('.dash-hero-title').textContent.trim() || (logo && logo.alt),
+                logo: logo ? {w: Math.round(box.width), h: Math.round(box.height), fit: cs.objectFit, loaded: logo.naturalWidth,
+                              nw: logo.naturalWidth, nh: logo.naturalHeight} : null}; })"""
+
+    def test_home_hero_turns_through_continue_watching_with_logos_that_fill_one_box(self):
+        self._carousel_day()
+        for width, height, box_w, box_h in ((1440, 900, 512, 160), (390, 844, 320, 104)):
+            with self.subTest(width=width):
+                page = self._carousel_page(width, height)
+                slides = page.evaluate(self._SLIDES)
+                self.assertEqual([s["name"] for s in slides], ["Kestrel Point", "Harbour Light", "Crystal Depths"])
+                self.assertEqual([s["active"] for s in slides], [True, False, False])
+                self.assertEqual([s["inert"] for s in slides], [False, True, True])
+                # Both logos sit in the same fixed box and fill it: the small
+                # 120x40 file is drawn three times bigger or more.
+                for s in slides[:2]:
+                    self.assertEqual((s["logo"]["w"], s["logo"]["h"]), (box_w, box_h), s)
+                    self.assertEqual(s["logo"]["fit"], "contain", s)
+                small = slides[0]["logo"]
+                self.assertEqual((small["nw"], small["nh"]), (120, 40))
+                self.assertGreaterEqual(min(box_w / 120, box_h / 40), 2.6)
+                self.assertIsNone(slides[2]["logo"])
+                hero = page.evaluate("""() => { const h = document.querySelector('.dash-hero').getBoundingClientRect();
+                    const dashes = document.querySelector('.dash-hero-dashes').getBoundingClientRect();
+                    const btns = [...document.querySelectorAll('.dash-hero-slide[data-active] .dash-hero-actions .btn')].map(b => b.getBoundingClientRect());
+                    const hit = btns.some(b => b.left < dashes.right && b.right > dashes.left && b.top < dashes.bottom && b.bottom > dashes.top);
+                    const dashBtns = [...document.querySelectorAll('.dash-hero-dashes button')];
+                    return {h: Math.round(h.height), hit, dashes: dashBtns.length, dashH: Math.round(dashBtns[0].getBoundingClientRect().height),
+                            scroll: document.documentElement.scrollWidth, vw: innerWidth}; }""")
+                self.assertGreaterEqual(hero["h"], 800 if width >= 1024 else 688, hero)
+                self.assertFalse(hero["hit"], hero)
+                self.assertEqual(hero["dashes"], 3)
+                self.assertEqual(hero["dashH"], 44)
+                self.assertLessEqual(hero["scroll"], hero["vw"])
+                # Eight seconds later the next show is shown; Tab can't reach the others.
+                page.clock.run_for(8100)
+                page.wait_for_timeout(400)
+                slides = page.evaluate(self._SLIDES)
+                self.assertEqual([s["active"] for s in slides], [False, True, False])
+                self.assertEqual([s["inert"] for s in slides], [True, False, True])
+                self.assertEqual(slides[1]["opacity"], "1")
+                # A dash picks a slide.
+                page.click(".dash-hero-dashes button:nth-child(3)")
+                page.wait_for_timeout(400)
+                self.assertEqual([s["active"] for s in page.evaluate(self._SLIDES)], [False, False, True])
+                art = page.evaluate("() => [...document.querySelectorAll('.dash-hero-art img')].map(i => i.getAttribute('src') ? 1 : 0)")
+                self.assertEqual(art, [1, 1, 1])
+                # The pointer stays on the hero after the dash: it doesn't turn, however long.
+                page.clock.run_for(20000)
+                page.wait_for_timeout(300)
+                self.assertEqual([s["active"] for s in page.evaluate(self._SLIDES)], [False, False, True])
+                # Once the pointer and focus have left, it turns again.
+                page.mouse.move(width // 2, 2)  # the header, outside the hero (its picture fades on below it)
+                page.evaluate("() => document.activeElement && document.activeElement.blur()")
+                page.clock.run_for(8100)
+                page.wait_for_timeout(400)
+                self.assertEqual([s["active"] for s in page.evaluate(self._SLIDES)], [True, False, False])
+
+    def test_a_long_episode_name_never_widens_the_home_hero_on_a_phone(self):
+        self._carousel_day()
+        for width in (390, 360):
+            with self.subTest(width=width):
+                page = self._carousel_page(width, 800)
+                got = page.evaluate("""() => ({vw: document.documentElement.clientWidth,
+                    slides: [...document.querySelectorAll('.dash-hero-slide')].map(s => Math.round(s.getBoundingClientRect().width)),
+                    bodies: [...document.querySelectorAll('.dash-hero-body')].map(b => Math.round(b.getBoundingClientRect().right)),
+                    ep: document.querySelectorAll('.dash-hero-next-ep')[1].textContent})""")
+                self.assertIn("Lighthouse Keeper", got["ep"])
+                for w in got["slides"]:
+                    self.assertLessEqual(w, got["vw"], got)
+                for right in got["bodies"]:
+                    self.assertLessEqual(right, got["vw"], got)
+
+    def test_desktop_wordmark_is_smaller(self):
+        page = self._page(width=1440, height=900)
+        page.goto(f"{self.live_server_url}/", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        size = page.evaluate("() => getComputedStyle(document.querySelector('.app-wordmark')).fontSize")
+        self.assertEqual(size, "36.6px")
+
     _ROW = """() => { const row = document.querySelector('.tl-acts .atile-row'); const rr = row.getBoundingClientRect();
         const items = [...row.querySelectorAll('button')].filter(b => b.offsetParent).map(b => { const r = b.getBoundingClientRect();
             return {name: (b.getAttribute('aria-label') || b.innerText).trim().replace(/\\s+/g, ' '), top: Math.round(r.top), left: Math.round(r.left),

@@ -761,11 +761,10 @@ def up_next(profile, limit=3):
     """Dashboard's "Up Next" card. Matches calendar_releases()'s default
     scope - any WatchProgress status, or plain watch history, not just
     WATCHING (see calendar_releases()'s docstring for why WATCHING alone
-    isn't enough in practice). .distinct() is required here, unlike the
-    old WatchProgress-only query: WatchProgress is at most one row per
-    profile+title, but WatchEvent isn't (every episode watched is its own
-    row), so joining through it can multiply-match the same
-    ReleaseSchedule row once per watch event without it.
+    isn't enough in practice). The profile's titles are matched with
+    IN (subquery), not a join: WatchEvent has a row per episode watched,
+    so joining through it matched the same ReleaseSchedule row once per
+    watch event and needed .distinct() to fold them back.
 
     Each show is listed once, on its next release day. Multiple episodes
     of the same title releasing on that day (a full-season drop) are collapsed into a single card with a
@@ -776,15 +775,21 @@ def up_next(profile, limit=3):
 
     def _compute():
         _FETCH_MULTIPLIER = 20
+        # The profile's titles as IN (subquery) rather than a join through
+        # WatchEvent: the join matched every release once per watched
+        # episode and then needed DISTINCT over every selected column to
+        # fold them back (~40ms live, 0.213.0). The subqueries can't
+        # multiply rows, so no DISTINCT. "id" breaks release_date ties so
+        # the order is stable.
         qs = (
             ReleaseSchedule.objects.filter(
-                Q(title__watch_progress__profile=profile) | Q(title__watch_events__profile=profile),
+                Q(title_id__in=WatchProgress.objects.filter(profile=profile).values("title_id"))
+                | Q(title_id__in=WatchEvent.objects.filter(profile=profile).values("title_id")),
                 release_date__gte=timezone.now(),
             )
             .exclude(release_type=ReleaseSchedule.ReleaseType.DIGITAL_RELEASE)
             .select_related("title", "episode")
-            .order_by("release_date")
-            .distinct()[: limit * _FETCH_MULTIPLIER]
+            .order_by("release_date", "id")[: limit * _FETCH_MULTIPLIER]
         )
         groups = []
         group_index = {}
@@ -1119,11 +1124,20 @@ def seen_tmdb_keys(profile):
     watched (any play), finished or dropped - what a recommendation must
     never offer again. Anime counts as "tv", the way TMDB lists it."""
     keys = set()
-    rows = Title.objects.filter(
-        Q(watch_events__profile=profile)
-        | Q(watch_progress__profile=profile, watch_progress__status__in=[
-            WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED])
-    ).values_list("media_type", "external_ids").distinct()
+    # IN (subquery), not a join: joining WatchEvent gave one row per play
+    # and needed DISTINCT plus a sort by name to fold them (~40ms live,
+    # 0.213.0). Each title now comes back once, unsorted.
+    rows = (
+        Title.objects.filter(
+            Q(id__in=WatchEvent.objects.filter(profile=profile).values("title_id"))
+            | Q(id__in=WatchProgress.objects.filter(
+                profile=profile,
+                status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED],
+            ).values("title_id"))
+        )
+        .order_by()
+        .values_list("media_type", "external_ids")
+    )
     for media_type, external_ids in rows:
         tmdb_id = (external_ids or {}).get("tmdb")
         if tmdb_id:

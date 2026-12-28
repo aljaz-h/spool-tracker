@@ -3852,6 +3852,111 @@ class UpNextBroadeningTests(TestCase):
         self.assertEqual(len(matching), 1)
 
 
+class TitleSubqueryLookups0213Tests(TestCase):
+    """0.213.0: up_next() and seen_tmdb_keys() match the profile's titles
+    with IN (subquery) instead of joining WatchEvent and folding the
+    duplicates back with DISTINCT (~40ms each on a real database). Same
+    results: every title once, nothing from another profile."""
+
+    def setUp(self):
+        from django.utils import timezone
+
+        self.now = timezone.now()
+        self.profile = Profile.objects.create(
+            user=User.objects.create_user("subq_me", password="pass12345"), display_name="Me")
+        self.other = Profile.objects.create(
+            user=User.objects.create_user("subq_other", password="pass12345"), display_name="Other")
+
+    def _title(self, name, media_type=MediaType.TV, tmdb=None):
+        ids = {"tmdb": str(tmdb)} if tmdb else {}
+        return Title.objects.create(media_type=media_type, name=name, year=2020, external_ids=ids)
+
+    def _release(self, title, days):
+        ReleaseSchedule.objects.create(
+            title=title, release_type=ReleaseSchedule.ReleaseType.EPISODE,
+            release_date=self.now + timedelta(days=days))
+
+    def _watch(self, profile, title, n=1):
+        for i in range(n):
+            WatchEvent.objects.create(profile=profile, title=title, watched_at=f"2024-01-0{i + 1}T00:00:00Z")
+
+    def test_up_next_lists_each_title_once_with_progress_and_many_plays(self):
+        both = self._title("Both")
+        WatchProgress.objects.create(profile=self.profile, title=both, status=WatchProgress.Status.WATCHING)
+        self._watch(self.profile, both, n=4)
+        self._release(both, 2)
+        plays_only = self._title("Plays only")
+        self._watch(self.profile, plays_only, n=3)
+        self._release(plays_only, 1)
+        titles = [item["title"] for item in selectors.up_next(self.profile, limit=10)]
+        self.assertEqual(titles, [plays_only, both])
+
+    def test_up_next_ignores_another_profiles_titles_and_past_or_digital_releases(self):
+        theirs = self._title("Theirs")
+        self._watch(self.other, theirs)
+        WatchProgress.objects.create(profile=self.other, title=theirs, status=WatchProgress.Status.WATCHING)
+        self._release(theirs, 1)
+        mine = self._title("Mine")
+        self._watch(self.profile, mine)
+        self._release(mine, -1)
+        ReleaseSchedule.objects.create(
+            title=mine, release_type=ReleaseSchedule.ReleaseType.DIGITAL_RELEASE,
+            release_date=self.now + timedelta(days=1))
+        self.assertEqual(selectors.up_next(self.profile, limit=10), [])
+
+    def test_up_next_sql_has_no_distinct_or_watchevent_join(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        t = self._title("Any")
+        self._watch(self.profile, t)
+        self._release(t, 1)
+        with CaptureQueriesContext(connection) as ctx:
+            selectors.up_next(self.profile, limit=10)
+        sql = [q["sql"] for q in ctx.captured_queries if "tracker_releaseschedule" in q["sql"]]
+        self.assertTrue(sql)
+        for q in sql:
+            self.assertNotIn("DISTINCT", q.upper())
+            self.assertNotIn('JOIN "tracker_watchevent"', q)
+            self.assertNotIn('JOIN "tracker_watchprogress"', q)
+
+    def test_seen_tmdb_keys_has_plays_finished_and_dropped_only(self):
+        watched = self._title("Watched", tmdb=1)
+        self._watch(self.profile, watched, n=5)
+        done = self._title("Done", tmdb=2)
+        WatchProgress.objects.create(profile=self.profile, title=done, status=WatchProgress.Status.COMPLETED)
+        dropped = self._title("Dropped", tmdb=3)
+        WatchProgress.objects.create(profile=self.profile, title=dropped, status=WatchProgress.Status.DROPPED)
+        anime = self._title("Anime", media_type=MediaType.ANIME, tmdb=4)
+        self._watch(self.profile, anime)
+        movie = self._title("Film", media_type=MediaType.MOVIE, tmdb=5)
+        self._watch(self.profile, movie, n=2)
+        watching = self._title("Watching", tmdb=6)
+        WatchProgress.objects.create(profile=self.profile, title=watching, status=WatchProgress.Status.WATCHING)
+        theirs = self._title("Theirs", tmdb=7)
+        self._watch(self.other, theirs)
+        WatchProgress.objects.create(profile=self.other, title=theirs, status=WatchProgress.Status.COMPLETED)
+        self._watch(self.profile, self._title("No tmdb"))
+        self.assertEqual(
+            selectors.seen_tmdb_keys(self.profile),
+            {("tv", "1"), ("tv", "2"), ("tv", "3"), ("tv", "4"), ("movie", "5")},
+        )
+
+    def test_seen_tmdb_keys_is_one_query_without_distinct_or_join(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        t = self._title("T", tmdb=9)
+        self._watch(self.profile, t, n=3)
+        with CaptureQueriesContext(connection) as ctx:
+            self.assertEqual(selectors.seen_tmdb_keys(self.profile), {("tv", "9")})
+        self.assertEqual(len(ctx.captured_queries), 1)
+        q = ctx.captured_queries[0]["sql"]
+        self.assertNotIn("DISTINCT", q.upper())
+        self.assertNotIn("JOIN", q.upper())
+        self.assertNotIn("ORDER BY", q.upper())
+
+
 class UpNextSameDayGroupingTests(TestCase):
     """Multiple episodes of the same title releasing on the same day (a
     full-season drop) collapse into a single up_next() card instead of
@@ -37805,6 +37910,118 @@ class UnreleasedMovieUnmark0210_4Tests(TitleTilesBase):
             ).content.decode()
         self.assertNotIn("tl-main-list", body)
         self.assertNotIn('hx-swap-oob="delete"', body)
+
+
+class DashboardHeroCarousel0213Tests(TestCase):
+    """0.213.0: Home's hero turns through up to five Continue watching items
+    with artwork, shows the title page's logo when there is one, and only
+    the shown slide can be reached with Tab."""
+
+    def setUp(self):
+        user = User.objects.create_user("herocarousel", password="pass12345")
+        self.profile = Profile.objects.create(user=user, display_name="Carousel")
+        self.client.login(username="herocarousel", password="pass12345")
+
+    def show(self, name, art=True, logo=""):
+        t = Title.objects.create(media_type=MediaType.TV, name=name, year=2024)
+        if art or logo:
+            TitleFanartCache.objects.create(
+                title=t, backdrop_url=f"https://example.invalid/{name}.jpg" if art else "",
+                clearlogo_url=logo, fetch_attempted=True)
+        return {"title": t, "season": 1, "episode_number": 2, "episode_name": "", "caption": "S1E2"}
+
+    def top(self, items):
+        with patch("tracker.views.selectors.continue_watching", return_value=items), \
+                patch("tracker.views.selectors.poster_action_context", return_value={}), \
+                patch("tracker.integrations.tmdb.get_full_details", return_value={}), \
+                patch("tracker.integrations.tmdb.get_season_details", return_value={}):
+            return self.client.get(reverse("dashboard_top"))
+
+    def slides(self, body):
+        return body.count('class="dash-hero-slide"')
+
+    def test_up_to_five_slides_newest_first_and_items_without_art_skipped(self):
+        items = [self.show(f"Show {n}", art=(n != 2)) for n in range(1, 9)]
+        response = self.top(items)
+        body = response.content.decode()
+        names = [h["title"].name for h in response.context["heroes"]]
+        self.assertEqual(names, ["Show 1", "Show 3", "Show 4", "Show 5", "Show 6"])
+        self.assertEqual(self.slides(body), 5)
+        self.assertEqual(body.count('class="discover-hero-dash"'), 5)
+        self.assertIn('aria-label="Show Show 6"', body)
+        # The row still has everything but the first slide's item.
+        self.assertEqual([i["title"].name for i in response.context["row_items"]], [f"Show {n}" for n in range(2, 9)])
+
+    def test_first_item_without_art_no_longer_hides_the_hero(self):
+        body = self.top([self.show("Bare", art=False), self.show("Pictured")]).content.decode()
+        self.assertEqual(self.slides(body), 1)
+        self.assertIn(">Pictured</a></h1>", body)
+
+    def test_one_item_has_no_dashes_and_no_items_with_art_no_hero(self):
+        body = self.top([self.show("Only")]).content.decode()
+        self.assertEqual(self.slides(body), 1)
+        self.assertNotIn("dash-hero-dashes", body)
+        body = self.top([self.show("Plain", art=False)]).content.decode()
+        self.assertNotIn("dash-hero", body)
+
+    def test_one_h1_and_later_slides_are_inert_with_lazy_pictures(self):
+        body = self.top([self.show("A"), self.show("B"), self.show("C")]).content.decode()
+        self.assertEqual(body.count("<h1 "), 1)
+        self.assertEqual(body.count('<h2 class="dash-hero-title'), 2)
+        parts = body.split('class="dash-hero-slide"')[1:]
+        self.assertIn("data-active", parts[0].split(">", 1)[0])
+        self.assertNotIn(" inert", parts[0].split(">", 1)[0])
+        for later in parts[1:]:
+            head = later.split(">", 1)[0]
+            self.assertIn(" inert", head)
+            self.assertNotIn("data-active\n", head)
+            self.assertIn("data-src=", later.split("dash-hero-inner", 1)[0])
+
+    def test_the_logo_replaces_the_text_title_and_keeps_the_name(self):
+        body = self.top([self.show("Logo Show", logo="https://example.invalid/logo.png"), self.show("Text Show")]).content.decode()
+        self.assertIn('<h1 class="dash-hero-title has-logo"><a href="', body)
+        self.assertIn('<img class="dash-hero-logo" src="https://example.invalid/logo.png" alt="Logo Show">', body)
+        self.assertNotIn(">Logo Show</a>", body)
+        self.assertIn('<h2 class="dash-hero-title"><a href="', body)
+        self.assertIn(">Text Show</a></h2>", body)
+
+    @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
+    def test_a_hero_title_never_fetched_from_fanart_is_queued_once(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        never = Title.objects.create(media_type=MediaType.TV, name="Never Opened", year=2024, external_ids={"tmdb": "77"})
+        item = {"title": never, "season": 1, "episode_number": 2, "episode_name": "", "caption": "S1E2"}
+        fetched = self.show("Fetched")
+        details = {"backdrop_url": "https://example.invalid/tmdb.jpg"}
+        with patch("tracker.views.tasks.fetch_fanart_images.apply_async") as queued:
+            for _ in range(2):
+                with patch("tracker.views.selectors.continue_watching", return_value=[item, fetched]), \
+                        patch("tracker.views.selectors.poster_action_context", return_value={}), \
+                        patch("tracker.integrations.tmdb.get_full_details", return_value=details), \
+                        patch("tracker.integrations.tmdb.get_season_details", return_value={}):
+                    body = self.client.get(reverse("dashboard_top")).content.decode()
+                self.assertIn(">Never Opened</a></h1>", body)
+        self.assertEqual([c.kwargs["args"] for c in queued.call_args_list], [[never.pk]])
+
+    def test_the_logo_box_is_fixed_and_the_logo_fills_it(self):
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        logo = css[css.index(".dash-hero-logo {"):]
+        logo = logo[: logo.index("}")]
+        self.assertIn("width: 100%;", logo)
+        self.assertIn("height: 100%;", logo)
+        self.assertIn("object-fit: contain;", logo)
+        box = css[css.index(".dash-hero-title.has-logo a {"):]
+        box = box[: box.index("}")]
+        self.assertIn("height: 6.5rem;", box)
+
+    def test_the_desktop_wordmark_and_the_taller_hero(self):
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        wide = css[css.index("@media (min-width: 1024px) {\n  .app-wordmark {"):]
+        self.assertIn("font-size: 2.2875rem;", wide[: wide.index("}")])
+        hero = css[css.index("@media (min-width: 1024px) {\n    .dash-hero {"):]
+        self.assertIn("min-height: 50rem;", hero[: hero.index("}")])
 
 
 class DashboardHeroNextEpisode0210_3Tests(TestCase):

@@ -451,8 +451,19 @@ def _dashboard_hero(profile, item):
             score = r.score
     if not score and details.get("vote_average"):
         score = f"{details['vote_average']:.1f}"
+    # The transparent title logo the title page shows (Fanart.tv, filled in by
+    # the title page and the daily sweep); the text title when there is none.
+    # fanart_missing: never fetched (the title was never opened, only
+    # watched or synced), so _dashboard_top_context queues the fetch.
+    try:
+        logo = title.fanart_cache.clearlogo_url or ""
+        fanart_missing = False
+    except Exception:
+        logo = ""
+        fanart_missing = bool(tmdb_id)
     hero = {
-        "title": title, "item": item, "art": art, "overview": details.get("overview") or "",
+        "title": title, "item": item, "art": art, "logo": logo, "fanart_missing": fanart_missing,
+        "overview": details.get("overview") or "",
         "score": score, "year": title.year, "genres": ", ".join(genres), "is_movie": is_movie,
     }
     season, number = item.get("season"), item.get("episode_number")
@@ -483,15 +494,62 @@ def _dashboard_hero(profile, item):
     return hero
 
 
+DASHBOARD_HERO_SLIDES = 5  # 0.213.0: the hero turns through this many Continue watching items
+
+
+def _queue_missing_fanart(title_ids):
+    """Queue the Fanart.tv fetch (logo and artwork) for hero titles that never
+    had one: the daily sweep only refreshes titles fetched before, and the
+    title page is the only other place that starts a first fetch. Each
+    title is queued at most once per 10 minutes (Home loads twice when its
+    first render missed the TMDB cache), all from one background thread so
+    the page waits 2 seconds at most however many there are."""
+    from django.core.cache import cache
+
+    due = [pk for pk in title_ids if cache.add(f"fanart-queued:{pk}", 1, 600)]
+    if not due:
+        return
+
+    def _dispatch():
+        for pk in due:
+            try:
+                tasks.fetch_fanart_images.apply_async(args=[pk], retry=False)
+            except Exception:
+                logging.getLogger(__name__).exception("Background dispatch of fetch_fanart_images failed")
+
+    thread = threading.Thread(target=_dispatch, daemon=True)
+    thread.start()
+    thread.join(timeout=2.0)
+
+
 def _dashboard_top_context(profile):
     """The hero plus the Continue watching row. Used by the Dashboard (inside
-    tmdb.cache_only()) and by dashboard_top (full data)."""
+    tmdb.cache_only()) and by dashboard_top (full data).
+
+    0.213.0: the hero turns through the first DASHBOARD_HERO_SLIDES items
+    that have wide artwork (heroes), newest first; an item without art is
+    skipped, not shown bare. Only the newest few are tried, so one show
+    with no artwork can't make Home read the whole list. The row leaves out
+    the first slide's item, as it did with a single hero."""
     items = selectors.continue_watching(profile, limit=None)
-    hero = _dashboard_hero(profile, items[0]) if items else None
+    candidates = items[: DASHBOARD_HERO_SLIDES * 2]
+    # Each slide reads its title's Fanart row, genres and ratings: one query
+    # each for all the candidates, not three per slide.
+    prefetch_related_objects([i["title"] for i in candidates], "fanart_cache", "genres", "ratings")
+    heroes = []
+    for item in candidates:
+        built = _dashboard_hero(profile, item)
+        if built:
+            heroes.append(built)
+            if len(heroes) == DASHBOARD_HERO_SLIDES:
+                break
+    _queue_missing_fanart([h["title"].pk for h in heroes if h["fanart_missing"]])
+    hero = heroes[0] if heroes else None
     return {
         "continue_watching": items,
         "hero": hero,
-        "row_items": items[1:] if hero else items,
+        "heroes": heroes,
+        "row_items": [i for i in items if i is not hero["item"]] if hero else items,
     }
 
 
