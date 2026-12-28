@@ -1,7 +1,7 @@
-{# Placeholder for the Discover results grid: the same .discover-grid (so the same column count at any width), poster-shaped tiles with a title and a meta line. #}
+{# Placeholder for the Discover results grid: the same .discover-grid (so the same column count at any width) and as many tiles as a page has (views.DISCOVER_PAGE_ITEMS, 40), so nothing jumps when the results arrive, poster-shaped tiles with a title and a meta line. #}
 <div class="discover-grid" role="status" aria-busy="true">
   <span class="sr-only">Loading titles</span>
-  {% for _ in "abcdefghijklmnopqrstuvwxyzAB" %}
+  {% for _ in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN" %}
     <div class="min-w-0" aria-hidden="true">
       <div class="skel aspect-[2/3] w-full"></div>
       <div class="skel skel-line mt-2.5 w-3/4 !h-[14px]"></div>

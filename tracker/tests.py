@@ -14444,6 +14444,97 @@ class TmdbDiscoverByDecadesTests(TestCase):
         self.assertEqual([r["tmdb_id"] for r in page["results"]], [1, 2, 3])
 
 
+
+class DiscoverPaging0213Tests(TestCase):
+    """0.213.0: 40 titles a page (80 while Hide watched is on). Walking the
+    pages of a fake TMDB catalogue must show every title exactly once, with
+    no decade, one decade and several (several used to drop part of every
+    page: each decade sent a whole page and the merge kept only 40)."""
+
+    SIZES = {None: 205, 1980: 95, 2000: 61, 2020: 130}
+
+    def fake_list_request(self, path, params=None, api_key=None, ttl=None):
+        gte = (params or {}).get("primary_release_date.gte")
+        decade = int(gte[:4]) if gte else None
+        total = self.SIZES[decade]
+        ids = [(decade or 0) * 1000 + i for i in range(total)]
+        page = params["page"]
+        chunk = ids[(page - 1) * 20: page * 20]
+        return {
+            "results": [{"id": i, "title": f"T{i}", "release_date": f"{decade or 2010}-05-01"} for i in chunk],
+            "total_pages": -(-total // 20), "total_results": total,
+        }
+
+    def walk(self, decades, item_count):
+        from tracker.integrations import tmdb
+
+        seen = []
+        with patch("tracker.integrations.tmdb._list_request", side_effect=self.fake_list_request), \
+                patch("tracker.integrations.tmdb._api_key", return_value="k"):
+            first = tmdb.discover_by_decades("movie", category="popular", page=1, decades=decades, item_count=item_count)
+            pages = first["total_pages"]
+            for n in range(1, pages + 2):  # one past the end: must be empty
+                got = tmdb.discover_by_decades("movie", category="popular", page=n, decades=decades, item_count=item_count)
+                if n > pages:
+                    self.assertEqual(got["results"], [], (decades, item_count, n))
+                seen.extend(r["tmdb_id"] for r in got["results"])
+        return seen
+
+    def expected(self, decades):
+        keys = decades or [None]
+        return sorted((d or 0) * 1000 + i for d in keys for i in range(self.SIZES[d]))
+
+    def test_every_title_exactly_once_across_pages(self):
+        for decades in ([], [1980], [1980, 2020], [1980, 2000, 2020]):
+            for item_count in (views.DISCOVER_PAGE_ITEMS, views.DISCOVER_HIDE_MODE_ITEMS):
+                with self.subTest(decades=decades, item_count=item_count):
+                    seen = self.walk(decades, item_count)
+                    self.assertEqual(len(seen), len(set(seen)), "a title shown twice")
+                    self.assertEqual(sorted(seen), self.expected(decades), "a title skipped")
+
+    def test_page_sizes(self):
+        self.assertEqual(views.DISCOVER_PAGE_ITEMS, 40)
+        self.assertEqual(views.DISCOVER_HIDE_MODE_ITEMS, 80)
+        from tracker.integrations import tmdb
+
+        with patch("tracker.integrations.tmdb._list_request", side_effect=self.fake_list_request), \
+                patch("tracker.integrations.tmdb._api_key", return_value="k"):
+            one = tmdb.discover_by_decades("movie", page=1, decades=[], item_count=40)
+            three = tmdb.discover_by_decades("movie", page=1, decades=[1980, 2000, 2020], item_count=40)
+        self.assertEqual(len(one["results"]), 40)
+        # 14 from each of 3 decades, all kept (40 would drop two of them for good).
+        self.assertEqual(len(three["results"]), 42)
+
+    def test_the_grid_shows_every_result_and_never_trims_a_row(self):
+        tpl = (django_settings.BASE_DIR / "tracker" / "templates" / "tracker" / "partials" / "discover_grid.html").read_text(encoding="utf-8")
+        self.assertNotIn("trimIncompleteLastRow", tpl)
+        self.assertNotIn("display = 'none'", tpl)
+        skel = (django_settings.BASE_DIR / "tracker" / "templates" / "tracker" / "partials" / "skeleton_discover_grid.html").read_text(encoding="utf-8")
+        loop = skel.split('{% for _ in "', 1)[1].split('"', 1)[0]
+        self.assertEqual(len(loop), views.DISCOVER_PAGE_ITEMS)
+
+    def test_eight_columns_css(self):
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        rule = css[css.index("    .discover-panel .discover-grid {"):]
+        rule = rule[: rule.index("}")]
+        self.assertIn("repeat(auto-fill, minmax(max(148px, calc((100% - 7 * 0.875rem) / 8)), 1fr))", rule)
+        self.assertIn("gap: 1.5rem 0.875rem;", rule)
+        title = css[css.index(".discover-panel .discover-tile .media-title {"):]
+        title = title[: title.index("}")]
+        self.assertIn("font-size: 0.875rem;", title)
+        self.assertIn("-webkit-line-clamp: 2;", title)
+
+    def test_poster_srcset_is_width_described_in_the_grid(self):
+        from tracker.templatetags.tracker_extras import poster_srcset_w
+
+        url = "https://image.tmdb.org/t/p/w500/x.jpg"
+        self.assertEqual(
+            poster_srcset_w(url),
+            "https://image.tmdb.org/t/p/w185/x.jpg 185w, https://image.tmdb.org/t/p/w342/x.jpg 342w, https://image.tmdb.org/t/p/w500/x.jpg 500w",
+        )
+        self.assertEqual(poster_srcset_w("https://example.invalid/x.jpg"), "")
+
+
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
 class TmdbSearchTests(TestCase):
     def setUp(self):
@@ -15896,8 +15987,10 @@ class DiscoverViewTests(TestCase):
         }
         resp = self.get_grid("movies", "popular")
         self.assertContains(resp, '<img src="https://image.tmdb.org/t/p/w342/abc.jpg"')
-        self.assertContains(resp, 'srcset="https://image.tmdb.org/t/p/w185/abc.jpg 1x, https://image.tmdb.org/t/p/w342/abc.jpg 2x"')
-        # The first row (first six tiles) is above the fold: high priority, not lazy.
+        # 0.213.0: width-described files plus the grid's sizes, so the browser picks the tile's real size.
+        self.assertContains(resp, 'srcset="https://image.tmdb.org/t/p/w185/abc.jpg 185w, https://image.tmdb.org/t/p/w342/abc.jpg 342w, https://image.tmdb.org/t/p/w500/abc.jpg 500w"')
+        self.assertContains(resp, f'sizes="{views.DISCOVER_GRID_SIZES}"')
+        # The first row (first eight tiles) is above the fold: high priority, not lazy.
         self.assertContains(resp, 'fetchpriority="high"')
         self.assertNotContains(resp, 'loading="lazy"')
 
@@ -15908,13 +16001,14 @@ class DiscoverViewTests(TestCase):
             "results": [
                 {"tmdb_id": n, "media_type": "movie", "name": f"M{n}", "year": "2020",
                  "poster_url": f"https://image.tmdb.org/t/p/w500/p{n}.jpg", "vote_average": 7.0}
-                for n in range(1, 9)
+                for n in range(1, 11)
             ],
             "page": 1,
             "total_pages": 1,
         }
         resp = self.get_grid("movies", "popular")
-        self.assertContains(resp, 'fetchpriority="high"', count=6)
+        # 0.213.0: the first row is 8 posters, all loaded at once.
+        self.assertContains(resp, 'fetchpriority="high"', count=8)
         self.assertContains(resp, 'loading="lazy"', count=2)
         self.assertNotContains(resp, "background-image:url('https://image.tmdb.org/t/p/w500/abc.jpg')")
 
@@ -39458,9 +39552,10 @@ class DiscoverPageLayoutTests(TestCase):
         self.assertIn("2h 36m", html)
         self.assertNotIn("trending this week", self._get("movies", "trending", page=2, _part="hero")[0].content.decode())
 
-    def test_each_page_asks_for_35_titles(self):
+    def test_each_page_asks_for_40_titles(self):
+        # 0.213.0: 8 across x 5 rows (was 35, 7 x 5).
         _, mock_page = self._get("movies", "popular", _part="grid")
-        self.assertEqual(mock_page.call_args.kwargs["item_count"], 35)
+        self.assertEqual(mock_page.call_args.kwargs["item_count"], 40)
 
     def test_tile_meta_carries_the_type_label_and_dot(self):
         html = self._get("anime", "trending", _part="grid")[0].content.decode()

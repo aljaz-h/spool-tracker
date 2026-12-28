@@ -1989,3 +1989,124 @@ class HistoryGroupsBrowserTests(_LiveCase):
                 self.assertEqual(page.evaluate("() => getComputedStyle(document.getElementById('hist-group-panel')).transitionDuration"), expected)
                 self.assertEqual(page.evaluate("() => getComputedStyle(document.getElementById('hist-group-panel')).transitionProperty"), "opacity")
                 page.context.close()
+
+
+def _fake_results(n, start=1, prefix="Title"):
+    return [
+        {"tmdb_id": i, "media_type": "movie", "name": f"{prefix} {i}", "year": "2024", "genre_ids": [],
+         "poster_url": f"https://image.tmdb.org/t/p/w500/p{i}.jpg", "backdrop_url": f"https://image.tmdb.org/t/p/w1280/b{i}.jpg",
+         "vote_average": 7.0, "overview": f"Overview {i}."}
+        for i in range(start, start + n)
+    ]
+
+
+def _poster_svg(light):
+    fill = "#f4f1e8" if light else "#0c0c10"
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="500" height="750"><rect width="500" height="750" fill="{fill}"/></svg>'
+
+
+class _DiscoverCase(_BrowserCase):
+    """Movies page with a fake TMDB: discover_by_decades, hero_titles and genres are patched (the live server
+    runs in this process, so the patches reach it); every other TMDB call fails at once, as in all tests.
+    Poster and backdrop files are served by the page's own route, and their URLs are kept in self.images."""
+
+    results = 40
+    hero = 0
+
+    def setUp(self):
+        self.user = User.objects.create_user("discoverer", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Disco")
+        self.client.force_login(self.user)
+        self.page_results = _fake_results(self.results)
+        self.hero_results = [
+            {**r, "runtime_minutes": 100, "trailer_key": "abc"} for r in _fake_results(self.hero, start=901, prefix="Hero")
+        ]
+        for target, value in (
+            ("tracker.integrations.tmdb.discover_by_decades", lambda *a, **k: {"results": [dict(r) for r in self.page_results], "page": k.get("page", 1), "total_pages": 3}),
+            ("tracker.integrations.tmdb.hero_titles", lambda *a, **k: [dict(r) for r in self.hero_results]),
+            ("tracker.integrations.tmdb.genres", lambda *a, **k: []),
+        ):
+            patcher = patch(target, side_effect=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        from django.core.cache import cache
+        cache.clear()
+        self.images = []
+
+    def _discover(self, width=1440, height=900, path="/movies/trending/", light=False, **options):
+        page = self._page(width=width, height=height, **options)
+
+        def serve(route):
+            self.images.append(route.request.url)
+            route.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(light))
+        page.route("https://image.tmdb.org/**", serve)
+        page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+        self._assert_css_loaded(page)
+        page.wait_for_selector(".discover-panel .discover-grid .discover-tile")
+        page.wait_for_timeout(300)
+        return page
+
+
+class DiscoverGridBrowserTests(_DiscoverCase):
+    """0.213.0 part 1 (mockup 55): up to 8 posters across, every result shown, posters sized to the tile."""
+
+    _COLUMNS = """() => { const g = document.querySelector('.discover-panel .discover-grid');
+        const tiles = [...g.querySelectorAll(':scope > .discover-tile')];
+        const top = tiles[0].getBoundingClientRect().top;
+        const first = tiles.filter(t => Math.abs(t.getBoundingClientRect().top - top) < 2);
+        const cs = getComputedStyle(g); const gap = parseFloat(cs.columnGap); const w = g.clientWidth;
+        const track = Math.max(148, (w - 7 * gap) / 8); const expect = Math.min(8, Math.floor((w + gap) / (track + gap)));
+        return {cols: first.length, expect, tileW: Math.round(first[0].getBoundingClientRect().width), shown: tiles.filter(t => t.offsetParent).length,
+                total: tiles.length, gap, rowGap: parseFloat(cs.rowGap), scroll: document.documentElement.scrollWidth, vw: innerWidth,
+                title: getComputedStyle(tiles[0].querySelector('.media-title')).fontSize}; }"""
+
+    def test_columns_at_every_width_and_every_result_shown(self):
+        widths = {640: None, 820: None, 1024: None, 1280: None, 1366: None, 1440: 8, 1920: 8, 2560: 8, 390: 3, 360: 3}
+        for width, fixed in widths.items():
+            with self.subTest(width=width):
+                phone = {"is_mobile": True, "has_touch": True} if width < 640 else {}
+                page = self._discover(width=width, height=900, **phone)
+                got = page.evaluate(self._COLUMNS)
+                self.assertEqual(got["cols"], fixed or got["expect"], got)
+                self.assertLessEqual(got["cols"], 8)
+                self.assertEqual((got["shown"], got["total"]), (40, 40), got)  # a short last row stays
+                self.assertLessEqual(got["scroll"], got["vw"])
+                if width >= 640:
+                    self.assertGreaterEqual(got["tileW"], 148, got)
+                    self.assertEqual((got["gap"], got["rowGap"]), (14.0, 24.0))
+                    self.assertEqual(got["title"], "14px")
+                page.context.close()
+        # On a 1920 window each poster is about 210-225px.
+        page = self._discover(width=1920, height=1000)
+        self.assertTrue(200 <= page.evaluate(self._COLUMNS)["tileW"] <= 230)
+
+    def test_the_skeleton_has_the_same_columns_and_tiles(self):
+        page = self._page(width=1440, height=900)
+        page.route("**/movies/trending/?*_part=grid*", lambda route: None)  # never answers: the skeleton stays
+        page.goto(f"{self.live_server_url}/movies/trending/", wait_until="domcontentloaded")
+        page.wait_for_selector(".discover-panel .discover-grid[aria-busy]")
+        skel = page.evaluate("""() => { const g = document.querySelector('.discover-panel .discover-grid[aria-busy]');
+            const tiles = [...g.children].filter(e => e.getAttribute('aria-hidden') === 'true');
+            const top = tiles[0].getBoundingClientRect().top;
+            return {n: tiles.length, cols: tiles.filter(t => Math.abs(t.getBoundingClientRect().top - top) < 2).length,
+                    w: Math.round(tiles[0].getBoundingClientRect().width)}; }""")
+        self.assertEqual((skel["n"], skel["cols"]), (40, 8), skel)
+        page.unroute("**/movies/trending/?*_part=grid*")
+        page2 = self._discover(width=1440, height=900)
+        real = page2.evaluate(self._COLUMNS)
+        self.assertEqual(skel["w"], real["tileW"])
+
+    def test_first_row_loads_at_once_and_the_poster_file_fits_the_tile(self):
+        cases = ((1440, 1, "w185"), (1440, 2, "w342"), (1920, 1, "w342"), (390, 3, "w342"))
+        for width, dpr, expect in cases:
+            with self.subTest(width=width, dpr=dpr):
+                self.images = []
+                phone = {"is_mobile": True, "has_touch": True} if width < 640 else {}
+                page = self._discover(width=width, height=900, device_scale_factor=dpr, **phone)
+                eager = page.evaluate("() => [...document.querySelectorAll('.discover-panel .discover-tile img')].map(i => i.getAttribute('fetchpriority') === 'high' ? 'eager' : i.loading)")
+                self.assertEqual(eager[:8], ["eager"] * 8)
+                self.assertEqual(set(eager[8:]), {"lazy"})
+                posters = [u for u in self.images if "/p1.jpg" in u]
+                self.assertTrue(posters, self.images[:5])
+                self.assertIn(f"/{expect}/", posters[-1])
+                page.context.close()

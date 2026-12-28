@@ -10514,18 +10514,33 @@ html[data-theme] {
       gap: 1.75rem 1rem;
     }
   }
+  /* 0.213.0 (mockup 55): Movies/TV/Anime results, 8 across when each can be
+     at least 148px wide, never more than 8, fewer on smaller windows (about
+     220px each on a 1920px page). Phones: always 3 (the 100px rule above
+     gave only 2 on a 360px phone). */
+  .discover-panel .discover-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   @media (min-width: 640px) {
     .discover-panel .discover-grid {
-      grid-template-columns: repeat(auto-fill, minmax(max(140px, calc((100% - 5 * 1.125rem) / 6)), 1fr));
-      gap: 1.5rem 1.125rem;
+      grid-template-columns: repeat(auto-fill, minmax(max(148px, calc((100% - 7 * 0.875rem) / 8)), 1fr));
+      gap: 1.5rem 0.875rem;
     }
   }
-  /* Full title, up to two lines, never an ellipsis. */
+  /* Full title, up to two lines. */
   .discover-tile .media-title {
     white-space: normal;
     overflow: visible;
     text-overflow: clip;
     overflow-wrap: anywhere;
+  }
+  .discover-panel .discover-tile .media-title {
+    font-size: 0.875rem;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
 }
 

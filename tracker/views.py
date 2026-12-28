@@ -153,8 +153,14 @@ HISTORY_PERIODS = {"today", "yesterday", "7", "30", "365"}
 # see _history_context.
 HISTORY_SORTS = {"new", "old", "most_watched", "least_watched"}
 DISCOVER_CATEGORIES = {"trending", "popular", "upcoming", "airing", "top_rated", "next_season"}
-# Tiles per Movies/TV/Anime page: 7 columns x 5 rows at desktop width.
-DISCOVER_PAGE_ITEMS = 35
+# Tiles per Movies/TV/Anime page: 8 columns x 5 rows at desktop width
+# (0.213.0, was 7 x 5). Fewer columns just leave the last row short.
+DISCOVER_PAGE_ITEMS = 40
+# The Discover grid's poster width for the browser's srcset choice (0.213.0,
+# measured): 3 across on a phone; 150-180px from 640 to 1599px wide (4 to 8
+# columns); about 11vw up to the page's widest (211px at 1920); 222px past
+# that. 170px keeps a 2x laptop on the w342 file and a 1x one on w185.
+DISCOVER_GRID_SIZES = "(max-width: 639px) calc((100vw - 5.5rem) / 3), (max-width: 1599px) 170px, (max-width: 1999px) 11vw, 222px"
 # discover()'s normal raw-TMDB-page pool (tmdb.RESULTS_PAGE_SIZE) is sized
 # for the common case. When the Display filter is hiding watched/watchlisted
 # titles, a profile that's already watched most of what's popular can filter
@@ -1345,6 +1351,7 @@ def discover(request, media_type, category):
         "hero_url": part_url("hero"),
         "grid_lazy": not part,
         "grid_url": part_url("grid"),
+        "grid_sizes": DISCOVER_GRID_SIZES,
         "is_anime": is_anime,
         "library_url_name": "movies" if media_type == "movie" else media_type,
         "category": category,

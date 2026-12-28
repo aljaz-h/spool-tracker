@@ -34,7 +34,7 @@ opacity until hovered/focused (discover-tile-dim, see app.css).
   <div class="media-card-art">
     <a href="{{ preview_url }}" class="poster block" tabindex="-1" aria-hidden="true" aria-label="{{ item.name }}">
       {% if item.poster_url %}
-        <img src="{{ item.poster_url|poster_size:"w342" }}" srcset="{{ item.poster_url|poster_srcset }}" alt="" {% if eager %}fetchpriority="high"{% else %}loading="lazy"{% endif %} class="discover-tile-zoom absolute inset-0">
+        <img src="{{ item.poster_url|poster_size:"w342" }}" {% if grid_sizes %}srcset="{{ item.poster_url|poster_srcset_w }}" sizes="{{ grid_sizes }}"{% else %}srcset="{{ item.poster_url|poster_srcset }}"{% endif %} alt="" {% if eager %}fetchpriority="high"{% else %}loading="lazy"{% endif %} class="discover-tile-zoom absolute inset-0">
       {% else %}
         <span class="poster-missing discover-tile-zoom">{% if item.media_type == "movie" %}{% icon "clapperboard" "w-8 h-8" %}{% else %}{% icon "tv" "w-8 h-8" %}{% endif %}<span class="poster-missing-name">{{ item.name }}</span></span>
       {% endif %}

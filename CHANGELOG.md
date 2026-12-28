@@ -15,6 +15,9 @@ migration/env step or breaking an existing workflow.
 ## [0.213.0] - 2026-12-28
 
 ### Added
+- Movies, TV shows and Anime show up to 8 posters in a row (mockup 55):
+  8 when each can be at least 148px wide, fewer on smaller windows, 3 on
+  phones. 40 titles a page (was 35), titles 14px on up to two lines.
 - Home's hero turns through your five newest Continue watching items
   (every 8 seconds; it stops while the pointer or keyboard focus is on
   it, and the dashes at the bottom right pick one). An item without wide
@@ -24,6 +27,13 @@ migration/env step or breaking an existing workflow.
   one. Every logo is scaled to fill the same box, so a small logo file
   reads as big as a large one. A show that was only watched or synced,
   never opened in Spool, has its logo fetched from Home (once).
+
+### Fixed
+- Discover no longer hides a last row that isn't full: those titles
+  showed up on no page at all (5 of 35 on every page with 6 in a row).
+- Discover with several decades picked no longer skips titles between
+  pages (each decade sent a whole page and only one page's worth was
+  kept).
 
 ### Changed
 - Home's hero is taller on wide screens (50rem, was 43rem), and its
@@ -36,6 +46,8 @@ migration/env step or breaking an existing workflow.
   fades out to the left.
 - The SPOOL wordmark in the top bar is smaller on desktop (36.6px, was
   43px).
+- Discover's posters use a file sized for the tile's real width (sharp
+  on wide windows, no bigger than needed); the first row loads at once.
 - Faster Up Next and recommendations: the two lookups of "titles this
   profile watched" no longer join every play and remove the duplicates
   afterwards (about 40 ms each on a real database). Same results.

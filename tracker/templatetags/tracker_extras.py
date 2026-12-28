@@ -126,6 +126,18 @@ def poster_srcset(url):
     return f"{url.replace('/t/p/w500/', '/t/p/w185/', 1)} 1x, {url.replace('/t/p/w500/', '/t/p/w342/', 1)} 2x"
 
 
+@register.filter
+def poster_srcset_w(url):
+    """Width-described poster srcset (w185, w342, w500) for a grid whose
+    tile width varies a lot with the window (the Discover grid, 100 to
+    ~225px): with the grid's own `sizes`, the browser picks the smallest
+    file that is still sharp at the tile's real width and screen density.
+    Empty for a URL it doesn't recognise (falls back to src)."""
+    if not url or "/t/p/w500/" not in url:
+        return ""
+    return ", ".join(f"{url.replace('/t/p/w500/', f'/t/p/w{w}/', 1)} {w}w" for w in (185, 342, 500))
+
+
 # Full-width hero art (Dashboard, Discover, title and episode pages). Phones
 # (below 48rem) say 260px so that even a 3x screen takes w780: the art sits
 # under a dark scrim, where w780 looks the same as w1280 and is about a third
