@@ -285,6 +285,10 @@ class DirectorsAndRemovedTitlesTests(TestCase):
 
         titles = [self._title(n) for n in range(1, 5)]
         response = MagicMock(status_code=404)
+        # 0.215.0: TMDB's own 404 body; only that counts as "removed" (a
+        # proxy's or gateway's 404 page doesn't).
+        response.json.return_value = {"success": False, "status_code": 34,
+                                      "status_message": "The resource you requested could not be found."}
         response.raise_for_status.side_effect = requests.HTTPError(response=response)
         with patch("tracker.integrations.tmdb._http_session.get", return_value=response), \
                 patch("tracker.integrations.tmdb._api_key", return_value="k"):

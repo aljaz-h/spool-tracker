@@ -317,6 +317,7 @@
             <span class="sr-only">{% if page_media_type == "movie" %}Movie{% elif page_media_type == "anime" %}Anime{% else %}TV{% endif %}</span>
             {% if display_year %}<span>{{ display_year }}</span>{% endif %}
             {% if details.number_of_seasons %}<span>{{ details.number_of_seasons }} season{{ details.number_of_seasons|pluralize }}</span>{% elif details.runtime %}<span>{{ details.runtime|runtime_hm }}</span>{% endif %}
+            {% if tmdb_removed %}{% include "tracker/partials/title_tmdb_removed.html" %}{% endif %}
             {% if details.certification %}<span class="tl-cert" title="Age rating">{{ details.certification }}</span>{% endif %}
             {% if status_badge %}<span class="chip">{{ status_badge.label }}</span>{% endif %}
             {% if details.genres %}<span aria-label="Genres">{{ details.genres|join:", " }}</span>{% endif %}
@@ -503,6 +504,7 @@
         <div class="tl-facts">
           {% if release_info %}<span class="hero-fact"><span class="hero-label">{% if release_info.prefix %}{{ release_info.prefix }}{% else %}Aired{% endif %}</span> {{ release_info.date }}</span>{% endif %}
           {% if status_badge %}<span class="hero-fact"><span class="hero-label">Status</span> <span><span class="chip {{ status_badge.color|chip_color_class }}">{{ status_badge.label }}</span>{% if air_day %} <span class="tl-air-day">{{ air_day }}</span>{% endif %}</span></span>{% endif %}
+          {% if tmdb_copy_saved_on %}<span class="hero-fact"><span class="hero-label">Saved copy</span> {{ tmdb_copy_saved_on|date:"F j, Y" }}</span>{% endif %}
           {% if details.networks %}<span class="hero-fact"><span class="hero-label">Network</span> {{ details.networks|join:", " }}</span>{% endif %}
           {% if details.runtime %}<span class="hero-fact"><span class="hero-label">Runtime</span> {{ details.runtime|runtime_hm }}</span>{% endif %}
           {% if details.number_of_seasons %}<span class="hero-fact"><span class="hero-label">Seasons</span> {{ details.number_of_seasons }}, {{ details.number_of_episodes }} episodes{% if details.episode_runtime %}, about {{ details.episode_runtime }} min each{% endif %}</span>{% endif %}

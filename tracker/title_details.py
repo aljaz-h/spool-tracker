@@ -33,6 +33,7 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from . import tmdb_copies
 from .integrations import tmdb
 from .models import MediaType, Title, TitleSeason, TmdbCollection, WatchEvent
 
@@ -186,7 +187,8 @@ def refresh_collection(collection_id, now=None):
     """Saves (or refreshes) one collection's released movies. Returns True
     when TMDB answered."""
     now = now or timezone.now()
-    data = tmdb._list_request(f"collection/{collection_id}")
+    with tmdb.real_answers():
+        data = tmdb._list_request(f"collection/{collection_id}")
     if not data or data.get("id") is None:
         return False
     today = timezone.localdate()
@@ -246,7 +248,9 @@ def run_batch(size=BATCH_SIZE, gap=REQUEST_GAP, now=None):
         if i and gap:
             time.sleep(gap)
         tmdb_id = str((title.external_ids or {}).get("tmdb") or "")
-        with tmdb.track_not_found() as not_found:
+        # real_answers: what is saved here is TMDB's own answer, never a
+        # copy Spool kept of a title TMDB removed (0.215.0, tmdb_copies.py).
+        with tmdb.real_answers(), tmdb.track_not_found() as not_found:
             try:
                 details = tmdb.get_full_details(tmdb.media_type_for(title), tmdb_id, with_credits=True)
             except Exception:
@@ -254,9 +258,11 @@ def run_batch(size=BATCH_SIZE, gap=REQUEST_GAP, now=None):
                 details = None
         if details:
             apply_details(title, details)
+            tmdb_copies.note_found(title)
             found += 1
         elif not_found:
             gone.append(title.pk)
+            tmdb_copies.note_404(title)
         else:
             misses.append(title.pk)
     # A 404 is always an answer: marked, and tried again only after RETRY_MISSING.

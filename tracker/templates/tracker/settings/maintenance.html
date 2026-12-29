@@ -92,6 +92,35 @@
       </div>
     </section>
 
+    {% if tmdb_removed_rows %}
+    {# 0.215.0 (tmdb_copies.py): titles TMDB removed. #}
+    <section class="s-card" aria-labelledby="set-tmdb-removed-title" id="set-tmdb-removed">
+      <h3 id="set-tmdb-removed-title" class="s-section-title">Titles TMDB removed</h3>
+      <p class="s-section-desc">Their pages keep working from what Spool saved. Spool looks again every 30 days.</p>
+      {% for row in tmdb_removed_rows %}
+        <div class="set-item mt-1">
+          <div class="set-item-text">
+            <div class="set-item-title"><a href="{% url 'title_detail' row.title.pk %}" class="s-link">{{ row.title.name }}</a> <span class="text-ink-faint">({{ row.title.year }})</span></div>
+            <div class="set-item-sub">Removed {{ row.title.tmdb_removed_on|date:"F j, Y" }}, was {{ row.ref }}. {% if row.saved_on %}Saved copy from {{ row.saved_on|date:"F j, Y" }}.{% else %}No saved copy.{% endif %}{% if row.candidate_id %} TMDB lists its IMDb id under entry {{ row.candidate_id }}{% if row.candidate %}, already in Spool as <a href="{% url 'title_detail' row.candidate.pk %}" class="s-link">{{ row.candidate.name }}</a>{% endif %}.{% endif %}</div>
+          </div>
+          <div class="set-item-actions">
+            <form method="post" action="{% url 'tmdb_removed_look_again' row.title.pk %}">
+              {% csrf_token %}
+              <button type="submit" class="s-btn">Look again</button>
+            </form>
+            <form method="post" action="{% url 'tmdb_removed_use_id' row.title.pk %}" x-data="{ open: false }" class="flex items-center gap-2">
+              {% csrf_token %}
+              <button type="button" class="s-btn" x-show="!open" @click="open = true; $nextTick(() => $refs.id.focus())">Use another TMDB entry</button>
+              <label class="sr-only" for="tmdb-id-{{ row.title.pk }}">TMDB id or address</label>
+              <input x-show="open" x-cloak x-ref="id" id="tmdb-id-{{ row.title.pk }}" name="tmdb_id" class="s-input w-40" placeholder="TMDB id or address" value="{{ row.candidate_id|default_if_none:'' }}" required>
+              <button x-show="open" x-cloak type="submit" class="s-btn">Use it</button>
+            </form>
+          </div>
+        </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+
     <section class="s-card" aria-labelledby="set-merge-title">
       <h3 id="set-merge-title" class="s-section-title">Merge duplicate titles</h3>
       <p class="s-section-desc">For titles that came in twice under the same TMDB id, for example from both Trakt and Simkl. Combines their history, ratings and lists.</p>

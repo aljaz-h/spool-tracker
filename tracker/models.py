@@ -624,6 +624,16 @@ class Title(models.Model):
     # (False: nothing there, tried again after 30 days). Null: never.
     details_checked_at = models.DateTimeField(null=True, blank=True)
     details_found = models.BooleanField(null=True, blank=True)
+    # 0.215.0 (tmdb_copies.py): titles TMDB removes. tmdb_404_on: the first
+    # day TMDB answered 404 for the title itself (cleared by a real answer).
+    # tmdb_removed_on: the day a second 404, on a later day, marked it
+    # removed. tmdb_rechecked_at: the last look since (every 30 days).
+    # tmdb_candidate_id: a TMDB id its IMDb id now points to, when a title
+    # with that id is already in Spool (the owner decides).
+    tmdb_404_on = models.DateField(null=True, blank=True)
+    tmdb_removed_on = models.DateField(null=True, blank=True)
+    tmdb_rechecked_at = models.DateTimeField(null=True, blank=True)
+    tmdb_candidate_id = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["name", "year"]
@@ -665,6 +675,17 @@ class Episode(models.Model):
     episode = models.PositiveSmallIntegerField()
     name = models.CharField(max_length=255, blank=True)
     runtime_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    class Source(models.TextChoices):
+        # 0.215.0: where an episode of a title TMDB removed came from.
+        # Blank: TMDB or a watch import, as before.
+        DEFAULT = "", "TMDB or an import"
+        MANUAL = "manual", "Added by hand"
+        TVMAZE = "tvmaze", "TVmaze"
+        ANILIST = "anilist", "AniList"
+        TENRAI = "tenrai", "Tenrai"
+
+    source = models.CharField(max_length=10, blank=True, default="", choices=Source.choices)
 
     class Meta:
         ordering = ["title", "season", "episode"]
@@ -1207,6 +1228,7 @@ class Notification(models.Model):
         NEW_SEASON = "new_season", "New season"
         NOW_STREAMING = "now_streaming", "Now streaming"
         LIST_ADDITIONS = "list_additions", "Shared list"
+        TMDB_REMOVED = "tmdb_removed", "No longer on TMDB"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="notifications")
     kind = models.CharField(max_length=25, choices=Kind.choices)
@@ -1594,6 +1616,10 @@ class InstanceConfig(models.Model):
     mal_client_id = models.CharField(max_length=255, blank=True)
     encrypted_mal_client_secret = models.TextField(blank=True, default="")
     encrypted_tmdb_api_key = models.TextField(blank=True, default="")
+    # 0.215.0 (tmdb_copies.py): keep the last good TMDB answer of every
+    # tracked title, for when TMDB removes one. Off by default: TMDB's
+    # terms limit how long its data may be stored.
+    keep_tmdb_copies = models.BooleanField(default=False)
     encrypted_mdblist_api_key = models.TextField(blank=True, default="")
     encrypted_fanart_api_key = models.TextField(blank=True, default="")
     # Self-tracked daily request counter for WeTrakr's app-wide quota (one
@@ -1941,6 +1967,7 @@ class DataLog(models.Model):
         LOG_RETENTION = "log_retention", "Log Retention"
         BACKUP = "backup", "Automatic Backup"
         FILL_IMDB_IDS = "fill_imdb_ids", "Fill IMDb IDs"
+        TMDB_REMOVED = "tmdb_removed", "No Longer on TMDB"
 
     class Status(models.TextChoices):
         RUNNING = "running", "Running"
@@ -2130,6 +2157,35 @@ class TmdbCollection(models.Model):
 
     def __str__(self):
         return self.name or f"Collection {self.tmdb_id}"
+
+
+class TmdbCopy(models.Model):
+    """0.215.0 (tmdb_copies.py): Spool's copy of a tracked title's last good
+    TMDB answer, so its page keeps working if TMDB removes it. One row per
+    part: "" (the details with credits, videos, images, keywords, external
+    ids and ratings merged), "season/N" (a season and its episodes), or
+    "images" (the pictures saved on the server once it was removed).
+    data: zlib-compressed JSON in TMDB's own shape, trimmed to what pages
+    show. saved_at: when the content last changed. checked_at: when TMDB
+    last confirmed it (never more than 6 months for a title still there)."""
+
+    title = models.ForeignKey(Title, on_delete=models.CASCADE, related_name="tmdb_copies")
+    kind = models.CharField(max_length=5)  # "movie" or "tv", as in TMDB's paths
+    tmdb_id = models.PositiveIntegerField()
+    part = models.CharField(max_length=16, blank=True, default="")
+    data = models.BinaryField()
+    size = models.PositiveIntegerField(default=0)
+    saved_at = models.DateTimeField()
+    checked_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["kind", "tmdb_id", "part"], name="unique_tmdb_copy_part"),
+        ]
+        indexes = [models.Index(fields=["checked_at"], name="tmdb_copy_checked_idx")]
+
+    def __str__(self):
+        return f"{self.kind}/{self.tmdb_id} {self.part or 'details'}"
 
 
 class ImportSession(models.Model):
