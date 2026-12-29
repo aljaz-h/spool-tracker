@@ -12,6 +12,66 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.215.1] - 2026-12-29
+
+### Security: check your secret key if you used setup.ps1
+- **Who is affected:** installs set up with `setup.ps1` in Windows
+  PowerShell 5.1 (the PowerShell built into Windows). It wrote a
+  `DJANGO_SECRET_KEY` and a `DB_PASSWORD` made only of zeros: the random
+  function it used exists only in PowerShell 7, and the error didn't stop
+  the script. `setup.sh`, PowerShell 7 and a `.env` written by hand are not
+  affected.
+- **How to check:** after this update Spool shows the owner a warning at
+  the top of every page, and the log says so at every start. Or run
+  `Select-String -Path .env -Pattern '^(DJANGO_SECRET_KEY|DB_PASSWORD)=0+$'`
+  next to your `.env`: no output means you're fine.
+- **How to fix:** follow docs/MAINTENANCE.md, "Replacing a weak secret key
+  or database password": after this update, back up the database, set a new database
+  password, move the old key to `OLD_SECRET_KEY` and put a new
+  `DJANGO_SECRET_KEY` under it, restart, then delete the `OLD_SECRET_KEY`
+  line when Spool says so. Everyone is signed out once; two-factor sign-in
+  keeps working, and so do the connected services and saved keys. If Spool
+  could be reached from the internet, also change passwords and reconnect
+  the connected services.
+
+### Added
+- `OLD_SECRET_KEY`: changing `DJANGO_SECRET_KEY` no longer loses the saved
+  tokens and keys. Spool reads them with the old key and re-encrypts them
+  with the new one right after the database update at startup, before the
+  web server, worker and scheduler use them (all in one transaction, safe
+  to run again or to stop halfway; also `manage.py reencrypt_secrets`).
+  The old key is only used for that, never for sign-ins or links. When
+  everything is converted, the owner is told to delete the line.
+- A warning for the owner, at the top of every page and in the log, while
+  `DJANGO_SECRET_KEY` or the database password is only zeros, with a link
+  to the steps. Spool keeps running.
+- `setup.sh` and `setup.ps1` check the secret key, database password and
+  admin password before they write `.env`, and stop without writing it if
+  one is empty or only zeros.
+
+### Changed
+- A title TMDB removed now shows its saved poster everywhere, not only on
+  its own page: in lists, History, Home and the rest. TMDB may delete the
+  picture too. When the title is back on TMDB, or moves to a new TMDB id,
+  TMDB's poster is used again. Titles removed before this update switch
+  in the next nightly run. Nothing changes for titles without saved
+  pictures (the "Keep a copy" setting off).
+- `setup.sh` and `setup.ps1` write a random admin password into a new
+  `.env` instead of leaving `changeme`, and show it once at the end. An
+  existing `.env` is still never changed.
+- A push that only changes `docs/` or `README.md` no longer builds and
+  publishes a Docker image.
+
+### Fixed
+- `setup.ps1` makes random values in a way that works in Windows PowerShell
+  5.1 and PowerShell 7, and stops on any error.
+- A saved token or key the secret key can't read (the key changed without
+  `OLD_SECRET_KEY`) no longer breaks every page with an error. It counts as
+  not set, is logged and listed for the owner by name only, and is never
+  deleted or overwritten unless a new value is entered, so adding the right
+  `OLD_SECRET_KEY` later brings it back. Browser notifications pause in
+  that case instead of making a new push key.
+
 ## [0.215.0] - 2026-12-29
 
 ### Added

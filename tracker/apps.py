@@ -130,6 +130,19 @@ class TrackerConfig(AppConfig):
 
         post_delete.connect(on_export_job_deleted, sender=ExportJob, dispatch_uid="export_job_file_cleanup")
 
+        # Saved secrets (tracker/secret_keys.py): values under OLD_SECRET_KEY
+        # are re-encrypted right after `migrate`, before gunicorn, the worker
+        # and the scheduler start; the owner's banner is recounted when a row
+        # holding one is deleted (setters clear it themselves).
+        from django.db.models.signals import post_migrate
+
+        from . import secret_keys
+
+        post_migrate.connect(secret_keys.on_post_migrate, sender=self, dispatch_uid="secret_keys_reencrypt")
+        for model_name in {model_name for model_name, _field in secret_keys.FIELDS}:
+            model = getattr(tracker_models, model_name)
+            post_delete.connect(secret_keys.invalidate_status, sender=model, dispatch_uid=f"secret_keys_status_{model_name}")
+
 
 def on_export_job_deleted(sender, instance, **kwargs):
     """Module-level, not a closure: a signal receiver is weakly referenced."""

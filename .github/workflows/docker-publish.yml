@@ -3,6 +3,10 @@ name: Build and publish Docker image
 on:
   push:
     branches: [master]
+    # A push that only changes the docs (the GitHub page, README) builds no image.
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
 
 jobs:
   build-and-push:

@@ -340,6 +340,16 @@ def ui_ext_scores(scores, stars=None):
     return {"scores": scores or [], "stars": stars, "star_list": star_list}
 
 
+@register.inclusion_tag("tracker/partials/secret_key_banners.html")
+def secret_key_banners():
+    """The owner's banners about the secret key and the database password
+    (tracker/secret_keys.py): only zeros, values the key can't read, or the
+    OLD_SECRET_KEY line that can now go. Names only, never values."""
+    from tracker import secret_keys
+
+    return {"s": secret_keys.status()}
+
+
 @register.inclusion_tag("tracker/partials/sync_banners.html")
 def sync_failure_banners(profile):
     """The "sync stopped" banners at the top of a full page (base.html).

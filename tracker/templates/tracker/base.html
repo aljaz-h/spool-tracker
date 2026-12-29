@@ -652,6 +652,7 @@
       <div class="top-veil" aria-hidden="true"><i></i><i></i><i></i></div>
       {% include "tracker/partials/topbar.html" %}
       <main id="main" tabindex="-1" class="page flex-1 focus:outline-none pt-6 sm:pt-8 lg:pt-[1.875rem] pb-14 lg:pb-20">
+        {% if active_profile.is_owner %}{% secret_key_banners %}{% endif %}
         {% if active_profile %}{% sync_failure_banners active_profile %}{% endif %}
         {% block content %}{% endblock %}
       </main>

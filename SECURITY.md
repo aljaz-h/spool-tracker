@@ -64,13 +64,19 @@ any Trakt/Simkl/TMDB credentials entered via Settings → Server instead
 of `.env`) are encrypted at rest, not plaintext — derived from
 `DJANGO_SECRET_KEY`, so protecting that key protects these too.
 
-**Rotating `DJANGO_SECRET_KEY`.** If it's ever leaked: generate a new
-random value, update `.env`, and restart the app. This invalidates every
-existing session (everyone is logged out) and CSRF token — expected. It
-also makes the encrypted credentials mentioned above undecryptable,
-since the encryption key is derived from the same `SECRET_KEY` — after
-rotating, reconnect Trakt/Simkl/Nuvio and re-enter any Settings → Server
-credentials rather than expecting the old ones to keep working.
+**Rotating `DJANGO_SECRET_KEY`.** If it's ever leaked, or is only zeros
+(`setup.ps1` on Windows PowerShell 5.1 before 0.215.1): update to 0.215.1
+or newer, back up the database, put the old value in `.env` as `OLD_SECRET_KEY` and the new random
+value as `DJANGO_SECRET_KEY`, and restart. Spool re-encrypts every saved
+token and key with the new key at startup, then tells the owner to delete
+the `OLD_SECRET_KEY` line. `OLD_SECRET_KEY` is only used to read those saved
+values, never for sessions or signed links. Everyone is signed out;
+two-factor sign-in, calendar feeds and API tokens keep working. Without
+`OLD_SECRET_KEY`, values Spool can't read count as not set (it keeps them,
+and the owner sees which ones), so connections and keys would have to be
+entered again. If the old key could have been known to someone, also
+reconnect the connected services and change passwords. Step by step:
+[Maintenance → Replacing a weak secret key or database password](docs/MAINTENANCE.md#replacing-a-weak-secret-key-or-database-password).
 
 **Rotating Trakt/Simkl/TMDB credentials.** Revoke/regenerate the app on
 the provider's own developer console, then update the value either in

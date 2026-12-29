@@ -59,7 +59,10 @@ that the process hasn't started yet.
 
 ## First login
 
-Log in with the `ADMIN_USERNAME`/`ADMIN_PASSWORD` you set in `.env`. This
+Log in with the `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env`. `setup.sh`
+and `setup.ps1` write a random `ADMIN_PASSWORD` into a new `.env` and show it
+once when they finish (the username is `admin`); at that first sign-in Spool
+asks you to choose your own username and password. This
 account is created automatically the first time the `web` service starts
 with no profile yet in the database — it's idempotent, so it's safe to
 leave in `docker compose`'s startup command permanently; it no-ops on every

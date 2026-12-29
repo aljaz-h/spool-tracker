@@ -742,6 +742,7 @@ def mark_removed(title, now=None):
     if enabled():
         try:
             save_pictures(title)
+            use_saved_poster(title)
         except Exception:
             logger.exception("Saving the pictures of removed title %s failed", title.pk)
     if copy_saved_on(title) is None:
@@ -795,6 +796,7 @@ def move_to(title, kind, old_id, new_id, now=None):
     title.external_ids = ids
     title.tmdb_404_on = title.tmdb_removed_on = title.tmdb_rechecked_at = title.tmdb_candidate_id = None
     title.details_checked_at = title.details_found = None
+    use_tmdb_poster(title, kind, new_id)
     _log(title, f"{title.name}: TMDB moved it from {kind}/{old_id} to {kind}/{new_id}.")
     invalidate()
     from . import title_details
@@ -830,6 +832,7 @@ def look_again(title, now=None):
         return "down"
     if data:
         unmark(title)
+        use_tmdb_poster(title, ref[0], ref[1], data.get("poster_path") if isinstance(data, dict) else None)
         if enabled():
             build(title, network=True, now=now)
         return "back"
@@ -963,6 +966,56 @@ def delete_pictures(kind, tmdb_id):
     folder = os.path.join(settings.MEDIA_ROOT, PICTURE_DIR, kind, str(tmdb_id))
     if os.path.isdir(folder):
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _is_saved_picture(url):
+    return bool(url) and url.startswith(_saved_prefix())
+
+
+def _set_poster(title, url):
+    from .models import Title
+
+    if url and url != title.poster_url:
+        Title.objects.filter(pk=title.pk).update(poster_url=url)
+        title.poster_url = url
+        return True
+    return False
+
+
+def use_saved_poster(title):
+    """A removed title's poster everywhere (lists, History, Home) becomes the
+    saved one, because TMDB's file may disappear too. Nothing changes when
+    no poster was saved. Returns True when the poster changed."""
+    ref = tmdb_ref(title)
+    if not ref:
+        return False
+    kind, tmdb_id = ref
+    path = (_load_part(kind, tmdb_id, "") or {}).get("poster_path")
+    files = (_load_part(kind, tmdb_id, "images") or {}).get("files") or {}
+    return _set_poster(title, files.get(path) if path else None)
+
+
+def use_tmdb_poster(title, kind, tmdb_id, poster_path=None):
+    """The title is on TMDB again (back, or moved to another id): a saved
+    poster gives way to TMDB's. poster_path is TMDB's current one when the
+    caller has it; otherwise it comes from the saved pictures or, for a new
+    id, from TMDB. A poster that isn't a saved one is left alone."""
+    from .integrations import tmdb
+
+    if not _is_saved_picture(title.poster_url):
+        return False
+    if not poster_path:
+        files = (_load_part(kind, tmdb_id, "images") or {}).get("files") or {}
+        poster_path = next((p for p, url in files.items() if url == title.poster_url), None)
+    if poster_path:
+        return _set_poster(title, f"{tmdb.IMAGE_BASE}{poster_path}")
+    try:
+        with tmdb.real_answers():
+            details = tmdb.get_full_details(kind, tmdb_id)
+    except Exception:
+        logger.exception("Fetching the TMDB poster of title %s failed", title.pk)
+        return False
+    return _set_poster(title, (details or {}).get("poster_url"))
 
 
 # --- Nightly --------------------------------------------------------------
@@ -1146,7 +1199,17 @@ def nightly(now=None, gap=REQUEST_GAP, limit_new=NIGHTLY_NEW, limit_checks=NIGHT
                 downs += 1
     stats["pruned"] = prune(now)
     stats["down"] = downs
+    # Titles removed before their poster was swapped (or before 0.215.1).
+    invalidate()
+    for title in removed_titles().exclude(poster_url__startswith=_saved_prefix()):
+        use_saved_poster(title)
     return stats
+
+
+def _saved_prefix():
+    from django.conf import settings
+
+    return f"{settings.MEDIA_URL.rstrip('/')}/{PICTURE_DIR}/"
 
 
 def removed_titles():

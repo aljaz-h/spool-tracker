@@ -392,16 +392,14 @@ class Profile(models.Model):
         return self.calendar_feed_token
 
     def get_push_notification_urls(self):
-        if not self.encrypted_push_notification_urls:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_push_notification_urls)
+        return crypto.read(self.encrypted_push_notification_urls, lambda: secret_keys.label(self, "encrypted_push_notification_urls"))
 
     def set_push_notification_urls(self, plaintext):
         from . import crypto
 
-        self.encrypted_push_notification_urls = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_push_notification_urls = crypto.keep_or_encrypt(self.encrypted_push_notification_urls, plaintext)
 
 
 class ApiToken(models.Model):
@@ -1499,28 +1497,24 @@ class ExternalAccount(models.Model):
         ]
 
     def get_access_token(self):
-        if not self.encrypted_access_token:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_access_token)
+        return crypto.read(self.encrypted_access_token, lambda: secret_keys.label(self, "encrypted_access_token"))
 
     def set_access_token(self, plaintext):
         from . import crypto
 
-        self.encrypted_access_token = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_access_token = crypto.keep_or_encrypt(self.encrypted_access_token, plaintext)
 
     def get_refresh_token(self):
-        if not self.encrypted_refresh_token:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_refresh_token)
+        return crypto.read(self.encrypted_refresh_token, lambda: secret_keys.label(self, "encrypted_refresh_token"))
 
     def set_refresh_token(self, plaintext):
         from . import crypto
 
-        self.encrypted_refresh_token = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_refresh_token = crypto.keep_or_encrypt(self.encrypted_refresh_token, plaintext)
 
     @property
     def paused_import_session(self):
@@ -1575,14 +1569,14 @@ class NuvioConnection(models.Model):
     provider = "nuvio"
 
     def get_refresh_token(self):
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_refresh_token)
+        return crypto.read(self.encrypted_refresh_token, lambda: secret_keys.label(self, "encrypted_refresh_token"))
 
     def set_refresh_token(self, plaintext):
         from . import crypto
 
-        self.encrypted_refresh_token = crypto.encrypt(plaintext)
+        self.encrypted_refresh_token = crypto.keep_or_encrypt(self.encrypted_refresh_token, plaintext)
 
     def __str__(self):
         return f"{self.profile} · Nuvio ({self.email})"
@@ -1746,136 +1740,114 @@ class InstanceConfig(models.Model):
             logger.warning("InstanceConfig cache invalidation failed after save", exc_info=True)
 
     def get_trakt_client_secret(self):
-        if not self.encrypted_trakt_client_secret:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_trakt_client_secret)
+        return crypto.read(self.encrypted_trakt_client_secret, lambda: secret_keys.label(self, "encrypted_trakt_client_secret"))
 
     def set_trakt_client_secret(self, plaintext):
         from . import crypto
 
-        self.encrypted_trakt_client_secret = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_trakt_client_secret = crypto.keep_or_encrypt(self.encrypted_trakt_client_secret, plaintext)
 
     def get_simkl_client_secret(self):
-        if not self.encrypted_simkl_client_secret:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_simkl_client_secret)
+        return crypto.read(self.encrypted_simkl_client_secret, lambda: secret_keys.label(self, "encrypted_simkl_client_secret"))
 
     def set_simkl_client_secret(self, plaintext):
         from . import crypto
 
-        self.encrypted_simkl_client_secret = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_simkl_client_secret = crypto.keep_or_encrypt(self.encrypted_simkl_client_secret, plaintext)
 
     def get_wetrakr_client_secret(self):
-        if not self.encrypted_wetrakr_client_secret:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_wetrakr_client_secret)
+        return crypto.read(self.encrypted_wetrakr_client_secret, lambda: secret_keys.label(self, "encrypted_wetrakr_client_secret"))
 
     def set_wetrakr_client_secret(self, plaintext):
         from . import crypto
 
-        self.encrypted_wetrakr_client_secret = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_wetrakr_client_secret = crypto.keep_or_encrypt(self.encrypted_wetrakr_client_secret, plaintext)
 
     def get_mal_client_secret(self):
-        if not self.encrypted_mal_client_secret:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_mal_client_secret)
+        return crypto.read(self.encrypted_mal_client_secret, lambda: secret_keys.label(self, "encrypted_mal_client_secret"))
 
     def set_mal_client_secret(self, plaintext):
         from . import crypto
 
-        self.encrypted_mal_client_secret = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_mal_client_secret = crypto.keep_or_encrypt(self.encrypted_mal_client_secret, plaintext)
 
     def get_tmdb_api_key(self):
-        if not self.encrypted_tmdb_api_key:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_tmdb_api_key)
+        return crypto.read(self.encrypted_tmdb_api_key, lambda: secret_keys.label(self, "encrypted_tmdb_api_key"))
 
     def set_tmdb_api_key(self, plaintext):
         from . import crypto
 
-        self.encrypted_tmdb_api_key = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_tmdb_api_key = crypto.keep_or_encrypt(self.encrypted_tmdb_api_key, plaintext)
 
     def get_mdblist_api_key(self):
-        if not self.encrypted_mdblist_api_key:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_mdblist_api_key)
+        return crypto.read(self.encrypted_mdblist_api_key, lambda: secret_keys.label(self, "encrypted_mdblist_api_key"))
 
     def set_mdblist_api_key(self, plaintext):
         from . import crypto
 
-        self.encrypted_mdblist_api_key = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_mdblist_api_key = crypto.keep_or_encrypt(self.encrypted_mdblist_api_key, plaintext)
 
     def get_doesthedogdie_api_key(self):
-        if not self.encrypted_doesthedogdie_api_key:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_doesthedogdie_api_key)
+        return crypto.read(self.encrypted_doesthedogdie_api_key, lambda: secret_keys.label(self, "encrypted_doesthedogdie_api_key"))
 
     def set_doesthedogdie_api_key(self, plaintext):
         from . import crypto
 
-        self.encrypted_doesthedogdie_api_key = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_doesthedogdie_api_key = crypto.keep_or_encrypt(self.encrypted_doesthedogdie_api_key, plaintext)
 
     def get_fanart_api_key(self):
-        if not self.encrypted_fanart_api_key:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_fanart_api_key)
+        return crypto.read(self.encrypted_fanart_api_key, lambda: secret_keys.label(self, "encrypted_fanart_api_key"))
 
     def set_fanart_api_key(self, plaintext):
         from . import crypto
 
-        self.encrypted_fanart_api_key = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_fanart_api_key = crypto.keep_or_encrypt(self.encrypted_fanart_api_key, plaintext)
 
     def get_sso_shared_secret(self):
-        if not self.encrypted_sso_shared_secret:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_sso_shared_secret)
+        return crypto.read(self.encrypted_sso_shared_secret, lambda: secret_keys.label(self, "encrypted_sso_shared_secret"))
 
     def set_sso_shared_secret(self, plaintext):
         from . import crypto
 
-        self.encrypted_sso_shared_secret = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_sso_shared_secret = crypto.keep_or_encrypt(self.encrypted_sso_shared_secret, plaintext)
 
     def get_google_client_secret(self):
-        if not self.encrypted_google_client_secret:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_google_client_secret)
+        return crypto.read(self.encrypted_google_client_secret, lambda: secret_keys.label(self, "encrypted_google_client_secret"))
 
     def set_google_client_secret(self, plaintext):
         from . import crypto
 
-        self.encrypted_google_client_secret = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_google_client_secret = crypto.keep_or_encrypt(self.encrypted_google_client_secret, plaintext)
 
     def get_dropbox_app_secret(self):
-        if not self.encrypted_dropbox_app_secret:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_dropbox_app_secret)
+        return crypto.read(self.encrypted_dropbox_app_secret, lambda: secret_keys.label(self, "encrypted_dropbox_app_secret"))
 
     def set_dropbox_app_secret(self, plaintext):
         from . import crypto
 
-        self.encrypted_dropbox_app_secret = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_dropbox_app_secret = crypto.keep_or_encrypt(self.encrypted_dropbox_app_secret, plaintext)
 
     def __str__(self):
         return "Instance configuration"
@@ -2429,16 +2401,14 @@ class BackupDestination(models.Model):
         ordering = ["id"]
 
     def get_secret(self):
-        if not self.encrypted_secret:
-            return ""
-        from . import crypto
+        from . import crypto, secret_keys
 
-        return crypto.decrypt(self.encrypted_secret)
+        return crypto.read(self.encrypted_secret, lambda: secret_keys.label(self, "encrypted_secret"))
 
     def set_secret(self, plaintext):
         from . import crypto
 
-        self.encrypted_secret = crypto.encrypt(plaintext) if plaintext else ""
+        self.encrypted_secret = crypto.keep_or_encrypt(self.encrypted_secret, plaintext)
 
     def __str__(self):
         return f"{self.get_kind_display()} backups for {self.profile}"
