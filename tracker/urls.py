@@ -196,6 +196,10 @@ urlpatterns = [
     path("push/devices/", webpush_views.push_devices, name="push_devices"),
     path("push/devices/<int:pk>/remove/", webpush_views.push_device_remove, name="push_device_remove"),
     path("badges/", badge_views.badges_page, name="badges"),
+    # Before badges/<key>/: a category's page, the How it works popup, the one-time message.
+    path("badges/category/<slug:category>/", badge_views.badges_category, name="badges_category"),
+    path("badges/how-it-works/", badge_views.badges_how, name="badges_how"),
+    path("badges/notice/close/", badge_views.badges_notice_close, name="badges_notice_close"),
     path("badges/<slug:key>/", badge_views.badge_detail, name="badge_detail"),
     path("badges/<slug:key>/pin/", badge_views.badge_pin, name="badge_pin"),
     path("lists/", views.lists, name="lists"),

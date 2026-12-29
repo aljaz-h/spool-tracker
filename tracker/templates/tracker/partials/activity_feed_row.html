@@ -95,7 +95,7 @@
     <div class="hh-body">
       <div class="hh-line">
         <b>{{ item.profile.display_name }}</b>
-        {% if item.kind == "badge_tier" %}earned <a href="{% url 'badges' %}?profile={{ item.profile.pk }}" class="hh-title">{{ item.badge_name }}, tier {{ item.tier }}</a>
+        {% if item.kind == "badge_tier" %}{% if item.milestone and item.previous_name %}moved up: <a href="{% url 'badges' %}?profile={{ item.profile.pk }}" class="hh-title">{{ item.previous_name }} is now {{ item.tier_name }}</a>{% elif item.milestone %}earned <a href="{% url 'badges' %}?profile={{ item.profile.pk }}" class="hh-title">{{ item.tier_name }}</a> ({{ item.badge_name }}){% elif item.one_off %}earned <a href="{% url 'badges' %}?profile={{ item.profile.pk }}" class="hh-title">{{ item.badge_name }}</a>{% else %}earned <a href="{% url 'badges' %}?profile={{ item.profile.pk }}" class="hh-title">{{ item.badge_name }}, tier {{ item.tier }}</a>{% endif %}
         {% else %}reached <span class="hh-title">level {{ item.level }}, {{ item.level_name }}</span>{% endif %}
       </div>
       <div class="hh-meta"><span>{% if item.kind == "badge_tier" %}Badge unlocked{% else %}Level up{% endif %}</span></div>

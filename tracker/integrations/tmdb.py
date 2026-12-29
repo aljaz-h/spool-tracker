@@ -469,6 +469,29 @@ def cache_only():
         _CACHE_ONLY.reset(token)
 
 
+_NOT_FOUND = contextvars.ContextVar("tmdb_not_found", default=None)
+
+
+@contextlib.contextmanager
+def track_not_found():
+    """with tmdb.track_not_found() as gone: ... - gone lists the paths TMDB
+    answered 404 for inside the block (also from the short failure cache),
+    so a caller can tell "TMDB no longer has this title" from "TMDB could
+    not be reached" (title_details)."""
+    gone = []
+    token = _NOT_FOUND.set(gone)
+    try:
+        yield gone
+    finally:
+        _NOT_FOUND.reset(token)
+
+
+def _note_not_found(path):
+    gone = _NOT_FOUND.get()
+    if gone is not None:
+        gone.append(path)
+
+
 def _list_request(path, params=None, api_key=None, ttl=None):
     """ttl overrides the per-endpoint default from _ttl_for(). api_key lets a caller resolve it once and pass it through, rather
     than each call hitting _api_key()'s own InstanceConfig.load() DB read -
@@ -493,8 +516,12 @@ def _list_request(path, params=None, api_key=None, ttl=None):
     cache_ok = True
     try:
         cached = cache.get(key)
-        if cached is None and cache.get(fail_key):
-            return empty
+        if cached is None:
+            failed = cache.get(fail_key)
+            if failed:
+                if failed == 404:
+                    _note_not_found(path)
+                return empty
     except Exception:
         logger.warning("TMDB result cache read failed, continuing without cache", exc_info=True)
         cached, cache_ok = None, False
@@ -536,11 +563,14 @@ def _list_request(path, params=None, api_key=None, ttl=None):
             resp.raise_for_status()
         except requests.RequestException as exc:
             _log_failure(exc, "TMDB list request failed for %s", path)
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status == 404:
+                _note_not_found(path)
             # Negative cache: during an outage every request would
             # otherwise retry (and wait out the timeout) on its own.
             if cache_ok:
                 try:
-                    cache.set(fail_key, 1, _FAILURE_TTL)
+                    cache.set(fail_key, 404 if status == 404 else 1, _FAILURE_TTL)
                 except Exception:
                     logger.warning("TMDB result cache write failed, continuing without cache", exc_info=True)
             return empty
@@ -1539,7 +1569,7 @@ def language_display(language_code):
     return {"code": language_code, "name": name, "flag": country_flag(flag_country) if flag_country else ""}
 
 
-def get_full_details(media_type, tmdb_id, api_key=None):
+def get_full_details(media_type, tmdb_id, api_key=None, with_credits=False):
     """{"name", "year", "overview", "tagline", "genres": [str,...],
     "runtime": int|None (movie), "number_of_seasons"/"number_of_episodes":
     int|None (tv), "backdrop_url", "poster_url", "vote_average",
@@ -1581,6 +1611,11 @@ def get_full_details(media_type, tmdb_id, api_key=None):
     error)."""
     is_movie = media_type == "movie"
     append = "release_dates" if is_movie else "content_ratings"
+    if with_credits:
+        # 0.214.0 (title_details.py): the cast, director and writers in the
+        # same request, read exactly as get_credits/get_director/get_writers
+        # read /credits, under "reports_credits" in the result.
+        append += ",credits"
     data = _list_request(f"{media_type}/{tmdb_id}", {"append_to_response": append}, api_key=api_key)
     if not data or data.get("id") is None:
         return None
@@ -1677,6 +1712,22 @@ def get_full_details(media_type, tmdb_id, api_key=None):
         # tv only - the show's creators, for the Details tile's "Created by".
         "created_by": [] if is_movie else [c["name"] for c in data.get("created_by") or [] if c.get("name")],
         "collection_id": (data.get("belongs_to_collection") or {}).get("id") if is_movie else None,
+        "collection_name": ((data.get("belongs_to_collection") or {}).get("name") or "") if is_movie else "",
+        **({"reports_credits": _reports_credits(data.get("credits"))} if with_credits else {}),
+    }
+
+
+def _reports_credits(credits):
+    """The cast (top five, like get_reports_metadata), their genders, every
+    director (a co-directed film counts for each of them; Title.directors is
+    a list everywhere it is read) and the writers from an appended /credits
+    payload."""
+    cast = [c for c in _cast_entries(credits, 5) if c["name"]]
+    return {
+        "cast": [c["name"] for c in cast],
+        "cast_genders": {c["name"]: c.get("gender") or 0 for c in cast},
+        "directors": _director_names(credits),
+        "writers": _writer_names(credits),
     }
 
 
@@ -1693,6 +1744,12 @@ def get_credits(media_type, tmdb_id, limit=12, api_key=None):
     alongside get_similar/get_watch_providers from worker threads that
     should never touch the DB independently/concurrently themselves."""
     data = _list_request(f"{media_type}/{tmdb_id}/credits", api_key=api_key)
+    return _cast_entries(data, limit)
+
+
+def _cast_entries(data, limit):
+    """get_credits()'s list, from a /credits payload (or the "credits" a
+    details request appended)."""
     cast = (data or {}).get("cast") or []
     results = []
     for person in cast[:limit]:
@@ -1730,6 +1787,22 @@ def get_director(media_type, tmdb_id):
     title in one request doesn't cost a second real HTTP call, so this
     doesn't need its own cache-key/network story."""
     data = _list_request(f"{media_type}/{tmdb_id}/credits")
+    return _director_entry(data)
+
+
+def _director_names(data):
+    """Every credited director's name, in credit order, each once (a
+    co-directed film has more than one)."""
+    names = []
+    for member in (data or {}).get("crew") or []:
+        name = member.get("name") or ""
+        if member.get("job") == "Director" and name and name not in names:
+            names.append(name)
+    return names
+
+
+def _director_entry(data):
+    """get_director()'s entry, from a /credits payload."""
     crew = (data or {}).get("crew") or []
     director = next((c for c in crew if c.get("job") == "Director"), None)
     if not director:
@@ -1834,6 +1907,11 @@ def get_writers(media_type, tmdb_id):
     a title can have several credited writers and the Reports API's
     "writers" field is a list."""
     data = _list_request(f"{media_type}/{tmdb_id}/credits")
+    return _writer_names(data)
+
+
+def _writer_names(data):
+    """get_writers()'s names, from a /credits payload."""
     crew = (data or {}).get("crew") or []
     seen = set()
     names = []
@@ -1862,14 +1940,20 @@ def get_reports_metadata(media_type, tmdb_id, details):
     networks = details.get("networks") or []
     credits = [c for c in get_credits(media_type, tmdb_id, limit=5) if c["name"]]
     cast_names = [c["name"] for c in credits]
+    # Every director (0.214.0): the first as before, then any co-directors
+    # from the same cached /credits payload (no extra request).
     director = get_director(media_type, tmdb_id)
+    directors = [director["name"]] if director and director["name"] else []
+    for name in _director_names(_list_request(f"{media_type}/{tmdb_id}/credits")):
+        if name not in directors:
+            directors.append(name)
     return {
         "country": countries[0] if countries else "",
         "studio": companies[0] if is_movie and companies else "",
         "network": networks[0] if not is_movie and networks else "",
         "cast": cast_names,
         "cast_genders": {c["name"]: c.get("gender") or 0 for c in credits},
-        "directors": [director["name"]] if director and director["name"] else [],
+        "directors": directors,
         "writers": get_writers(media_type, tmdb_id),
     }
 

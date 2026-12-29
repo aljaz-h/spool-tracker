@@ -2075,3 +2075,34 @@ def cleanup_content_warnings():
     from . import content_warnings
 
     return content_warnings.cleanup()
+
+
+@shared_task
+def fill_title_details():
+    """0.214.0 (title_details.py): one batch of title details, then the
+    next batch a few seconds later until nothing is left. One chain at a
+    time (a cache lock); started after an update, after an import and every
+    night. A restart just loses the queued next batch - the nightly run (or
+    the next start) carries on where the titles say it stopped."""
+    from django.core.cache import cache
+
+    from . import title_details
+
+    if not cache.add(title_details.LOCK_KEY, 1, title_details.LOCK_SECONDS):
+        return "already running"
+    more = False
+    try:
+        title_details.flag_time_unknown()
+        try:
+            checked, found, ids = title_details.run_batch()
+        except title_details.TmdbUnavailable:
+            logger.warning("fill_title_details: TMDB gave nothing for a whole batch; trying again later")
+            return "tmdb unavailable"
+        title_details.recount_quietly(ids)
+        more = checked > 0 and title_details.pending().exists()
+        return f"{found}/{checked} titles"
+    finally:
+        cache.delete(title_details.LOCK_KEY)
+        if more:
+            fill_title_details.apply_async(countdown=5)
+

@@ -1,0 +1,11 @@
+{% load badges_ui %}{# The category list (left; a sticky row you can swipe on phones). oob_nav: sent with a panel swap to move the highlight. #}
+<nav id="bdg-nav" class="bdg-nav" aria-label="Badge categories"{% if oob_nav %} hx-swap-oob="true"{% endif %}>
+  {% for n in nav %}
+    <a href="{{ n.url }}" class="bdg-nav-item{% if n.active %} is-active{% endif %}"{% if n.active %} aria-current="page"{% endif %}
+       hx-get="{{ n.url }}" hx-target="#bdg-panel" hx-swap="outerHTML" hx-push-url="true">
+      {% category_medal n.category.key %}
+      <span class="bdg-nav-name">{{ n.category.name }}</span>
+      <span class="bdg-nav-count tabular-nums">{{ n.done }} of {{ n.total }}</span>
+    </a>
+  {% endfor %}
+</nav>

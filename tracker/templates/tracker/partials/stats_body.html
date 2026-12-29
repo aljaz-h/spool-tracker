@@ -74,7 +74,7 @@
             {% level_medal badge_summary.level.level "lg" %}
             <div class="min-w-0">
               <div class="text-xl font-bold">{{ badge_summary.level.name }}</div>
-              <div class="text-ink-dim">Level {{ badge_summary.level.level }}{% if badge_summary.level.next_name %}, {{ badge_summary.level.to_next|thousands }} XP to {{ badge_summary.level.next_name }}{% endif %}</div>
+              <div class="text-ink-dim">Level {{ badge_summary.level.level }} of 100{% if badge_summary.level.next_name %}, {{ badge_summary.level.to_next|thousands }} XP to {{ badge_summary.level.next_name }}{% endif %}</div>
             </div>
           </div>
           <div class="st-level-bar">

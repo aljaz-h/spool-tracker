@@ -93,7 +93,7 @@ def badges_card(profile, since=None, until=None):
             chip.append(f"+{xp:,} XP")
     detail = ""
     if top_level is not None:
-        level_name = badges.level_info(top_level.xp_total).name
+        level_name = badges.level_up_name(top_level)  # the rank it had then
         detail = f"Reached Level {top_level.level}, {level_name}."
         if not tiers:
             parts.append(f"Reached Level {top_level.level}")

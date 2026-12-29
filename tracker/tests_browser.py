@@ -715,23 +715,27 @@ class BrowserLayoutTests(_BrowserCase):
 
     def test_the_badge_sort_menu_changes_only_the_sort_in_the_address(self):
         other = Profile.objects.create(user=User.objects.create_user("housemate", password="pass12345"), display_name="Housemate")
+        # 0.214.0: each category has its own address and the Sort menu is a GET
+        # form that swaps only the panel (htmx) and pushes the new address.
         page = self._page(width=1440)
-        page.goto(f"{self.live_server_url}/badges/?profile={other.pk}&filter=locked", wait_until="networkidle")
+        page.goto(f"{self.live_server_url}/badges/category/movies/?profile={other.pk}", wait_until="networkidle")
         select = "select[aria-label='Sort badges']"
-        page.evaluate(f"() => {{ const s = document.querySelector(\"{select}\"); s.value = 'name'; s.dispatchEvent(new Event('change')); }}")
+        page.evaluate(f"() => {{ const s = document.querySelector(\"{select}\"); s.value = 'name'; s.dispatchEvent(new Event('change', {{bubbles: true}})); }}")
         page.wait_for_url(lambda url: "sort=name" in url)
         from urllib.parse import parse_qs, urlsplit
 
         parts = urlsplit(page.url)
-        self.assertEqual(parts.path, "/badges/")
-        self.assertEqual(parse_qs(parts.query), {"profile": [str(other.pk)], "filter": ["locked"], "sort": ["name"]})
+        self.assertEqual(parts.path, "/badges/category/movies/")
+        self.assertEqual(parse_qs(parts.query), {"profile": [str(other.pk)], "sort": ["name"]})
+        page.wait_for_timeout(300)
         self.assertEqual(page.evaluate(f"() => document.querySelector(\"{select}\").value"), "name")
-        # A value that isn't a sort name does nothing.
+        # A value that isn't a sort name never leaves the page's own address, and the server falls back to Progress.
         page.evaluate(f"""() => {{ const s = document.querySelector(\"{select}\"); const o = document.createElement('option');
-            o.value = '//evil.example/'; s.appendChild(o); s.value = o.value; s.dispatchEvent(new Event('change')); }}""")
-        page.wait_for_timeout(500)
+            o.value = '//evil.example/'; s.appendChild(o); s.value = o.value; s.dispatchEvent(new Event('change', {{bubbles: true}})); }}""")
+        page.wait_for_timeout(800)
         self.assertEqual(urlsplit(page.url).netloc, urlsplit(self.live_server_url).netloc)
-        self.assertIn("sort=name", page.url)
+        self.assertEqual(urlsplit(page.url).path, "/badges/category/movies/")
+        self.assertEqual(page.evaluate(f"() => document.querySelector(\"{select}\").value"), "progress")
 
     def test_icon_button_names_show_on_hover_and_keyboard_focus_but_not_after_a_tap(self):
         movie = Title.objects.create(media_type=MediaType.MOVIE, name="Night Ferry", year=2020)

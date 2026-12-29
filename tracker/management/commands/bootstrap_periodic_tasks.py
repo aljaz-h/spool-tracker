@@ -73,3 +73,16 @@ class Command(BaseCommand):
 
         scheduling.ensure_wetrakr_resume_task()
         self.stdout.write(self.style.SUCCESS("Confirmed the WeTrakr paused-import resume task."))
+
+        scheduling.ensure_title_details_task()
+        self.stdout.write(self.style.SUCCESS("Confirmed the nightly title-details task."))
+        # 0.214.0: after an update, start filling in title details right away
+        # (it carries on in batches; a broker that isn't up yet just means it
+        # starts with the nightly run instead).
+        try:
+            from tracker.tasks import fill_title_details
+
+            fill_title_details.apply_async(countdown=60, retry=False)
+            self.stdout.write(self.style.SUCCESS("Queued the title-details fill."))
+        except Exception as exc:
+            self.stdout.write(f"Could not queue the title-details fill now ({exc}); the nightly run will.")

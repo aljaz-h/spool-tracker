@@ -39956,35 +39956,46 @@ class BadgeEngineTests(TestCase):
     def test_registry_matches_the_spec(self):
         from tracker import badges
 
-        self.assertEqual(badges.TOTAL_BADGES, 29)
-        self.assertEqual(badges.TOTAL_TIERS, 145)
-        self.assertEqual(badges.TIER_XP, (5, 10, 20, 40, 80))
-        self.assertEqual(sum(badges.TIER_XP), 155)
-        self.assertEqual([c.key for c in badges.CATEGORIES], ["movies", "tv", "anime", "habits", "household", "unique"])
-        self.assertEqual(len({b.key for b in badges.BADGES}), 29)
+        # 0.214.0: 69 badges with up to ten tiers plus 12 one-offs.
+        self.assertEqual(badges.TOTAL_BADGES, 81)
+        self.assertEqual(badges.TOTAL_TIERS, 694)
+        self.assertEqual(badges.TIER_XP, (5, 10, 20, 40, 80, 120, 170, 230, 300, 400))
+        self.assertEqual(sum(badges.TIER_XP), 1375)
+        self.assertEqual(
+            [c.key for c in badges.CATEGORIES],
+            ["milestones", "movies", "tv", "anime", "people", "genres", "discovery", "habits", "household", "oneoffs"],
+        )
+        self.assertEqual(len({b.key for b in badges.BADGES}), 81)
+        self.assertEqual(sum(1 for b in badges.BADGES if b.one_off), 12)
         for badge in badges.BADGES:
-            self.assertEqual(len(badge.tiers), 5, badge.key)
+            self.assertEqual(len(badge.tiers), badge.tier_count, badge.key)
+            self.assertLessEqual(badge.tier_count, 10, badge.key)
             self.assertEqual(list(badge.tiers), sorted(set(badge.tiers)), badge.key)
-        self.assertEqual({b.key for b in badges.BADGES if b.hidden}, {"time_capsule", "globetrotter", "critic", "genre_explorer"})
+        self.assertEqual(
+            {b.key for b in badges.BADGES if b.hidden},
+            {"leap_day", "friday_13th", "midnight_reel", "triple_feature", "full_circle"},
+        )
 
     def test_levels_follow_the_xp_thresholds(self):
         from tracker import badges
 
-        cases = [(0, 1, "Newcomer"), (99, 1, "Newcomer"), (100, 2, "Explorer"), (249, 2, "Explorer"), (250, 3, "Regular"),
-                 (399, 3, "Regular"), (400, 4, "Cinephile"), (650, 5, "Curator"), (1000, 6, "Expert"), (1499, 6, "Expert"),
-                 (1500, 7, "Virtuoso"), (2199, 7, "Virtuoso"), (2200, 8, "Master"), (3000, 9, "Grandmaster"),
-                 (3999, 9, "Grandmaster"), (4000, 10, "Legend"), (99999, 10, "Legend")]
+        # 0.214.0: 100 levels, XP for level L = 96 * (L - 1) + 4 * (L - 1)^2, a rank every ten.
+        cases = [(0, 1, "Newcomer"), (99, 1, "Newcomer"), (100, 2, "Newcomer"), (207, 2, "Newcomer"),
+                 (208, 3, "Newcomer"), (1359, 10, "Newcomer"), (1360, 11, "Explorer"), (14799, 50, "Curator"),
+                 (14800, 51, "Expert"), (48707, 99, "Legend"), (48708, 100, "Legend"), (999999, 100, "Legend")]
         for xp, level, name in cases:
             info = badges.level_info(xp)
             self.assertEqual((info.level, info.name), (level, name), xp)
-        info = badges.level_info(210)
-        self.assertEqual((info.level, info.next_name, info.to_next, info.percent), (2, "Regular", 40, 73))
-        self.assertEqual(badges.level_info(4000).next_floor, None)
+        info = badges.level_info(150)
+        self.assertEqual((info.level, info.next_name, info.to_next, info.percent), (2, "level 3", 58, 46))
+        self.assertEqual(badges.level_info(48708).next_floor, None)
 
     def test_pin_limit_is_three_then_grows_from_curator(self):
         from tracker import badges
 
-        self.assertEqual([badges.pin_limit(n) for n in range(1, 11)], [3, 3, 3, 3, 4, 5, 6, 7, 8, 9])
+        # 0.214.0: the rank number + 2, between 3 and 10 (one rank per ten levels).
+        self.assertEqual([badges.pin_limit(n) for n in range(1, 101, 10)], [3, 4, 5, 6, 7, 8, 9, 10, 10, 10])
+        self.assertEqual((badges.pin_limit(10), badges.pin_limit(11), badges.pin_limit(100)), (3, 4, 10))
 
     def test_rare_tiers_pay_one_and_a_half_times_only_in_a_household(self):
         from tracker import badges
@@ -40273,21 +40284,21 @@ class BadgeEngineTests(TestCase):
         from tracker import badges
 
         data = badges.profile_cards(self.profile)
-        secret = {"critic", "time_capsule", "globetrotter", "genre_explorer"}
+        secret = {"leap_day", "friday_13th", "midnight_reel", "triple_feature", "full_circle"}
         # 0.207.1: a masked card carries an opaque token, never the real key.
         hidden = [c for c in data["cards"] if c["key"] in {badges.hidden_token(k) for k in secret}]
-        self.assertEqual(len(hidden), 4)
+        self.assertEqual(len(hidden), 5)
         self.assertFalse(secret & {c["key"] for c in data["cards"]})
         for card in hidden:
-            self.assertEqual((card["state"], card["name"], card["icon"], card["description"]), ("hidden", "Hidden badge", "lock", ""))
+            self.assertEqual((card["state"], card["name"], card["icon"], card["description"]), ("hidden", "Hidden", "lock", ""))
             self.assertEqual(card["caption"], "Keep watching")
         movie = self._title()
-        self._watch(movie, user_rating=9)
+        self._watch(movie, when=self._at(2024, 2, 29))
         self.profile.refresh_from_db()
         data = badges.profile_cards(self.profile)
-        critic = next(c for c in data["cards"] if c["key"] == "critic")
-        self.assertNotEqual(critic["state"], "hidden")
-        self.assertEqual(critic["name"], "Critic")
+        leap = next(c for c in data["cards"] if c["key"] == "leap_day")
+        self.assertNotEqual(leap["state"], "hidden")
+        self.assertEqual(leap["name"], "Leap day")
 
     def test_card_states(self):
         from tracker import badges
@@ -40308,10 +40319,10 @@ class BadgeEngineTests(TestCase):
         from tracker import badges
 
         ProfileBadgeTier.objects.bulk_create(
-            ProfileBadgeTier(profile=self.profile, badge_key="first_watch", tier=t, xp=5, notified=True) for t in range(1, 6)
+            ProfileBadgeTier(profile=self.profile, badge_key="first_watch", tier=t, xp=5, notified=True) for t in range(1, 11)
         )
         card = next(c for c in badges.profile_cards(self.profile)["cards"] if c["key"] == "first_watch")
-        self.assertEqual((card["state"], card["caption"], card["pips"]), ("complete", "Complete", ["complete"] * 5))
+        self.assertEqual((card["state"], card["caption"], card["pips"]), ("complete", "All tiers done", ["complete"] * 10))
 
     def test_pinning_needs_an_earned_tier_and_respects_the_limit(self):
         from tracker import badges
@@ -40372,42 +40383,51 @@ class BadgePagesTests(TestCase):
         self.client.login(username="pager", password="pass12345")
 
     def test_badges_page_shows_the_level_panel_stats_and_every_category(self):
+        # 0.214.0 (mockup 58): the level tile and the categories with "N of M" on the left,
+        # Milestones open first; the one-offs page shows the hidden ones.
         resp = self.client.get(reverse("badges"))
         self.assertEqual(resp.status_code, 200)
-        for text in ("Newcomer", "Badges earned", "Tiers unlocked", "Total XP", "Rarest tier", "Movies", "TV shows", "Anime",
-                     "Habits", "Household", "Unique", "Projectionist", "Hidden badge", "Keep watching"):
+        for text in ("Newcomer", "Level 1 of 100", "Milestones", "Movies", "TV shows", "Anime", "People", "Genres",
+                     "Discovery", "Habits", "Household", "One-offs", "Projectionist", "0 of 6", "0 of 18", "0 of 12"):
             self.assertContains(resp, text)
-        self.assertNotContains(resp, "Studio tour</span>\n            <span class=\"sr-only\">0 of 5 tiers, hidden")
-        self.assertContains(resp, "of 29")
-        self.assertContains(resp, "of 145")
+        oneoffs = self.client.get(reverse("badges_category", args=["oneoffs"]))
+        self.assertContains(oneoffs, "Hidden")
+        self.assertContains(oneoffs, "Keep watching")
+        self.assertEqual(self.client.get(reverse("badges_category", args=["unique"])).status_code, 404)
 
     def test_hidden_badges_never_leak_their_name_or_goal(self):
-        resp = self.client.get(reverse("badges"))
-        for secret in ("Time capsule", "Globetrotter", "Genre explorer", "different decades", "different countries"):
-            self.assertNotContains(resp, secret)
-        detail = self.client.get(reverse("badge_detail", args=["time_capsule"]))
-        for secret in ("Time capsule", "decades", "Watch titles from many"):
+        # 0.214.0: the five hidden one-offs.
+        secrets = ("Leap day", "Friday the 13th", "Midnight reel", "Triple feature", "Full circle", "February 29",
+                   "leap_day", "friday_13th", "midnight_reel", "triple_feature", "full_circle")
+        for page in (reverse("badges"), reverse("badges_category", args=["oneoffs"])):
+            resp = self.client.get(page)
+            for secret in secrets:
+                self.assertNotContains(resp, secret)
+        detail = self.client.get(reverse("badge_detail", args=["leap_day"]))
+        for secret in ("Leap day", "February 29", "leap_day"):
             self.assertNotContains(detail, secret)
-        self.assertContains(detail, "Hidden badge")
+        self.assertContains(detail, "Hidden")
 
     def test_the_sort_menu_carries_plain_sort_names_and_builds_the_address_itself(self):
         # 0.210.4 (CodeQL #26): option values are sort names, never addresses;
         # the page changes only "sort" in its own address, after checking the name.
-        body = self.client.get(reverse("badges"), {"filter": "earned", "sort": "rarity", "profile": self.other.pk}).content.decode()
+        # 0.214.0: the menu is a plain GET form (htmx swaps the panel); no script reads an address from it.
+        movies = reverse("badges_category", args=["movies"])
+        body = self.client.get(movies, {"sort": "rarity", "profile": self.other.pk}).content.decode()
         start = body.index('aria-label="Sort badges"')
         menu = body[start: body.index("</select>", start)]
         self.assertEqual(re.findall(r'<option value="([^"]*)"', menu), ["progress", "rarity", "name"])
         self.assertIn('<option value="rarity" selected>', menu)
-        self.assertNotIn("window.location.href = this.value", menu)
-        self.assertIn("var keys = ['progress', 'rarity', 'name'], i = keys.indexOf(this.value); if (i < 0) return;", menu)
-        self.assertIn("u.searchParams.set('sort', keys[i])", menu)
-        self.assertIn("window.location.assign(u.pathname + u.search + u.hash)", menu)
-        # The filter tabs keep their own links with the profile and the sort.
-        self.assertIn(f"?profile={self.other.pk}&amp;filter=locked&amp;sort=rarity", body)
+        self.assertNotIn("this.value", body)
+        form = body[body.rindex("<form", 0, start): start]
+        self.assertIn(f'hx-get="{movies}"', form)
+        self.assertIn(f'name="profile" value="{self.other.pk}"', form)
+        # The category links keep the profile and drop the default sort.
+        self.assertIn(f'{reverse("badges_category", args=["tv"])}?profile={self.other.pk}"', body)
 
     def test_the_server_still_accepts_only_known_sort_names(self):
         for bad in ("bogus", "https://evil.example", "javascript:alert(1)", ""):
-            body = self.client.get(reverse("badges"), {"sort": bad, "filter": "earned"}).content.decode()
+            body = self.client.get(reverse("badges_category", args=["movies"]), {"sort": bad}).content.decode()
             start = body.index('aria-label="Sort badges"')
             menu = body[start: body.index("</select>", start)]
             self.assertIn('<option value="progress" selected>', menu, bad)
@@ -40415,16 +40435,17 @@ class BadgePagesTests(TestCase):
             self.assertNotIn("javascript:", menu)
 
     def test_filters_and_sorts(self):
+        # 0.214.0: the filters are gone; each category page has a Sort menu (not Milestones).
+        habits = reverse("badges_category", args=["habits"])
         ProfileBadgeTier.objects.create(profile=self.profile, badge_key="first_watch", tier=1, xp=5, notified=True)
-        earned = self.client.get(reverse("badges"), {"filter": "earned"})
-        self.assertContains(earned, 'badge-card-name">First watch')
-        self.assertNotContains(earned, 'badge-card-name">Projectionist')
-        locked = self.client.get(reverse("badges"), {"filter": "locked"})
-        self.assertContains(locked, 'badge-card-name">Projectionist')
-        self.assertNotContains(locked, 'badge-card-name">First watch')
-        self.assertEqual(self.client.get(reverse("badges"), {"filter": "bogus", "sort": "bogus"}).status_code, 200)
-        by_name = self.client.get(reverse("badges"), {"sort": "name"}).content.decode()
-        self.assertLess(by_name.index("Double bill"), by_name.index("Epic length"))
+        page = self.client.get(habits).content.decode()
+        self.assertIn('bdg-card-name">First watch', page)
+        self.assertIn('bdg-card-name">Night owl', page)
+        self.assertLess(page.index('bdg-card-name">First watch'), page.index('bdg-card-name">Night owl'))  # progress first
+        self.assertEqual(self.client.get(habits, {"filter": "bogus", "sort": "bogus"}).status_code, 200)
+        by_name = self.client.get(habits, {"sort": "name"}).content.decode()
+        self.assertLess(by_name.index('bdg-card-name">Early bird'), by_name.index('bdg-card-name">Weekender'))
+        self.assertNotIn('aria-label="Sort badges"', self.client.get(reverse("badges")).content.decode())
 
     def test_viewing_another_profile_and_their_privacy(self):
         self.assertContains(self.client.get(reverse("badges"), {"profile": self.other.pk}), "Buddy")
@@ -40440,8 +40461,11 @@ class BadgePagesTests(TestCase):
             ProfileBadgeTier.objects.create(profile=self.profile, badge_key="marathoner", tier=tier, xp=5, notified=True)
         ProfileBadgeTier.objects.create(profile=self.other, badge_key="marathoner", tier=1, xp=5, notified=True)
         resp = self.client.get(reverse("badge_detail", args=["marathoner"]))
-        self.assertContains(resp, "3 episodes in one day")
-        self.assertContains(resp, "30 episodes in one day")
+        # 0.214.0 (mockup 59): every tier's goal in a grid, ten tiers.
+        self.assertContains(resp, "Most episodes in one day")
+        self.assertContains(resp, "3 episodes")
+        self.assertContains(resp, "75 episodes")
+        self.assertContains(resp, "tier 2 of 10")
         self.assertContains(resp, "Pin to profile")
         self.assertContains(resp, "3 of 3 pins free")
         self.assertContains(resp, "Buddy")
@@ -40462,13 +40486,14 @@ class BadgePagesTests(TestCase):
         resp = self.client.get(reverse("badges"))
         self.assertContains(resp, 'class="level-dot"')
         self.assertContains(resp, "Level 1, Newcomer")
-        self.assertContains(resp, "Regular, No activity yet")  # the friend's row: level name before the activity text
+        # 260 XP is level 3 on the 100-level scale: still Newcomer (0.214.0).
+        self.assertContains(resp, "Newcomer, No activity yet")  # the friend's row: level name before the activity text
 
     def test_a_profile_with_badges_off_shows_no_circle_to_others(self):
         self.other.show_badges = False
         self.other.save()
         resp = self.client.get(reverse("badges"))
-        self.assertNotContains(resp, "Regular, ")
+        self.assertNotContains(resp, "Newcomer, No activity yet")
         self.assertContains(resp, "No activity yet")
         self.profile.show_badges = False
         self.profile.save()
@@ -40492,12 +40517,13 @@ class BadgePagesTests(TestCase):
 
     def test_unlock_toasts_and_the_level_up_popup_show_once_on_a_full_page(self):
         ProfileBadgeTier.objects.create(profile=self.profile, badge_key="marathoner", tier=4, xp=40)
-        ProfileLevelUp.objects.create(profile=self.profile, level=5, xp_total=650)
+        # 0.214.0: rank 2 (levels 11-20) is the first to allow a 4th pin.
+        ProfileLevelUp.objects.create(profile=self.profile, level=11, xp_total=1360)
         resp = self.client.get(reverse("badges"))
         self.assertContains(resp, "Badge unlocked")
         self.assertContains(resp, "Marathoner, tier 4")
         self.assertContains(resp, "+40 XP")
-        self.assertContains(resp, "You reached level 5")
+        self.assertContains(resp, "You reached level 11")
         self.assertContains(resp, "You can now pin up to 4 badges")
         self.assertNotContains(self.client.get(reverse("badges")), "Badge unlocked")
 
@@ -40687,8 +40713,8 @@ class StatsCompareTests(TestCase):
     def test_the_verdict_row_shows_the_match_and_the_levels(self):
         self.watch(self.me, 2010, self.action)
         self.watch(self.buddy, 2011, self.action)
-        self.me.badge_xp = 3553
-        self.me.badge_level_seen = 9
+        self.me.badge_xp = 33300  # level 81, the Grandmaster rank on the 100-level scale
+        self.me.badge_level_seen = 81
         self.me.badges_stale = False
         self.me.badges_checked_at = timezone.now()
         self.me.save()
@@ -40745,31 +40771,37 @@ class LevelMedalTests(TestCase):
     def test_ten_levels_with_the_agreed_names_and_thresholds(self):
         from tracker import badges
 
+        # 0.214.0: the ten names are now ranks of ten levels each; LEVELS holds each
+        # rank's first level's XP (levels 1, 11, 21 ... 91).
         self.assertEqual(
             badges.LEVELS,
-            (("Newcomer", 0), ("Explorer", 100), ("Regular", 250), ("Cinephile", 400), ("Curator", 650), ("Expert", 1000),
-             ("Virtuoso", 1500), ("Master", 2200), ("Grandmaster", 3000), ("Legend", 4000)),
+            (("Newcomer", 0), ("Explorer", 1360), ("Regular", 3520), ("Cinephile", 6480), ("Curator", 10240),
+             ("Expert", 14800), ("Virtuoso", 20160), ("Master", 26320), ("Grandmaster", 33280), ("Legend", 41040)),
         )
+        self.assertEqual(badges.MAX_LEVEL, 100)
 
     def test_progress_toward_legend_and_the_top_level(self):
         from tracker import badges
 
-        info = badges.level_info(3553)
-        self.assertEqual((info.level, info.name, info.next_name), (9, "Grandmaster", "Legend"))
-        self.assertEqual((info.xp - info.floor, info.percent, info.to_next), (553, 55, 447))
+        # 0.214.0: 48,500 XP is level 99 (47,824), 208 XP short of level 100 (48,708).
+        info = badges.level_info(48500)
+        self.assertEqual((info.level, info.name, info.next_name), (99, "Legend", "level 100"))
+        self.assertEqual((info.xp - info.floor, info.percent, info.to_next), (676, 76, 208))
         block = badges.level_block(info, badges.LEVEL_FILL)
-        self.assertEqual((block["sub"], block["side_title"]), ("553 / 1,000 XP", "447 XP to Legend"))
-        top = badges.level_info(4300)
-        self.assertEqual((top.level, top.percent, top.next_floor), (10, 100, None))
+        self.assertEqual((block["sub"], block["side_title"]), ("676 / 884 XP", "208 XP to level 100"))
+        top = badges.level_info(60000)
+        self.assertEqual((top.level, top.percent, top.next_floor), (100, 100, None))
         self.assertEqual(badges.level_block(top)["side_title"], "Top level")
 
     def test_the_old_legend_becomes_virtuoso_and_big_totals_keep_climbing(self):
         from tracker import badges
 
-        # Nobody drops a level: levels 1-6 are untouched, the old Legend (1,500 XP)
-        # is now Virtuoso, and an old Legend with more XP lands on level 9 or 10.
-        for xp, level in ((1000, 6), (1500, 7), (3553, 9), (4000, 10)):
-            self.assertEqual(badges.level_info(xp).level, level)
+        # 0.214.0: on the 100-level scale every old total lands on a level at
+        # least as high as before, so nobody drops a level number.
+        for xp, old_level in ((0, 1), (1000, 6), (1500, 7), (3553, 9), (4000, 10)):
+            self.assertGreaterEqual(badges.level_info(xp).level, old_level, xp)
+        for xp, level in ((1000, 8), (1500, 11), (3553, 21), (4000, 22)):
+            self.assertEqual(badges.level_info(xp).level, level, xp)
 
     def test_levels_are_recalculated_from_existing_xp_without_a_reset(self):
         profile = Profile.objects.create(
@@ -40777,7 +40809,7 @@ class LevelMedalTests(TestCase):
         )
         from tracker import badges
 
-        self.assertEqual(badges.level_info(profile.badge_xp).level, 9)
+        self.assertEqual(badges.level_info(profile.badge_xp).level, 21)  # 0.214.0 scale (was 9 of 10)
         profile.refresh_from_db()
         self.assertEqual(profile.badge_xp, 3553)
 
@@ -40790,10 +40822,12 @@ class LevelMedalTests(TestCase):
         outer = badge_medals.SHAPES["level"]
         cy = sum(y for _, y in outer) / len(outer)
         mid = [(50 + (x - 50) * 0.8, cy + (y - cy) * 0.8) for x, y in outer]
-        rims = {badge_medals.BRONZE, badge_medals.SILVER, badge_medals.GOLD}
-        for level in range(1, 11):
+        # 0.214.0: the rim goes one metal up every two ranks (twenty levels).
+        metals = (badge_medals.BRONZE, badge_medals.SILVER, badge_medals.GOLD, badge_medals.PLATINUM, badge_medals.DIAMOND)
+        rims = set(metals)
+        for level in (1, 10, 20, 21, 40, 41, 60, 61, 80, 81, 99, 100):
             svg = str(badge_medals.level_medal(level, f"Level {level}"))
-            rim = badge_medals.BRONZE if level <= 3 else badge_medals.SILVER if level <= 6 else badge_medals.GOLD
+            rim = metals[(level - 1) // 20]
             self.assertIn(badge_medals._band(outer, mid, rim, 0.42), svg, level)
             for other in rims - {rim}:
                 self.assertNotIn(badge_medals._band(outer, mid, other, 0.42), svg, level)
@@ -40814,20 +40848,19 @@ class LevelMedalTests(TestCase):
             self.assertIn('viewBox="0 0 100 120"', large)  # room for the ribbon
             self.assertIn('viewBox="0 0 100 102"', small)
 
-    def test_the_badges_page_shows_the_large_medal_and_ten_small_ones(self):
+    def test_the_badges_page_shows_the_large_medal_in_the_level_tile(self):
         profile = Profile.objects.create(
-            user=User.objects.create_user("medalpage", password="pass12345"), display_name="Medal", badge_xp=3553,
-            badge_level_seen=9, badges_stale=False, badges_checked_at=timezone.now(),
+            user=User.objects.create_user("medalpage", password="pass12345"), display_name="Medal", badge_xp=15150,
+            badge_level_seen=51, badges_stale=False, badges_checked_at=timezone.now(),
         )
         self.client.login(username="medalpage", password="pass12345")
         resp = self.client.get(reverse("badges"))
+        # 0.214.0 (mockup 58): one large medal in the level tile, no strip of ten.
         self.assertContains(resp, "medal-lg")
-        self.assertContains(resp, "Level 9")
-        self.assertContains(resp, "553 / 1,000 XP")
-        self.assertContains(resp, "447 XP to go")
-        self.assertContains(resp, "level-strip-item", count=10)
-        self.assertContains(resp, "level-strip-item is-reached", count=9)
-        self.assertContains(resp, "Grandmaster")
+        self.assertContains(resp, "Level 51 of 100")
+        self.assertContains(resp, "Expert")
+        self.assertContains(resp, "150 XP to level 52")
+        self.assertNotContains(resp, "level-strip-item")
 
 
 class StatsAmberChartsTests(TestCase):
@@ -45196,12 +45229,17 @@ class BadgeMedalTests(TestCase):
         from tracker import badge_medals, badges
 
         self.assertEqual(set(badge_medals.GLYPHS), set(badges.BADGE_BY_KEY))
-        self.assertEqual(len(set(badge_medals.GLYPHS.values())), len(badges.BADGES))
+        # 0.214.0: 81 badges; a glyph is unique within its category (a few repeat
+        # across categories, e.g. the heart of Romance and of Comfort title).
+        for cat in badges.CATEGORIES:
+            keys = [b.key for b in badges.BADGES if b.category == cat.key]
+            self.assertEqual(len({badge_medals.GLYPHS[k] for k in keys}), len(keys), cat.key)
         self.assertEqual(set(badge_medals.CATEGORY_GLYPHS), {c.key for c in badges.CATEGORIES})
-        html = self.client.get(reverse("badges")).content.decode()
-        for b in badges.BADGES:
-            if not b.hidden:
-                self.assertIn(badge_medals.GLYPHS[b.key], html, b.key)
+        for cat in badges.CATEGORIES:
+            html = self.client.get(reverse("badges_category", args=[cat.key])).content.decode()
+            for b in badges.BADGES:
+                if b.category == cat.key and not b.hidden:
+                    self.assertIn(badge_medals.GLYPHS[b.key], html, b.key)
 
     def test_each_tier_gets_its_rim(self):
         from tracker import badge_medals
@@ -45225,6 +45263,8 @@ class BadgeMedalTests(TestCase):
         self.assertTrue(hidden)
         pages = {
             "badges": self.client.get(reverse("badges")).content.decode(),
+            "oneoffs": self.client.get(reverse("badges_category", args=["oneoffs"])).content.decode(),
+            "how": self.client.get(reverse("badges_how")).content.decode(),
             "stats": self.client.get(reverse("stats")).content.decode(),
             "popup": self.client.get(reverse("profile_popup", args=[self.profile.id])).content.decode(),
         }
@@ -45235,15 +45275,15 @@ class BadgeMedalTests(TestCase):
         secrets = {}
         for b in hidden:
             secrets[b.key] = [b.name, b.description, b.key, badge_medals.GLYPHS[b.key]] + [
-                badges.goal_text(b, t) for t in range(1, badges.TIER_COUNT + 1)
+                badges.goal_text(b, t) for t in range(1, b.tier_count + 1)
             ]
         for page, html in pages.items():
             for key, words in secrets.items():
                 for word in words:
                     self.assertNotIn(word, html, f"{key}: {word[:30]!r} on {page}")
-        # The badges page still lists them, as locks.
-        self.assertIn(badge_medals.LOCK_GLYPH, pages["badges"])
-        self.assertIn("Hidden badge", pages["badges"])
+        # The One-offs page still lists them, as locks.
+        self.assertIn(badge_medals.LOCK_GLYPH, pages["oneoffs"])
+        self.assertIn('bdg-card-name">Hidden<', pages["oneoffs"])
 
     def test_an_earned_hidden_badge_shows_itself(self):
         from tracker import badge_medals, badges
@@ -45251,8 +45291,8 @@ class BadgeMedalTests(TestCase):
 
         b = next(b for b in badges.BADGES if b.hidden)
         ProfileBadgeTier.objects.create(profile=self.profile, badge_key=b.key, tier=1, xp=5, earned_at=timezone.now())
-        html = self.client.get(reverse("badges")).content.decode()
-        self.assertIn(b.name, html)
+        html = self.client.get(reverse("badges_category", args=[b.category])).content.decode()
+        self.assertIn(f'bdg-card-name">{b.name}<', html)
         self.assertIn(badge_medals.GLYPHS[b.key], html)
 
     def test_an_unlock_toast_shows_the_tier_just_reached(self):
@@ -45261,7 +45301,8 @@ class BadgeMedalTests(TestCase):
         from tracker import badge_medals
         from tracker.templatetags import badges_ui
 
-        row = SimpleNamespace(badge_key="projectionist", tier=4, xp=40, earned_at=timezone.now())
+        # 0.214.0: Projectionist is a milestone (no rim), so a medal badge: Marathoner.
+        row = SimpleNamespace(badge_key="marathoner", tier=4, xp=40, earned_at=timezone.now())
         request = RequestFactory().get("/")
         with patch("tracker.badges.pending_unlocks", return_value=([row], [])):
             ctx = badges_ui.badge_unlocks({"request": request, "active_profile": self.profile})
@@ -45275,30 +45316,36 @@ class BadgeMedalTests(TestCase):
         resp = self.client.get(reverse("badges"))
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode()
-        cards = html.split('class="bdg-cats"')[1].split('class="dash-tile bdg-cat bdg-how"')[0]
+        movies = self.client.get(reverse("badges_category", args=["movies"])).content.decode()
+        cards = movies.split('id="bdg-panel"')[1].split("</section>")[0]
         self.assertIn('class="badge-medal"', cards)
         self.assertNotIn('font-size="11.5"', cards)  # no medal carries a tier tag
         self.assertIn('aria-label="Level 1, Newcomer"', html)
 
     def test_level_10_medal(self):
-        Profile.objects.filter(pk=self.profile.pk).update(badge_xp=4000)
+        # 0.214.0: the top is level 100 (48,708 XP); "100" fits the medal and the avatar dot.
+        Profile.objects.filter(pk=self.profile.pk).update(badge_xp=48708, badge_level_seen=100)
         html = self.client.get(reverse("badges")).content.decode()
-        self.assertIn('aria-label="Level 10, Legend"', html)
-        self.assertIn(">10</text>", html)
+        self.assertIn('aria-label="Level 100, Legend"', html)
+        self.assertIn(">100</text>", html)
+        self.assertIn("level-dot level-dot-d3", html)
 
     def test_page_order_tile_widths_and_full_width_columns(self):
-        resp = self.client.get(reverse("badges"))
-        html = resp.content.decode()
-        order = [html.index(f'id="cat-{k}"') for k in ("movies", "tv", "anime", "household", "habits", "unique")]
+        # 0.214.0 (mockup 58): the categories in order on the left; 3 or 4 cards a
+        # row, whichever leaves the fewest gaps; the tiers explained in "How it works".
+        from tracker import badges
+
+        html = self.client.get(reverse("badges")).content.decode()
+        nav = html.split('id="bdg-nav"')[1].split("</nav>")[0]
+        order = [nav.index(f">{c.name}<") for c in badges.CATEGORIES]
         self.assertEqual(order, sorted(order))
-        groups = {g["category"].key: g for g in resp.context["data"]["categories"]}
-        self.assertEqual({k for k, g in groups.items() if g["half"]}, {"anime", "household"})
-        self.assertIn('style="--cols: 5"', html)  # Movies
-        self.assertIn('style="--cols: 6"', html)  # TV
-        # How tiers work: full width, grey, bronze, silver and gold, with the real XP.
-        how = html.split('class="dash-tile bdg-cat bdg-how"')[1]
-        for text in ("Not earned", "0 XP", "Bronze", "Tiers 1 and 2", "5 and 10 XP", "Silver", "Tiers 3 and 4",
-                     "20 and 40 XP", "Gold", "Tier 5", "80 XP"):
+        self.assertIn('class="bdg-ms-grid"', html)  # Milestones: the large cards
+        for key, cols in (("movies", 3), ("tv", 3), ("genres", 3), ("household", 3), ("oneoffs", 4)):
+            page = self.client.get(reverse("badges_category", args=[key])).content.decode()
+            self.assertIn(f'style="--cols: {cols}"', page, key)
+        how = self.client.get(reverse("badges_how")).content.decode()
+        for text in ("Bronze", "Silver", "Gold", "Platinum", "Diamond", "<td>400</td>", "<td>200</td>", "50 XP",
+                     "Newcomer", "Legend", "Levels 91-100", "48,708"):
             self.assertIn(text, how)
 
     def test_progress_bars_use_the_category_colour_lightened(self):
@@ -47141,7 +47188,8 @@ class StatsMockup12Tests(TestCase):
     def test_latest_badges_come_newest_first_and_pins_stay(self):
         from tracker import badges as _badges
 
-        keys = list(_badges.BADGE_BY_KEY)[:3]
+        # Milestones show tier names ("Feature"), so take three plain badges.
+        keys = [k for k, b in _badges.BADGE_BY_KEY.items() if not b.milestone][:3]
         ProfileBadgeTier.objects.create(profile=self.profile, badge_key=keys[0], tier=1, xp=1, earned_at=self.now - timedelta(days=5))
         ProfileBadgeTier.objects.create(profile=self.profile, badge_key=keys[1], tier=1, xp=1, earned_at=self.now - timedelta(days=1))
         ProfileBadgeTier.objects.create(profile=self.profile, badge_key=keys[1], tier=2, xp=1, earned_at=self.now)
