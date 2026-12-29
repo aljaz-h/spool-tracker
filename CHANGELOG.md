@@ -12,6 +12,14 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.213.1] - 2026-12-29
+
+### Changed
+- The blur behind the top bar now shows even when the computer is set to
+  reduce transparency (on Windows: Transparency effects off), the same way
+  the Animations switch wins over the system's reduced motion. Before, that
+  setting turned the bar into a solid band.
+
 ## [0.213.0] - 2026-12-28
 
 ### Added

@@ -3166,8 +3166,8 @@ class TopVeilBrowserTests(_BrowserCase):
     """0.213.0 (navbar-blur-prompt.md): the top bar never turns solid; a soft blur behind it comes in with
     the scroll (eased, over 260px on pages with a big picture, 64px elsewhere) and goes the same way.
     The opacity sits on each layer, never on the parent; a row pinned under the bar makes the layer
-    taller and sits above it; clicks go through; no blur -> a stronger tint; reduced transparency ->
-    the solid page colour; short screens -> no layer."""
+    taller and sits above it; clicks go through; no blur -> a stronger tint; the system's reduced
+    transparency is ignored (0.213.1); short screens -> no layer."""
 
     def setUp(self):
         self.user = User.objects.create_user("browser", password="pass12345")
@@ -3184,9 +3184,9 @@ class TopVeilBrowserTests(_BrowserCase):
                 pinned: parseFloat(v.style.getPropertyValue('--veil-pinned') || '0')}; }"""
 
     def _veil_page(self, **kw):
-        # The test browser follows this machine's own Windows setting; with
-        # "Transparency effects" off it reports reduced transparency, which
-        # has its own test below. Here the plain case is set explicitly.
+        # The test browser follows this machine's own Windows setting ("Transparency
+        # effects"); set the plain case explicitly so the result never depends on it.
+        # (0.213.1: the setting is ignored anyway, see the test below.)
         page = self._page(**kw)
         cdp = page.context.new_cdp_session(page)
         cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-transparency", "value": "no-preference"}]})
@@ -3258,22 +3258,26 @@ class TopVeilBrowserTests(_BrowserCase):
         s = page.evaluate(self._STATE)
         self.assertEqual(s["height"], s["bar"] + 82)
 
-    def test_reduced_transparency_and_short_screens(self):
+    def test_the_system_reduce_transparency_is_ignored_and_short_screens(self):
+        # 0.213.1: like reduced motion, the system's "reduce transparency" (Windows:
+        # Transparency effects off) no longer turns the bar solid - the blur shows as usual.
         page = self._page(width=1440)
         cdp = page.context.new_cdp_session(page)
         cdp.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-transparency", "value": "reduce"}]})
         page.goto(f"{self.live_server_url}/history/", wait_until="networkidle")
+        self.assertTrue(page.evaluate("() => matchMedia('(prefers-reduced-transparency: reduce)').matches"))
         self._long(page)
         s = self._at(page, 300)
-        self.assertEqual(s["shown"][:-1], ["none"] * 2)
-        self.assertEqual(s["tint"], "rgb(17, 17, 18)")
-        self.assertEqual(s["layers"][-1], "1")
-        self.assertEqual(s["height"], s["bar"])
-        # A page with a big picture: solid only once the hero has gone up under the bar, as before.
+        self.assertEqual(s["shown"], ["block"] * 3)
+        self.assertEqual(s["layers"], ["1"] * 3)
+        self.assertEqual(s["tint"], "rgba(17, 17, 18, 0.72)")
+        self.assertEqual(s["height"], s["bar"] + 82)
+        self.assertNotEqual(page.locator(".top-veil > i").first.evaluate("e => getComputedStyle(e).backdropFilter"), "none")
         page.goto(f"{self.live_server_url}/titles/{self.show.pk}/", wait_until="networkidle")
         self._long(page)
-        self.assertEqual(self._at(page, 70)["layers"][-1], "0")
-        self.assertEqual(self._at(page, 3000)["layers"][-1], "1")
+        s = self._at(page, 130)
+        self.assertAlmostEqual(s["p"], 0.5, places=2)
+        self.assertEqual(s["shown"], ["block"] * 3)
         page.close()
         page = self._page(width=900, height=480)
         page.goto(f"{self.live_server_url}/history/", wait_until="networkidle")

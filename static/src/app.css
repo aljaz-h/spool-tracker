@@ -4966,27 +4966,9 @@ body:has([data-hero-mark]) .app-header {
     background: rgb(var(--scrim-rgb) / 0.92);
   }
 }
-/* "Reduce transparency" in the system (on Windows: Transparency effects
-   off): no blur, no soft edge; the bar takes the solid page colour as
-   before 0.213.0, once the hero has scrolled up under it (.is-solid, set
-   by base.html's script; at once on pages without a hero). */
-@media (prefers-reduced-transparency: reduce) {
-  .top-veil {
-    height: calc(var(--veil-bar, 4rem) + var(--veil-pinned, 0px));
-  }
-  .top-veil > i:not(:nth-child(3)) {
-    display: none;
-  }
-  .top-veil > i:nth-child(3) {
-    background: var(--color-base-100);
-    opacity: 0;
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
-  .top-veil.is-solid > i:nth-child(3) {
-    opacity: 1;
-  }
-}
+/* The system's "reduce transparency" (on Windows: Transparency effects
+   off) is not followed (0.213.1, as with reduced motion): the blur
+   always shows. */
 .app-header-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
