@@ -106,9 +106,6 @@
         veil.style.setProperty('--veil-bar', bar + 'px');
         veil.style.setProperty('--veil-pinned', Math.max(0, Math.round(pinned)) + 'px');
         veil.classList.toggle('is-off', p === 0);
-        // With "reduce transparency" the bar is solid as before 0.213.0: once the hero has scrolled
-        // up under it, at once on pages without one.
-        veil.classList.toggle('is-solid', !mark || mark.parentElement.getBoundingClientRect().bottom <= bar);
       }
       function schedule() { if (!queued) { queued = true; requestAnimationFrame(update); } }
       window.addEventListener('scroll', schedule, { passive: true });
