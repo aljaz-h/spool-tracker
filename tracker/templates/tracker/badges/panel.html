@@ -1,0 +1,54 @@
+{% load badges_ui icons %}{# The right side: one category's badges. Swapped on its own when the category or the sort changes. #}
+<section id="bdg-panel" class="dash-tile bdg-panel" aria-labelledby="bdg-cat-title">
+  <div class="bdg-panel-head">
+    <div class="min-w-0 flex-1">
+      <h2 id="bdg-cat-title" class="bdg-cat-name">{{ group.category.name }}</h2>
+      <p class="text-ink-dim">{{ group.category.blurb }}</p>
+    </div>
+    {% if category != "milestones" %}
+      <form class="flex-none" hx-get="{{ sort_url }}" hx-target="#bdg-panel" hx-swap="outerHTML" hx-push-url="true" hx-trigger="change">
+        {% if not is_self %}<input type="hidden" name="profile" value="{{ target.pk }}">{% endif %}
+        <select data-dd="pill" data-dd-label="Sort" name="sort" aria-label="Sort badges">
+          {% for s in sorts %}<option value="{{ s.key }}"{% if s.active %} selected{% endif %}>{{ s.label }}</option>{% endfor %}
+        </select>
+      </form>
+    {% endif %}
+  </div>
+  {% if category == "milestones" %}
+    <div class="bdg-ms-grid">
+      {% for c in group.visible %}
+        <button type="button" class="bdg-ms" hx-get="{% url 'badge_detail' c.key %}{% if not is_self %}?profile={{ target.pk }}{% endif %}" hx-target="#badge-modal-content" hx-swap="innerHTML" onclick="badge_modal.showModal()">
+          {% badge_icon c "xl" %}
+          <span class="bdg-ms-name">{{ c.tier_name }}</span>
+          <span class="bdg-ms-sub">{{ c.badge_name }}, {% if c.tiers_done %}tier {{ c.tiers_done }} of {{ c.tier_total }}{% else %}not earned yet{% endif %}</span>
+          <span class="bdg-ms-row">
+            <span class="bdg-ms-count tabular-nums">{{ c.count_text }}</span>
+            <span class="bdg-bar"><span style="width: {{ c.tier_percent }}%; background: {{ c|badge_bar_color }}"></span></span>
+            {% if c.next_tier %}{% tier_icon c.key "milestones" c.next_tier "xs" %}{% endif %}
+          </span>
+          <span class="bdg-ms-go tabular-nums">{% if c.complete %}All tiers done{% else %}{{ c.to_go_text }} to go{% endif %}</span>
+          <span class="sr-only">{% if c.next_name %}Next: {{ c.next_name }}{% endif %}</span>
+        </button>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="bdg-grid" style="--cols: {{ group.cols }}">
+      {% for c in group.visible %}
+        <button type="button" class="bdg-card" hx-get="{% url 'badge_detail' c.key %}{% if not is_self %}?profile={{ target.pk }}{% endif %}" hx-target="#badge-modal-content" hx-swap="innerHTML" onclick="badge_modal.showModal()">
+          {% badge_icon c "md" %}
+          <span class="bdg-card-name">{{ c.name }}</span>
+          <span class="bdg-card-desc">{% if c.masked %}Keep watching{% else %}{{ c.description }}{% endif %}</span>
+          {% if c.one_off %}
+            <span class="bdg-card-note">{% if c.masked %}&nbsp;{% elif c.tiers_done %}{% if c.earned_on %}Earned {{ c.earned_on|date:"M j, Y" }}{% else %}Earned{% endif %}{% elif c.target > 1 %}<b class="tabular-nums">{{ c.count|floatformat:"0g" }}</b> of {{ c.target|floatformat:"0g" }}{% else %}Not yet{% endif %}</span>
+          {% else %}
+            <span class="bdg-bar"><span style="width: {{ c.tier_percent }}%; background: {{ c|badge_bar_color }}"></span></span>
+            <span class="bdg-card-count tabular-nums">{% if c.complete %}{{ c.count_text }}{% else %}<b>{{ c.count_text }}</b> of {{ c.target_text }}{% endif %}</span>
+            <span class="bdg-card-note">{% if c.complete %}All tiers done{% else %}Tier {{ c.next_tier }} next{% endif %}</span>
+          {% endif %}
+          <span class="sr-only">{% if c.masked %}Hidden until earned{% else %}{{ c.tiers_done }} of {{ c.tier_total }} tiers{% endif %}</span>
+        </button>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+{% if oob_nav %}{% include "tracker/badges/nav.html" %}{% endif %}

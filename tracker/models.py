@@ -216,6 +216,12 @@ class Profile(models.Model):
     badges_to_feed = models.BooleanField(default=False)
     # Up to badges.pin_limit(level) badge keys, in the order shown.
     pinned_badges = models.JSONField(default=list, blank=True)
+    # 0.214.0: the one-time "Badges now go up to tier 10..." message on the
+    # badges page has been closed.
+    # The one-time "Badges now go up to tier 10" message (0.214.0): profiles
+    # from before then were given False (migration 0105), so they see it once;
+    # a profile made since has nothing to be told.
+    badges_notice_closed = models.BooleanField(default=True)
     # DoesTheDogDie topic ids this person wants first in content warnings.
     # Private: only this person sees them (never household pages, the API,
     # logs or share pages); kept in their own backup.
@@ -599,6 +605,25 @@ class Title(models.Model):
     # release sync has seen on TMDB - a higher one there is a new season
     # (season_alerts.py). Null until the first sync, which only records it.
     known_season = models.PositiveSmallIntegerField(null=True, blank=True)
+    # 0.214.0: everything the badges count, filled in by the background task
+    # tasks.fill_title_details (title_details.py) in one TMDB request per
+    # title. country/studio above keep only the first of these (Wrapped and
+    # the API use them). countries: movie production countries, or a show's
+    # origin countries, as names. studios: production companies.
+    countries = models.JSONField(default=list, blank=True)
+    studios = models.JSONField(default=list, blank=True)
+    original_language = models.CharField(max_length=16, blank=True, default="")
+    # Movies: TMDB's belongs_to_collection (TmdbCollection holds its movies).
+    collection_tmdb_id = models.PositiveIntegerField(null=True, blank=True)
+    collection_name = models.CharField(max_length=255, blank=True, default="")
+    # Movie: release date. Show: first air date.
+    release_date = models.DateField(null=True, blank=True)
+    # Shows: TMDB's status ("Returning Series", "Ended", ...).
+    show_status = models.CharField(max_length=40, blank=True, default="")
+    # When the task last looked this title up, and whether TMDB had it
+    # (False: nothing there, tried again after 30 days). Null: never.
+    details_checked_at = models.DateTimeField(null=True, blank=True)
+    details_found = models.BooleanField(null=True, blank=True)
 
     class Meta:
         ordering = ["name", "year"]
@@ -899,6 +924,11 @@ class WatchEvent(models.Model):
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(10)]
     )
     source = models.CharField(max_length=20, choices=Source.choices, blank=True, default="")
+    # 0.214.0: a date-only import (no source, or MyAnimeList, at exactly
+    # midnight in the server's time zone) - the time of day is not known, so
+    # the time-of-day badges skip it. Set by the imports, and once for old
+    # plays by title_details.flag_time_unknown.
+    time_unknown = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["-watched_at"]
@@ -2046,19 +2076,60 @@ class ProfileBadgeTier(models.Model):
 
 class ProfileLevelUp(models.Model):
     """The moment a profile reached a level (Household activity shows it).
-    shown is whether the level-up popup has been shown."""
+    shown is whether the level-up popup has been shown. scale: 1 for the ten
+    levels before 0.214.0, 2 for the hundred since - the same number means a
+    different level on each, so an old level-up keeps its own number and
+    rank_name (the rank it had then) and never blocks a new one."""
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="level_ups")
     level = models.PositiveSmallIntegerField()
     xp_total = models.PositiveIntegerField()
     reached_at = models.DateTimeField(auto_now_add=True)
     shown = models.BooleanField(default=False)
+    scale = models.PositiveSmallIntegerField(default=2)  # rows from before 0.214.0 were given 1 (migration 0105)
+    rank_name = models.CharField(max_length=30, blank=True, default="")
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["profile", "level"], name="unique_profile_level_up")]
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "level", "scale"], name="unique_profile_level_up_scale")
+        ]
 
     def __str__(self):
         return f"{self.profile}: level {self.level}"
+
+
+class TitleSeason(models.Model):
+    """0.214.0: one season of a show as TMDB lists it (specials left out),
+    saved by the title-details task from the show's own details - one
+    request per show, never per season. aired_count: episodes out so far
+    (all of them for a season already over; for the one airing now, up to
+    TMDB's last_episode_to_air; 0 for one still to come)."""
+
+    title = models.ForeignKey(Title, on_delete=models.CASCADE, related_name="tmdb_seasons")
+    season = models.PositiveSmallIntegerField()
+    episode_count = models.PositiveSmallIntegerField(default=0)
+    aired_count = models.PositiveSmallIntegerField(default=0)
+    air_date = models.DateField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["title", "season"], name="unique_title_season")]
+
+    def __str__(self):
+        return f"{self.title} S{self.season}"
+
+
+class TmdbCollection(models.Model):
+    """0.214.0: a TMDB movie collection ("The Lord of the Rings Collection")
+    with the TMDB ids of its movies already out - what "Full set" compares a
+    profile's movies with. Saved once, refreshed every 30 days."""
+
+    tmdb_id = models.PositiveIntegerField(unique=True)
+    name = models.CharField(max_length=255, blank=True, default="")
+    released_movie_ids = models.JSONField(default=list, blank=True)
+    refreshed_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return self.name or f"Collection {self.tmdb_id}"
 
 
 class ImportSession(models.Model):

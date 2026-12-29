@@ -1,0 +1,32 @@
+{% load icons badges_ui %}{# The "How it works" popup. context: how (badge_views.how_it_works) #}
+<div class="bdg-pop">
+  <form method="dialog" class="bdg-pop-close">
+    <button class="btn btn-sm btn-circle btn-ghost min-h-11 min-w-11" aria-label="Close" autofocus>{% icon "x" "w-4 h-4" %}</button>
+  </form>
+  <h2 id="badge-modal-title" class="bdg-pop-title">How it works</h2>
+  <p class="bdg-pop-line">Badges are earned from what you watch. Each badge has up to ten tiers, and every tier adds XP. XP moves your level, from 1 to 100.</p>
+
+  <h3 class="bdg-how-h">Tiers</h3>
+  <ol class="bdg-how-rims">
+    {% for r in how.rims %}
+      <li>{% tier_medal r.tier %}<span class="font-semibold">{{ r.name }}</span><span class="text-sm text-ink-dim">{{ r.tiers }}</span></li>
+    {% endfor %}
+  </ol>
+
+  <h3 class="bdg-how-h">XP per tier</h3>
+  <table class="bdg-how-table tabular-nums">
+    <thead><tr><th scope="col">Tier</th><th scope="col">XP</th><th scope="col">Genres</th></tr></thead>
+    <tbody>{% for t in how.tier_xp %}<tr><td>{{ t.tier }}</td><td>{{ t.xp }}</td><td>{{ t.genre }}</td></tr>{% endfor %}</tbody>
+  </table>
+  <p class="text-sm text-ink-dim mt-2">Genre badges give half, rounded up. A one-off gives {{ how.one_off_xp }} XP. A tier fewer than a quarter of the household holds gives half as much again.</p>
+
+  <h3 class="bdg-how-h">Ranks</h3>
+  <ol class="bdg-how-ranks">
+    {% for r in how.ranks %}
+      <li>{% level_medal r.level "sm" %}<span class="min-w-0"><span class="block font-semibold">{{ r.name }}</span><span class="block text-sm text-ink-dim tabular-nums">{{ r.levels }}, from {{ r.floor }} XP</span></span></li>
+    {% endfor %}
+  </ol>
+
+  <h3 class="bdg-how-h">In all</h3>
+  <p class="text-ink-dim tabular-nums">{{ how.total_badges }} badges ({{ how.tiered_badges }} with tiers, {{ how.one_offs }} one-offs), {{ how.total_tiers }} tiers, {{ how.total_xp }} XP before rare bonuses. Level 100 is at {{ how.top_xp }} XP.</p>
+</div>

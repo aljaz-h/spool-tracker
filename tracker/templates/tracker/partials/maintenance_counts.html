@@ -2,3 +2,5 @@
 {% for key, n in counts.items %}
   <span id="set-mcount-{{ key }}" hx-swap-oob="true" class="set-mcount">{% if n %}{{ n }} title{{ n|pluralize }} missing{% else %}{% include "tracker/partials/status_badge.html" with kind="on" label="None missing" %}{% endif %}</span>
 {% endfor %}
+{# 0.214.0: the title-details fill (title_details.progress) - it runs by itself, so only where it stands. #}
+<span id="set-mdetails" hx-swap-oob="true" class="set-mcount">{% if details.left %}{{ details.done }} of {{ details.total }} done{% if details.running %}, running{% else %}, {{ details.left }} to go{% endif %}{% else %}{% include "tracker/partials/status_badge.html" with kind="on" label="All done" %}{% endif %}</span>

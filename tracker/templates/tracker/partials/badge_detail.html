@@ -1,57 +1,72 @@
 {% load ui icons badges_ui %}
-{# Badge detail popup. context: d (badges.badge_detail), target, is_self, can_pin, pinned, pins_free, pin_limit #}
-<div class="relative">
-  <form method="dialog" class="absolute right-0 top-0">
-    <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close" autofocus>{% icon "x" "w-4 h-4" %}</button>
+{# Badge detail popup (mockup 59). context: d (badges.badge_detail), target, is_self, can_pin, pinned, pins_free, pin_limit #}
+<div class="bdg-pop">
+  <form method="dialog" class="bdg-pop-close">
+    <button class="btn btn-sm btn-circle btn-ghost min-h-11 min-w-11" aria-label="Close" autofocus>{% icon "x" "w-4 h-4" %}</button>
   </form>
-  <div class="flex flex-col items-center text-center pt-2">
+  <div class="bdg-pop-head">
     {% badge_icon d.card "lg" %}
-    <h2 id="badge-modal-title" class="mt-4 text-3xl font-bold">{{ d.card.name }}</h2>
-    {% if d.card.masked %}
-      <p class="mt-2 text-sm text-ink-dim">Keep watching. This badge&rsquo;s name and goal stay secret until you earn it.</p>
-    {% else %}
-      <p class="mt-2 text-sm text-ink-dim inline-flex items-center gap-2">{% category_medal d.category.key %}{{ d.category.name }}, tier {{ d.card.tiers_done }} of {{ d.card.tier_total }}, {{ d.card.xp_earned }} XP earned</p>
-      <p class="mt-2 text-[15px] text-ink-dim max-w-sm">{{ d.card.description }}</p>
-    {% endif %}
+    <div class="min-w-0">
+      <h2 id="badge-modal-title" class="bdg-pop-title">{% if d.badge.milestone and d.card.tiers_done %}{{ d.card.tier_name }}{% else %}{{ d.card.name }}{% endif %}</h2>
+      {% if d.card.masked %}
+        <p class="text-ink-dim">Keep watching</p>
+      {% elif d.badge.one_off %}
+        <p class="text-ink-dim">{{ d.category.name }}{% if d.card.tiers_done %}, earned{% if d.card.earned_on %} {{ d.card.earned_on|date:"M j, Y" }}{% endif %}{% endif %}</p>
+      {% else %}
+        <p class="text-ink-dim">{% if d.badge.milestone %}{{ d.badge.name }}{% else %}{{ d.category.name }}{% endif %}, {% if d.card.tiers_done %}tier {{ d.card.tiers_done }} of {{ d.card.tier_total }}{% else %}no tier yet{% endif %}</p>
+      {% endif %}
+    </div>
   </div>
 
   {% if not d.card.masked %}
-    <div class="mt-6">{% include "tracker/badges/progress_block.html" with b=d.block %}</div>
+    <p class="bdg-pop-line">{% if d.badge.one_off %}{{ d.badge.description }}{% else %}{{ d.badge.description }}: <b class="tabular-nums">{{ d.card.count_text }}</b>{% endif %}</p>
+    {% if not d.badge.one_off or d.card.target and d.card.target > 1 %}
+      <div class="bdg-pop-bar">
+        <span class="bdg-bar"><span style="width: {{ d.card.tier_percent }}%; background: {% if d.badge.milestone %}{{ d.card.next_tier|default:d.card.tiers_done|milestone_color }}{% else %}{{ d.card|badge_bar_color }}{% endif %}"></span></span>
+        {% if d.card.next_tier and not d.badge.one_off %}{% tier_icon d.badge.key d.badge.category d.card.next_tier "xs" %}{% endif %}
+      </div>
+      {% if d.to_go_line %}<p class="bdg-pop-go tabular-nums">{{ d.to_go_line }}{% if d.next_xp %}, +{{ d.next_xp }} XP{% endif %}</p>{% endif %}
+    {% endif %}
 
-    <ol class="mt-4 list-none flex flex-col gap-1" aria-label="Tiers">
-      {% for row in d.ladder %}
-        <li class="flex items-center gap-3.5 py-3">
-          {% if row.earned %}<span class="tier-mark is-done" aria-hidden="true">{% icon "check" "w-4 h-4" %}</span>
-          {% else %}<span class="tier-mark{% if row.locked %} is-locked{% endif %}" aria-hidden="true">{{ row.tier }}</span>{% endif %}
-          <div class="min-w-0 flex-1">
-            <div class="text-[15px] font-semibold{% if row.locked %} text-ink-dim{% endif %}">{{ row.goal }}</div>
-            <div class="text-[13px] text-ink-dim">{% if row.earned %}Earned{% if row.earned_at %} {{ row.earned_at|date:"M j" }}{% endif %}{% elif row.current %}{{ d.progress_label }}{% else %}Locked{% endif %}</div>
-          </div>
-          <span class="tabular-nums text-sm {% if row.earned %}text-success{% else %}text-ink-dim{% endif %}">+{{ row.xp }} XP</span>
-        </li>
-      {% endfor %}
-    </ol>
+    {% if not d.badge.one_off %}
+      <ol class="bdg-tiers" aria-label="Tiers">
+        {% for row in d.ladder %}
+          <li class="bdg-tier{% if row.current %} is-current{% endif %}{% if row.locked %} is-dim{% endif %}"{% if row.current %} aria-current="true"{% endif %}>
+            {% tier_icon d.badge.key d.badge.category row.tier "sm" %}
+            <span class="bdg-tier-name">{{ row.name }}</span>
+            <span class="bdg-tier-goal tabular-nums">{{ row.goal }}</span>
+            <span class="sr-only">{% if row.earned %}Earned{% if row.earned_at %} {{ row.earned_at|date:"M j, Y" }}{% endif %}{% else %}Not reached{% endif %}, {{ row.xp }} XP</span>
+          </li>
+        {% endfor %}
+      </ol>
+    {% endif %}
 
-    <section class="mt-6" aria-label="Household">
+    {% if can_pin %}
+      <div class="bdg-pop-pin">
+        <form hx-post="{% url 'badge_pin' d.badge.key %}" hx-target="#badge-modal-content" hx-swap="innerHTML">
+          {% csrf_token %}
+          <input type="hidden" name="pinned" value="{% if pinned %}0{% else %}1{% endif %}">
+          <button type="submit" class="btn btn-soft min-h-11"{% if not pinned and not pins_free %} disabled{% endif %}>{% if pinned %}Unpin from profile{% else %}Pin to profile{% endif %}</button>
+        </form>
+        <span class="text-sm text-ink-dim">{{ pins_free }} of {{ pin_limit }} pin{{ pin_limit|pluralize }} free</span>
+      </div>
+    {% endif %}
+
+    {% if d.card.tiers_done and not d.badge.one_off %}
+      {% for row in d.ladder %}{% if row.current and row.earned_at %}<p class="text-sm text-ink-dim mt-4">Tier {{ row.tier }} earned {{ row.earned_at|date:"M j, Y" }}</p>{% endif %}{% endfor %}
+    {% endif %}
+
+    <section class="bdg-pop-household" aria-label="Household">
       <h3 class="text-[13px] text-ink-dim">Household, {{ d.household_text }}</h3>
       {% if d.members %}
         <div class="mt-3 flex flex-wrap gap-2">
           {% for m in d.members %}
-            <span class="fchip !cursor-default"><span class="fchip-dot" style="background: {{ m.profile.avatar_tone }}" aria-hidden="true"></span>{{ m.profile.display_name }} <span class="tabular-nums text-[12.5px] text-ink-dim">Tier {{ m.tier }}</span></span>
+            <span class="fchip !cursor-default"><span class="fchip-dot" style="background: {{ m.profile.avatar_tone }}" aria-hidden="true"></span>{{ m.profile.display_name }} <span class="tabular-nums text-[12.5px] text-ink-dim">{% if d.badge.one_off %}Earned{% elif d.badge.milestone %}{{ m.tier_name }}{% else %}Tier {{ m.tier }}{% endif %}</span></span>
           {% endfor %}
         </div>
       {% endif %}
     </section>
-  {% endif %}
-
-  {% if can_pin %}
-    <div class="mt-6 flex items-center justify-between gap-3">
-      <form hx-post="{% url 'badge_pin' d.badge.key %}" hx-target="#badge-modal-content" hx-swap="innerHTML">
-        {% csrf_token %}
-        <input type="hidden" name="pinned" value="{% if pinned %}0{% else %}1{% endif %}">
-        <button type="submit" class="btn btn-soft min-h-11"{% if not pinned and not pins_free %} disabled{% endif %}>{% if pinned %}Unpin from profile{% else %}Pin to profile{% endif %}</button>
-      </form>
-      <span class="text-sm text-ink-dim">{{ pins_free }} of {{ pin_limit }} pin{{ pin_limit|pluralize }} free</span>
-    </div>
+  {% else %}
+    <p class="bdg-pop-line">This one stays secret until you earn it.</p>
   {% endif %}
 </div>

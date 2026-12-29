@@ -12,6 +12,43 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.214.0] - 2026-12-29
+
+### Added
+- Badges go up to tier 10 and levels up to 100. 81 badges in ten
+  categories: 69 with tiers (Milestones, Movies, TV shows, Anime, People,
+  Genres, Discovery, Habits, Household) and 12 one-offs, five of them
+  hidden until you earn them. XP per tier is 5, 10, 20, 40, 80, 120, 170,
+  230, 300 and 400 (half for genre badges, 50 for a one-off); the rare
+  bonus stays. Rims go bronze, silver, gold, platinum, diamond.
+- 100 levels in ten ranks (Newcomer to Legend); you can pin your rank
+  number + 2 badges, up to 10. The level medal takes the rank's colour.
+- The six Milestones (Member, Screen time, Projectionist, Credits roll,
+  Streak keeper, Globetrotter) get a new name and colour with every tier.
+- A new Badges page (mockup 58): your level and the categories on the
+  left, each category on its own address, Almost there, a Sort menu and a
+  How it works popup. A badge's popup shows all ten tiers (mockup 59). On
+  phones the categories are a sticky row you can swipe and the popup is a
+  bottom sheet.
+- Title details for the badges: every country, studio and director of a
+  title, its original language, its collection and its season totals,
+  filled in by a background task in small batches (after an update, after
+  an import and nightly, below TMDB's limit). Titles TMDB no longer has
+  are skipped and tried again after 30 days. Progress is in Settings,
+  Maintenance.
+
+### Changed
+- Existing badges are recounted once, quietly: no popups, notifications,
+  level-ups or feed posts. Your badges and XP are all kept, and the old
+  29 badges keep their first five goals. A one-time message on the Badges
+  page says so.
+- Level-ups from before keep their rank name in the activity feed.
+- Imported plays with no time of day no longer count for Night owl,
+  Matinee, Early bird, Sunrise to sunset or Midnight reel. Tiers already
+  earned stay.
+- Wrapped, the stats page and the API count every director of a
+  co-directed movie, not only the first.
+
 ## [0.213.1] - 2026-12-29
 
 ### Changed

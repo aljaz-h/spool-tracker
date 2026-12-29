@@ -66,6 +66,7 @@ UPDATE_CHECK_TASK_NAME = "check-for-new-version"
 LOG_RETENTION_TASK_NAME = "prune-old-logs"
 MDBLIST_REFRESH_TASK_NAME = "queue-due-mdblist-refreshes"
 FANART_REFRESH_TASK_NAME = "queue-due-fanart-refreshes"
+TITLE_DETAILS_TASK_NAME = "nightly-title-details"
 WATCHLIST_STALE_TASK_NAME = "generate-watchlist-stale-notifications"
 STREAMING_CHECK_TASK_NAME = "check-streaming-availability"
 ANILIST_TIMES_TASK_NAME = "apply-anilist-air-times"
@@ -369,3 +370,22 @@ def ensure_backup_task(minute=20):
             "enabled": True,
         },
     )
+
+
+def ensure_title_details_task(hour=2, minute=40):
+    """(Re)creates the nightly PeriodicTask that fills in missing title
+    details (0.214.0, title_details.py) - it carries on in batches by itself
+    until nothing is left, so one start a night is enough."""
+    schedule, _ = CrontabSchedule.objects.get_or_create(
+        minute=str(minute), hour=str(hour), day_of_week="*", day_of_month="*", month_of_year="*"
+    )
+    PeriodicTask.objects.update_or_create(
+        name=TITLE_DETAILS_TASK_NAME,
+        defaults={
+            "crontab": schedule,
+            "task": "tracker.tasks.fill_title_details",
+            "args": "[]",
+            "enabled": True,
+        },
+    )
+

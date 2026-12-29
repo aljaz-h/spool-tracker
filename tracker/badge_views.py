@@ -1,21 +1,22 @@
-"""Badges page, badge detail popup and pinning (the engine is tracker/badges.py)."""
+"""Badges page, badge detail popup and pinning (the engine is tracker/badges.py).
+
+0.214.0 (mockups 58 and 59): one category at a time. /badges/ opens on
+Milestones, /badges/category/<key>/ is each of the others, so back, reload and
+links work; switching only swaps the right side (#bdg-panel) over htmx.
+"""
 
 from django.contrib.auth.decorators import login_required
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from . import badges, viewing
+from . import badge_medals, badges, viewing
 from .models import Profile
 
-FILTERS = (
-    ("all", "All"),
-    ("earned", "Earned"),
-    ("progress", "In progress"),
-    ("complete", "Completed"),
-    ("locked", "Not earned"),
-)
 SORTS = (("progress", "Progress"), ("rarity", "Rarity"), ("name", "Name"))
+DEFAULT_CATEGORY = "milestones"
+NOTICE = "Badges now go up to tier 10 and levels up to 100. Your badges and XP are all still here."
 
 
 def _me(request):
@@ -36,19 +37,6 @@ def _target(request, me):
     return me
 
 
-def _matches(card, flt):
-    done = card["tiers_done"]
-    if flt == "earned":
-        return done > 0
-    if flt == "progress":
-        return not card["complete"] and card["count"] > 0
-    if flt == "complete":
-        return card["complete"]
-    if flt == "locked":
-        return done == 0
-    return True
-
-
 def _sort_key(sort):
     if sort == "name":
         return lambda c: c["name"].lower()
@@ -56,7 +44,8 @@ def _sort_key(sort):
         # The rarest tier held first; badges with nothing earned last.
         return lambda c: (c["rarest_holders"] is None, c["rarest_holders"] or 0, c["name"].lower())
     # Furthest along first: tiers done, then progress toward the next one.
-    return lambda c: (-c["tiers_done"], -c["percent"], c["name"].lower())
+    # A hidden one-off stays last whatever the order.
+    return lambda c: (c["masked"], -c["tiers_done"], -c["percent"], c["name"].lower())
 
 
 def _join(items):
@@ -65,120 +54,137 @@ def _join(items):
 
 
 def _rims():
-    """How tiers work: the grey rim, then one row per metal with the tiers it
-    covers and their real XP (badges.TIER_XP, badge_medals.TIER_RIMS)."""
-    from . import badge_medals
-
-    rows = [{"tier": 0, "name": "Not earned", "tiers": "Grey until tier 1", "xp": "0 XP"}]
-    for name, colour in (("Bronze", badge_medals.BRONZE), ("Silver", badge_medals.SILVER), ("Gold", badge_medals.GOLD)):
-        tiers = [t for t in range(1, badges.TIER_COUNT + 1) if badge_medals.TIER_RIMS[min(t, 5)] == colour]
-        if not tiers:
-            continue
+    """How it works: one row per metal, the tiers it covers and their XP."""
+    rows = []
+    for name, colour in badge_medals.RIM_NAMES:
+        tiers = [t for t in range(1, badges.MAX_TIERS + 1) if badge_medals.TIER_RIMS[t] == colour]
         rows.append({
             "tier": tiers[-1],
             "name": name,
-            "tiers": f"Tier{'s' if len(tiers) > 1 else ''} {_join(tiers)}",
-            "xp": f"{_join(badges.TIER_XP[t - 1] for t in tiers)} XP",
+            "tiers": f"Tiers {_join(tiers)}",
+            "xp": f"{_join(f'{badges.TIER_XP[t - 1]:,}' for t in tiers)} XP",
         })
     return rows
 
 
-# The page's order (mockup 13b): Anime and Household share a row.
-PAGE_ORDER = ("movies", "tv", "anime", "household", "habits", "unique")
+def _columns(n):
+    """3 or 4 cards a row, whichever leaves the fewest gaps (4 on a tie)."""
+    return min((4, 3), key=lambda cols: (-n) % cols)
 
 
-def _lay_out(groups):
-    """Mockup 13b's order, and which tiles go half width: two neighbours of
-    four badges or fewer share a row (whatever the filter left), any other
-    tile spans the page, so the grid never leaves a hole."""
-    groups = sorted(groups, key=lambda g: PAGE_ORDER.index(g["category"].key) if g["category"].key in PAGE_ORDER else 99)
-    i = 0
-    while i < len(groups):
-        g = groups[i]
-        g["half"] = False
-        nxt = groups[i + 1] if i + 1 < len(groups) else None
-        if nxt is not None and len(g["visible"]) <= 4 and len(nxt["visible"]) <= 4:
-            g["half"] = nxt["half"] = True
-            i += 2
+def almost_there(cards, limit=3):
+    """The badges closest to their next tier, at most one per category (the
+    same on every category's page)."""
+    open_cards = [c for c in cards if not c["masked"] and not c["complete"] and c["count"] > 0 and c["target"]]
+    open_cards.sort(key=lambda c: (-c["count"] / c["target"], c["name"].lower()))
+    picked, seen = [], set()
+    for c in open_cards:
+        if c["category"] in seen:
             continue
-        i += 1
-    return groups
+        seen.add(c["category"])
+        picked.append(c)
+        if len(picked) == limit:
+            break
+    return picked
 
 
-def _add_page_extras(data):
-    """What the redesigned page (mockup 13) draws besides the cards, all from
-    profile_cards: "Almost there" (the four badges closest to their next tier),
-    the level bars (one per level, taller as they go, the current one filled
-    to its percent), each category's share of tiers and the first-badge hint."""
-    cards = [c for g in data["categories"] for c in g["cards"]]
-    open_cards = [c for c in cards if not c["masked"] and not c["complete"] and c["count"] > 0]
-    data["almost"] = sorted(open_cards, key=lambda c: (-c["percent"], c["name"].lower()))[:4]
-    for c in data["almost"]:
-        c["next_tier"] = c["tiers_done"] + 1
-    names = {c.key: c.name for c in badges.CATEGORIES}
-    for c in cards:
-        c["category_name"] = names.get(c["category"], "")
-        c["next_tier"] = c["tiers_done"] + 1
-    current = data["level"].level
-    count = len(data["levels"]) or 1
-    for lv in data["levels"]:
-        lv["height"] = round(30 + 70 * (lv["level"] - 1) / max(count - 1, 1))
-        lv["current"] = lv["level"] == current
-    data["level_count"] = len(data["levels"])
-    data["tier_steps"] = [{"tier": i + 1, "xp": xp} for i, xp in enumerate(badges.TIER_XP)]
-    data["rims"] = _rims()
-    for g in data["categories"]:
-        g["pct"] = round(g["tiers_done"] * 100 / g["tiers_total"]) if g["tiers_total"] else 0
-    # Mockup 27 "Your first badge is close": nothing earned yet, but a real
-    # next badge to point at.
-    data["first_badge"] = data["almost"][0] if not data["badges_earned"] and data["almost"] else None
-    if data["first_badge"] is None and not data["badges_earned"]:
-        visible = [c for c in cards if not c["masked"]]
-        data["first_badge"] = min(visible, key=lambda c: (c["target"] or 0, c["name"].lower())) if visible else None
+def how_it_works():
+    """The "How it works" popup's figures."""
+    ranks = [{"rank": i + 1, "name": name, "level": i * badges.LEVELS_PER_RANK + 1,
+              "levels": f"Levels {i * badges.LEVELS_PER_RANK + 1}-{(i + 1) * badges.LEVELS_PER_RANK}",
+              "floor": f"{badges.level_floor(i * badges.LEVELS_PER_RANK + 1):,}"}
+             for i, name in enumerate(badges.RANKS)]
+    total_xp = sum(badges.base_xp(t, b) for b in badges.BADGES for t in range(1, b.tier_count + 1))
+    return {
+        "rims": _rims(),
+        "tier_xp": [{"tier": i + 1, "xp": xp, "genre": badges.base_xp(i + 1, badges.BADGE_BY_KEY["genre_action"])}
+                    for i, xp in enumerate(badges.TIER_XP)],
+        "one_off_xp": badges.ONE_OFF_XP,
+        "ranks": ranks,
+        "top_xp": f"{badges.LEVEL_FLOORS[-1]:,}",
+        "total_xp": f"{total_xp:,}",
+        "total_badges": badges.TOTAL_BADGES,
+        "tiered_badges": len(badges.TIERED),
+        "one_offs": badges.TOTAL_BADGES - len(badges.TIERED),
+        "total_tiers": badges.TOTAL_TIERS,
+    }
 
 
-@login_required
-def badges_page(request):
+def _category_url(key, target, me, sort=None):
+    url = reverse("badges") if key == DEFAULT_CATEGORY else reverse("badges_category", args=[key])
+    params = []
+    if target.pk != me.pk:
+        params.append(f"profile={target.pk}")
+    if sort and sort != "progress":
+        params.append(f"sort={sort}")
+    return url + ("?" + "&".join(params) if params else "")
+
+
+def _page(request, category):
     me = _me(request)
     target = _target(request, me)
-    flt = request.GET.get("filter", "all")
+    if category not in badges.CATEGORY_BY_KEY:
+        raise Http404
     sort = request.GET.get("sort", "progress")
-    if flt not in dict(FILTERS):
-        flt = "all"
     if sort not in dict(SORTS):
         sort = "progress"
     hidden = not badges.visible_to(me, target)
     data = None if hidden else badges.profile_cards(target)
+    group = None
+    nav = []
     if data:
-        _add_page_extras(data)
-        key = _sort_key(sort)
-        for group in data["categories"]:
-            group["visible"] = sorted((c for c in group["cards"] if _matches(c, flt)), key=key)
-        data["categories"] = _lay_out([g for g in data["categories"] if g["visible"]])
-    query_base = f"profile={target.pk}&" if target.pk != me.pk else ""
+        for g in data["categories"]:
+            nav.append({"category": g["category"], "done": g["badges_done"], "total": g["badges_total"],
+                        "url": _category_url(g["category"].key, target, me), "active": g["category"].key == category})
+            if g["category"].key == category:
+                group = g
+        cards = group["cards"]
+        if category != "milestones":
+            cards = sorted(cards, key=_sort_key(sort))
+        group["visible"] = cards
+        group["cols"] = 3 if category == "milestones" else _columns(len(cards))
+        data["almost"] = almost_there(data["cards"])
+    context = {
+        "target": target,
+        "is_self": target.pk == me.pk,
+        "hidden": hidden,
+        "hidden_title": f"{target.display_name} keeps their badges private.",
+        "data": data,
+        "group": group,
+        "category": category,
+        "nav": nav,
+        "sort": sort,
+        "sorts": [{"label": label, "key": key, "active": key == sort} for key, label in SORTS],
+        # The sort form adds profile (a hidden input) and sort itself.
+        "sort_url": _category_url(category, target, target),
+        "household": Profile.objects.order_by("display_name"),
+        "notice": NOTICE if target.pk == me.pk and not me.badges_notice_closed else "",
+        "vh": viewing.header(request, "badges", me, target),
+    }
+    if request.headers.get("HX-Request") and request.headers.get("HX-Target") == "bdg-panel" and data:
+        # Only the right side, plus the category list's highlight.
+        return render(request, "tracker/badges/panel.html", {**context, "oob_nav": True})
+    return render(request, "tracker/badges.html", context)
 
-    def link(**changes):
-        params = {"filter": flt, "sort": sort, **changes}
-        return f"?{query_base}filter={params['filter']}&sort={params['sort']}"
 
-    return render(
-        request,
-        "tracker/badges.html",
-        {
-            "target": target,
-            "is_self": target.pk == me.pk,
-            "hidden": hidden,
-            "hidden_title": f"{target.display_name} keeps their badges private.",
-            "data": data,
-            "filters": [{"label": label, "url": link(filter=key), "active": key == flt} for key, label in FILTERS],
-            # The sort menu carries plain sort names; the page builds the address
-            # itself (CodeQL #26), and the view above still accepts only SORTS.
-            "sorts": [{"label": label, "key": key, "active": key == sort} for key, label in SORTS],
-            "filter": flt,
-            "household": Profile.objects.order_by("display_name"),
-            "vh": viewing.header(request, "badges", me, target),
-        },
-    )
+@login_required
+def badges_page(request):
+    return _page(request, DEFAULT_CATEGORY)
+
+
+@login_required
+def badges_category(request, category):
+    return _page(request, category)
+
+
+@login_required
+@require_POST
+def badges_notice_close(request):
+    me = _me(request)
+    if not me.badges_notice_closed:
+        me.badges_notice_closed = True
+        me.save(update_fields=["badges_notice_closed"])
+    return HttpResponse("")
 
 
 def _detail_response(request, me, target, key):
@@ -186,7 +192,8 @@ def _detail_response(request, me, target, key):
     if detail is None:
         raise Http404
     is_self = target.pk == me.pk
-    pinned = key in (me.pinned_badges or [])
+    real_key = detail["badge"].key
+    pinned = real_key in (me.pinned_badges or [])
     limit = badges.pin_limit(badges.level_info(me.badge_xp).level)
     used = len([k for k in (me.pinned_badges or []) if k in badges.BADGE_BY_KEY])
     return render(
@@ -211,6 +218,12 @@ def badge_detail(request, key):
     if not badges.visible_to(me, target):
         raise Http404
     return _detail_response(request, me, target, key)
+
+
+@login_required
+def badges_how(request):
+    """The "How it works" popup."""
+    return render(request, "tracker/badges/how.html", {"how": how_it_works()})
 
 
 @login_required

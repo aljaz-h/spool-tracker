@@ -28,9 +28,10 @@ def badge_level_name(profile):
 
 @register.simple_tag
 def level_medal(level, size="sm"):
-    """A level's medal: bronze to level 3, silver to 6, gold from 7. With its
-    ribbon only at the large size; small ones (lists, avatars) go without."""
-    level = max(1, min(int(level), len(badges.LEVELS)))
+    """A level's medal: the number on its rank's colour, the rim one metal up
+    every two ranks. With its ribbon only at the large size; small ones
+    (lists, avatars) go without."""
+    level = max(1, min(int(level), badges.MAX_LEVEL))
     medal = badge_medals.level_medal(level, f"Level {level}, {badges.level_name(level)}", size == "lg")
     return format_html('<span class="medal medal-{}">{}</span>', size, medal)
 
@@ -43,7 +44,8 @@ def level_dot(profile, own=False, size=""):
     if profile is None or (not own and not getattr(profile, "show_badges", True)):
         return {"level": ""}
     info = badges.level_info(profile.badge_xp)
-    return {"level": info.level, "name": info.name, "size": size, "svg": badge_medals.level_medal(info.level, "", False)}
+    return {"level": info.level, "name": info.name, "size": size, "digits": len(str(info.level)),
+            "svg": badge_medals.level_dot(info.level)}
 
 
 @register.simple_tag
@@ -66,8 +68,8 @@ def category_medal(category):
 
 @register.simple_tag
 def tier_medal(tier):
-    """How tiers work: a Movies medal at a tier (0 is the grey one)."""
-    return format_html('<span class="bdg bdg-md" aria-hidden="true">{}</span>', badge_medals.badge_medal("projectionist", "movies", tier, False))
+    """How tiers work: a TV medal at a tier (0 is the grey one)."""
+    return format_html('<span class="bdg bdg-md" aria-hidden="true">{}</span>', badge_medals.badge_medal("marathoner", "tv", tier, False))
 
 
 @register.filter
@@ -76,6 +78,8 @@ def badge_bar_color(card):
     while no tier is earned."""
     if not card.get("tiers_done") or card.get("masked"):
         return badge_medals.OFF_GLYPH
+    if card.get("milestone"):  # the colour of the tier it is on (mockup 58)
+        return badge_medals.MILESTONE_COLORS[min(card["tiers_done"], len(badge_medals.MILESTONE_COLORS)) - 1]
     return badge_medals._mix(badge_medals.COLORS[card["category"]], 0.18)
 
 
@@ -94,15 +98,35 @@ def badge_unlocks(context):
         badge = badges.BADGE_BY_KEY.get(row.badge_key)
         if badge is None:
             continue
+        # The medal shows the tier just reached.
         card = badges.badge_card(badge, {badge.key: 0}, {row.tier: row}, {}, 1)
         card["state"] = "earned"
-        card["category"] = badge.category
-        # The medal shows the tier just reached (built from that one row, the
-        # card alone would always say tier 1).
-        card["tiers_done"] = row.tier
-        items.append({"badge": badge, "tier": row.tier, "xp": row.xp, "card": card})
+        # "Bonfire is now Blaze" for a Milestone; "Marathoner, tier 7" for the rest.
+        if badge.milestone and row.tier > 1:
+            line = f"{badges.tier_name(badge, row.tier - 1)} is now {badges.tier_name(badge, row.tier)}"
+        elif badge.milestone:
+            line = f"{badge.name}: {badges.tier_name(badge, row.tier)}"
+        elif badge.one_off:
+            line = badge.name
+        else:
+            line = f"{badge.name}, tier {row.tier}"
+        items.append({"badge": badge, "tier": row.tier, "xp": row.xp, "card": card, "line": line})
     ups = [
-        {"level": lv.level, "name": badges.level_name(lv.level), "xp": lv.xp_total, "pins": badges.pin_limit(lv.level)}
+        {"level": lv.level, "name": badges.level_up_name(lv), "xp": lv.xp_total, "pins": badges.pin_limit(lv.level),
+         "new_pin": badges.pin_limit(lv.level) > badges.pin_limit(lv.level - 1)}
         for lv in levels
     ]
     return {"tiers": items, "levels": ups[-1:]}
+
+@register.simple_tag
+def tier_icon(key, category, tier, size="sm"):
+    """A badge drawn at a given tier (the popup's ladder, a Milestone's next
+    tier at the end of its bar)."""
+    return format_html('<span class="bdg bdg-{}" aria-hidden="true">{}</span>', size,
+                       badge_medals.badge_medal(key, category, int(tier), False))
+
+
+@register.filter
+def milestone_color(tier):
+    """A Milestone tier's colour (its bar and its name)."""
+    return badge_medals.milestone_color(tier or 1)

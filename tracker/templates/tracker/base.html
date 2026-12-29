@@ -698,8 +698,8 @@
   {% if active_profile %}{% include "tracker/partials/search_overlay.html" %}{% endif %}
 
   {# Badge detail popup (opened from the Badges page, a toast or a profile card) and the unlock toasts / level-up popup. #}
-  <dialog id="badge_modal" class="modal" aria-modal="true" aria-labelledby="badge-modal-title">
-    <div class="modal-box bg-base-200 rounded-2xl p-5 sm:p-6 max-w-md">
+  <dialog id="badge_modal" class="modal modal-bottom sm:modal-middle" aria-modal="true" aria-labelledby="badge-modal-title">
+    <div class="modal-box bdg-modal-box bg-base-200 rounded-2xl p-5 sm:p-6">
       <div id="badge-modal-content" aria-live="polite"><div class="py-10 text-center text-ink-dim text-sm">Loading…</div></div>
     </div>
     <form method="dialog" class="modal-backdrop bg-black/70"><button>close</button></form>

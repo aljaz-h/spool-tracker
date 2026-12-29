@@ -1076,15 +1076,19 @@ def ui_kit(request):
             "landing_pages": [(v, "Home" if v == Profile.LandingPage.DASHBOARD else lbl) for v, lbl in Profile.LandingPage.choices],
             "languages": DISCOVER_LANGUAGES,
             "kit_list": WatchList.objects.filter(profile=profile).exclude(name="").order_by("pk").first(),
-            "medal_levels": [{"level": i + 1, "name": n, "floor": f"{f:,}"} for i, (n, f) in enumerate(badges.LEVELS)],
+            # One medal per rank (its first level), and 100 to show three digits fit.
+            "medal_levels": [{"level": i * badges.LEVELS_PER_RANK + 1, "name": n, "floor": f"{f:,}"}
+                             for i, (n, f) in enumerate(badges.LEVELS)]
+            + [{"level": badges.MAX_LEVEL, "name": badges.RANKS[-1], "floor": f"{badges.LEVEL_FLOORS[-1]:,}"}],
             "kit_badges": [
                 {"key": c.key, "name": c.name, "cards": [
-                    {"key": first.key, "category": c.key, "tiers_done": t, "masked": False} for t in range(badges.TIER_COUNT + 1)
+                    {"key": first.key, "category": c.key, "tiers_done": t, "masked": False}
+                    for t in range(first.tier_count + 1)
                 ]}
                 for c in badges.CATEGORIES
                 for first in [next(b for b in badges.BADGES if b.category == c.key)]
             ],
-            "kit_hidden": {"key": "hidden-1", "category": "unique", "tiers_done": 0, "masked": True},
+            "kit_hidden": {"key": "hidden-1", "category": "oneoffs", "tiers_done": 0, "masked": True},
             "tabs": [
                 {"label": "Trending", "url": "#", "active": True}, {"label": "Popular", "url": "#"},
                 {"label": "Top rated", "url": "#"},
@@ -8861,7 +8865,11 @@ def maintenance_counts(request):
         # Same rule as backfill_genres: has a TMDB id but no genres.
         "genres": Title.objects.filter(genres__isnull=True).exclude(no_tmdb).distinct().count(),
     }
-    return render(request, "tracker/partials/maintenance_counts.html", {"counts": counts})
+    from . import title_details
+
+    return render(request, "tracker/partials/maintenance_counts.html", {
+        "counts": counts, "details": title_details.progress(),
+    })
 
 
 # (task, DataLog.Action, is_async, provider) - "is_async" ones make one

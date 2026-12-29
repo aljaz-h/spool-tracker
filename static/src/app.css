@@ -1152,27 +1152,6 @@
   }
   .bdg-back:hover { color: var(--color-base-content); }
   .bdg-head { margin-top: 0; }
-  .bdg-top {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.25rem;
-  }
-  @media (min-width: 1024px) {
-    .bdg-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  }
-  .dash-tile.bdg-level {
-    flex-direction: row;
-    align-items: center;
-    gap: 2rem;
-    padding: 1.75rem 2rem;
-  }
-  .bdg-level-medal { flex: none; }
-  .bdg-level-name {
-    margin: 0.25rem 0 0.875rem;
-    font-size: 2.25rem;
-    font-weight: 700;
-    line-height: 1.1;
-  }
   .bdg-bar {
     display: block;
     height: 5px;
@@ -1188,130 +1167,90 @@
     background: var(--bdg-c, var(--color-primary));
   }
   .bdg-bar-lg { height: 6px; margin: 0; }
-  .dash-tile.bdg-levels { padding: 1.75rem 1.5rem 1.25rem; }
-  .bdg-levels-list {
-    display: grid;
-    grid-template-columns: repeat(10, minmax(0, 1fr));
+  /* 0.214.0 (mockups 58 and 59): the level tile and the categories on the
+     left, Almost there and one category's badges on the right. No divider
+     lines, no gradients, no coloured borders. */
+  .bdg-head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .pill-btn {
+    display: inline-flex;
+    align-items: center;
     gap: 0.5rem;
-    height: 100%;
-  }
-  .bdg-levels-list li {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    min-width: 0;
-  }
-  .bdg-levels-col {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    align-items: center;
-    width: 100%;
-    flex: 1;
-    min-height: 8.5rem;
-    margin-top: 1.75rem; /* room for "You" over a full-height bar */
-  }
-  .bdg-levels-bar {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    width: 100%;
-    border-radius: 0.5rem;
-    background: var(--color-base-300);
-    overflow: hidden;
-  }
-  .is-reached .bdg-levels-bar {
-    background: color-mix(in srgb, var(--color-primary) 48%, var(--color-base-200));
-  }
-  .is-current .bdg-levels-bar {
-    background: var(--color-track);
-  }
-  .is-current .bdg-levels-bar > span {
-    display: block;
-    width: 100%;
-    background: var(--color-primary);
-  }
-  /* Above the current level's bar, outside its column's height, so that bar keeps its step. */
-  .bdg-you {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    margin-bottom: 0.375rem;
-    padding: 0.125rem 0.5rem;
+    padding: 0 1.125rem;
     border-radius: 9999px;
-    background: var(--color-base-content);
-    color: var(--color-base-100);
-    font-size: 0.75rem;
-    font-weight: 700;
-    white-space: nowrap;
+    background: var(--color-base-200);
+    font-weight: 600;
+    cursor: pointer;
   }
-  .bdg-levels-num {
-    margin-top: 0.5rem;
-    font-weight: 700;
+  .pill-btn:hover { background: var(--color-base-300); }
+  .pill-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .bdg-notice {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+    padding: 0.5rem 0.5rem 0.5rem 1.25rem;
+    border-radius: 1rem;
+    background: var(--color-base-200);
   }
-  .bdg-levels-name {
-    max-width: 100%;
-    font-size: 0.75rem;
-    color: var(--color-ink-dim);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .is-current .bdg-levels-num,
-  .is-current .bdg-levels-name { color: var(--color-primary); }
-  /* Mockup 13: every level name in full on a wide screen (a long one may use a
-     little of its neighbours' gap; the names are centred under their bars). */
-  @media (min-width: 1024px) {
-    .bdg-levels-list { gap: 0.25rem; }
-    .bdg-levels-name {
-      max-width: none;
-      overflow: visible;
-      font-size: 0.6875rem;
-      letter-spacing: -0.01em;
-    }
-  }
-  .bdg-stats {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.25rem;
-    margin: 1.25rem 0;
-  }
-  @media (min-width: 1024px) {
-    .bdg-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  }
-  .bdg-stats > .dash-tile { padding: 1.375rem 1.375rem 1.25rem; }
-  .bdg-stat-value {
-    font-size: 2rem;
-    font-weight: 700;
-    line-height: 1.1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .bdg-stat-value span {
-    font-size: 1rem;
-    font-weight: 500;
-    color: var(--color-ink-dim);
-  }
-  .bdg-stat-label { margin-top: 0.375rem; }
-  .bdg-stat-note {
-    font-size: 0.875rem;
-    color: var(--color-ink-dim);
-  }
-  .dash-tile.bdg-almost { margin-bottom: 1.5rem; }
-  /* One equal column per badge across the full width; two on phones. */
-  .bdg-almost-list {
+  .bdg-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 1rem 1.5rem;
-  }
-  @media (min-width: 640px) {
-    .bdg-almost-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    gap: 1.25rem;
   }
   @media (min-width: 1024px) {
-    .bdg-almost-list { grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); }
+    .bdg-layout { grid-template-columns: minmax(0, 17.5rem) minmax(0, 1fr); align-items: start; }
+  }
+  .bdg-side, .bdg-main {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+  }
+  .dash-tile.bdg-level {
+    align-items: center;
+    text-align: center;
+    padding: 1.75rem 1.5rem 1.5rem;
+  }
+  .bdg-level-medal .medal-lg { width: 7.5rem; }
+  .bdg-level-name {
+    margin-top: 0.75rem;
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+  .bdg-level-of, .bdg-level-next { color: var(--color-ink-dim); }
+  .bdg-bar.bdg-bar-level { width: 100%; height: 6px; margin: 1rem 0 0.75rem; }
+  .bdg-bar-level > span { background: var(--color-primary); }
+  .bdg-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .bdg-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    min-height: 3.25rem;
+    padding: 0.375rem 1rem 0.375rem 0.75rem;
+    border-radius: 1rem;
+  }
+  .bdg-nav-item:hover { background: var(--color-base-200); }
+  .bdg-nav-item.is-active { background: var(--color-base-300); font-weight: 600; }
+  .bdg-nav-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .bdg-nav-item .bdg-cat-medal { width: 2.25rem; }
+  .bdg-nav-name { flex: 1; min-width: 0; }
+  .bdg-nav-count { font-size: 0.875rem; color: var(--color-ink-dim); white-space: nowrap; }
+  .dash-tile.bdg-almost { padding: 1.375rem 1.5rem 1.5rem; }
+  .bdg-almost-title { font-weight: 700; margin-bottom: 1rem; }
+  .bdg-almost-list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem 1.5rem;
   }
   .bdg-almost-item {
     display: flex;
@@ -1324,116 +1263,211 @@
     cursor: pointer;
   }
   .bdg-almost-item:hover { background: var(--color-base-300); }
-  .bdg-almost-item .bdg-bar { margin: 0.5rem 0 0.25rem; }
-  .bdg-toolbar {
+  .bdg-almost-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .bdg-almost-item .bdg-bar { margin: 0.5rem 0 0.375rem; }
+  .bdg-almost-item .bdg-sm { width: 3.5rem; }
+  .dash-tile.bdg-panel { padding: 1.5rem 1.5rem 1.5rem; }
+  .bdg-panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .bdg-cat-name {
+    font-size: 1.625rem;
+    font-weight: 700;
+  }
+  /* Milestones: six large cards, three a row. */
+  .bdg-ms-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+  }
+  .bdg-ms {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+    padding: 1.75rem 1.5rem 1.5rem;
+    border-radius: 1.25rem;
+    background: var(--color-base-100);
+    text-align: center;
+    cursor: pointer;
+  }
+  .bdg-ms:hover { background: var(--color-base-300); }
+  .bdg-ms:focus-visible, .bdg-card:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .bdg-xl { width: 7.5rem; }
+  .bdg-xs { width: 1.75rem; }
+  .bdg-ms-name { margin-top: 1rem; font-size: 1.5rem; font-weight: 700; line-height: 1.2; overflow-wrap: break-word; min-width: 0; }
+  .bdg-ms-sub { margin-top: 0.25rem; color: var(--color-ink-dim); }
+  .bdg-ms-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    margin-top: 1.5rem;
+  }
+  .bdg-ms-row .bdg-bar { flex: 1; margin: 0; }
+  .bdg-ms-count { font-weight: 600; white-space: nowrap; }
+  .bdg-ms-go { margin-top: 0.75rem; font-size: 0.9375rem; color: var(--color-ink-dim); }
+  /* The other categories: 3 or 4 a row (whichever leaves fewer gaps), 2 on phones. */
+  .bdg-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+    gap: 0.875rem;
+  }
+  .bdg-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+    padding: 1.25rem 1rem 1.125rem;
+    border-radius: 1.25rem;
+    background: var(--color-base-100);
+    text-align: center;
+    cursor: pointer;
+  }
+  .bdg-card:hover { background: var(--color-base-300); }
+  .bdg-card .bdg-md { width: 4.25rem; margin-bottom: 0.375rem; }
+  .bdg-card-name { font-weight: 700; overflow-wrap: break-word; min-width: 0; max-width: 100%; }
+  .bdg-card-desc {
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: var(--color-ink-dim);
+    overflow-wrap: break-word;
+    max-width: 100%;
+  }
+  .bdg-card .bdg-bar { width: min(100%, 7.5rem); margin: 0.875rem 0 0.375rem; }
+  .bdg-card-count { color: var(--color-ink-dim); }
+  .bdg-card-count b { color: var(--color-base-content); font-weight: 700; }
+  .bdg-card-note { margin-top: auto; padding-top: 0.125rem; font-size: 0.8125rem; color: var(--color-ink-dim); }
+  .bdg-card .bdg-card-note:only-of-type { padding-top: 0.75rem; }
+  /* The popups (mockup 59): a sheet from the bottom on phones. */
+  .bdg-modal-box { max-width: 34rem; }
+  .bdg-pop { position: relative; }
+  .bdg-pop-close { position: absolute; right: -0.5rem; top: -0.5rem; }
+  .bdg-pop-head {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    padding-right: 2.5rem;
+  }
+  .bdg-pop-head .bdg-lg { width: 5rem; flex: none; }
+  .bdg-pop-title { font-size: 1.75rem; font-weight: 700; line-height: 1.2; overflow-wrap: break-word; padding-right: 2.5rem; }
+  .bdg-pop-head .bdg-pop-title { padding-right: 0; }
+  .bdg-pop-line { margin-top: 1.5rem; }
+  .bdg-pop-bar { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.75rem; }
+  .bdg-pop-bar .bdg-bar { flex: 1; margin: 0; height: 6px; }
+  .bdg-pop-go { margin-top: 0.5rem; font-size: 0.9375rem; color: var(--color-ink-dim); }
+  .bdg-tiers {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-top: 1.5rem;
+  }
+  .bdg-tier {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.125rem;
+    min-width: 0;
+    padding: 0.875rem 0.5rem;
+    border-radius: 1rem;
+    text-align: center;
+  }
+  .bdg-tier .bdg-sm { width: 2.75rem; margin-bottom: 0.375rem; }
+  .bdg-tier.is-current { background: var(--color-base-300); }
+  /* Not reached yet: dimmed, still readable. */
+  .bdg-tier.is-dim .bdg { opacity: 0.4; }
+  .bdg-tier.is-dim .bdg-tier-name { color: var(--color-ink-dim); }
+  .bdg-tier-name { font-weight: 600; font-size: 0.9375rem; overflow-wrap: break-word; max-width: 100%; }
+  .bdg-tier-goal { font-size: 0.8125rem; color: var(--color-ink-dim); }
+  /* A last row with one tier sits in the middle (10 tiers, 3 a row). */
+  .bdg-tier:last-child:nth-child(3n + 1) { grid-column: 2; }
+  .bdg-pop-pin {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    margin-bottom: 1.25rem;
+    margin-top: 1.5rem;
   }
-  .bdg-cats {
+  .bdg-pop-household { margin-top: 1.5rem; }
+  .bdg-how-h { margin-top: 1.5rem; font-weight: 700; }
+  .bdg-how-rims {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.25rem;
-  }
-  @media (min-width: 1024px) {
-    .bdg-cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .bdg-cat:not(.is-half) { grid-column: 1 / -1; }
-  }
-  .dash-tile.bdg-cat { padding: 1.5rem 1.375rem 1.375rem; }
-  .bdg-cat-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1.25rem;
-  }
-  .bdg-cat-name {
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
-    font-size: 1.375rem;
-    font-weight: 700;
-  }
-  .bdg-cat-pct {
-    font-size: 1.375rem;
-    font-weight: 700;
-  }
-  /* One equal column per badge in the tile (5 for Movies, 6 for TV), so
-     the cards fill the tile's width; two per row on phones. */
-  .bdg-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.75rem;
-  }
-  @media (min-width: 640px) {
-    .bdg-grid { grid-template-columns: repeat(min(var(--cols, 4), 3), minmax(0, 1fr)); }
-  }
-  @media (min-width: 1024px) {
-    .bdg-grid { grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); }
-  }
-  .badge-card.bdg-card {
-    justify-content: flex-start;
-    gap: 0.375rem;
-    padding: 1.25rem 1rem 1rem;
-    border-radius: 1.25rem;
-    background: var(--color-base-100);
-  }
-  .badge-card.bdg-card:hover { background: var(--color-base-300); }
-  .bdg-card .badge-card-name {
-    margin-top: 0.5rem;
-    font-size: 1rem;
-    font-weight: 700;
-  }
-  .bdg-card .bdg-md { width: 5.25rem; }
-  .bdg-almost-item .bdg-sm { width: 4rem; }
-  /* Never cut off: the description wraps as far as it needs. */
-  .bdg-card-desc {
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-    color: var(--color-ink-dim);
-    overflow-wrap: break-word;
-  }
-  .bdg-card-foot {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    width: 100%;
-    margin-top: auto;
-  }
-  .bdg-card-foot .bdg-bar { width: min(100%, 7.5rem); margin-top: 1rem; }
-  .bdg-card-count { font-weight: 700; }
-  .bdg-card-note {
-    font-size: 0.8125rem;
-    color: var(--color-ink-dim);
-  }
-  /* How tiers work: the grey rim and the three metals, side by side. */
-  .bdg-steps {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.5rem 0.75rem;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-top: 0.75rem;
     text-align: center;
   }
-  @media (min-width: 640px) {
-    .bdg-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .bdg-how-rims li { display: flex; flex-direction: column; align-items: center; gap: 0.125rem; min-width: 0; }
+  .bdg-how-rims .bdg-md { width: 3.25rem; margin-bottom: 0.25rem; }
+  .bdg-how-table { width: 100%; margin-top: 0.75rem; text-align: left; }
+  .bdg-how-table th { font-weight: 600; color: var(--color-ink-dim); padding: 0.25rem 0; }
+  .bdg-how-table td { padding: 0.25rem 0; }
+  .bdg-how-ranks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem 1rem;
+    margin-top: 0.75rem;
   }
-  .bdg-steps li {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.25rem;
+  .bdg-how-ranks li { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+  .bdg-how-ranks .medal-sm { width: 2.5rem; }
+  @media (max-width: 1023px) {
+    .bdg-ms-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bdg-grid { grid-template-columns: repeat(min(var(--cols, 3), 3), minmax(0, 1fr)); }
   }
-  .bdg-steps .bdg { margin-bottom: 0.5rem; }
-  @media (max-width: 639px) {
-    .dash-tile.bdg-level { flex-direction: column; align-items: flex-start; gap: 1rem; padding: 1.25rem; }
-    .bdg-level-name { font-size: 1.75rem; }
-    .bdg-levels-list { gap: 0.25rem; }
-    .bdg-levels-name { display: none; }
-    .bdg-stat-value { font-size: 1.5rem; }
-    .bdg-cat-head { flex-wrap: wrap; }
-    .bdg-cat-head .text-right { width: 100%; text-align: left; }
+  /* Phones: the level tile, Almost there and the categories as rows you
+     swipe (the categories stay at the top), then two badges a row. Nothing
+     else scrolls sideways. */
+  @media (max-width: 767px) {
+    .bdg-side, .bdg-main { display: contents; }
+    .bdg-level { order: 1; margin-bottom: 1.25rem; }
+    .bdg-almost { order: 2; margin-bottom: 1.25rem; }
+    .bdg-nav { order: 3; }
+    .bdg-panel { order: 4; }
+    .bdg-layout { display: flex; flex-direction: column; }
+    .bdg-almost-list {
+      display: flex;
+      gap: 1rem;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scrollbar-width: none;
+      margin: 0 -1.5rem;
+      padding: 0.5rem 1.5rem;
+    }
+    .bdg-almost-item { flex: 0 0 80%; margin: 0; scroll-snap-align: start; }
+    .bdg-nav {
+      position: sticky;
+      top: var(--topbar-h, 4rem);
+      z-index: 5;
+      flex-direction: row;
+      gap: 0.375rem;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin: 0 -1rem 1rem;
+      padding: 0.5rem 1rem;
+      background: var(--color-base-100);
+    }
+    .bdg-nav-item { flex: none; min-height: 2.75rem; padding: 0.25rem 0.875rem 0.25rem 0.5rem; background: var(--color-base-200); }
+    .bdg-nav-item .bdg-cat-medal { width: 1.75rem; }
+    .bdg-nav-count { display: none; }
+    .dash-tile.bdg-panel { padding: 1.25rem 1rem; }
+    .bdg-panel-head { flex-wrap: wrap; }
+    .bdg-ms-grid, .bdg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.625rem; }
+    .bdg-ms { padding: 1.25rem 0.875rem 1rem; }
+    .bdg-xl { width: 5rem; }
+    .bdg-ms-name { font-size: 1.125rem; }
+    .bdg-ms-sub, .bdg-ms-go { font-size: 0.8125rem; }
+    .bdg-ms-row { gap: 0.5rem; margin-top: 1rem; }
+    .bdg-ms-row .bdg-xs { display: none; }
+    .bdg-card { padding: 1rem 0.625rem; }
+    .bdg-modal-box { max-width: none; max-height: 88vh; overflow-y: auto; }
+    .bdg-how-rims { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .bdg-how-ranks { grid-template-columns: minmax(0, 1fr); }
   }
 }
 
@@ -4193,7 +4227,6 @@
   --color-habits: #5b8fe0;
   --color-household: #e0629f;
   --color-level: #4f86d8;
-  /* Level medal stages: grey, blue, white, then amber for Legend. */
   /* Compare: the first profile is white, the one it is compared with grey. */
   --color-compare-a: #f2f3f5;
   --color-compare-b: #8a8fa0;
@@ -11936,6 +11969,12 @@ html[data-theme] {
     bottom: -0.25rem;
     width: 1.75rem;
   }
+  /* 0.214.0: levels go to 100. A two-digit level gets a slightly bigger
+     disc, "100" a pill half again as wide, so the number stays readable. */
+  .level-dot-d2 { width: 1.25rem; }
+  .level-dot-d3 { width: 1.75rem; right: -0.5rem; }
+  .level-dot-lg.level-dot-d2 { width: 1.875rem; }
+  .level-dot-lg.level-dot-d3 { width: 2.625rem; right: -0.625rem; }
   .badge-card {
     display: flex;
     flex-direction: column;
