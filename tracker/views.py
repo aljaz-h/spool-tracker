@@ -8097,6 +8097,16 @@ def save_instance_config(request):
     return _render_server_integrations(request, profile)
 
 
+# The encrypted field each Server Integrations "Clear" link empties.
+_INSTANCE_CONFIG_SECRET_FIELD = {
+    "gdrive": "encrypted_google_client_secret", "dropbox": "encrypted_dropbox_app_secret",
+    "trakt": "encrypted_trakt_client_secret", "simkl": "encrypted_simkl_client_secret",
+    "wetrakr": "encrypted_wetrakr_client_secret", "mal": "encrypted_mal_client_secret",
+    "tmdb": "encrypted_tmdb_api_key", "fanart": "encrypted_fanart_api_key",
+    "doesthedogdie": "encrypted_doesthedogdie_api_key", "mdblist": "encrypted_mdblist_api_key",
+}
+
+
 @login_required
 @require_POST
 def clear_instance_config_field(request, provider):
@@ -8140,6 +8150,9 @@ def clear_instance_config_field(request, provider):
         cfg.set_doesthedogdie_api_key("")
     else:
         cfg.set_mdblist_api_key("")
+    # The owner asked for it: a saved secret the current key can't read goes
+    # too (an empty value given to a setter keeps one - tracker/crypto.py).
+    setattr(cfg, _INSTANCE_CONFIG_SECRET_FIELD[provider], "")
     cfg.save()
     if provider == "doesthedogdie" and not instance_config.get_doesthedogdie_api_key():
         # Removing the key removes everything saved from them.

@@ -325,3 +325,29 @@ class OwnerBannerTests(KeyTestBase):
         self.assertContains(response, 'data-secret-key-banner="delete-old"')
         self.assertContains(response, "Delete the OLD_SECRET_KEY line")
         self.assertNotContains(self.page(self.member), "data-secret-key-banner")
+
+
+@override_settings(SECRET_KEY=NEW, OLD_SECRET_KEY="", TMDB_API_KEY="")
+class ClearUnreadableSecretTests(KeyTestBase):
+    """Server > Integrations' "Clear" is the owner asking for the value to go:
+    it goes even when the current key can't read it, so the right
+    OLD_SECRET_KEY added later can't bring back a key the owner removed."""
+
+    def test_clear_removes_an_unreadable_secret(self):
+        owner = self.make_profile("Ana", owner=True)
+        self.config_with(trakt_client_id="cid", encrypted_trakt_client_secret=enc(OLD, "s"), encrypted_tmdb_api_key=enc(OLD, "k"))
+        self.client.force_login(owner.user)
+        for provider in ("trakt", "tmdb"):
+            response = self.client.post(reverse("clear_instance_config_field", args=[provider]))
+            self.assertEqual(response.status_code, 200)
+        cfg = InstanceConfig.objects.get(pk=1)
+        self.assertEqual((cfg.trakt_client_id, cfg.encrypted_trakt_client_secret, cfg.encrypted_tmdb_api_key), ("", "", ""))
+        with self.settings(OLD_SECRET_KEY=OLD):
+            self.assertEqual(InstanceConfig.objects.get(pk=1).get_tmdb_api_key(), "")
+
+    def test_every_clear_link_names_a_real_field(self):
+        from .views import _INSTANCE_CONFIG_CLEARABLE, _INSTANCE_CONFIG_SECRET_FIELD
+
+        self.assertEqual(set(_INSTANCE_CONFIG_SECRET_FIELD), set(_INSTANCE_CONFIG_CLEARABLE))
+        for field in _INSTANCE_CONFIG_SECRET_FIELD.values():
+            self.assertIn(field, secret_keys.INSTANCE_FIELDS)
