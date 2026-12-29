@@ -121,4 +121,17 @@
     </div>
     </section>
   {% endif %}
+  {% if title.tmdb_removed_on and title.media_type != "movie" %}
+    {# 0.215.0: TMDB removed this show, so it lists no new episodes; one can be added by hand. #}
+    <details class="tl-add-ep mt-3">
+      <summary class="btn btn-sm btn-soft">Add episode</summary>
+      <form method="post" action="{% url 'title_add_episode' title.pk %}" class="tl-add-ep-form">
+        {% csrf_token %}
+        <label class="tl-add-ep-field"><span>Season</span><input type="number" name="season" min="0" max="999" value="{{ season|default_if_none:1 }}" required class="input input-sm w-20"></label>
+        <label class="tl-add-ep-field"><span>Episode</span><input type="number" name="episode" min="1" max="9999" value="{{ episodes|length|add:1 }}" required class="input input-sm w-20"></label>
+        <label class="tl-add-ep-field tl-add-ep-name"><span>Name <span class="text-ink-faint">(optional)</span></span><input type="text" name="name" maxlength="255" class="input input-sm w-full"></label>
+        <button type="submit" class="btn btn-sm btn-primary">Add</button>
+      </form>
+    </details>
+  {% endif %}
 </div>

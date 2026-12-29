@@ -76,6 +76,11 @@ SETTINGS = (
         GROUP_LIBRARY, ("watchlist_stale",),
     ),
     Setting(
+        "tmdb_removed", "Titles removed from TMDB",
+        "A title you're watching or have on a list is no longer on TMDB.",
+        GROUP_LIBRARY, ("tmdb_removed",), push=False,
+    ),
+    Setting(
         "wrapped_ready", "Wrapped recaps",
         "Your monthly or yearly Wrapped is ready to open.",
         GROUP_LIBRARY, ("wrapped_ready",),

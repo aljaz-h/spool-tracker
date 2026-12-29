@@ -23,6 +23,19 @@
               </div>
               {% include "tracker/partials/integration_panel_foot.html" with configured=tmdb_configured clear_slug="tmdb" help_url=integration_help.tmdb clear_confirm="Clear the stored TMDB API key? Spool will fall back to the server .env value, if any." test_slug="tmdb" test_tip="Makes a live request to TMDB using the value above (without saving it) - fully validates the key" %}
             </div>
+            {# 0.215.0 (tmdb_copies.py): off by default. The hidden field tells the save that the switch was on the page, so an unticked box means off. #}
+            <input type="hidden" name="keep_tmdb_copies_submitted" value="1">
+            <div class="s-row" id="si-tmdb-copies">
+              <div class="s-row-text">
+                <div class="s-row-title">Keep a copy of titles in case TMDB removes them</div>
+                <p class="s-row-help">For everything watched or on a list, Spool saves TMDB's details, seasons and episodes, so a title TMDB deletes keeps its page. TMDB's terms limit how long its data may be stored, so each copy is refreshed at least every six months while the title is still on TMDB.</p>
+              </div>
+              <div class="s-row-control">
+                <label class="flex flex-none min-h-11 min-w-11 items-center justify-end cursor-pointer">
+                  <input type="checkbox" role="switch" name="keep_tmdb_copies" value="1" class="toggle toggle-primary" aria-label="Keep a copy of titles in case TMDB removes them"{% if cfg.keep_tmdb_copies %} checked{% endif %}>
+                </label>
+              </div>
+            </div>
           </div>
           <div class="set-avail" x-data="{ open: false }">
             {% include "tracker/partials/integration_card_head.html" with title="MDBList" icon="mdblist" icon_class="text-mdblist" description="IMDb, Rotten Tomatoes, Metacritic and Trakt scores on title pages. Free key." configured=mdblist_configured status=integration_status.mdblist keys_label="Add key" %}

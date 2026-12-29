@@ -1036,9 +1036,49 @@ def sync_title_release(title_id, skip_tvmaze=False):
         title = Title.objects.get(pk=title_id)
     except Title.DoesNotExist:
         return 0
-    touched = release_sync.sync_title_releases(title, skip_tvmaze=skip_tvmaze)
+    # 0.215.0: the release schedule is TMDB's own answer, never a saved
+    # copy's (tmdb_copies.py); a 404 for the title itself is noted.
+    with tmdb.real_answers(), tmdb.track_not_found() as gone:
+        touched = release_sync.sync_title_releases(title, skip_tvmaze=skip_tvmaze)
+    if gone:
+        from . import tmdb_copies
+
+        ref = tmdb_copies.tmdb_ref(title)
+        if ref:
+            tmdb_copies.note_base_paths(gone, {ref: title})
     completion.resync_completed_profiles(title)
     return touched
+
+
+@shared_task
+def capture_tmdb_copy(title_id):
+    """0.215.0 (tmdb_copies.py): a title page was viewed and its copy is
+    missing or due - saved from what the page loaded, asking TMDB only for
+    what isn't cached."""
+    from . import tmdb_copies
+
+    title = Title.objects.filter(pk=title_id).first()
+    if title is None or title.tmdb_removed_on or not tmdb_copies.enabled():
+        return "skipped"
+    return tmdb_copies.build(title, network=True)
+
+
+@shared_task
+def tmdb_copies_nightly():
+    """0.215.0 (tmdb_copies.py): notices titles TMDB removed, looks at
+    removed ones again, refreshes and adds copies, deletes unneeded ones.
+    One run at a time."""
+    from django.core.cache import cache
+
+    from . import tmdb_copies
+
+    if not cache.add(tmdb_copies.NIGHTLY_LOCK, 1, 6 * 3600):
+        return "already running"
+    try:
+        stats = tmdb_copies.nightly()
+    finally:
+        cache.delete(tmdb_copies.NIGHTLY_LOCK)
+    return stats
 
 
 @shared_task

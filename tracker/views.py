@@ -82,6 +82,7 @@ from . import (
     stats_page,
     sync_direction,
     tasks,
+    tmdb_copies,
     wetrakr_push,
     totp,
     tvtime_import,
@@ -2962,7 +2963,7 @@ def title_detail(request, pk):
     next_ep = _title_next_episode(profile, title)
     if tmdb_id:
         tmdb_media_type = tmdb.media_type_for(title)
-        details = tmdb.get_full_details(tmdb_media_type, tmdb_id)
+        details = _title_details_noting_404(title, tmdb_media_type, tmdb_id)
         # get_credits/get_similar/get_watch_providers are three independent
         # TMDB endpoints - nothing here needs one's result before calling
         # another, so they run concurrently instead of one after another
@@ -3041,7 +3042,36 @@ def title_detail(request, pk):
     context["household_rail"] = (
         selectors.title_household(profile, title) if profile and context.get("household_enabled") else None
     )
+    context.update(_tmdb_copy_context(title, details))
+    if details and not title.tmdb_removed_on:
+        tmdb_copies.queue_capture(title)
     return render(request, "tracker/title_detail.html", context)
+
+
+def _title_details_noting_404(title, media_type, tmdb_id):
+    """get_full_details for a tracked title's page (0.215.0): the saved
+    copy is loaded first, so the page's worker threads can read it without
+    the database, and TMDB's 404 for the title itself is noted (two days
+    of them mark it removed, tmdb_copies.py)."""
+    if str(tmdb_id).isdigit():
+        tmdb_copies.prepare(media_type, int(tmdb_id))
+    with tmdb.track_not_found() as gone:
+        details = tmdb.get_full_details(media_type, tmdb_id)
+    if gone and str(tmdb_id).isdigit():
+        try:
+            tmdb_copies.note_base_paths(gone, {(media_type, int(tmdb_id)): title})
+        except Exception:
+            logging.getLogger(__name__).exception("Noting TMDB's 404 for title %s failed", title.pk)
+    return details
+
+
+def _tmdb_copy_context(title, details):
+    """The "No longer on TMDB" label and the Details panel's "Saved copy"
+    row (0.215.0): only for a title TMDB removed."""
+    if not title.tmdb_removed_on:
+        return {"tmdb_removed": False}
+    saved_on = tmdb_copies.copy_saved_on(title)
+    return {"tmdb_removed": True, "tmdb_copy_saved_on": saved_on, "tmdb_standin": saved_on is None}
 
 
 @login_required
@@ -3066,6 +3096,8 @@ def title_extras(request, pk):
     if not tmdb_id:
         raise Http404
     tmdb_media_type = tmdb.media_type_for(title)
+    if str(tmdb_id).isdigit():
+        tmdb_copies.prepare(tmdb_media_type, int(tmdb_id))
     details = tmdb.get_full_details(tmdb_media_type, tmdb_id)
     api_key = instance_config.get_tmdb_api_key()
     with ThreadPoolExecutor(max_workers=4) as executor:
@@ -3514,6 +3546,39 @@ def title_episodes(request, pk):
         details = tmdb.get_full_details(tmdb.media_type_for(title), tmdb_id)
         context.update(_episode_panel_context(request, profile, title, tmdb_id, details))
     return render(request, "tracker/partials/title_episodes.html", context)
+
+
+@login_required
+@require_POST
+def title_add_episode(request, pk):
+    """0.215.0: adds an episode by hand to a show TMDB removed (its season,
+    number and an optional name) - TMDB will never list new ones for it.
+    Only for removed titles."""
+    title = get_object_or_404(Title, pk=pk, tmdb_removed_on__isnull=False)
+    if title.media_type == MediaType.MOVIE:
+        raise Http404
+    try:
+        season = int(request.POST.get("season", ""))
+        number = int(request.POST.get("episode", ""))
+    except ValueError:
+        season = number = -1
+    name = request.POST.get("name", "").strip()[:255]
+    back = f"{reverse('title_detail', args=[title.pk])}?season={max(season, 0)}#episodes-panel"
+    if not (0 <= season <= 999 and 1 <= number <= 9999):
+        messages.error(request, "Enter a season (0 or more) and an episode number (1 or more).")
+        return redirect(back)
+    episode, created = Episode.objects.get_or_create(
+        title=title, season=season, episode=number, defaults={"name": name, "source": Episode.Source.MANUAL}
+    )
+    if not created:
+        if name and not episode.name:
+            episode.name = name
+            episode.save(update_fields=["name"])
+        messages.info(request, f"Season {season}, episode {number} is already there.")
+    else:
+        messages.success(request, f"Added season {season}, episode {number}.")
+    tmdb_copies.forget_outlines(title)
+    return redirect(back)
 
 
 @login_required
@@ -7663,6 +7728,7 @@ def _settings_page_context(request, profile):
                 "db_engine": db_engine,
                 "db_name": {"postgresql": "PostgreSQL", "sqlite3": "SQLite", "mysql": "MySQL"}.get(db_engine, db_engine),
                 "merge_previewed": _merge_previewed(request),
+                "tmdb_removed_rows": _tmdb_removed_rows(),
                 "debug": django_settings.DEBUG,
                 "time_zone": django_settings.TIME_ZONE,
                 "audit_log": AdminAuditLogEntry.objects.select_related("actor")[:15],
@@ -8022,6 +8088,10 @@ def save_instance_config(request):
         value = request.POST.get(field, "").strip()
         if value:
             setter(value)
+    if request.POST.get("keep_tmdb_copies_submitted"):
+        # 0.215.0: the switch (tmdb_copies.py). Turned off, the copies of
+        # titles still on TMDB go with the next nightly run.
+        cfg.keep_tmdb_copies = bool(request.POST.get("keep_tmdb_copies"))
     cfg.save()
     messages.success(request, "Saved integration credentials.")
     return _render_server_integrations(request, profile)
@@ -8775,6 +8845,92 @@ def query_stats_reset(request):
     if query_stats.status(connection) == query_stats.READY:
         query_stats.reset(connection)
     return _query_stats_response(request, profile)
+
+
+def _tmdb_removed_rows():
+    """Settings > Maintenance's list of titles TMDB removed (0.215.0)."""
+    rows = []
+    for title in tmdb_copies.removed_titles():
+        ref = tmdb_copies.tmdb_ref(title)
+        candidate = None
+        if title.tmdb_candidate_id:
+            candidate = (
+                Title.objects.filter(external_ids__tmdb=str(title.tmdb_candidate_id)).exclude(pk=title.pk).first()
+            )
+        rows.append({
+            "title": title,
+            "ref": f"{ref[0]}/{ref[1]}" if ref else "",
+            "saved_on": tmdb_copies.copy_saved_on(title),
+            "candidate_id": title.tmdb_candidate_id,
+            "candidate": candidate,
+        })
+    return rows
+
+
+def _owner_or_404(request):
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None or not profile.is_owner:
+        raise Http404
+    return profile
+
+
+@login_required
+@require_POST
+def tmdb_removed_look_again(request, pk):
+    """Maintenance: is a removed title back on TMDB (or moved)? (0.215.0)"""
+    _owner_or_404(request)
+    title = get_object_or_404(Title, pk=pk, tmdb_removed_on__isnull=False)
+    result = tmdb_copies.look_again(title)
+    text = {
+        "back": f"{title.name} is back on TMDB.",
+        "moved": f"{title.name} is on TMDB under a new entry now.",
+        "gone": f"{title.name} is still not on TMDB.",
+        "down": "TMDB couldn't be reached. Try again later.",
+    }[result]
+    (messages.success if result in ("back", "moved") else messages.info)(request, text)
+    return redirect(f"{reverse('admin_dashboard')}?tab=maintenance")
+
+
+@login_required
+@require_POST
+def tmdb_removed_use_id(request, pk):
+    """Maintenance: point a removed title at another TMDB entry, by its id
+    or its themoviedb.org address (0.215.0). The entry must exist on TMDB."""
+    _owner_or_404(request)
+    title = get_object_or_404(Title, pk=pk, tmdb_removed_on__isnull=False)
+    back = f"{reverse('admin_dashboard')}?tab=maintenance"
+    raw = request.POST.get("tmdb_id", "").strip()
+    match = re.match(r"\s*(\d+)", raw.rstrip("/").rsplit("/", 1)[-1])
+    ref = tmdb_copies.tmdb_ref(title)
+    if not match or not ref:
+        messages.error(request, "Enter a TMDB id, like 37854, or the title's themoviedb.org address.")
+        return redirect(back)
+    kind, old_id = ref
+    new_id = int(match.group(1))
+    if new_id == old_id:
+        messages.error(request, "That's the entry TMDB removed.")
+        return redirect(back)
+    try:
+        found = tmdb_copies._fetch(f"{kind}/{new_id}")
+    except tmdb_copies.Gone:
+        found = False
+    if found is None:
+        messages.error(request, "TMDB couldn't be reached. Try again later.")
+        return redirect(back)
+    if not found:
+        messages.error(request, f"TMDB has no {'movie' if kind == 'movie' else 'show'} with the id {new_id}.")
+        return redirect(back)
+    other = Title.objects.filter(external_ids__tmdb=str(new_id)).exclude(pk=title.pk).first()
+    tmdb_copies.move_to(title, kind, old_id, new_id)
+    if other:
+        messages.success(
+            request,
+            f"{title.name} now uses TMDB's {kind}/{new_id}. {other.name} already had it: "
+            "Merge duplicate titles below can combine the two.",
+        )
+    else:
+        messages.success(request, f"{title.name} now uses TMDB's {kind}/{new_id}.")
+    return redirect(back)
 
 
 @login_required

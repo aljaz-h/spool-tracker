@@ -372,6 +372,27 @@ def ensure_backup_task(minute=20):
     )
 
 
+TMDB_COPIES_TASK_NAME = "nightly-tmdb-copies"
+
+
+def ensure_tmdb_copies_task(hour=4, minute=10):
+    """(Re)creates the nightly PeriodicTask for titles TMDB removes (0.215.0,
+    tmdb_copies.py) - after the 03:00 release sync, so the airing shows'
+    copies are made from the answers it just loaded."""
+    schedule, _ = CrontabSchedule.objects.get_or_create(
+        minute=str(minute), hour=str(hour), day_of_week="*", day_of_month="*", month_of_year="*"
+    )
+    PeriodicTask.objects.update_or_create(
+        name=TMDB_COPIES_TASK_NAME,
+        defaults={
+            "crontab": schedule,
+            "task": "tracker.tasks.tmdb_copies_nightly",
+            "args": "[]",
+            "enabled": True,
+        },
+    )
+
+
 def ensure_title_details_task(hour=2, minute=40):
     """(Re)creates the nightly PeriodicTask that fills in missing title
     details (0.214.0, title_details.py) - it carries on in batches by itself

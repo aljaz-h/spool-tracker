@@ -27,6 +27,7 @@ urlpatterns = [
     path("titles/<int:pk>/", views.title_detail, name="title_detail"),
     path("titles/<int:pk>/extras/", views.title_extras, name="title_extras"),
     path("titles/<int:pk>/episodes/", views.title_episodes, name="title_episodes"),
+    path("titles/<int:pk>/episodes/add/", views.title_add_episode, name="title_add_episode"),
     path(
         "titles/<int:pk>/episode/<int:season>/<int:episode_number>/",
         views.episode_detail,
@@ -275,6 +276,8 @@ urlpatterns = [
     path("settings/maintenance/query-stats/", views.query_stats_partial, name="query_stats_partial"),
     path("settings/maintenance/query-stats/reset/", views.query_stats_reset, name="query_stats_reset"),
     path("settings/maintenance/merge-duplicates/", views.run_merge_duplicates, name="run_merge_duplicates"),
+    path("settings/maintenance/tmdb-removed/<int:pk>/look-again/", views.tmdb_removed_look_again, name="tmdb_removed_look_again"),
+    path("settings/maintenance/tmdb-removed/<int:pk>/use-id/", views.tmdb_removed_use_id, name="tmdb_removed_use_id"),
     path("settings/maintenance/counts/", views.maintenance_counts, name="maintenance_counts"),
     path("settings/logs/run-nightly/<str:action>/", views.run_nightly_job, name="run_nightly_job"),
     path("settings/maintenance/<str:task_key>/", views.run_maintenance_task, name="run_maintenance_task"),

@@ -1,0 +1,6 @@
+{% comment %}
+  0.215.0: a title TMDB removed (tmdb_copies.py). A quiet label in the hero's
+  facts line; hover, focus or a tap shows why the page still works.
+{% endcomment %}
+<button type="button" class="tl-gone spool-tooltip" x-data="{ open: false }" :class="{ 'is-open': open }" @click="open = !open" @click.outside="open = false" :aria-expanded="open.toString()"
+  data-tooltip="{% if tmdb_standin %}TMDB removed this title. Spool shows what it still knows.{% else %}TMDB removed this title. You&#39;re seeing the copy Spool saved on {{ tmdb_copy_saved_on|date:"F j, Y" }}.{% endif %}">No longer on TMDB<span class="sr-only">. {% if tmdb_standin %}TMDB removed this title. Spool shows what it still knows.{% else %}TMDB removed this title. You&#39;re seeing the copy Spool saved on {{ tmdb_copy_saved_on|date:"F j, Y" }}.{% endif %}</span></button>

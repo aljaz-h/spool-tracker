@@ -51,6 +51,24 @@ the [database backup](#backups) taken before you upgraded too.
 docker compose exec db pg_dump -U spool spool > backup.sql
 ```
 
+## Titles TMDB removes
+
+TMDB deletes titles now and then. Settings > Server > Integrations has a
+switch, off by default, "Keep a copy of titles in case TMDB removes them":
+with it on, Spool keeps a compressed copy of TMDB's answers for every
+title someone watched, is watching or has on a list (the `TmdbCopy`
+table; saved pictures of removed titles in `media_data` under
+`tmdb_saved/`). TMDB's terms limit how long its data may be stored, so a
+copy of a title still on TMDB is refreshed at least every 5 months (airing
+shows nightly) and deleted when nobody tracks the title. Turning the
+switch off deletes the copies of titles still on TMDB with the next
+nightly run; copies of removed titles stay.
+
+A title counts as removed after TMDB answers 404 for it on two different
+days. Settings > Maintenance lists removed titles, with "Look again" and
+"Use another TMDB entry" (a TMDB id or a themoviedb.org address). The
+nightly job is `tracker.tasks.tmdb_copies_nightly` (04:10).
+
 ## Finding slow queries
 
 **Settings → Logs → Slow queries** (owner only) lists the

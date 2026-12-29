@@ -76,6 +76,9 @@ class Command(BaseCommand):
 
         scheduling.ensure_title_details_task()
         self.stdout.write(self.style.SUCCESS("Confirmed the nightly title-details task."))
+
+        scheduling.ensure_tmdb_copies_task()
+        self.stdout.write(self.style.SUCCESS("Confirmed the nightly TMDB copies task."))
         # 0.214.0: after an update, start filling in title details right away
         # (it carries on in batches; a broker that isn't up yet just means it
         # starts with the nightly run instead).

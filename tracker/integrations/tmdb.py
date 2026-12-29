@@ -49,6 +49,18 @@ def _log_failure(exc, message, *args):
 API_BASE = "https://api.themoviedb.org/3"
 IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 
+
+def image_url(base, path):
+    """A TMDB picture's address: base + path ("/abc.jpg"). 0.215.0: a path
+    that is already an address (a picture Spool saved on the server for a
+    title TMDB removed, see tmdb_copies.py, or a stored poster URL standing
+    in for one) is used as it is."""
+    if not path:
+        return None
+    if path.startswith(("http://", "https://", "/media/", "/static/")):
+        return path
+    return f"{base}{path}"
+
 # Shared across every _list_request call (list, detail, credits, search,
 # ...) so requests to api.themoviedb.org reuse pooled/keep-alive TCP+TLS
 # connections instead of paying a fresh handshake per call - bare
@@ -102,7 +114,7 @@ def find_match(media_type, name, year):
         return {
             "id": result.get("id"),
             "kind": kind,
-            "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,
+            "poster_url": image_url(IMAGE_BASE, poster_path) if poster_path else None,
         }
     return None
 
@@ -171,7 +183,7 @@ def find_by_imdb_id(imdb_id, media_type):
         return {
             "id": result.get("id"),
             "kind": kind,
-            "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,
+            "poster_url": image_url(IMAGE_BASE, poster_path) if poster_path else None,
         }
     return None
 
@@ -210,6 +222,9 @@ def get_tv_external_ids(tmdb_id):
         # own cleanup pass; this one new call avoids repeating it.
         status = getattr(getattr(e, "response", None), "status_code", None)
         logger.warning("TMDB external_ids lookup failed for tv:%s (HTTP %s, %s)", tmdb_id, status, type(e).__name__)
+        kept = _copy_answer(f"tv/{tmdb_id}/external_ids", {}, "404" if _tmdb_404(e) else "down")
+        if kept:
+            return {"tvdb_id": kept.get("tvdb_id"), "imdb_id": kept.get("imdb_id")}
         return empty
     try:
         data = resp.json()
@@ -324,7 +339,7 @@ def _shape_tv_details(data):
                 "season_number": s.get("season_number"),
                 "episode_count": s.get("episode_count"),
                 "vote_average": s.get("vote_average"),
-                "poster_url": f"{IMAGE_BASE}{s['poster_path']}" if s.get("poster_path") else None,
+                "poster_url": image_url(IMAGE_BASE, s['poster_path']) if s.get("poster_path") else None,
                 "air_date": s.get("air_date") or None,
             }
             for s in (data.get("seasons") or [])
@@ -492,6 +507,51 @@ def _note_not_found(path):
         gone.append(path)
 
 
+# 0.215.0 (tmdb_copies.py): when TMDB has nothing for a tracked title -
+# a 404, an outage, or nothing cached in cache-only mode - the answer comes
+# from Spool's saved copy instead, so every page, badge and statistic keeps
+# working without its own special case. real_answers() turns that off for
+# the code that must see what TMDB itself says (making and refreshing
+# copies, noticing a removal, looking again).
+_REAL_ONLY = contextvars.ContextVar("tmdb_real_only", default=False)
+
+
+@contextlib.contextmanager
+def real_answers():
+    token = _REAL_ONLY.set(True)
+    try:
+        yield
+    finally:
+        _REAL_ONLY.reset(token)
+
+
+def _tmdb_404(exc):
+    """True only for TMDB's own 404 ("The resource you requested could not
+    be found", status_code 34), not a proxy's or a gateway's error page."""
+    response = getattr(exc, "response", None)
+    if getattr(response, "status_code", None) != 404:
+        return False
+    try:
+        return (response.json() or {}).get("status_code") == 34
+    except ValueError:
+        return False
+
+
+def _copy_answer(path, params, reason):
+    """The saved copy's answer for a TMDB path, or None. reason: "404"
+    (TMDB said the title is gone) or "down" (no answer and nothing
+    cached). Never raises: a copy that can't be read is no copy."""
+    if _REAL_ONLY.get():
+        return None
+    try:
+        from tracker import tmdb_copies
+
+        return tmdb_copies.answer(path, params or {}, reason)
+    except Exception:
+        logger.warning("TMDB copy lookup failed for %s", path, exc_info=True)
+        return None
+
+
 def _list_request(path, params=None, api_key=None, ttl=None):
     """ttl overrides the per-endpoint default from _ttl_for(). api_key lets a caller resolve it once and pass it through, rather
     than each call hitting _api_key()'s own InstanceConfig.load() DB read -
@@ -521,7 +581,7 @@ def _list_request(path, params=None, api_key=None, ttl=None):
             if failed:
                 if failed == 404:
                     _note_not_found(path)
-                return empty
+                return _copy_answer(path, params, "404" if failed == 404 else "down") or empty
     except Exception:
         logger.warning("TMDB result cache read failed, continuing without cache", exc_info=True)
         cached, cache_ok = None, False
@@ -529,6 +589,10 @@ def _list_request(path, params=None, api_key=None, ttl=None):
         return cached
     misses = _CACHE_ONLY.get()
     if misses is not None:
+        # A removed title's copy is the answer, not a miss to load later.
+        kept = _copy_answer(path, params, "cache_only")
+        if kept is not None:
+            return kept
         misses.append(path)
         return empty
 
@@ -547,8 +611,11 @@ def _list_request(path, params=None, api_key=None, ttl=None):
                     cached = cache.get(key)
                     if cached is not None:
                         return cached
-                    if cache.get(fail_key):
-                        return empty
+                    failed = cache.get(fail_key)
+                    if failed:
+                        if failed == 404:
+                            _note_not_found(path)
+                        return _copy_answer(path, params, "404" if failed == 404 else "down") or empty
         except Exception:
             logger.warning("TMDB request lock failed, continuing without coalescing", exc_info=True)
             cache_ok = False
@@ -563,17 +630,20 @@ def _list_request(path, params=None, api_key=None, ttl=None):
             resp.raise_for_status()
         except requests.RequestException as exc:
             _log_failure(exc, "TMDB list request failed for %s", path)
-            status = getattr(getattr(exc, "response", None), "status_code", None)
-            if status == 404:
+            # Only TMDB's own 404 means "gone"; anything else (a proxy's
+            # 404 page, an outage, a timeout, a bad key, a rate limit) is
+            # "could not be reached".
+            gone = _tmdb_404(exc)
+            if gone:
                 _note_not_found(path)
             # Negative cache: during an outage every request would
             # otherwise retry (and wait out the timeout) on its own.
             if cache_ok:
                 try:
-                    cache.set(fail_key, 404 if status == 404 else 1, _FAILURE_TTL)
+                    cache.set(fail_key, 404 if gone else 1, _FAILURE_TTL)
                 except Exception:
                     logger.warning("TMDB result cache write failed, continuing without cache", exc_info=True)
-            return empty
+            return _copy_answer(path, params, "404" if gone else "down") or empty
         logger.debug("TMDB GET %s took %.0fms", path, (time.monotonic() - start) * 1000)
         data = resp.json()
 
@@ -627,8 +697,8 @@ def _normalize_result(item, media_type):
         "year": date[:4] if date else None,
         # The raw date, for a movie that isn't out yet (tracker_extras.not_out_yet).
         "release_date": date or None,
-        "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,
-        "backdrop_url": f"{BACKDROP_BASE}{item['backdrop_path']}" if item.get("backdrop_path") else None,
+        "poster_url": image_url(IMAGE_BASE, poster_path) if poster_path else None,
+        "backdrop_url": image_url(BACKDROP_BASE, item['backdrop_path']) if item.get("backdrop_path") else None,
         "vote_average": item.get("vote_average"),
         # Only read by search()'s re-ranking (search_text.match_tier ties
         # break on popularity; zero-vote entries sink).
@@ -1302,7 +1372,7 @@ def collections(limit=40, movies_to_scan=300):
                 seen[collection["id"]] = {
                     "id": collection["id"],
                     "name": collection.get("name") or "Untitled Collection",
-                    "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,
+                    "poster_url": image_url(IMAGE_BASE, poster_path) if poster_path else None,
                 }
                 if len(seen) >= limit:
                     break
@@ -1326,8 +1396,8 @@ def get_collection_details(collection_id):
         "id": data["id"],
         "name": data.get("name") or "Untitled Collection",
         "overview": data.get("overview", ""),
-        "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,
-        "backdrop_url": f"{BACKDROP_BASE}{backdrop_path}" if backdrop_path else None,
+        "poster_url": image_url(IMAGE_BASE, poster_path) if poster_path else None,
+        "backdrop_url": image_url(BACKDROP_BASE, backdrop_path) if backdrop_path else None,
         "parts": parts,
     }
 
@@ -1684,8 +1754,8 @@ def get_full_details(media_type, tmdb_id, api_key=None, with_credits=False):
             if sn.get("season_number")
         },
         "episode_runtime": None if is_movie else next((m for m in data.get("episode_run_time") or [] if m), None),
-        "backdrop_url": f"{BACKDROP_BASE}{backdrop_path}" if backdrop_path else None,
-        "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,
+        "backdrop_url": image_url(BACKDROP_BASE, backdrop_path) if backdrop_path else None,
+        "poster_url": image_url(IMAGE_BASE, poster_path) if poster_path else None,
         "vote_average": data.get("vote_average"),
         "vote_count": data.get("vote_count"),
         "original_language": data.get("original_language"),
@@ -1758,7 +1828,7 @@ def _cast_entries(data, limit):
             {
                 "name": person.get("name") or "",
                 "character": person.get("character") or "",
-                "profile_url": f"{PROFILE_BASE}{profile_path}" if profile_path else None,
+                "profile_url": image_url(PROFILE_BASE, profile_path) if profile_path else None,
                 "tmdb_person_id": person.get("id"),
                 # TMDB's own field: 1 female, 2 male, 0 not specified, 3 non-binary.
                 "gender": person.get("gender") or 0,
@@ -1810,7 +1880,7 @@ def _director_entry(data):
     profile_path = director.get("profile_path")
     return {
         "name": director.get("name") or "",
-        "profile_url": f"{PROFILE_BASE}{profile_path}" if profile_path else None,
+        "profile_url": image_url(PROFILE_BASE, profile_path) if profile_path else None,
         "tmdb_person_id": director.get("id"),
     }
 
@@ -1819,7 +1889,7 @@ def _crew_person(crew_member):
     profile_path = crew_member.get("profile_path")
     return {
         "name": crew_member.get("name") or "",
-        "profile_url": f"{PROFILE_BASE}{profile_path}" if profile_path else None,
+        "profile_url": image_url(PROFILE_BASE, profile_path) if profile_path else None,
         "tmdb_person_id": crew_member.get("id"),
     }
 
@@ -2015,7 +2085,7 @@ def search_people(query, limit=6, api_key=None):
             "tmdb_id": person.get("id"),
             "name": person.get("name") or "",
             "department": person.get("known_for_department") or "",
-            "photo_url": f"https://image.tmdb.org/t/p/w185{person['profile_path']}" if person.get("profile_path") else "",
+            "photo_url": image_url("https://image.tmdb.org/t/p/w185", person['profile_path']) if person.get("profile_path") else "",
             "known_for": len(person.get("known_for") or []),
         })
     return [p for p in people if p["tmdb_id"] and p["name"]][:limit]
@@ -2030,7 +2100,7 @@ def get_person_photo(name, api_key=None):
     data = _list_request("search/person", {"query": name, "include_adult": "false"}, api_key=api_key, ttl=30 * 86400)
     for person in (data or {}).get("results") or []:
         if person.get("profile_path"):
-            return f"https://image.tmdb.org/t/p/w342{person['profile_path']}"
+            return image_url("https://image.tmdb.org/t/p/w342", person['profile_path'])
     return ""
 
 
@@ -2060,7 +2130,7 @@ def get_season_details(tmdb_id, season_number):
                 "name": ep.get("name") or "",
                 # The short description, from the same season response (no extra call).
                 "overview": (ep.get("overview") or "").strip(),
-                "still_url": f"{IMAGE_BASE}{still_path}" if still_path else None,
+                "still_url": image_url(IMAGE_BASE, still_path) if still_path else None,
                 "air_date": ep.get("air_date"),
                 "runtime": ep.get("runtime"),
                 "vote_average": ep.get("vote_average"),
@@ -2072,7 +2142,7 @@ def get_season_details(tmdb_id, season_number):
                     {
                         "name": g.get("name") or "",
                         "character": (g.get("character") or "").strip(),
-                        "profile_url": f"{PROFILE_BASE}{g['profile_path']}" if g.get("profile_path") else None,
+                        "profile_url": image_url(PROFILE_BASE, g['profile_path']) if g.get("profile_path") else None,
                         "tmdb_person_id": g.get("id"),
                     }
                     for g in ep.get("guest_stars") or []
@@ -2199,7 +2269,7 @@ def get_watch_providers(media_type, tmdb_id, region="US", api_key=None):
             seen.add(provider_key(name))
             logo_path = p.get("logo_path")
             providers.append(
-                {"name": family, "logo_url": f"{PROFILE_BASE}{logo_path}" if logo_path else None, "kind": kinds[key], "link": link}
+                {"name": family, "logo_url": image_url(PROFILE_BASE, logo_path) if logo_path else None, "kind": kinds[key], "link": link}
             )
     return providers[:6]
 
@@ -2284,7 +2354,7 @@ def get_backdrops(media_type, tmdb_id, limit=12, api_key=None):
     backdrops = (data or {}).get("backdrops") or []
     backdrops.sort(key=lambda b: b.get("vote_average") or 0, reverse=True)
     return [
-        {"url": f"{BACKDROP_BASE}{b['file_path']}", "thumbnail_url": f"{_BACKDROP_THUMB_BASE}{b['file_path']}"}
+        {"url": image_url(BACKDROP_BASE, b['file_path']), "thumbnail_url": image_url(_BACKDROP_THUMB_BASE, b['file_path'])}
         for b in backdrops[:limit]
         if b.get("file_path")
     ]
@@ -2390,7 +2460,7 @@ def watch_provider_catalog(media_type, region="US", api_key=None):
         if entry is None:
             families[key] = {
                 "id": provider_id, "ids": [provider_id], "name": family,
-                "logo_url": f"{PROFILE_BASE}{logo_path}" if logo_path else None,
+                "logo_url": image_url(PROFILE_BASE, logo_path) if logo_path else None,
             }
             continue
         entry["ids"].append(provider_id)
@@ -2399,7 +2469,7 @@ def watch_provider_catalog(media_type, region="US", api_key=None):
             entry["id"] = provider_id
             entry["name"] = family
             if logo_path:
-                entry["logo_url"] = f"{PROFILE_BASE}{logo_path}"
+                entry["logo_url"] = image_url(PROFILE_BASE, logo_path)
     return list(families.values())
 
 
@@ -2427,7 +2497,7 @@ def get_person_details(person_id, api_key=None):
         "birthday": data.get("birthday"),
         "deathday": data.get("deathday"),
         "place_of_birth": data.get("place_of_birth"),
-        "profile_url": f"{PROFILE_BASE}{profile_path}" if profile_path else None,
+        "profile_url": image_url(PROFILE_BASE, profile_path) if profile_path else None,
         "known_for_department": data.get("known_for_department"),
     }
 
@@ -2451,7 +2521,7 @@ def _normalize_credit(item):
         "name": (item.get("title") if is_movie else item.get("name")) or "Untitled",
         "year": date[:4] if date else None,
         "release_date": date,
-        "poster_url": f"{IMAGE_BASE}{poster_path}" if poster_path else None,
+        "poster_url": image_url(IMAGE_BASE, poster_path) if poster_path else None,
         "vote_average": item.get("vote_average"),
         "vote_count": item.get("vote_count") or 0,
         # The person page's own columns: what TMDB currently ranks them by,

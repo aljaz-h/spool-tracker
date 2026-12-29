@@ -12,7 +12,37 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
-## [0.214.0] - 2026-12-29
+## [0.215.0] - 2026-12-29
+
+### Added
+- Titles TMDB removes keep working. With Settings > Server > Integrations
+  > "Keep a copy of titles in case TMDB removes them" on (off by default),
+  Spool keeps a compressed copy of TMDB's details, seasons and episodes
+  for everything watched, being watched or on a list. It is made mostly
+  from what Spool loads anyway; missing seasons are asked for in the
+  background, a few per request, below TMDB's limit. Airing shows are
+  refreshed nightly, everything else at least every 5 months; a copy goes
+  when nobody tracks the title.
+- Spool notices a removed title: only TMDB's own 404, on two different
+  days (never an outage, a timeout, a wrong key or a rate limit). It then
+  looks once for the title under its IMDb id and switches to it when TMDB
+  lists exactly one; a new id that is already in Spool is shown to the
+  owner instead of merged. Removed titles are looked at again every 30
+  days. One entry in Settings > Logs, and one notification ("Titles
+  removed from TMDB") for people watching it or with it on a list.
+- A removed title's page, episode list, marking, progress, Up next,
+  ratings, lists and badges work from the copy, with a quiet "No longer
+  on TMDB" label (hover or tap for the date of the copy) and a "Saved
+  copy" row in Details. Its pictures are saved on the server. Similar
+  titles, where to watch and the ratings refresh are left out. When TMDB
+  is down and nothing is cached, pages use the copy too, without a label.
+- A removed title without a copy shows what Spool has (name, poster, year,
+  genres, cast, seasons, watched episodes); its episode list comes from
+  TVmaze, Tenrai or AniList on an exact id match, and an "Add episode"
+  action adds one by hand.
+- Settings > Maintenance lists removed titles with "Look again" and "Use
+  another TMDB entry".
+
 
 ### Added
 - Badges go up to tier 10 and levels up to 100. 81 badges in ten

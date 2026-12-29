@@ -12,7 +12,7 @@
     {% for r in title.ratings.all %}<div class="ext-score" title="{{ r.get_source_display }}"><span class="ext-score-value">{{ r.score }}</span><span class="ext-score-source">{{ r.get_source_display }}</span></div>{% endfor %}
     {% if not tmdb_pill and not mdblist_ratings and not title.ratings.all %}{% if hide_you or not latest_rating %}<p class="text-ink-dim">No scores yet.</p>{% endif %}{% endif %}
   </div>
-  {% if profile.is_owner and title %}
+  {% if profile.is_owner and title and not title.tmdb_removed_on %}{# 0.215.0: no Refresh for a title TMDB removed #}
     <form method="post" action="{% url 'title_refresh_mdblist_ratings' title.pk %}" class="tl-scores-refresh">
       {% csrf_token %}
       <button type="submit" title="MDBList ratings (IMDb/RT/Metacritic/Trakt) load automatically the first time this title is viewed - this forces an early re-fetch outside the normal schedule" aria-label="Refresh ratings" class="text-ink-faint hover:text-base-content inline-flex items-center justify-center w-8 h-8">{% icon "refresh-cw" "w-3.5 h-3.5" %}</button>
