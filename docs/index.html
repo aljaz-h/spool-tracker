@@ -1,684 +1,114 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Spool — self-hosted movie, TV &amp; anime tracker</title>
-<meta name="description" content="Spool is a self-hosted media tracker for movies, TV, and anime — a Trakt/Simkl alternative you run yourself.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Public+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spool, the movie, TV and anime tracker for your own server</title>
+<meta name="description" content="Track what your household watches on your own server. Free and open source, with history, calendar, stats, badges and imports from Trakt, Simkl and more.">
+<meta name="theme-color" content="#111112">
+<meta property="og:title" content="Spool">
+<meta property="og:description" content="Track what your household watches, on your own server.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://aljaz-h.github.io/spool-tracker/">
+<meta property="og:image" content="https://aljaz-h.github.io/spool-tracker/images/banner.png">
+<link rel="preload" href="fonts/figtree-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  :root {
-    --bg: #14161c;
-    --bg-raised: #1b1e26;
-    --bg-sunken: #0f1117;
-    --line: #2a2e38;
-    --line-soft: #22252e;
-    --ink: #e7e9ee;
-    --ink-dim: #a8adba;
-    --ink-faint: #6f7482;
-    --primary: #e8a63c;
-    --primary-content: #1a1305;
-    --accent: #8b85d6;
-    --teal: #3fa9a0;
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  html, body { margin: 0; padding: 0; }
-  body {
-    background:
-      radial-gradient(ellipse 900px 500px at 15% -10%, rgba(232,166,60,0.05), transparent 60%),
-      radial-gradient(ellipse 700px 500px at 100% 10%, rgba(139,133,214,0.05), transparent 60%),
-      var(--bg);
-    color: var(--ink);
-    font-family: "Public Sans", system-ui, sans-serif;
-    line-height: 1.5;
-    overflow-x: hidden;
-    -webkit-font-smoothing: antialiased;
-  }
-  .display { font-family: "Bebas Neue", sans-serif; letter-spacing: 0.02em; }
-  .mono { font-family: "JetBrains Mono", monospace; }
-  a { color: inherit; }
-  img { max-width: 100%; }
-
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
-
-  /* Eyebrow label above a section/hero heading */
-  .eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12.5px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--primary);
-    margin-bottom: 14px;
-  }
-  .eyebrow::before {
-    content: "";
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--primary);
-    box-shadow: 0 0 0 3px rgba(232,166,60,0.18);
-  }
-  section .eyebrow { justify-content: center; width: 100%; }
-
-  header.nav {
-    position: sticky;
-    top: 0;
-    z-index: 50;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 18px 28px;
-    border-bottom: 1px solid var(--line-soft);
-    background: rgba(20, 22, 28, 0.78);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-  }
-  header.nav .brand { display: flex; align-items: center; gap: 8px; font-family: "Bebas Neue", sans-serif; font-size: 23px; color: var(--primary); letter-spacing: 0.03em; }
-  header.nav .brand .dot { width: 9px; height: 9px; border-radius: 3px; background: var(--primary); display: inline-block; }
-  header.nav nav { display: flex; align-items: center; }
-  header.nav nav a {
-    text-decoration: none;
-    color: var(--ink-dim);
-    font-size: 14px;
-    font-weight: 500;
-    margin-left: 28px;
-    transition: color 0.15s ease;
-  }
-  header.nav nav a:hover { color: var(--ink); }
-  header.nav nav a.nav-cta {
-    margin-left: 28px;
-    color: var(--ink);
-    border: 1px solid var(--line);
-    padding: 7px 14px;
-    border-radius: 7px;
-    font-weight: 600;
-  }
-  header.nav nav a.nav-cta:hover { border-color: var(--primary); color: var(--primary); }
-
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 22px;
-    border-radius: 9px;
-    font-weight: 600;
-    font-size: 14.5px;
-    text-decoration: none;
-    border: 1px solid var(--line);
-    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-  }
-  .btn-primary {
-    background: var(--primary);
-    color: var(--primary-content);
-    border-color: var(--primary);
-    box-shadow: 0 8px 24px -8px rgba(232,166,60,0.55);
-  }
-  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 12px 28px -8px rgba(232,166,60,0.65); }
-  .btn-ghost { color: var(--ink); background: rgba(255,255,255,0.02); }
-  .btn-ghost:hover { border-color: var(--ink-faint); transform: translateY(-1px); }
-  .btn svg { width: 16px; height: 16px; flex: none; }
-
-  .hero {
-    position: relative;
-    text-align: center;
-    padding: 96px 24px 0;
-    overflow: hidden;
-  }
-  .hero::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background:
-      radial-gradient(ellipse 820px 420px at 50% 0%, rgba(232,166,60,0.16), transparent 70%),
-      linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
-    background-size: auto, 56px 56px, 56px 56px;
-    -webkit-mask-image: linear-gradient(to bottom, black, transparent 85%);
-    mask-image: linear-gradient(to bottom, black, transparent 85%);
-    pointer-events: none;
-  }
-  .hero-inner { position: relative; }
-  .hero h1 {
-    font-family: "Bebas Neue", sans-serif;
-    font-size: clamp(60px, 10vw, 118px);
-    color: var(--primary);
-    margin: 0;
-    line-height: 1;
-  }
-  .hero p.tagline {
-    font-size: clamp(16px, 2.1vw, 21px);
-    color: var(--ink-dim);
-    max-width: 620px;
-    margin: 22px auto 36px;
-  }
-  .hero .actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
-
-  .trust-row {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 22px;
-    flex-wrap: wrap;
-    margin: 30px 0 0;
-    padding-bottom: 54px;
-    color: var(--ink-faint);
-    font-size: 13px;
-  }
-  .trust-row span { display: inline-flex; align-items: center; gap: 7px; }
-  .trust-row svg { width: 15px; height: 15px; color: var(--teal); flex: none; }
-
-  /* "Browser window" chrome around the hero screenshot */
-  .browser-frame {
-    max-width: 1000px;
-    margin: 0 auto;
-    border-radius: 14px;
-    overflow: hidden;
-    border: 1px solid var(--line);
-    box-shadow: 0 40px 90px -30px rgba(0,0,0,0.65);
-    background: var(--bg-sunken);
-    position: relative;
-  }
-  .browser-bar {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 11px 14px;
-    background: var(--bg-raised);
-    border-bottom: 1px solid var(--line);
-  }
-  .browser-bar .dot { width: 10px; height: 10px; border-radius: 50%; }
-  .browser-bar .dot-r { background: #ec6a5f; }
-  .browser-bar .dot-y { background: #f0bb4b; }
-  .browser-bar .dot-g { background: #5fbd58; }
-  .browser-bar .url {
-    margin: 0 auto;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11.5px;
-    color: var(--ink-faint);
-    background: var(--bg-sunken);
-    border: 1px solid var(--line-soft);
-    padding: 4px 16px;
-    border-radius: 6px;
-  }
-  .browser-frame img { display: block; width: 100%; height: auto; cursor: zoom-in; }
-
-  section { padding: 100px 24px; }
-  section.alt { background: linear-gradient(180deg, transparent, rgba(255,255,255,0.012) 10%, rgba(255,255,255,0.012) 90%, transparent); border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
-  section h2 {
-    font-family: "Bebas Neue", sans-serif;
-    font-size: 42px;
-    text-align: center;
-    margin: 0 0 10px;
-    letter-spacing: 0.02em;
-  }
-  section p.section-sub {
-    text-align: center;
-    color: var(--ink-dim);
-    max-width: 560px;
-    margin: 0 auto 50px;
-    font-size: 15.5px;
-  }
-
-  .features {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 18px;
-    max-width: 1120px;
-    margin: 0 auto;
-  }
-  .feature {
-    background: var(--bg-raised);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    padding: 24px;
-    transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-  }
-  .feature:hover {
-    transform: translateY(-3px);
-    border-color: rgba(232,166,60,0.35);
-    box-shadow: 0 16px 32px -18px rgba(0,0,0,0.6);
-  }
-  .feature .icon-badge {
-    width: 42px;
-    height: 42px;
-    border-radius: 11px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 20px;
-    margin-bottom: 16px;
-  }
-  .feature:nth-child(3n+1) .icon-badge { background: rgba(232,166,60,0.14); }
-  .feature:nth-child(3n+2) .icon-badge { background: rgba(139,133,214,0.16); }
-  .feature:nth-child(3n) .icon-badge { background: rgba(63,169,160,0.16); }
-  .feature h3 { margin: 0 0 8px; font-size: 16px; font-weight: 700; }
-  .feature p { margin: 0; color: var(--ink-dim); font-size: 14px; }
-
-  .gallery {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 20px;
-    max-width: 1120px;
-    margin: 0 auto;
-  }
-  .gallery figure {
-    margin: 0;
-    background: var(--bg-raised);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    overflow: hidden;
-    transition: transform 0.18s ease, border-color 0.18s ease;
-  }
-  .gallery figure:hover { transform: translateY(-3px); border-color: rgba(255,255,255,0.15); }
-  /* Fixed-ratio crop so cards of very different native heights (a tall
-     poster grid vs. a short Lists/Calendar page) still line up evenly -
-     top-aligned since the nav/heading at the top of every screenshot is
-     the most identifying part of it at thumbnail size. */
-  .gallery .thumb { overflow: hidden; aspect-ratio: 16 / 10; }
-  .gallery img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center; transition: transform 0.4s ease; cursor: zoom-in; }
-  .gallery figure:hover img { transform: scale(1.04); }
-  .gallery figcaption { padding: 14px 16px; color: var(--ink-dim); font-size: 13px; border-top: 1px solid var(--line-soft); }
-  .gallery figcaption b { color: var(--ink); font-weight: 600; }
-
-  /* Click-to-expand overlay for the hero/gallery screenshots */
-  .lightbox {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    padding: 56px 24px;
-    background: rgba(10, 11, 14, 0.92);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
-    cursor: zoom-out;
-  }
-  .lightbox.open { display: flex; }
-  .lightbox figure { margin: 0; max-width: 1400px; max-height: 100%; display: flex; flex-direction: column; align-items: center; gap: 14px; }
-  .lightbox img {
-    display: block;
-    max-width: 100%;
-    max-height: 82vh;
-    width: auto;
-    border-radius: 10px;
-    border: 1px solid var(--line);
-    box-shadow: 0 30px 80px -20px rgba(0,0,0,0.8);
-    cursor: default;
-  }
-  .lightbox figcaption { color: var(--ink-dim); font-size: 13.5px; text-align: center; }
-  .lightbox-close {
-    position: fixed;
-    top: 20px;
-    right: 24px;
-    width: 40px;
-    height: 40px;
-    border-radius: 9px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--bg-raised);
-    border: 1px solid var(--line);
-    color: var(--ink);
-    cursor: pointer;
-    transition: border-color 0.15s ease, color 0.15s ease;
-  }
-  .lightbox-close:hover { border-color: var(--ink-faint); color: var(--primary); }
-  .lightbox-close svg { width: 18px; height: 18px; }
-
-  .quickstart {
-    max-width: 720px;
-    margin: 0 auto;
-  }
-  .terminal {
-    border-radius: 12px;
-    overflow: hidden;
-    border: 1px solid var(--line);
-    background: var(--bg-sunken);
-    box-shadow: 0 20px 50px -30px rgba(0,0,0,0.7);
-  }
-  .terminal-bar {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 10px 14px;
-    background: var(--bg-raised);
-    border-bottom: 1px solid var(--line);
-  }
-  .terminal-bar .dot { width: 10px; height: 10px; border-radius: 50%; }
-  .terminal-bar .dot-r { background: #ec6a5f; }
-  .terminal-bar .dot-y { background: #f0bb4b; }
-  .terminal-bar .dot-g { background: #5fbd58; }
-  .terminal-bar .label { margin: 0 auto; font-size: 12px; color: var(--ink-faint); font-family: "JetBrains Mono", monospace; }
-  .terminal-bar .copy-btn {
-    margin-left: auto;
-    font-size: 12px;
-    font-family: "JetBrains Mono", monospace;
-    color: var(--ink-faint);
-    background: transparent;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 4px 10px;
-    cursor: pointer;
-    transition: color 0.15s ease, border-color 0.15s ease;
-  }
-  .terminal-bar .copy-btn:hover { color: var(--ink); border-color: var(--ink-faint); }
-  .quickstart pre {
-    background: transparent;
-    padding: 22px 20px;
-    overflow-x: auto;
-    margin: 0;
-  }
-  .quickstart code { font-family: "JetBrains Mono", monospace; font-size: 13.5px; color: var(--ink); line-height: 1.7; }
-  .quickstart code .cmt { color: var(--ink-faint); }
-  .quickstart .note { color: var(--ink-faint); font-size: 13px; margin-top: 18px; text-align: center; }
-  .quickstart .note a { color: var(--ink-dim); text-decoration: underline; text-underline-offset: 2px; }
-  .quickstart .note a:hover { color: var(--primary); }
-
-  footer {
-    border-top: 1px solid var(--line-soft);
-    padding: 44px 24px 34px;
-  }
-  footer .foot-wrap {
-    max-width: 1120px;
-    margin: 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 16px;
-  }
-  footer .brand { display: flex; align-items: center; gap: 8px; font-family: "Bebas Neue", sans-serif; font-size: 18px; color: var(--ink-dim); letter-spacing: 0.03em; }
-  footer .brand .dot { width: 7px; height: 7px; border-radius: 2px; background: var(--primary); display: inline-block; }
-  footer nav a { color: var(--ink-dim); text-decoration: none; margin-left: 22px; font-size: 13.5px; transition: color 0.15s ease; }
-  footer nav a:first-child { margin-left: 0; }
-  footer nav a:hover { color: var(--ink); }
-  footer .sub {
-    max-width: 1120px;
-    margin: 22px auto 0;
-    padding-top: 22px;
-    border-top: 1px solid var(--line-soft);
-    text-align: center;
-    color: var(--ink-faint);
-    font-size: 12.5px;
-  }
-
-  /* Below this, the in-page section links don't fit next to the brand
-     and GitHub button on one line without wrapping/overflowing - the
-     GitHub button (the one actual call to action here) stays, the
-     section links go since every section is one scroll away anyway. */
-  @media (max-width: 640px) {
-    header.nav nav a:not(.nav-cta) { display: none; }
-    header.nav nav a.nav-cta { margin-left: 0; }
-    .trust-row { gap: 14px 20px; }
-    .quickstart pre { padding: 18px 16px; }
-    .quickstart code { font-size: 12.5px; }
-  }
+@font-face{font-family:Figtree;src:url(fonts/figtree-latin-var.woff2) format("woff2");font-weight:300 900;font-display:swap}
+@font-face{font-family:"Bebas Neue";src:url(fonts/bebas-neue-latin.woff2) format("woff2");font-display:swap}
+:root{--page:#111112;--tile:#1b1b1d;--raised:#2b2b2e;--ink:#f3f3f4;--dim:#a9a9b0;--amber:#e8a63c;--on-amber:#1d1303}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:110px}
+body{margin:0;background:var(--page);color:var(--ink);font:400 17px/1.55 Figtree,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(40px,6.3vw,84px);line-height:1.02;letter-spacing:-.045em;font-weight:700;text-wrap:balance}
+h2{font-size:clamp(30px,3.6vw,46px);line-height:1.08;letter-spacing:-.035em;font-weight:700;text-wrap:balance}
+h3{font-size:23px;line-height:1.2;letter-spacing:-.02em;font-weight:700}
+p{color:var(--dim);text-wrap:pretty}
+:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+.w{width:min(1280px,100% - 48px);margin-inline:auto}
+.skip{position:absolute;left:-999px}.skip:focus{left:16px;top:16px;z-index:9;background:var(--ink);color:#111;padding:10px 16px;border-radius:99px}
+.top{position:sticky;top:0;z-index:5;padding:18px 0}
+.top .w{display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.logo{font:400 38px/1 "Bebas Neue",sans-serif;color:var(--amber);text-decoration:none;justify-self:start}
+.pill{display:flex;padding:4px;border-radius:99px;background:rgba(27,27,29,.86);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+.pill a{padding:0 20px;height:44px;display:grid;place-items:center;border-radius:99px;text-decoration:none;font-size:15.5px;font-weight:600}
+.pill a:hover{background:var(--raised)}
+.top>.w>.btn{justify-self:end}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:50px;padding:0 26px;border-radius:99px;font-size:16px;font-weight:600;text-decoration:none;background:var(--raised);color:var(--ink);transition:background .15s}
+.btn:hover{background:#3a3a3e}
+.btn.go{background:var(--amber);color:var(--on-amber)}.btn.go:hover{background:#f2b552}
+.hero{padding:84px 0 60px}
+.hero h1{max-width:15ch}
+.hero p{font-size:clamp(18px,1.6vw,21px);max-width:54ch;margin:26px 0 34px}
+.row{display:flex;flex-wrap:wrap;gap:12px}
+.shot{display:block;width:100%;height:auto;border-radius:24px;background:var(--tile)}
+section{padding:70px 0}
+.lead{max-width:62ch;margin-top:16px;font-size:18.5px}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;margin-top:44px}
+.t{background:var(--tile);border-radius:24px;overflow:hidden;display:flex;flex-direction:column}
+.t>div:first-child{padding:30px 32px 0}
+.t p{margin-top:9px;font-size:16.5px;max-width:52ch}
+.a{grid-column:span 7}.b{grid-column:span 5}.c{grid-column:span 6}
+.st{padding:26px 32px 28px;margin-top:auto}.st p{margin:0;max-width:none;font-size:19px;color:var(--dim)}.st b{font-size:52px;letter-spacing:-.04em;color:var(--ink);line-height:1}.st small{font-size:15.5px;margin-left:12px}.st>div{display:flex;gap:10px;height:190px;margin-top:26px}.st span{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:9px;text-align:center;font-size:13px;color:var(--dim);min-width:0}.st i{background:#55555c;border-radius:7px}.st i.on{background:var(--amber)}
+.lb{display:grid;gap:22px;padding:28px 32px 34px;margin:auto 0}.lb>div{display:flex;gap:16px;align-items:center}.lb em{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#1b1b1d;font-style:normal;font-weight:700}.lb p{flex:1;margin:0;display:grid;grid-template-columns:1fr auto;max-width:none}.lb b,.nx b{color:var(--ink);font-weight:600}.lb i{grid-column:1/-1;height:6px;border-radius:9px;background:var(--raised);margin-top:8px;overflow:hidden}.lb u{display:block;height:100%;border-radius:9px}
+.nx{display:grid;gap:10px;padding:26px 32px 32px;margin:auto 0}.nx>div{display:flex;align-items:center;gap:18px;background:var(--page);border-radius:16px;padding:12px 20px 12px 12px}.nx time{flex:none;width:58px;height:58px;border-radius:12px;background:var(--raised);display:grid;align-content:center;text-align:center;font-size:23px;font-weight:700;line-height:1.05}.nx small{font-size:12.5px;font-weight:600;color:var(--dim)}.nx p{flex:1;margin:0;display:grid;font-size:15.5px;line-height:1.4}.nx b{font-size:17px}.nx em{font-style:normal;color:var(--dim);font-size:15px;white-space:nowrap}
+.med{display:grid;grid-template-columns:repeat(4,1fr);gap:20px 14px;padding:30px 32px 32px;margin:auto 0}
+.med svg{width:100%;max-width:92px;margin:auto;display:block}
+.tags{display:flex;flex-wrap:wrap;gap:10px;padding:26px 32px 32px;margin:auto 0 0;list-style:none}
+.tags li{background:var(--raised);border-radius:99px;padding:9px 17px;font-size:15.5px;font-weight:500}
+.tabs{display:flex;gap:4px;padding:4px;background:var(--tile);border-radius:99px;width:max-content;max-width:100%;overflow-x:auto;scrollbar-width:none;margin:36px 0 18px}
+.tabs button{flex:none;height:44px;padding:0 20px;border:0;border-radius:99px;background:none;color:var(--dim);font:600 15.5px Figtree,sans-serif;cursor:pointer}
+.tabs button:hover{color:var(--ink)}
+.tabs [aria-selected=true]{background:#3a3a3e;color:var(--ink)}
+.view p{margin-top:18px;font-size:17px}
+.view img{aspect-ratio:16/9;object-fit:cover}
+.more{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px 48px;margin-top:44px}
+.more h3{font-size:18.5px}.more p{margin-top:6px;font-size:16px}
+.inst{background:var(--tile);border-radius:24px;padding:48px;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:56px;align-items:center}
+.inst .row{margin-top:28px}
+.code{background:var(--page);border-radius:18px;padding:10px}
+.code>div{display:flex;justify-content:space-between;align-items:center}
+.code .tabs{margin:0;background:none;padding:0}
+.code .tabs button{height:40px;padding:0 16px;font-size:14.5px}
+.cp{display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:99px;background:none;color:var(--dim);cursor:pointer}.cp:hover{background:var(--raised);color:var(--ink)}.cp svg{width:20px}.cp.ok{color:#6fbf8b}
+pre{margin:0;padding:18px 16px 22px;overflow-x:auto;font:500 15px/1.9 ui-monospace,"Cascadia Code",Menlo,Consolas,monospace;color:var(--ink)}
+footer{padding:40px 0 64px;color:var(--dim);font-size:15px}
+footer .w{display:grid;grid-template-columns:1fr auto;gap:18px 40px;align-items:center}
+footer nav{display:flex;flex-wrap:wrap;gap:6px 26px}footer a{text-decoration:none}footer a:hover{color:var(--ink)}
+footer p{grid-column:1/-1;font-size:14.5px;max-width:80ch}
+@media(max-width:960px){.a,.b,.c{grid-column:1/-1}.more{grid-template-columns:repeat(2,minmax(0,1fr))}.inst{grid-template-columns:minmax(0,1fr);padding:32px;gap:32px}}
+@media(max-width:700px){.w{width:calc(100% - 32px)}.pill{display:none}.top .w{grid-template-columns:1fr auto}.top .btn{height:44px;padding:0 20px}.hero{padding:44px 0 34px}.hero .btn{flex:1 1 100%}section{padding:48px 0}.shot{border-radius:16px}.t>div:first-child{padding:24px 22px 0}.med{padding:24px 22px;gap:16px 10px}.tags{padding:22px}.more{grid-template-columns:minmax(0,1fr);gap:26px}.inst{padding:24px 18px 18px}.st,.lb,.nx{padding-inline:22px}.st>div{gap:5px;height:150px}.st span{font-size:10.5px}.st b{font-size:42px}.nx>div{gap:14px;padding-right:14px}.st small{display:block;margin:6px 0 0}pre{font-size:13.5px}footer .w{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
 </style>
 </head>
 <body>
-
-<header class="nav">
-  <div class="brand"><span class="dot"></span>SPOOL</div>
-  <nav>
-    <a href="#features">Features</a>
-    <a href="#screenshots">Screenshots</a>
-    <a href="#quickstart">Quick start</a>
-    <a class="nav-cta" href="https://github.com/aljaz-h/spool-tracker">
-      GitHub
-    </a>
-  </nav>
-</header>
-
-<div class="hero">
-  <div class="hero-inner">
-    <div class="eyebrow">Open source · Self-hosted</div>
-    <h1>SPOOL</h1>
-    <p class="tagline">Your household's own Trakt — movies, TV &amp; anime, tracked on a server you own. Self-hosted, Docker Compose, five containers, running in minutes.</p>
-    <div class="actions">
-      <a class="btn btn-primary" href="https://github.com/aljaz-h/spool-tracker#get-started">
-        Get started
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-      </a>
-      <a class="btn btn-ghost" href="https://github.com/aljaz-h/spool-tracker">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.73.5.98 5.24.98 11.52c0 5.02 3.26 9.28 7.78 10.78.57.1.78-.25.78-.55 0-.27-.01-1.17-.02-2.12-3.17.69-3.84-1.34-3.84-1.34-.52-1.31-1.26-1.67-1.26-1.67-1.03-.7.08-.69.08-.69 1.14.08 1.74 1.17 1.74 1.17 1.01 1.73 2.65 1.23 3.3.94.1-.73.4-1.23.72-1.51-2.53-.29-5.19-1.27-5.19-5.63 0-1.24.44-2.26 1.17-3.06-.12-.29-.51-1.45.11-3.02 0 0 .96-.31 3.15 1.17.91-.26 1.89-.38 2.86-.38.97 0 1.95.13 2.86.38 2.18-1.48 3.14-1.17 3.14-1.17.63 1.57.23 2.73.12 3.02.73.8 1.17 1.82 1.17 3.06 0 4.37-2.67 5.33-5.21 5.62.41.36.77 1.07.77 2.15 0 1.55-.01 2.8-.01 3.18 0 .3.2.66.79.55 4.51-1.51 7.77-5.76 7.77-10.78C23.02 5.24 18.27.5 12 .5z"/></svg>
-        View on GitHub
-      </a>
-    </div>
-    <div class="trust-row">
-      <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6l8-4z"/></svg> No telemetry, no accounts to pay for</span>
-      <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Docker Compose, 5 containers</span>
-      <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg> MIT licensed</span>
-    </div>
-    <div class="browser-frame">
-      <div class="browser-bar">
-        <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
-        <span class="url">spool.yourdomain.com</span>
-      </div>
-      <img src="images/screenshots/dashboard.png" alt="Spool dashboard with the title to continue watching at the top, then up next">
-    </div>
-  </div>
-</div>
-
-<section id="features">
-  <div class="wrap">
-    <div class="eyebrow">Features</div>
-    <h2>Everything a household tracker needs</h2>
-    <p class="section-sub">No accounts to pay for, no data leaving your own server.</p>
-    <div class="features">
-      <div class="feature">
-        <div class="icon-badge">📊</div>
-        <h3>Dashboard</h3>
-        <p>Continue watching, up next, watchlist, and personalized recommendations — one page, no digging.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">🎬</div>
-        <h3>Discover</h3>
-        <p>Movies, TV and anime: a trending showcase, then popular, upcoming, and top rated — live from TMDB, with trailers and media galleries.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">📅</div>
-        <h3>Calendar</h3>
-        <p>New episodes, season premieres, and movie releases synced nightly for anything you're tracking.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">📋</div>
-        <h3>Lists</h3>
-        <p>Shared and private lists, plus "Surprise me" to jump to a random title from your watchlist.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">📈</div>
-        <h3>Stats</h3>
-        <p>Watch streaks, genre/year breakdown, an activity heatmap, achievement badges, and taste compatibility with other profiles.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">🎁</div>
-        <h3>Recommend to a housemate</h3>
-        <p>Send a title to another profile — including as an anonymous "mystery" recommendation.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">🎌</div>
-        <h3>Anime enrichment</h3>
-        <p>Score, studio, source, and filler/recap badges from MyAnimeList, with automatic season-numbering reconciliation against TMDB.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">📰</div>
-        <h3>Household activity feed</h3>
-        <p>A day-grouped timeline of everyone's watches, binges, and list activity, with a leaderboard.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">🔄</div>
-        <h3>Trakt / Simkl / Nuvio sync</h3>
-        <p>OAuth or email/password connect with a daily background sync, or import a CSV export with column-mapping and a preview step.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">💾</div>
-        <h3>Automatic backups</h3>
-        <p>Scheduled, per profile, to a server folder, WebDAV (Nextcloud/NAS), Google Drive, or Dropbox — plus a one-off full export/import.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">🔐</div>
-        <h3>Two-factor authentication</h3>
-        <p>TOTP via any authenticator app, QR or manual setup, and one-time backup codes.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">🔌</div>
-        <h3>Scrobble &amp; Reports API</h3>
-        <p>A generic webhook for any player or script, plus a read-only API for external tools like spool-wrapped.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">👥</div>
-        <h3>Multiple profiles</h3>
-        <p>Every household member gets their own history, lists, and stats on one shared instance.</p>
-      </div>
-      <div class="feature">
-        <div class="icon-badge">🐳</div>
-        <h3>Docker Compose</h3>
-        <p>Five containers — app, worker, scheduler, Postgres, Redis. One command to run it all.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section id="screenshots" class="alt">
-  <div class="wrap">
-    <div class="eyebrow">In action</div>
-    <h2>See it running</h2>
-    <p class="section-sub">Real renders of a made-up demo household — nothing mocked up.</p>
-    <div class="gallery">
-      <figure>
-        <div class="thumb"><img src="images/screenshots/discover.png" alt="Discover page with the trending showcase and the popular movies grid"></div>
-        <figcaption><b>Discover</b> — trending, live from TMDB</figcaption>
-      </figure>
-      <figure>
-        <div class="thumb"><img src="images/screenshots/title-detail.png" alt="Title detail page with cast and lists"></div>
-        <figcaption><b>Title detail</b> — cast, lists, recommend to a housemate</figcaption>
-      </figure>
-      <figure>
-        <div class="thumb"><img src="images/screenshots/stats.png" alt="Stats page with watch time by month, level and streaks"></div>
-        <figcaption><b>Stats</b> — watch time, streaks, level</figcaption>
-      </figure>
-      <figure>
-        <div class="thumb"><img src="images/screenshots/calendar.png" alt="Calendar page with upcoming releases"></div>
-        <figcaption><b>Calendar</b> — episodes, premieres, movie releases</figcaption>
-      </figure>
-      <figure>
-        <div class="thumb"><img src="images/screenshots/history.png" alt="History page with a year heatmap above the day-grouped plays"></div>
-        <figcaption><b>History</b> — every play, day-grouped, filterable</figcaption>
-      </figure>
-      <figure>
-        <div class="thumb"><img src="images/screenshots/lists.png" alt="Lists page with shared and private lists"></div>
-        <figcaption><b>Lists</b> — shared &amp; private, plus "Surprise me"</figcaption>
-      </figure>
-      <figure>
-        <div class="thumb"><img src="images/screenshots/activity.png" alt="Household activity feed with a leaderboard"></div>
-        <figcaption><b>Activity</b> — household feed &amp; leaderboard</figcaption>
-      </figure>
-      <figure>
-        <div class="thumb"><img src="images/screenshots/backups.png" alt="Automatic backups in Settings, Import and backups, with WebDAV, Google Drive, Dropbox and a server folder"></div>
-        <figcaption><b>Automatic backups</b> — scheduled, to WebDAV/Drive/Dropbox</figcaption>
-      </figure>
-    </div>
-  </div>
-</section>
-
-<section id="quickstart">
-  <div class="wrap">
-    <div class="eyebrow">Get started</div>
-    <h2>Quick start</h2>
-    <p class="section-sub">The whole install — no separate app-server setup.</p>
-    <div class="quickstart">
-      <div class="terminal">
-        <div class="terminal-bar">
-          <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
-          <span class="label">bash</span>
-          <button class="copy-btn" id="copy-btn" type="button">Copy</button>
-        </div>
-        <pre><code id="install-cmd">git clone https://github.com/aljaz-h/spool-tracker.git
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="w"><a class="logo" href="#">SPOOL</a><nav class="pill" aria-label="Page"><a href="#features">Features</a><a href="#screens">Screens</a><a href="#install">Install</a></nav><a class="btn" href="https://github.com/aljaz-h/spool-tracker">GitHub</a></div></header>
+<main id="main">
+<div class="w hero"><h1>Everything your household watches, on your own server.</h1><p>Spool keeps track of movies, TV shows and anime for everyone at home. It’s free and open source, and your watch history stays with you.</p><div class="row"><a class="btn go" href="#install">Install Spool</a><a class="btn" href="https://github.com/aljaz-h/spool-tracker">View on GitHub</a></div></div>
+<div class="w"><img class="shot" src="images/screenshots/dashboard.webp" width="1920" height="1080" alt="Spool’s home page with the movie you’re watching at the top" fetchpriority="high"></div>
+<section id="features"><div class="w"><h2>More than a list of what you’ve seen</h2><div class="grid">
+<article class="t a"><div><h3>See where your time went</h3><p>Watch time, streaks, favourite genres and people, for one month or for all time.</p></div><div class="st" role="img" aria-label="Example: 52 days and 14 hours watched this year, with a bar for each month"><p><b>52</b> days <b>14</b> hours<small>watched in 2026</small></p><div><span><i style="height:34%"></i>Jan</span><span><i style="height:42%"></i>Feb</span><span><i style="height:66%"></i>Mar</span><span><i style="height:43%"></i>Apr</span><span><i style="height:51%"></i>May</span><span><i style="height:22%"></i>Jun</span><span><i style="height:20%"></i>Jul</span><span><i style="height:36%"></i>Aug</span><span><i style="height:51%"></i>Sep</span><span><i style="height:53%"></i>Oct</span><span><i style="height:64%"></i>Nov</span><span><i style="height:100%" class=on></i>Dec</span></div></div></article>
+<article class="t b"><div><h3>Earn 81 badges</h3><p>Most climb up to ten tiers, and the XP takes you to level 100.</p></div><div class="med" aria-hidden="true"><svg class="badge-medal badge-glyph" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><path transform="translate(6 11.00) scale(0.3438)" fill="#204c47" d="M208,88H136V79a32.06,32.06,0,0,0,24-31c0-28-26.44-45.91-27.56-46.66a8,8,0,0,0-8.88,0C122.44,2.09,96,20,96,48a32.06,32.06,0,0,0,24,31v9H48a24,24,0,0,0-24,24v23.33a40.84,40.84,0,0,0,8,24.24V200a24,24,0,0,0,24,24H200a24,24,0,0,0,24-24V159.57a40.84,40.84,0,0,0,8-24.24V112A24,24,0,0,0,208,88ZM112,48c0-13.57,10-24.46,16-29.79,6,5.33,16,16.22,16,29.79a16,16,0,0,1-32,0Zm104,87.33c0,13.25-10.46,24.31-23.32,24.66A24,24,0,0,1,168,136a8,8,0,0,0-16,0,24,24,0,0,1-48,0,8,8,0,0,0-16,0,24,24,0,0,1-24.68,24C50.46,159.64,40,148.58,40,135.33V112a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Z"/><path transform="translate(6 7.50) scale(0.3438)" fill="#2d6d64" d="M208,88H136V79a32.06,32.06,0,0,0,24-31c0-28-26.44-45.91-27.56-46.66a8,8,0,0,0-8.88,0C122.44,2.09,96,20,96,48a32.06,32.06,0,0,0,24,31v9H48a24,24,0,0,0-24,24v23.33a40.84,40.84,0,0,0,8,24.24V200a24,24,0,0,0,24,24H200a24,24,0,0,0,24-24V159.57a40.84,40.84,0,0,0,8-24.24V112A24,24,0,0,0,208,88ZM112,48c0-13.57,10-24.46,16-29.79,6,5.33,16,16.22,16,29.79a16,16,0,0,1-32,0Zm104,87.33c0,13.25-10.46,24.31-23.32,24.66A24,24,0,0,1,168,136a8,8,0,0,0-16,0,24,24,0,0,1-48,0,8,8,0,0,0-16,0,24,24,0,0,1-24.68,24C50.46,159.64,40,148.58,40,135.33V112a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Z"/><path transform="translate(6 4.00) scale(0.3438)" fill="#46aa9d" d="M208,88H136V79a32.06,32.06,0,0,0,24-31c0-28-26.44-45.91-27.56-46.66a8,8,0,0,0-8.88,0C122.44,2.09,96,20,96,48a32.06,32.06,0,0,0,24,31v9H48a24,24,0,0,0-24,24v23.33a40.84,40.84,0,0,0,8,24.24V200a24,24,0,0,0,24,24H200a24,24,0,0,0,24-24V159.57a40.84,40.84,0,0,0,8-24.24V112A24,24,0,0,0,208,88ZM112,48c0-13.57,10-24.46,16-29.79,6,5.33,16,16.22,16,29.79a16,16,0,0,1-32,0Zm104,87.33c0,13.25-10.46,24.31-23.32,24.66A24,24,0,0,1,168,136a8,8,0,0,0-16,0,24,24,0,0,1-48,0,8,8,0,0,0-16,0,24,24,0,0,1-24.68,24C50.46,159.64,40,148.58,40,135.33V112a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Z"/><svg x="0" y="0" width="50" height="102" viewBox="0 0 50 102" overflow="hidden"><path transform="translate(6 4.00) scale(0.3438)" fill="#6bbbb1" d="M208,88H136V79a32.06,32.06,0,0,0,24-31c0-28-26.44-45.91-27.56-46.66a8,8,0,0,0-8.88,0C122.44,2.09,96,20,96,48a32.06,32.06,0,0,0,24,31v9H48a24,24,0,0,0-24,24v23.33a40.84,40.84,0,0,0,8,24.24V200a24,24,0,0,0,24,24H200a24,24,0,0,0,24-24V159.57a40.84,40.84,0,0,0,8-24.24V112A24,24,0,0,0,208,88ZM112,48c0-13.57,10-24.46,16-29.79,6,5.33,16,16.22,16,29.79a16,16,0,0,1-32,0Zm104,87.33c0,13.25-10.46,24.31-23.32,24.66A24,24,0,0,1,168,136a8,8,0,0,0-16,0,24,24,0,0,1-48,0,8,8,0,0,0-16,0,24,24,0,0,1-24.68,24C50.46,159.64,40,148.58,40,135.33V112a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Z"/></svg></svg><svg class="badge-medal" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><polygon points="12.0,12.0 50.0,6.0 50.0,14.2 19.6,19.0" fill="#b4dfd5"/><polygon points="50.0,6.0 88.0,12.0 80.4,19.0 50.0,14.2" fill="#abdbd0"/><polygon points="88.0,12.0 88.0,50.0 80.4,49.4 80.4,19.0" fill="#679c90"/><polygon points="88.0,50.0 74.0,76.0 69.2,70.2 80.4,49.4" fill="#558076"/><polygon points="74.0,76.0 50.0,94.0 50.0,84.6 69.2,70.2" fill="#4e766d"/><polygon points="50.0,94.0 26.0,76.0 30.8,70.2 50.0,84.6" fill="#73afa1"/><polygon points="26.0,76.0 12.0,50.0 19.6,49.4 30.8,70.2" fill="#8bcdbe"/><polygon points="12.0,50.0 12.0,12.0 19.6,19.0 19.6,49.4" fill="#a2d7cb"/><polygon points="19.6,19.0 50.0,14.2 50.0,16.5 21.7,20.9" fill="#263d54"/><polygon points="50.0,14.2 80.4,19.0 78.3,20.9 50.0,16.5" fill="#29425b"/><polygon points="80.4,19.0 80.4,49.4 78.3,49.2 78.3,20.9" fill="#5e7994"/><polygon points="80.4,49.4 69.2,70.2 67.9,68.6 78.3,49.2" fill="#748ca4"/><polygon points="69.2,70.2 50.0,84.6 50.0,82.0 67.9,68.6" fill="#7d93a9"/><polygon points="50.0,84.6 30.8,70.2 32.1,68.6 50.0,82.0" fill="#4e6c8a"/><polygon points="30.8,70.2 19.6,49.4 21.7,49.2 32.1,68.6" fill="#355677"/><polygon points="19.6,49.4 19.6,19.0 21.7,20.9 21.7,49.2" fill="#2c4863"/><polygon points="21.7,20.9 50.0,16.5 50.0,47.0" fill="#5f8ab7"/><polygon points="50.0,16.5 78.3,20.9 50.0,47.0" fill="#5382b2"/><polygon points="78.3,20.9 78.3,49.2 50.0,47.0" fill="#4a77a5"/><polygon points="78.3,49.2 67.9,68.6 50.0,47.0" fill="#436c95"/><polygon points="67.9,68.6 50.0,82.0 50.0,47.0" fill="#426a93"/><polygon points="50.0,82.0 32.1,68.6 50.0,47.0" fill="#45709b"/><polygon points="32.1,68.6 21.7,49.2 50.0,47.0" fill="#4d7cab"/><polygon points="21.7,49.2 21.7,20.9 50.0,47.0" fill="#5b88b5"/><path transform="translate(32.00 26.80) scale(0.1406)" fill="#284058" d="M213.85,125.46l-112,120a8,8,0,0,1-13.69-7l14.66-73.33L45.19,143.49a8,8,0,0,1-3-13l112-120a8,8,0,0,1,13.69,7L153.18,90.9l57.63,21.61a8,8,0,0,1,3,12.95Z"/><path transform="translate(32.00 25.00) scale(0.1406)" fill="#e6edf4" d="M213.85,125.46l-112,120a8,8,0,0,1-13.69-7l14.66-73.33L45.19,143.49a8,8,0,0,1-3-13l112-120a8,8,0,0,1,13.69,7L153.18,90.9l57.63,21.61a8,8,0,0,1,3,12.95Z"/><polygon points="37.0,78.0 63.0,78.0 69.0,86.5 63.0,95.0 37.0,95.0 31.0,86.5" fill="#1b1b1d"/><polygon points="38.4,80.2 61.6,80.2 66.0,86.5 61.6,92.8 38.4,92.8 34.0,86.5" fill="#a1d6ca"/><text x="50" y="90.6" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1a1409">7</text></svg><svg class="badge-medal badge-glyph" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><path transform="translate(6 11.00) scale(0.3438)" fill="#283865" d="M173.79,51.48a221.25,221.25,0,0,0-41.67-34.34,8,8,0,0,0-8.24,0A221.25,221.25,0,0,0,82.21,51.48C54.59,80.48,40,112.47,40,144a88,88,0,0,0,176,0C216,112.47,201.41,80.48,173.79,51.48ZM96,184c0-27.67,22.53-47.28,32-54.3,9.48,7,32,26.63,32,54.3a32,32,0,0,1-64,0Z"/><path transform="translate(6 7.50) scale(0.3438)" fill="#3a4f8f" d="M173.79,51.48a221.25,221.25,0,0,0-41.67-34.34,8,8,0,0,0-8.24,0A221.25,221.25,0,0,0,82.21,51.48C54.59,80.48,40,112.47,40,144a88,88,0,0,0,176,0C216,112.47,201.41,80.48,173.79,51.48ZM96,184c0-27.67,22.53-47.28,32-54.3,9.48,7,32,26.63,32,54.3a32,32,0,0,1-64,0Z"/><path transform="translate(6 4.00) scale(0.3438)" fill="#5a7ce0" d="M173.79,51.48a221.25,221.25,0,0,0-41.67-34.34,8,8,0,0,0-8.24,0A221.25,221.25,0,0,0,82.21,51.48C54.59,80.48,40,112.47,40,144a88,88,0,0,0,176,0C216,112.47,201.41,80.48,173.79,51.48ZM96,184c0-27.67,22.53-47.28,32-54.3,9.48,7,32,26.63,32,54.3a32,32,0,0,1-64,0Z"/><svg x="0" y="0" width="50" height="102" viewBox="0 0 50 102" overflow="hidden"><path transform="translate(6 4.00) scale(0.3438)" fill="#7b96e6" d="M173.79,51.48a221.25,221.25,0,0,0-41.67-34.34,8,8,0,0,0-8.24,0A221.25,221.25,0,0,0,82.21,51.48C54.59,80.48,40,112.47,40,144a88,88,0,0,0,176,0C216,112.47,201.41,80.48,173.79,51.48ZM96,184c0-27.67,22.53-47.28,32-54.3,9.48,7,32,26.63,32,54.3a32,32,0,0,1-64,0Z"/></svg></svg><svg class="badge-medal" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><polygon points="66.8,9.3 90.7,33.2 82.5,36.5 63.5,17.5" fill="#90cfc1"/><polygon points="90.7,33.2 90.7,66.8 82.5,63.5 82.5,36.5" fill="#679c90"/><polygon points="90.7,66.8 66.8,90.7 63.5,82.5 82.5,63.5" fill="#4f786e"/><polygon points="66.8,90.7 33.2,90.7 36.5,82.5 63.5,82.5" fill="#57847a"/><polygon points="33.2,90.7 9.3,66.8 17.5,63.5 36.5,82.5" fill="#7bbaab"/><polygon points="9.3,66.8 9.3,33.2 17.5,36.5 17.5,63.5" fill="#a2d7cb"/><polygon points="9.3,33.2 33.2,9.3 36.5,17.5 17.5,36.5" fill="#b8e0d7"/><polygon points="33.2,9.3 66.8,9.3 63.5,17.5 36.5,17.5" fill="#b0ddd3"/><polygon points="63.5,17.5 82.5,36.5 80.3,37.5 62.5,19.7" fill="#763932"/><polygon points="82.5,36.5 82.5,63.5 80.3,62.5 80.3,37.5" fill="#98625d"/><polygon points="82.5,63.5 63.5,82.5 62.5,80.3 80.3,62.5" fill="#ab7f7b"/><polygon points="63.5,82.5 36.5,82.5 37.5,80.3 62.5,80.3" fill="#a47570"/><polygon points="36.5,82.5 17.5,63.5 19.7,62.5 37.5,80.3" fill="#884a44"/><polygon points="17.5,63.5 17.5,36.5 19.7,37.5 19.7,62.5" fill="#67312c"/><polygon points="17.5,36.5 36.5,17.5 37.5,19.7 19.7,37.5" fill="#542824"/><polygon points="36.5,17.5 63.5,17.5 62.5,19.7 37.5,19.7" fill="#5a2b26"/><polygon points="62.5,19.7 80.3,37.5 50.0,50.0" fill="#b2564c"/><polygon points="80.3,37.5 80.3,62.5 50.0,50.0" fill="#a14d44"/><polygon points="80.3,62.5 62.5,80.3 50.0,50.0" fill="#974840"/><polygon points="62.5,80.3 37.5,80.3 50.0,50.0" fill="#9a4a42"/><polygon points="37.5,80.3 19.7,62.5 50.0,50.0" fill="#a95148"/><polygon points="19.7,62.5 19.7,37.5 50.0,50.0" fill="#b75c53"/><polygon points="19.7,37.5 37.5,19.7 50.0,50.0" fill="#bb665c"/><polygon points="37.5,19.7 62.5,19.7 50.0,50.0" fill="#ba6259"/><path transform="translate(32.00 29.80) scale(0.1406)" fill="#5b2c27" d="M200,88V200a16,16,0,0,1-16,16H40a16,16,0,0,1-16-16V88A16,16,0,0,1,40,72H184A16,16,0,0,1,200,88Zm16-48H64a8,8,0,0,0,0,16H216V176a8,8,0,0,0,16,0V56A16,16,0,0,0,216,40Z"/><path transform="translate(32.00 28.00) scale(0.1406)" fill="#f5e7e6" d="M200,88V200a16,16,0,0,1-16,16H40a16,16,0,0,1-16-16V88A16,16,0,0,1,40,72H184A16,16,0,0,1,200,88Zm16-48H64a8,8,0,0,0,0,16H216V176a8,8,0,0,0,16,0V56A16,16,0,0,0,216,40Z"/><polygon points="37.0,77.7 63.0,77.7 69.0,86.2 63.0,94.7 37.0,94.7 31.0,86.2" fill="#1b1b1d"/><polygon points="38.4,79.9 61.6,79.9 66.0,86.2 61.6,92.5 38.4,92.5 34.0,86.2" fill="#a1d6ca"/><text x="50" y="90.3" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1a1409">8</text></svg><svg class="badge-medal" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><polygon points="50.0,3.0 96.0,50.0 86.8,50.0 50.0,12.4" fill="#95baf3"/><polygon points="96.0,50.0 50.0,97.0 50.0,87.6 86.8,50.0" fill="#536a8f"/><polygon points="50.0,97.0 4.0,50.0 13.2,50.0 50.0,87.6" fill="#81a6df"/><polygon points="4.0,50.0 50.0,3.0 50.0,12.4 13.2,50.0" fill="#bbd3f7"/><polygon points="50.0,12.4 86.8,50.0 84.3,50.0 50.0,15.0" fill="#4e4473"/><polygon points="86.8,50.0 50.0,87.6 50.0,85.0 84.3,50.0" fill="#8e87a8"/><polygon points="50.0,87.6 13.2,50.0 15.7,50.0 50.0,85.0" fill="#5e5584"/><polygon points="13.2,50.0 50.0,12.4 50.0,15.0 15.7,50.0" fill="#373051"/><polygon points="50.0,15.0 84.3,50.0 50.0,50.0" fill="#7567ae"/><polygon points="84.3,50.0 50.0,85.0 50.0,50.0" fill="#635793"/><polygon points="50.0,85.0 15.7,50.0 50.0,50.0" fill="#6f61a4"/><polygon points="15.7,50.0 50.0,15.0 50.0,50.0" fill="#8375b7"/><path transform="translate(34.00 31.80) scale(0.1250)" fill="#3c3458" d="M128,24a96.11,96.11,0,0,0-96,96v96a8,8,0,0,0,13.07,6.19l24.26-19.85L93.6,222.19a8,8,0,0,0,10.13,0L128,202.34l24.27,19.85a8,8,0,0,0,10.13,0l24.27-19.85,24.26,19.85A8,8,0,0,0,224,216V120A96.11,96.11,0,0,0,128,24ZM100,128a12,12,0,1,1,12-12A12,12,0,0,1,100,128Zm56,0a12,12,0,1,1,12-12A12,12,0,0,1,156,128Z"/><path transform="translate(34.00 30.00) scale(0.1250)" fill="#eceaf4" d="M128,24a96.11,96.11,0,0,0-96,96v96a8,8,0,0,0,13.07,6.19l24.26-19.85L93.6,222.19a8,8,0,0,0,10.13,0L128,202.34l24.27,19.85a8,8,0,0,0,10.13,0l24.27-19.85,24.26,19.85A8,8,0,0,0,224,216V120A96.11,96.11,0,0,0,128,24ZM100,128a12,12,0,1,1,12-12A12,12,0,0,1,100,128Zm56,0a12,12,0,1,1,12-12A12,12,0,0,1,156,128Z"/><polygon points="37.0,81.0 63.0,81.0 69.0,89.5 63.0,98.0 37.0,98.0 31.0,89.5" fill="#1b1b1d"/><polygon points="38.4,83.2 61.6,83.2 66.0,89.5 61.6,95.8 38.4,95.8 34.0,89.5" fill="#a5c5f5"/><text x="50" y="93.6" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1a1409">9</text></svg><svg class="badge-medal" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><polygon points="59.8,7.1 77.4,15.6 71.9,22.5 57.8,15.7" fill="#e1b76a"/><polygon points="77.4,15.6 89.6,30.9 81.7,34.7 71.9,22.5" fill="#daa748"/><polygon points="89.6,30.9 94.0,50.0 85.2,50.0 81.7,34.7" fill="#b98c37"/><polygon points="94.0,50.0 89.6,69.1 81.7,65.3 85.2,50.0" fill="#97722d"/><polygon points="89.6,69.1 77.4,84.4 71.9,77.5 81.7,65.3" fill="#836327"/><polygon points="77.4,84.4 59.8,92.9 57.8,84.3 71.9,77.5" fill="#7f6026"/><polygon points="59.8,92.9 40.2,92.9 42.2,84.3 57.8,84.3" fill="#8d6b2a"/><polygon points="40.2,92.9 22.6,84.4 28.1,77.5 42.2,84.3" fill="#ab8133"/><polygon points="22.6,84.4 10.4,69.1 18.3,65.3 28.1,77.5" fill="#d19e3f"/><polygon points="10.4,69.1 6.0,50.0 14.8,50.0 18.3,65.3" fill="#dfb15d"/><polygon points="6.0,50.0 10.4,30.9 18.3,34.7 14.8,50.0" fill="#e5c07b"/><polygon points="10.4,30.9 22.6,15.6 28.1,22.5 18.3,34.7" fill="#e8c88d"/><polygon points="22.6,15.6 40.2,7.1 42.2,15.7 28.1,22.5" fill="#e9ca90"/><polygon points="40.2,7.1 59.8,7.1 57.8,15.7 42.2,15.7" fill="#e6c483"/><polygon points="57.8,15.7 71.9,22.5 70.4,24.4 57.3,18.0" fill="#245251"/><polygon points="71.9,22.5 81.7,34.7 79.5,35.8 70.4,24.4" fill="#2b615f"/><polygon points="81.7,34.7 85.2,50.0 82.8,50.0 79.5,35.8" fill="#467775"/><polygon points="85.2,50.0 81.7,65.3 79.5,64.2 82.8,50.0" fill="#618b8a"/><polygon points="81.7,65.3 71.9,77.5 70.4,75.6 79.5,64.2" fill="#729796"/><polygon points="71.9,77.5 57.8,84.3 57.3,82.0 70.4,75.6" fill="#759a98"/><polygon points="57.8,84.3 42.2,84.3 42.7,82.0 57.3,82.0" fill="#699190"/><polygon points="42.2,84.3 28.1,77.5 29.6,75.6 42.7,82.0" fill="#52807e"/><polygon points="28.1,77.5 18.3,65.3 20.5,64.2 29.6,75.6" fill="#326967"/><polygon points="18.3,65.3 14.8,50.0 17.2,50.0 20.5,64.2" fill="#275856"/><polygon points="14.8,50.0 18.3,34.7 20.5,35.8 17.2,50.0" fill="#214b49"/><polygon points="18.3,34.7 28.1,22.5 29.6,24.4 20.5,35.8" fill="#1d4342"/><polygon points="28.1,22.5 42.2,15.7 42.7,18.0 29.6,24.4" fill="#1d4140"/><polygon points="42.2,15.7 57.8,15.7 57.3,18.0 42.7,18.0" fill="#1f4746"/><polygon points="57.3,18.0 70.4,24.4 50.0,50.0" fill="#44928f"/><polygon points="70.4,24.4 79.5,35.8 50.0,50.0" fill="#3d8b88"/><polygon points="79.5,35.8 82.8,50.0 50.0,50.0" fill="#3a8380"/><polygon points="82.8,50.0 79.5,64.2 50.0,50.0" fill="#377c79"/><polygon points="79.5,64.2 70.4,75.6 50.0,50.0" fill="#357875"/><polygon points="70.4,75.6 57.3,82.0 50.0,50.0" fill="#347774"/><polygon points="57.3,82.0 42.7,82.0 50.0,50.0" fill="#367a77"/><polygon points="42.7,82.0 29.6,75.6 50.0,50.0" fill="#38807d"/><polygon points="29.6,75.6 20.5,64.2 50.0,50.0" fill="#3c8885"/><polygon points="20.5,64.2 17.2,50.0 50.0,50.0" fill="#40908d"/><polygon points="17.2,50.0 20.5,35.8 50.0,50.0" fill="#499592"/><polygon points="20.5,35.8 29.6,24.4 50.0,50.0" fill="#4f9896"/><polygon points="29.6,24.4 42.7,18.0 50.0,50.0" fill="#509996"/><polygon points="42.7,18.0 57.3,18.0 50.0,50.0" fill="#4c9794"/><path transform="translate(32.00 29.80) scale(0.1406)" fill="#204846" d="M240,96a8,8,0,0,1-8,8H216v16a8,8,0,0,1-16,0V104H184a8,8,0,0,1,0-16h16V72a8,8,0,0,1,16,0V88h16A8,8,0,0,1,240,96ZM144,56h8v8a8,8,0,0,0,16,0V56h8a8,8,0,0,0,0-16h-8V32a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16Zm65.14,94.33A88.07,88.07,0,0,1,105.67,46.86a8,8,0,0,0-10.6-9.06A96,96,0,1,0,218.2,160.93a8,8,0,0,0-9.06-10.6Z"/><path transform="translate(32.00 28.00) scale(0.1406)" fill="#e4efef" d="M240,96a8,8,0,0,1-8,8H216v16a8,8,0,0,1-16,0V104H184a8,8,0,0,1,0-16h16V72a8,8,0,0,1,16,0V88h16A8,8,0,0,1,240,96ZM144,56h8v8a8,8,0,0,0,16,0V56h8a8,8,0,0,0,0-16h-8V32a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16Zm65.14,94.33A88.07,88.07,0,0,1,105.67,46.86a8,8,0,0,0-10.6-9.06A96,96,0,1,0,218.2,160.93a8,8,0,0,0-9.06-10.6Z"/><polygon points="37.0,79.9 63.0,79.9 69.0,88.4 63.0,96.9 37.0,96.9 31.0,88.4" fill="#1b1b1d"/><polygon points="38.4,82.1 61.6,82.1 66.0,88.4 61.6,94.7 38.4,94.7 34.0,88.4" fill="#e1b86b"/><text x="50" y="92.5" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1a1409">6</text></svg><svg class="badge-medal badge-glyph" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><path transform="translate(6 11.00) scale(0.3438)" fill="#572854" d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm88,104a87.62,87.62,0,0,1-6.4,32.94l-44.7-27.49a15.92,15.92,0,0,0-6.24-2.23l-22.82-3.08a16.11,16.11,0,0,0-16,7.86h-8.72l-3.8-7.86a15.91,15.91,0,0,0-11-8.67l-8-1.73L96.14,104h16.71a16.06,16.06,0,0,0,7.73-2l12.25-6.76a16.62,16.62,0,0,0,3-2.14l26.91-24.34A15.93,15.93,0,0,0,166,49.1l-.36-.65A88.11,88.11,0,0,1,216,128ZM40,128a87.53,87.53,0,0,1,8.54-37.8l11.34,30.27a16,16,0,0,0,11.62,10l21.43,4.61L96.74,143a16.09,16.09,0,0,0,14.4,9h1.48l-7.23,16.23a16,16,0,0,0,2.86,17.37l.14.14L128,205.94l-1.94,10A88.11,88.11,0,0,1,40,128Z"/><path transform="translate(6 7.50) scale(0.3438)" fill="#7c3a78" d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm88,104a87.62,87.62,0,0,1-6.4,32.94l-44.7-27.49a15.92,15.92,0,0,0-6.24-2.23l-22.82-3.08a16.11,16.11,0,0,0-16,7.86h-8.72l-3.8-7.86a15.91,15.91,0,0,0-11-8.67l-8-1.73L96.14,104h16.71a16.06,16.06,0,0,0,7.73-2l12.25-6.76a16.62,16.62,0,0,0,3-2.14l26.91-24.34A15.93,15.93,0,0,0,166,49.1l-.36-.65A88.11,88.11,0,0,1,216,128ZM40,128a87.53,87.53,0,0,1,8.54-37.8l11.34,30.27a16,16,0,0,0,11.62,10l21.43,4.61L96.74,143a16.09,16.09,0,0,0,14.4,9h1.48l-7.23,16.23a16,16,0,0,0,2.86,17.37l.14.14L128,205.94l-1.94,10A88.11,88.11,0,0,1,40,128Z"/><path transform="translate(6 4.00) scale(0.3438)" fill="#c25abb" d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm88,104a87.62,87.62,0,0,1-6.4,32.94l-44.7-27.49a15.92,15.92,0,0,0-6.24-2.23l-22.82-3.08a16.11,16.11,0,0,0-16,7.86h-8.72l-3.8-7.86a15.91,15.91,0,0,0-11-8.67l-8-1.73L96.14,104h16.71a16.06,16.06,0,0,0,7.73-2l12.25-6.76a16.62,16.62,0,0,0,3-2.14l26.91-24.34A15.93,15.93,0,0,0,166,49.1l-.36-.65A88.11,88.11,0,0,1,216,128ZM40,128a87.53,87.53,0,0,1,8.54-37.8l11.34,30.27a16,16,0,0,0,11.62,10l21.43,4.61L96.74,143a16.09,16.09,0,0,0,14.4,9h1.48l-7.23,16.23a16,16,0,0,0,2.86,17.37l.14.14L128,205.94l-1.94,10A88.11,88.11,0,0,1,40,128Z"/><svg x="0" y="0" width="50" height="102" viewBox="0 0 50 102" overflow="hidden"><path transform="translate(6 4.00) scale(0.3438)" fill="#ce7bc9" d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm88,104a87.62,87.62,0,0,1-6.4,32.94l-44.7-27.49a15.92,15.92,0,0,0-6.24-2.23l-22.82-3.08a16.11,16.11,0,0,0-16,7.86h-8.72l-3.8-7.86a15.91,15.91,0,0,0-11-8.67l-8-1.73L96.14,104h16.71a16.06,16.06,0,0,0,7.73-2l12.25-6.76a16.62,16.62,0,0,0,3-2.14l26.91-24.34A15.93,15.93,0,0,0,166,49.1l-.36-.65A88.11,88.11,0,0,1,216,128ZM40,128a87.53,87.53,0,0,1,8.54-37.8l11.34,30.27a16,16,0,0,0,11.62,10l21.43,4.61L96.74,143a16.09,16.09,0,0,0,14.4,9h1.48l-7.23,16.23a16,16,0,0,0,2.86,17.37l.14.14L128,205.94l-1.94,10A88.11,88.11,0,0,1,40,128Z"/></svg></svg><svg class="badge-medal" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><polygon points="50.0,4.0 86.0,21.3 78.8,27.1 50.0,13.2" fill="#a0d6ca"/><polygon points="86.0,21.3 94.8,60.2 85.9,58.2 78.8,27.1" fill="#72ad9f"/><polygon points="94.8,60.2 70.0,91.4 66.0,83.2 85.9,58.2" fill="#517a71"/><polygon points="70.0,91.4 30.0,91.4 34.0,83.2 66.0,83.2" fill="#57847a"/><polygon points="30.0,91.4 5.2,60.2 14.1,58.2 34.0,83.2" fill="#81c4b4"/><polygon points="5.2,60.2 14.0,21.3 21.2,27.1 14.1,58.2" fill="#abdbd0"/><polygon points="14.0,21.3 50.0,4.0 50.0,13.2 21.2,27.1" fill="#b8e1d7"/><polygon points="50.0,13.2 78.8,27.1 76.8,28.6 50.0,15.7" fill="#654024"/><polygon points="78.8,27.1 85.9,58.2 83.4,57.6 76.8,28.6" fill="#8b6446"/><polygon points="85.9,58.2 66.0,83.2 64.9,80.9 83.4,57.6" fill="#a78972"/><polygon points="66.0,83.2 34.0,83.2 35.1,80.9 64.9,80.9" fill="#a18169"/><polygon points="34.0,83.2 14.1,58.2 16.6,57.6 35.1,80.9" fill="#7f5332"/><polygon points="14.1,58.2 21.2,27.1 23.2,28.6 16.6,57.6" fill="#5c3a21"/><polygon points="21.2,27.1 50.0,13.2 50.0,15.7 23.2,28.6" fill="#51331d"/><polygon points="50.0,15.7 76.8,28.6 50.0,50.0" fill="#b27444"/><polygon points="76.8,28.6 83.4,57.6 50.0,50.0" fill="#a1663a"/><polygon points="83.4,57.6 64.9,80.9 50.0,50.0" fill="#935e35"/><polygon points="64.9,80.9 35.1,80.9 50.0,50.0" fill="#965f36"/><polygon points="35.1,80.9 16.6,57.6 50.0,50.0" fill="#a76a3c"/><polygon points="16.6,57.6 23.2,28.6 50.0,50.0" fill="#b47849"/><polygon points="23.2,28.6 50.0,15.7 50.0,50.0" fill="#b77d50"/><path transform="translate(32.00 29.80) scale(0.1406)" fill="#583820" d="M192,72V184a16,16,0,0,1-16,16H32a16,16,0,0,1-16-16V72A16,16,0,0,1,32,56H176A16,16,0,0,1,192,72Zm58,.25a8.23,8.23,0,0,0-6.63,1.22L209.78,95.86A4,4,0,0,0,208,99.19v57.62a4,4,0,0,0,1.78,3.33l33.78,22.52a8,8,0,0,0,8.58.19,8.33,8.33,0,0,0,3.86-7.17V80A8,8,0,0,0,250,72.25Z"/><path transform="translate(32.00 28.00) scale(0.1406)" fill="#f4ebe4" d="M192,72V184a16,16,0,0,1-16,16H32a16,16,0,0,1-16-16V72A16,16,0,0,1,32,56H176A16,16,0,0,1,192,72Zm58,.25a8.23,8.23,0,0,0-6.63,1.22L209.78,95.86A4,4,0,0,0,208,99.19v57.62a4,4,0,0,0,1.78,3.33l33.78,22.52a8,8,0,0,0,8.58.19,8.33,8.33,0,0,0,3.86-7.17V80A8,8,0,0,0,250,72.25Z"/><polygon points="37.0,78.4 63.0,78.4 69.0,86.9 63.0,95.4 37.0,95.4 31.0,86.9" fill="#1b1b1d"/><polygon points="38.4,80.6 61.6,80.6 66.0,86.9 61.6,93.2 38.4,93.2 34.0,86.9" fill="#a1d6ca"/><text x="50" y="91.0" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1a1409">7</text></svg><svg class="badge-medal" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><polygon points="50.0,5.0 91.0,36.0 82.8,38.9 50.0,14.1" fill="#deb15b"/><polygon points="91.0,36.0 85.0,88.0 78.0,80.5 82.8,38.9" fill="#9f782f"/><polygon points="85.0,88.0 15.0,88.0 22.0,80.5 78.0,80.5" fill="#8d6b2a"/><polygon points="15.0,88.0 9.0,36.0 17.2,38.9 22.0,80.5" fill="#e0b565"/><polygon points="9.0,36.0 50.0,5.0 50.0,14.1 17.2,38.9" fill="#e9ca90"/><polygon points="50.0,14.1 82.8,38.9 80.5,39.7 50.0,16.6" fill="#39583b"/><polygon points="82.8,38.9 78.0,80.5 76.1,78.5 80.5,39.7" fill="#6b876d"/><polygon points="78.0,80.5 22.0,80.5 23.9,78.5 76.1,78.5" fill="#77917a"/><polygon points="22.0,80.5 17.2,38.9 19.5,39.7 23.9,78.5" fill="#365438"/><polygon points="17.2,38.9 50.0,14.1 50.0,16.6 19.5,39.7" fill="#2a412c"/><polygon points="50.0,16.6 80.5,39.7 50.0,50.6" fill="#5c9060"/><polygon points="80.5,39.7 76.1,78.5 50.0,50.6" fill="#4e7b52"/><polygon points="76.1,78.5 23.9,78.5 50.0,50.6" fill="#4e7a51"/><polygon points="23.9,78.5 19.5,39.7 50.0,50.6" fill="#5b8f5f"/><polygon points="19.5,39.7 50.0,16.6 50.0,50.6" fill="#6a996d"/><path transform="translate(32.00 30.40) scale(0.1406)" fill="#2e4830" d="M229.52,74.21a8,8,0,0,0-7.13-2A44,44,0,0,0,168,41.67a44,44,0,0,0-80,0,44,44,0,0,0-54.4,30.51,8,8,0,0,0-9.4,9.65L54.76,211.67A16,16,0,0,0,70.34,224H185.66a16,16,0,0,0,15.58-12.33L231.79,81.83A8,8,0,0,0,229.52,74.21ZM70.34,208,42.91,91.44l37.85,10.81L94.86,208ZM122.06,73.76,87.57,87.56,49,76.54a28,28,0,0,1,40.1-17.28,8,8,0,0,0,11.56-5.34,28,28,0,0,1,54.66,0,8,8,0,0,0,11.56,5.34A28,28,0,0,1,207,76.54l-38.56,11-34.49-13.8A16,16,0,0,0,122.06,73.76ZM185.66,208H161.14l14.1-105.75,37.85-10.81Z"/><path transform="translate(32.00 28.60) scale(0.1406)" fill="#e8efe9" d="M229.52,74.21a8,8,0,0,0-7.13-2A44,44,0,0,0,168,41.67a44,44,0,0,0-80,0,44,44,0,0,0-54.4,30.51,8,8,0,0,0-9.4,9.65L54.76,211.67A16,16,0,0,0,70.34,224H185.66a16,16,0,0,0,15.58-12.33L231.79,81.83A8,8,0,0,0,229.52,74.21ZM70.34,208,42.91,91.44l37.85,10.81L94.86,208ZM122.06,73.76,87.57,87.56,49,76.54a28,28,0,0,1,40.1-17.28,8,8,0,0,0,11.56-5.34,28,28,0,0,1,54.66,0,8,8,0,0,0,11.56,5.34A28,28,0,0,1,207,76.54l-38.56,11-34.49-13.8A16,16,0,0,0,122.06,73.76ZM185.66,208H161.14l14.1-105.75,37.85-10.81Z"/><polygon points="37.0,75.0 63.0,75.0 69.0,83.5 63.0,92.0 37.0,92.0 31.0,83.5" fill="#1b1b1d"/><polygon points="38.4,77.2 61.6,77.2 66.0,83.5 61.6,89.8 38.4,89.8 34.0,83.5" fill="#e1b86b"/><text x="50" y="87.6" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1a1409">5</text></svg><svg class="badge-medal" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><polygon points="50.0,3.0 68.5,18.0 64.8,24.4 50.0,12.4" fill="#b4b8bf"/><polygon points="68.5,18.0 90.7,26.5 82.6,31.2 64.8,24.4" fill="#bec2c8"/><polygon points="90.7,26.5 87.0,50.0 79.6,50.0 82.6,31.2" fill="#797d83"/><polygon points="87.0,50.0 90.7,73.5 82.6,68.8 79.6,50.0" fill="#8c9096"/><polygon points="90.7,73.5 68.5,82.0 64.8,75.6 82.6,68.8" fill="#64676c"/><polygon points="68.5,82.0 50.0,97.0 50.0,87.6 64.8,75.6" fill="#63666a"/><polygon points="50.0,97.0 31.5,82.0 35.2,75.6 50.0,87.6" fill="#94989f"/><polygon points="31.5,82.0 9.3,73.5 17.4,68.8 35.2,75.6" fill="#80848a"/><polygon points="9.3,73.5 13.0,50.0 20.4,50.0 17.4,68.8" fill="#c1c5cb"/><polygon points="13.0,50.0 9.3,26.5 17.4,31.2 20.4,50.0" fill="#b8bcc3"/><polygon points="9.3,26.5 31.5,18.0 35.2,24.4 17.4,31.2" fill="#cccfd4"/><polygon points="31.5,18.0 50.0,3.0 50.0,12.4 35.2,24.4" fill="#cdd0d4"/><polygon points="50.0,12.4 64.8,24.4 63.8,26.1 50.0,15.0" fill="#6a374e"/><polygon points="64.8,24.4 82.6,31.2 80.3,32.5 63.8,26.1" fill="#5e3145"/><polygon points="82.6,31.2 79.6,50.0 77.6,50.0 80.3,32.5" fill="#966b7f"/><polygon points="79.6,50.0 82.6,68.8 80.3,67.5 77.6,50.0" fill="#8a5a6f"/><polygon points="82.6,68.8 64.8,75.6 63.8,73.9 80.3,67.5" fill="#a58090"/><polygon points="64.8,75.6 50.0,87.6 50.0,85.0 63.8,73.9" fill="#a68191"/><polygon points="50.0,87.6 35.2,75.6 36.2,73.9 50.0,85.0" fill="#845269"/><polygon points="35.2,75.6 17.4,68.8 19.7,67.5 36.2,73.9" fill="#926579"/><polygon points="17.4,68.8 20.4,50.0 22.4,50.0 19.7,67.5" fill="#5a2f43"/><polygon points="20.4,50.0 17.4,31.2 19.7,32.5 22.4,50.0" fill="#65354a"/><polygon points="17.4,31.2 35.2,24.4 36.2,26.1 19.7,32.5" fill="#4e2939"/><polygon points="35.2,24.4 50.0,12.4 50.0,15.0 36.2,26.1" fill="#4d2839"/><polygon points="50.0,15.0 63.8,26.1 50.0,50.0" fill="#ad6082"/><polygon points="63.8,26.1 80.3,32.5 50.0,50.0" fill="#a6567a"/><polygon points="80.3,32.5 77.6,50.0 50.0,50.0" fill="#9c5172"/><polygon points="77.6,50.0 80.3,67.5 50.0,50.0" fill="#914c6b"/><polygon points="80.3,67.5 63.8,73.9 50.0,50.0" fill="#8d4967"/><polygon points="63.8,73.9 50.0,85.0 50.0,50.0" fill="#8e4a68"/><polygon points="50.0,85.0 36.2,73.9 50.0,50.0" fill="#934d6c"/><polygon points="36.2,73.9 19.7,67.5 50.0,50.0" fill="#9f5374"/><polygon points="19.7,67.5 22.4,50.0 50.0,50.0" fill="#a9587c"/><polygon points="22.4,50.0 19.7,32.5 50.0,50.0" fill="#ae6284"/><polygon points="19.7,32.5 36.2,26.1 50.0,50.0" fill="#b06687"/><polygon points="36.2,26.1 50.0,15.0 50.0,50.0" fill="#b06687"/><path transform="translate(32.00 29.80) scale(0.1406)" fill="#552c3e" d="M216,32H152a8,8,0,0,0-6.34,3.12l-64,83.21L72,108.69a16,16,0,0,0-22.64,0l-8.69,8.7a16,16,0,0,0,0,22.63l22,22-32,32a16,16,0,0,0,0,22.63l8.69,8.68a16,16,0,0,0,22.62,0l32-32,22,22a16,16,0,0,0,22.64,0l8.69-8.7a16,16,0,0,0,0-22.63l-9.64-9.64,83.21-64A8,8,0,0,0,224,104V40A8,8,0,0,0,216,32Zm-8,68.06-81.74,62.88L115.32,152l50.34-50.34a8,8,0,0,0-11.32-11.31L104,140.68,93.07,129.74,155.94,48H208Z"/><path transform="translate(32.00 28.00) scale(0.1406)" fill="#f3e8ed" d="M216,32H152a8,8,0,0,0-6.34,3.12l-64,83.21L72,108.69a16,16,0,0,0-22.64,0l-8.69,8.7a16,16,0,0,0,0,22.63l22,22-32,32a16,16,0,0,0,0,22.63l8.69,8.68a16,16,0,0,0,22.62,0l32-32,22,22a16,16,0,0,0,22.64,0l8.69-8.7a16,16,0,0,0,0-22.63l-9.64-9.64,83.21-64A8,8,0,0,0,224,104V40A8,8,0,0,0,216,32Zm-8,68.06-81.74,62.88L115.32,152l50.34-50.34a8,8,0,0,0-11.32-11.31L104,140.68,93.07,129.74,155.94,48H208Z"/><polygon points="37.0,84.0 63.0,84.0 69.0,92.5 63.0,101.0 37.0,101.0 31.0,92.5" fill="#1b1b1d"/><polygon points="38.4,86.2 61.6,86.2 66.0,92.5 61.6,98.8 38.4,98.8 34.0,92.5" fill="#bcc0c6"/><text x="50" y="96.6" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1a1409">4</text></svg><svg class="badge-medal badge-glyph" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><path transform="translate(6 11.00) scale(0.3438)" fill="#684b1b" d="M216,104H102.09L210,75.51a8,8,0,0,0,5.68-9.84l-8.16-30a15.93,15.93,0,0,0-19.42-11.13L35.81,64.74a15.75,15.75,0,0,0-9.7,7.4,15.51,15.51,0,0,0-1.55,12L32,111.56c0,.14,0,.29,0,.44v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V112A8,8,0,0,0,216,104ZM192.16,40l6,22.07L164.57,71,136.44,54.72ZM77.55,70.27l28.12,16.24-59.6,15.73-6-22.08Z"/><path transform="translate(6 7.50) scale(0.3438)" fill="#946a26" d="M216,104H102.09L210,75.51a8,8,0,0,0,5.68-9.84l-8.16-30a15.93,15.93,0,0,0-19.42-11.13L35.81,64.74a15.75,15.75,0,0,0-9.7,7.4,15.51,15.51,0,0,0-1.55,12L32,111.56c0,.14,0,.29,0,.44v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V112A8,8,0,0,0,216,104ZM192.16,40l6,22.07L164.57,71,136.44,54.72ZM77.55,70.27l28.12,16.24-59.6,15.73-6-22.08Z"/><path transform="translate(6 4.00) scale(0.3438)" fill="#e8a63c" d="M216,104H102.09L210,75.51a8,8,0,0,0,5.68-9.84l-8.16-30a15.93,15.93,0,0,0-19.42-11.13L35.81,64.74a15.75,15.75,0,0,0-9.7,7.4,15.51,15.51,0,0,0-1.55,12L32,111.56c0,.14,0,.29,0,.44v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V112A8,8,0,0,0,216,104ZM192.16,40l6,22.07L164.57,71,136.44,54.72ZM77.55,70.27l28.12,16.24-59.6,15.73-6-22.08Z"/><svg x="0" y="0" width="50" height="102" viewBox="0 0 50 102" overflow="hidden"><path transform="translate(6 4.00) scale(0.3438)" fill="#edb863" d="M216,104H102.09L210,75.51a8,8,0,0,0,5.68-9.84l-8.16-30a15.93,15.93,0,0,0-19.42-11.13L35.81,64.74a15.75,15.75,0,0,0-9.7,7.4,15.51,15.51,0,0,0-1.55,12L32,111.56c0,.14,0,.29,0,.44v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V112A8,8,0,0,0,216,104ZM192.16,40l6,22.07L164.57,71,136.44,54.72ZM77.55,70.27l28.12,16.24-59.6,15.73-6-22.08Z"/></svg></svg><svg class="badge-medal" viewBox="0 0 100 102" aria-hidden="true" focusable="false"><polygon points="50.0,4.0 77.0,12.8 71.6,20.2 50.0,13.2" fill="#e3bc72"/><polygon points="77.0,12.8 93.7,35.8 85.0,38.6 71.6,20.2" fill="#daa644"/><polygon points="93.7,35.8 93.7,64.2 85.0,61.4 85.0,38.6" fill="#a77e32"/><polygon points="93.7,64.2 77.0,87.2 71.6,79.8 85.0,61.4" fill="#846428"/><polygon points="77.0,87.2 50.0,96.0 50.0,86.8 71.6,79.8" fill="#826227"/><polygon points="50.0,96.0 23.0,87.2 28.4,79.8 50.0,86.8" fill="#a17930"/><polygon points="23.0,87.2 6.3,64.2 15.0,61.4 28.4,79.8" fill="#d5a140"/><polygon points="6.3,64.2 6.3,35.8 15.0,38.6 15.0,61.4" fill="#e2b96d"/><polygon points="6.3,35.8 23.0,12.8 28.4,20.2 15.0,38.6" fill="#e8c88b"/><polygon points="23.0,12.8 50.0,4.0 50.0,13.2 28.4,20.2" fill="#e8c98e"/><polygon points="50.0,13.2 71.6,20.2 70.1,22.3 50.0,15.7" fill="#4e462f"/><polygon points="71.6,20.2 85.0,38.6 82.6,39.4 70.1,22.3" fill="#62583b"/><polygon points="85.0,38.6 85.0,61.4 82.6,60.6 82.6,39.4" fill="#827962"/><polygon points="85.0,61.4 71.6,79.8 70.1,77.7 82.6,60.6" fill="#978f7c"/><polygon points="71.6,79.8 50.0,86.8 50.0,84.3 70.1,77.7" fill="#98917d"/><polygon points="50.0,86.8 28.4,79.8 29.9,77.7 50.0,84.3" fill="#867d66"/><polygon points="28.4,79.8 15.0,61.4 17.4,60.6 29.9,77.7" fill="#665b3f"/><polygon points="15.0,61.4 15.0,38.6 17.4,39.4 17.4,60.6" fill="#514830"/><polygon points="15.0,38.6 28.4,20.2 29.9,22.3 17.4,39.4" fill="#433c28"/><polygon points="28.4,20.2 50.0,13.2 50.0,15.7 29.9,22.3" fill="#423b28"/><polygon points="50.0,15.7 70.1,22.3 50.0,50.0" fill="#94845c"/><polygon points="70.1,22.3 82.6,39.4 50.0,50.0" fill="#8a7b52"/><polygon points="82.6,39.4 82.6,60.6 50.0,50.0" fill="#7f714c"/><polygon points="82.6,60.6 70.1,77.7 50.0,50.0" fill="#786b47"/><polygon points="70.1,77.7 50.0,84.3 50.0,50.0" fill="#776a47"/><polygon points="50.0,84.3 29.9,77.7 50.0,50.0" fill="#7e704b"/><polygon points="29.9,77.7 17.4,60.6 50.0,50.0" fill="#887951"/><polygon points="17.4,60.6 17.4,39.4 50.0,50.0" fill="#93835a"/><polygon points="17.4,39.4 29.9,22.3 50.0,50.0" fill="#988963"/><polygon points="29.9,22.3 50.0,15.7 50.0,50.0" fill="#988a63"/><path transform="translate(34.00 35.80) scale(0.1250)" fill="#48402b" d="M128,16C70.65,16,24,60.86,24,116c0,34.1,18.27,66,48,84.28V216a16,16,0,0,0,16,16h8a4,4,0,0,0,4-4V200.27a8.17,8.17,0,0,1,7.47-8.25,8,8,0,0,1,8.53,8v28a4,4,0,0,0,4,4h16a4,4,0,0,0,4-4V200.27a8.17,8.17,0,0,1,7.47-8.25,8,8,0,0,1,8.53,8v28a4,4,0,0,0,4,4h8a16,16,0,0,0,16-16V200.28C213.73,182,232,150.1,232,116,232,60.86,185.35,16,128,16ZM92,152a20,20,0,1,1,20-20A20,20,0,0,1,92,152Zm72,0a20,20,0,1,1,20-20A20,20,0,0,1,164,152Z"/><path transform="translate(34.00 34.00) scale(0.1250)" fill="#efede7" d="M128,16C70.65,16,24,60.86,24,116c0,34.1,18.27,66,48,84.28V216a16,16,0,0,0,16,16h8a4,4,0,0,0,4-4V200.27a8.17,8.17,0,0,1,7.47-8.25,8,8,0,0,1,8.53,8v28a4,4,0,0,0,4,4h16a4,4,0,0,0,4-4V200.27a8.17,8.17,0,0,1,7.47-8.25,8,8,0,0,1,8.53,8v28a4,4,0,0,0,4,4h8a16,16,0,0,0,16-16V200.28C213.73,182,232,150.1,232,116,232,60.86,185.35,16,128,16ZM92,152a20,20,0,1,1,20-20A20,20,0,0,1,92,152Zm72,0a20,20,0,1,1,20-20A20,20,0,0,1,164,152Z"/></svg></div></article>
+<article class="t b"><div><h3>Made for a household</h3><p>Everyone gets a profile. See what the others are watching, and who watched the most this week.</p></div><div class="lb" role="img" aria-label="Example: this week’s leaderboard"><div><em style="background:#d9a59b">H</em><p><b>Hana</b><span>23h 10m</span><i><u style="width:100%;background:#d9a59b"></u></i></p></div><div><em style="background:#9aa3cf">N</em><p><b>Noah</b><span>14h 25m</span><i><u style="width:62%;background:#9aa3cf"></u></i></p></div><div><em style="background:#8fb8a4">N</em><p><b>Nina</b><span>9h 40m</span><i><u style="width:42%;background:#8fb8a4"></u></i></p></div></div></article>
+<article class="t a"><div><h3>Never miss an episode</h3><p>New episodes, season premieres and movie releases for everything you follow, updated every night.</p></div><div class="nx" role="img" aria-label="Example: the next releases"><div><time><small>Dec</small>30</time><p><b>The Long Shelf</b><span>Season 2, episode 4</span></p><em>Tomorrow</em></div><div><time><small>Jan</small>2</time><p><b>Night Ferry</b><span>In cinemas</span></p><em>In 4 days</em></div><div><time><small>Jan</small>5</time><p><b>Paper Lanterns</b><span>Season 3 starts</span></p><em>In a week</em></div></div></article>
+<article class="t c"><div><h3>Bring your history</h3><p>Connect an account or import a file. You see everything first, and nothing is saved until you say so.</p></div><ul class="tags"><li>Trakt</li><li>Simkl</li><li>WeTrakr</li><li>TMDB</li><li>Nuvio</li><li>MyAnimeList</li><li>AniList</li><li>Kitsu</li><li>Anime list file</li><li>Letterboxd</li><li>IMDb</li><li>TV Time</li><li>CSV, JSON and ZIP</li></ul></article>
+<article class="t c"><div><h3>Take it with you</h3><p>Automatic backups for every profile, on your schedule. Export everything whenever you like.</p></div><ul class="tags"><li>Server folder</li><li>Nextcloud and WebDAV</li><li>Google Drive</li><li>Dropbox</li></ul></article>
+</div></div></section>
+<section id="screens"><div class="w"><h2>Have a look around</h2><p class="lead">These are real screenshots. The household in them is made up.</p>
+<div class="tabs" role="tablist" aria-label="Screens"><button type="button" role="tab" id="t-discover" aria-controls="view" aria-selected="true" data-d="Trending, popular, upcoming and top rated, with trailers.">Discover</button><button type="button" role="tab" id="t-title-detail" aria-controls="view" aria-selected="false" tabindex=-1 data-d="Episodes, cast, ratings, lists and who at home has seen it.">Title page</button><button type="button" role="tab" id="t-badges" aria-controls="view" aria-selected="false" tabindex=-1 data-d="81 badges, most with up to ten tiers, and 100 levels.">Badges</button><button type="button" role="tab" id="t-stats" aria-controls="view" aria-selected="false" tabindex=-1 data-d="Watch time, streaks, genres, people and your year.">Stats</button><button type="button" role="tab" id="t-calendar" aria-controls="view" aria-selected="false" tabindex=-1 data-d="New episodes, premieres and movie releases.">Calendar</button><button type="button" role="tab" id="t-history" aria-controls="view" aria-selected="false" tabindex=-1 data-d="Every play, grouped by day, with a heatmap of your year.">History</button><button type="button" role="tab" id="t-activity" aria-controls="view" aria-selected="false" tabindex=-1 data-d="What everyone at home is watching, and the leaderboard.">Household</button><button type="button" role="tab" id="t-lists" aria-controls="view" aria-selected="false" tabindex=-1 data-d="Private or shared, with “Surprise me” when you can’t decide.">Lists</button></div>
+<div class="view" id="view" role="tabpanel" aria-labelledby="t-discover"><img class="shot" loading="lazy" src="images/screenshots/discover.webp" width="1920" height="1080" alt="Discover"><p>Trending, popular, upcoming and top rated, with trailers.</p></div></div></section>
+<section><div class="w"><h2>And the small things</h2><div class="more"><div><h3>Anime done properly</h3><p>MyAnimeList scores, studios, and filler and recap marks on episodes.</p></div><div><h3>Content warnings</h3><p>From DoesTheDogDie, only when you ask, with your own topics first.</p></div><div><h3>Notifications</h3><p>On your phone or computer, or through Discord, Telegram, Slack and more.</p></div><div><h3>My schedule</h3><p>Fits your lists into your free evenings.</p></div><div><h3>Wrapped</h3><p>Your month and your year in movies and shows.</p></div><div><h3>Recommendations</h3><p>Send a title to someone at home, or make it a mystery.</p></div><div><h3>Scrobble API</h3><p>Let any player or script report what you watched.</p></div><div><h3>Reports API</h3><p>Read-only access for your own tools.</p></div><div><h3>Two-factor sign-in</h3><p>Any authenticator app, plus backup codes.</p></div></div></div></section>
+<section id="install"><div class="w"><div class="inst"><div><h2>Running in a few minutes</h2><p class="lead">You need Docker. The script asks for your address, sets everything up and starts it. You choose your own username and password the first time you sign in.</p><div class="row"><a class="btn go" href="https://github.com/aljaz-h/spool-tracker/blob/master/docs/QUICKSTART.md">Read the guide</a><a class="btn" href="https://github.com/aljaz-h/spool-tracker/blob/master/docs/QUICKSTART.md#deploying-without-cloning-the-repo-pre-built-image">Use the ready-made image</a></div></div>
+<div class="code"><div><div class="tabs" role="tablist" aria-label="System"><button type="button" role="tab" aria-selected="true" aria-controls="cmd" data-s="./setup.sh">Linux and Mac</button><button type="button" role="tab" aria-selected="false" aria-controls="cmd" tabindex="-1" data-s=".\setup.ps1">Windows</button></div><button class="cp" type="button" aria-label="Copy the commands"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5.5 15A1.5 1.5 0 0 1 4 13.500V5.500A1.500 1.500 0 0 1 5.500 4H13.500A1.500 1.500 0 0 1 15 5.500"/></svg></button></div><pre id="cmd" role="tabpanel" tabindex="0"><code>git clone https://github.com/aljaz-h/spool-tracker.git
 cd spool-tracker
-./setup.sh<span class="cmt">   # or .\setup.ps1 on Windows</span></code></pre>
-      </div>
-      <p class="note">Writes a working .env (random secret key + DB password, prompts for your hostname) and brings the stack up. See the <a href="https://github.com/aljaz-h/spool-tracker/blob/master/docs/QUICKSTART.md">Quick start guide</a> for manual configuration, Trakt/Simkl setup, and deploying without cloning the repo.</p>
-    </div>
-  </div>
-</section>
-
-<footer>
-  <div class="foot-wrap">
-    <div class="brand"><span class="dot"></span>SPOOL</div>
-    <nav>
-      <a href="https://github.com/aljaz-h/spool-tracker">GitHub</a>
-      <a href="https://github.com/aljaz-h/spool-tracker/issues">Issues</a>
-      <a href="https://github.com/aljaz-h/spool-tracker/blob/master/CONTRIBUTING.md">Contributing</a>
-      <a href="https://github.com/aljaz-h/spool-tracker/blob/master/LICENSE.md">License</a>
-    </nav>
-  </div>
-  <div class="sub">Spool is not affiliated with Trakt or Simkl. Built with Django, HTMX, and Tailwind.</div>
-</footer>
-
-<div class="lightbox" id="lightbox">
-  <button class="lightbox-close" id="lightbox-close" type="button" aria-label="Close">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
-  </button>
-  <figure>
-    <img id="lightbox-img" src="" alt="">
-    <figcaption id="lightbox-caption"></figcaption>
-  </figure>
-</div>
-
+<span>./setup.sh</span></code></pre></div></div></div></section>
+</main>
+<footer><div class="w"><a class="logo" href="#">SPOOL</a><nav aria-label="Project"><a href="https://github.com/aljaz-h/spool-tracker#documentation">Documentation</a><a href="https://github.com/aljaz-h/spool-tracker/blob/master/CHANGELOG.md">Changelog</a><a href="https://github.com/aljaz-h/spool-tracker/issues">Issues</a><a href="https://github.com/aljaz-h/spool-tracker/blob/master/CONTRIBUTING.md">Contributing</a><a href="https://github.com/aljaz-h/spool-tracker/blob/master/LICENSE.md">License (AGPL-3.0)</a></nav><p>This product uses the TMDB API but is not endorsed or certified by TMDB. Spool is not affiliated with Trakt, Simkl, WeTrakr or any other service named here.</p></div></footer>
 <script>
-  (function () {
-    var btn = document.getElementById("copy-btn");
-    if (!btn || !navigator.clipboard) return;
-    btn.addEventListener("click", function () {
-      var text = "git clone https://github.com/aljaz-h/spool-tracker.git\ncd spool-tracker\n./setup.sh";
-      navigator.clipboard.writeText(text).then(function () {
-        var original = btn.textContent;
-        btn.textContent = "Copied";
-        setTimeout(function () { btn.textContent = original; }, 1600);
-      }).catch(function () {});
-    });
-  })();
-
-  (function () {
-    var lightbox = document.getElementById("lightbox");
-    var lbImg = document.getElementById("lightbox-img");
-    var lbCaption = document.getElementById("lightbox-caption");
-    var closeBtn = document.getElementById("lightbox-close");
-    if (!lightbox || !lbImg) return;
-
-    function openLightbox(img) {
-      lbImg.src = img.currentSrc || img.src;
-      lbImg.alt = img.alt || "";
-      var figcaption = img.closest("figure") ? img.closest("figure").querySelector("figcaption") : null;
-      lbCaption.textContent = figcaption ? figcaption.textContent : (img.alt || "");
-      lbCaption.style.display = lbCaption.textContent ? "" : "none";
-      lightbox.classList.add("open");
-      document.body.style.overflow = "hidden";
-    }
-    function closeLightbox() {
-      lightbox.classList.remove("open");
-      document.body.style.overflow = "";
-      lbImg.src = "";
-    }
-
-    document.querySelectorAll(".browser-frame img, .gallery img").forEach(function (img) {
-      img.addEventListener("click", function () { openLightbox(img); });
-    });
-    closeBtn.addEventListener("click", closeLightbox);
-    lightbox.addEventListener("click", function (e) {
-      if (e.target === lightbox) closeLightbox();
-    });
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && lightbox.classList.contains("open")) closeLightbox();
-    });
-  })();
+document.querySelectorAll('[role=tablist]').forEach(l=>{const t=[...l.children],go=b=>{t.forEach(x=>{const on=x===b;x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1});if(b.dataset.s)document.querySelector('#cmd span').textContent=b.dataset.s;else{const v=document.getElementById('view'),i=v.querySelector('img');i.src='images/screenshots/'+b.id.slice(2)+'.webp';i.alt=b.textContent;v.querySelector('p').textContent=b.dataset.d;v.setAttribute('aria-labelledby',b.id);b.scrollIntoView({block:'nearest',inline:'center'})}};t.forEach(b=>b.onclick=()=>go(b));l.onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(!d)return;const n=t[(t.indexOf(document.activeElement)+d+t.length)%t.length];n.focus();go(n)}});
+const c=document.querySelector('.cp');c.onclick=()=>navigator.clipboard?.writeText(document.getElementById('cmd').textContent.trim()).then(()=>{c.classList.add('ok');c.ariaLabel='Copied';setTimeout(()=>{c.classList.remove('ok');c.ariaLabel='Copy the commands'},1600)});
 </script>
-
 </body>
 </html>
