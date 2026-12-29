@@ -108,10 +108,17 @@ def _config():
 
 
 def _vapid():
+    """The private key, or None while the saved one can't be read (the
+    secret key changed without OLD_SECRET_KEY). Push then pauses: the saved
+    key is never replaced by a new one, so adding the right OLD_SECRET_KEY
+    brings it back and every browser stays subscribed."""
     env_key = getattr(settings, "WEB_PUSH_VAPID_PRIVATE_KEY", "")
     if env_key:
         return _load_private(env_key)
-    return _load_private(crypto.decrypt(_config().encrypted_vapid_private_key))
+    text = crypto.read(_config().encrypted_vapid_private_key, "Browser push key")
+    if not text:
+        return None
+    return _load_private(text)
 
 
 def public_key():
@@ -178,8 +185,11 @@ def send_to_profile(profile, title, body, url=None, tag=None):
     subscriptions = list(profile.push_subscriptions.all())
     if not subscriptions:
         return 0
-    data = json.dumps(build_payload(title, body, url, tag))
     vapid = _vapid()
+    if vapid is None:
+        logger.warning("web push paused: the saved browser push key can't be read with the current secret key")
+        return 0
+    data = json.dumps(build_payload(title, body, url, tag))
     claims_sub = subject()
     session = _session()
     delivered = 0

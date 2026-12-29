@@ -69,6 +69,118 @@ days. Settings > Maintenance lists removed titles, with "Look again" and
 "Use another TMDB entry" (a TMDB id or a themoviedb.org address). The
 nightly job is `tracker.tasks.tmdb_copies_nightly` (04:10).
 
+## Replacing a weak secret key or database password
+
+Before 0.215.1, `setup.ps1` run in Windows PowerShell 5.1 (the PowerShell
+built into Windows) wrote a `DJANGO_SECRET_KEY` and `DB_PASSWORD` made only
+of zeros. `setup.sh` and PowerShell 7 were not affected. Since 0.215.1 Spool
+shows the owner a warning at the top of every page and in the log while
+either one is only zeros, and the setup scripts stop instead of writing one.
+
+**Check:** run this next to your `.env`. No output means your values are fine.
+
+```powershell
+Select-String -Path .env -Pattern '^(DJANGO_SECRET_KEY|DB_PASSWORD)=0+$'
+```
+
+```bash
+grep -E '^(DJANGO_SECRET_KEY|DB_PASSWORD)=0+$' .env
+```
+
+**0. Update Spool to 0.215.1 or newer first** (see [Updating](#updating)).
+Older versions don't know `OLD_SECRET_KEY`, and with a new key every page
+shows an error.
+
+**1. Back up the database first**, while Spool is running:
+
+```bash
+docker compose exec db pg_dump -U spool spool > backup-before-new-key.sql
+```
+
+**2. Make a new random value** (64 characters) for each line the check
+printed. PowerShell:
+
+```powershell
+$b = New-Object byte[] 32; $r = [System.Security.Cryptography.RandomNumberGenerator]::Create(); $r.GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') })
+```
+
+or `openssl rand -hex 32` on Linux and macOS.
+
+**3. DB_PASSWORD:** the database keeps the password it was created with, so
+change it there first, while the stack is running:
+
+```bash
+docker compose exec db psql -U spool -d spool -c "ALTER USER spool WITH PASSWORD '<new value>';"
+```
+
+Then put the new value in `.env` as `DB_PASSWORD` and inside
+`DATABASE_URL` (`postgres://spool:<new value>@db:5432/spool`).
+
+**4. DJANGO_SECRET_KEY:** in `.env`, rename the old line to `OLD_SECRET_KEY`
+and add the new key under it:
+
+```
+OLD_SECRET_KEY=<the old value, here 64 zeros>
+DJANGO_SECRET_KEY=<new value>
+```
+
+**5. Restart** with `docker compose up -d`. Before the web server, the worker
+and the scheduler use anything, Spool re-encrypts every saved token and key
+with the new key, in one go. If it is stopped halfway, nothing is half done,
+and the next start finishes it.
+
+**6. Delete the `OLD_SECRET_KEY` line** once Spool tells you to (a banner
+for the owner: "Everything uses the new secret key"), and restart again.
+`OLD_SECRET_KEY` is only used to read saved values, never for sign-ins or
+links.
+
+### What changes with a new secret key
+
+- **Everyone is signed out**, on every device, and signs in again with their
+  own username and password.
+- **Two-factor sign-in keeps working**: the authenticator app codes and the
+  backup codes stay the same.
+- **Calendar feed links, API tokens** (scrobbling, reports) **and shared
+  Wrapped links** keep working.
+- **An "Undo" that was still on screen** stops working.
+- **Connected services, keys under Settings > Server, push notification
+  links, backup sign-ins and browser notifications** keep working when
+  `OLD_SECRET_KEY` is set as in step 4.
+
+If you changed the key **without** `OLD_SECRET_KEY`, Spool still works, but
+treats every saved value it can't read as not set: syncs with Trakt, Simkl,
+WeTrakr, MyAnimeList, TMDB, AniList, Kitsu and Nuvio stop, the keys under
+Settings > Server count as empty, and push notification links, Google
+Drive/Dropbox/WebDAV backups and browser notifications pause. The owner's
+banner lists them by name. Nothing is deleted: add the old key as
+`OLD_SECRET_KEY` and restart, and they all work again. If you don't have the
+old key any more, connect those services and enter those keys again. For
+browser notifications, give Spool a new push key in `.env` (the saved one is
+kept but no longer used):
+
+```bash
+docker compose exec web python -c "from py_vapid import Vapid, b64urlencode; v = Vapid(); v.generate_keys(); print(b64urlencode(v.private_key.private_numbers().private_value.to_bytes(32, 'big')))"
+```
+
+Put the output in `.env` as `WEB_PUSH_VAPID_PRIVATE_KEY=<output>`, restart,
+and turn notifications on again on each device.
+
+### If Spool could be reached from the internet with the all-zero key
+
+Spool keeps sign-ins in its database, so the key alone doesn't let somebody
+sign in. But everything Spool encrypts with it (the tokens of connected
+services, the keys under Settings > Server) could be read by anyone who got a
+copy of the database, and the database password was zeros too. To be safe,
+after the steps above:
+
+- change your own password, and ask everyone in the household to change
+  theirs;
+- disconnect and reconnect every connected service (Settings > Connected
+  apps), and make new keys for the ones under Settings > Server on the
+  services' own sites, so that tokens somebody may have copied stop working.
+
+If Spool was only on your home network, the new key and password are enough.
+
 ## Finding slow queries
 
 **Settings → Logs → Slow queries** (owner only) lists the

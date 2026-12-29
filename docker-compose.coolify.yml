@@ -20,6 +20,8 @@
 
 x-app-env: &app-env
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set a long random string}
+  # Only while changing DJANGO_SECRET_KEY: the previous key (docs/MAINTENANCE.md).
+  OLD_SECRET_KEY: ${OLD_SECRET_KEY:-}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?e.g. spool.example.com}
   DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:?e.g. https://spool.example.com}
   DEBUG: "False"

@@ -25,6 +25,11 @@ _INSECURE_SECRET_KEY_PLACEHOLDERS = {
 }
 
 SECRET_KEY = env("DJANGO_SECRET_KEY", default="django-insecure-dev-only-change-me")
+# The previous DJANGO_SECRET_KEY, set only while changing it. Used for one
+# thing: reading saved secrets (tokens, API keys) encrypted under it, which
+# tracker/secret_keys.py then re-encrypts with the new key at startup. Never
+# for sessions, CSRF or signed links, so it is not in SECRET_KEY_FALLBACKS.
+OLD_SECRET_KEY = env("OLD_SECRET_KEY", default="")
 DEBUG = env("DEBUG")
 # Fails at settings-import time - before manage.py migrate, gunicorn's own
 # boot, or a Celery worker/beat process gets anywhere near serving a
