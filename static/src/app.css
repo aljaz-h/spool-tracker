@@ -16182,6 +16182,15 @@ html.sq-lock {
   .ui-picker-part { position: relative; display: inline-flex; min-width: 0; }
   .ui-picker:has(> [class*="w-full"]) .ui-picker-part { flex: 1 1 auto; }
   .ui-picker:has(> [class*="w-full"]) .ui-picker-part > .ui-picker-input { width: 100%; }
+  /* 0.215.2: a full-width date and time pair (the mark-as-watched popovers)
+     keeps the whole date readable: the time goes to its own row when both
+     don't fit side by side, instead of each getting half and cutting it off. */
+  .ui-picker-datetime:has(> [class*="w-full"]) { flex-wrap: wrap; row-gap: 0.5rem; }
+  /* The field's own mb-2 sits on the picker, so its icons stay centred. */
+  .ui-picker-datetime:has(> .mb-2) { margin-bottom: 0.5rem; }
+  .ui-picker-datetime:has(> .mb-2) .ui-picker-input { margin-bottom: 0; }
+  .ui-picker-datetime:has(> [class*="w-full"]) .ui-picker-part:first-of-type { flex: 1 1 11rem; }
+  .ui-picker-datetime:has(> [class*="w-full"]) .ui-picker-part:last-of-type { flex: 1 1 6.5rem; }
   .ui-picker-input:not(.s-input):not(.input):not(.sch-time) { height: 3rem; padding-right: 2.5rem; border-radius: 1rem; font-size: 0.9375rem; }
   .ui-picker-date .ui-picker-input { width: 12.5rem; }
   .ui-picker-time .ui-picker-input { width: 7.5rem; }

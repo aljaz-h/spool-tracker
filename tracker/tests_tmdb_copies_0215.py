@@ -27,7 +27,9 @@ from .models import (
     WatchProgress,
 )
 
-SHOW_ID = 336584
+# Not One Pace's real id (336584): since 0.215.2 that one is answered from
+# the OnePacerr list (other_sources.py), which tests_other_sources_02152 covers.
+SHOW_ID = 336585
 NOT_FOUND = {"success": False, "status_code": 34, "status_message": "The resource you requested could not be found."}
 
 
@@ -307,7 +309,7 @@ class CopyAnswerTests(CopiesBase):
             self.assertGreater(saved, 0)
             self.fake.state = "gone"
             details = tmdb.get_full_details("tv", SHOW_ID)
-            self.assertTrue(details["poster_url"].startswith("/media/tmdb_saved/tv/336584/"))
+            self.assertTrue(details["poster_url"].startswith(f"/media/tmdb_saved/tv/{SHOW_ID}/"))
             still = tmdb.get_season_details(SHOW_ID, 1)["episodes"][0]["still_url"]
             self.assertTrue(still.startswith("/media/tmdb_saved/"))
 

@@ -673,6 +673,7 @@
           <a href="https://github.com/AniraTeam/AniFiller" target="_blank" rel="noopener">AniFiller</a>.
           Streaming data from <a href="https://www.justwatch.com/" target="_blank" rel="noopener">JustWatch</a>.
         </div>
+        {% if tmdb_source %}<div>Episodes of {{ title.name }} come from the <a href="{{ tmdb_source.credit_url }}" target="_blank" rel="noopener">{{ tmdb_source.name }}</a>.</div>{% endif %}
       </footer>
     </div>
     {% include "tracker/partials/bottom_nav.html" %}

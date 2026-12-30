@@ -24,9 +24,9 @@
 {% if hidden %}
   {% ui_empty_state hidden_title "They turned badges off in Settings, so their level and tiers aren't shown." icon="lock" size="page" %}
 {% else %}
-  {% if notice %}
+  {% if notices %}
     <div class="bdg-notice" role="status" x-data="{ open: true }" x-show="open">
-      <p class="min-w-0 flex-1">{{ notice }}</p>
+      <div class="min-w-0 flex-1">{% for notice in notices %}<p>{{ notice }}</p>{% endfor %}</div>
       <form hx-post="{% url 'badges_notice_close' %}" hx-swap="none" @submit="open = false">
         {% csrf_token %}
         <button type="submit" class="btn btn-ghost btn-sm btn-circle min-h-11 min-w-11" aria-label="Close this message">{% icon "x" "w-4 h-4" %}</button>

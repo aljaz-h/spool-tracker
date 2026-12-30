@@ -1,6 +1,13 @@
 {% comment %}
   0.215.0: a title TMDB removed (tmdb_copies.py). A quiet label in the hero's
   facts line; hover, focus or a tap shows why the page still works.
+  0.215.2: a show another episode list answers for (other_sources.py) says
+  "Not on TMDB" and names the list.
 {% endcomment %}
+{% if tmdb_source %}
+<button type="button" class="tl-gone spool-tooltip" x-data="{ open: false }" :class="{ 'is-open': open }" @click="open = !open" @click.outside="open = false" :aria-expanded="open.toString()"
+  data-tooltip="Episodes come from the {{ tmdb_source.name }}.">Not on TMDB<span class="sr-only">. Episodes come from the {{ tmdb_source.name }}.</span></button>
+{% else %}
 <button type="button" class="tl-gone spool-tooltip" x-data="{ open: false }" :class="{ 'is-open': open }" @click="open = !open" @click.outside="open = false" :aria-expanded="open.toString()"
   data-tooltip="{% if tmdb_standin %}TMDB removed this title. Spool shows what it still knows.{% else %}TMDB removed this title. You&#39;re seeing the copy Spool saved on {{ tmdb_copy_saved_on|date:"F j, Y" }}.{% endif %}">No longer on TMDB<span class="sr-only">. {% if tmdb_standin %}TMDB removed this title. Spool shows what it still knows.{% else %}TMDB removed this title. You&#39;re seeing the copy Spool saved on {{ tmdb_copy_saved_on|date:"F j, Y" }}.{% endif %}</span></button>
+{% endif %}

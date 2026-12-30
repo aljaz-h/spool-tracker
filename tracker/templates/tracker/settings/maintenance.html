@@ -1,5 +1,5 @@
 {# Settings > Maintenance (owners, mockup 40). Included by settings.html inside {% if profile.is_owner %}. What the server is, what needs a look (the Logs summary), the jobs that fill in older data, merging duplicates and log cleanup. #}
-{% load tracker_extras icons settings_ui %}
+{% load tracker_extras icons settings_ui ui %}
 <div x-show="tab === 'maintenance'" x-cloak data-set-section="maintenance" data-set-part="maintenance">
   {% include "tracker/partials/settings_page_head.html" with title="Maintenance" description="How the server is doing, and jobs to tidy up older data" %}
 
@@ -101,13 +101,25 @@
         <div class="set-item mt-1">
           <div class="set-item-text">
             <div class="set-item-title"><a href="{% url 'title_detail' row.title.pk %}" class="s-link">{{ row.title.name }}</a> <span class="text-ink-faint">({{ row.title.year }})</span></div>
+            {% if row.source %}
+            <div class="set-item-sub">Not on TMDB ({{ row.ref }}). Episodes come from the <a href="{{ row.source.credit_url }}" class="s-link" target="_blank" rel="noopener">{{ row.source.name }}</a>{% if row.source_on %}, checked {{ row.source_on|date:"F j, Y" }}{% else %}, not fetched yet{% endif %}.</div>
+            {% if row.mismatches %}
+            <div class="set-item-sub">Watched episodes the list doesn't have or names differently. They stay in Spool:</div>
+            <div class="set-item-sub">
+              {% for m in row.mismatches %}<div>{% epcode m.season m.episode %} {% if m.list_name is None %}{{ m.name|default:"(no name)" }}: not on the list{% else %}"{{ m.name }}" in Spool, "{{ m.list_name }}" on the list{% endif %} ({{ m.plays }} play{{ m.plays|pluralize }})</div>{% endfor %}
+            </div>
+            {% endif %}
+            {% else %}
             <div class="set-item-sub">Removed {{ row.title.tmdb_removed_on|date:"F j, Y" }}, was {{ row.ref }}. {% if row.saved_on %}Saved copy from {{ row.saved_on|date:"F j, Y" }}.{% else %}No saved copy.{% endif %}{% if row.candidate_id %} TMDB lists its IMDb id under entry {{ row.candidate_id }}{% if row.candidate %}, already in Spool as <a href="{% url 'title_detail' row.candidate.pk %}" class="s-link">{{ row.candidate.name }}</a>{% endif %}.{% endif %}</div>
+            {% endif %}
           </div>
           <div class="set-item-actions">
+            {% if not row.source %}
             <form method="post" action="{% url 'tmdb_removed_look_again' row.title.pk %}">
               {% csrf_token %}
               <button type="submit" class="s-btn">Look again</button>
             </form>
+            {% endif %}
             <form method="post" action="{% url 'tmdb_removed_use_id' row.title.pk %}" x-data="{ open: false }" class="flex items-center gap-2">
               {% csrf_token %}
               <button type="button" class="s-btn" x-show="!open" @click="open = true; $nextTick(() => $refs.id.focus())">Use another TMDB entry</button>

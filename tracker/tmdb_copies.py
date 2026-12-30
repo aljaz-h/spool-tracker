@@ -120,7 +120,7 @@ def tracked_titles():
 
 MEMO_SECONDS = 60
 _memo_lock = threading.Lock()
-_memo = {"at": None, "copies": frozenset(), "removed": {}}
+_memo = {"at": None, "copies": frozenset(), "removed": {}, "sources": {}}
 _parts = {}  # (kind, id, part) -> (loaded_at, doc or None)
 
 
@@ -173,13 +173,18 @@ def _index():
     from .models import Title, TmdbCopy
 
     copies = frozenset(TmdbCopy.objects.filter(part="").values_list("kind", "tmdb_id"))
+    # 0.215.2 (other_sources.py): shows answered from another episode list.
+    sources = {
+        (kind, tmdb_id): title_id
+        for kind, tmdb_id, title_id in TmdbCopy.objects.filter(part="src:").values_list("kind", "tmdb_id", "title_id")
+    }
     removed = {}
     for title in Title.objects.filter(tmdb_removed_on__isnull=False).only("id", "external_ids", "media_type"):
         ref = tmdb_ref(title)
         if ref:
             removed[ref] = title.pk
     with _memo_lock:
-        _memo.update(at=now, copies=copies, removed=removed)
+        _memo.update(at=now, copies=copies, removed=removed, sources=sources)
     return _memo
 
 
@@ -208,6 +213,9 @@ def prepare(kind, tmdb_id):
     thread pool (whose threads then never touch the database). Cheap when
     there is no copy."""
     try:
+        from . import other_sources
+
+        other_sources.prepare(kind, tmdb_id)
         index = _index()
         if (kind, tmdb_id) not in index["copies"] and (kind, tmdb_id) not in index["removed"]:
             return
@@ -727,9 +735,12 @@ def _find_by_imdb(kind, imdb_id):
 def mark_removed(title, now=None):
     """The second 404 day: try the IMDb id, else mark it removed, save its
     pictures, log it and tell the people who watch it or have it on a list."""
+    from . import other_sources
     from .models import Title
 
     now = now or timezone.now()
+    if other_sources.for_title(title):
+        return other_sources.mark_removed(title, now)  # 0.215.2: quietly, its list answers
     ref = tmdb_ref(title)
     if ref and switch_by_imdb(title, ref, now):
         return "moved"
@@ -818,12 +829,13 @@ def unmark(title):
 def look_again(title, now=None):
     """Settings > Maintenance's "Look again" and the 30-day check: is the
     title back on TMDB? Returns "back", "moved", "gone" or "down"."""
+    from . import other_sources
     from .models import Title
 
     now = now or timezone.now()
     ref = tmdb_ref(title)
-    if not ref:
-        return "gone"
+    if not ref or other_sources.for_title(title):
+        return "gone"  # 0.215.2: a show another list answers for stays with it
     try:
         data = _fetch(f"{ref[0]}/{ref[1]}")
     except Gone:
@@ -1031,6 +1043,8 @@ def prune(now=None):
     gone = TmdbCopy.objects.exclude(title_id__in=tracked)
     if not enabled():
         gone = TmdbCopy.objects.filter(Q(title__tmdb_removed_on__isnull=True) | ~Q(title_id__in=tracked))
+    # 0.215.2: another list's episodes stay (other_sources.py), whoever has the show.
+    gone = gone.exclude(part__startswith="src:")
     pairs = set(gone.values_list("kind", "tmdb_id"))
     count, _ = gone.delete()
     for kind, tmdb_id in pairs:
@@ -1068,12 +1082,14 @@ def sweep_pictures():
 
 def due_new():
     """Tracked titles still on TMDB with no copy yet."""
+    from . import other_sources
     from .models import TmdbCopy
 
     return (
         tracked_titles()
         .filter(tmdb_removed_on__isnull=True)
         .exclude(id__in=TmdbCopy.objects.filter(part="").values("title_id"))
+        .exclude(id__in=other_sources.title_ids())
     )
 
 
@@ -1110,18 +1126,21 @@ def due_checks(now=None):
     """Titles to look at for detection: a first 404 day before today (or a
     title the details task found nothing for), and removed titles not
     looked at for RECHECK_AFTER."""
+    from . import other_sources
     from .models import Title
 
     now = now or timezone.now()
     today = timezone.localdate(now)
+    sourced = other_sources.title_ids()  # 0.215.2: answered by another list
     suspects = (
         Title.objects.filter(tmdb_removed_on__isnull=True)
         .filter(Q(tmdb_404_on__lt=today) | Q(tmdb_404_on__isnull=True, details_found=False))
         .filter(external_ids__has_key="tmdb")
+        .exclude(id__in=sourced)
     )
     recheck = Title.objects.filter(tmdb_removed_on__isnull=False).filter(
         Q(tmdb_rechecked_at__isnull=True) | Q(tmdb_rechecked_at__lt=now - RECHECK_AFTER)
-    )
+    ).exclude(id__in=sourced)
     return suspects, recheck
 
 

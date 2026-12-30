@@ -121,8 +121,8 @@
     </div>
     </section>
   {% endif %}
-  {% if title.tmdb_removed_on and title.media_type != "movie" %}
-    {# 0.215.0: TMDB removed this show, so it lists no new episodes; one can be added by hand. #}
+  {% if title.tmdb_removed_on and title.media_type != "movie" and not title|other_source %}
+    {# 0.215.0: TMDB removed this show, so it lists no new episodes; one can be added by hand. Not when another list gives them (0.215.2). #}
     <details class="tl-add-ep mt-3">
       <summary class="btn btn-sm btn-soft">Add episode</summary>
       <form method="post" action="{% url 'title_add_episode' title.pk %}" class="tl-add-ep-form">

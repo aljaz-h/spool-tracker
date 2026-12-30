@@ -1,0 +1,154 @@
+{
+ "lastUpdate": "2026-12-26T05:01:03.035Z",
+ "title": "One Pace",
+ "description": "As a child, Monkey D. Luffy dreamed of becoming King of the Pirates. But his life changed when he accidentally gained the power to stretch like rubber... at the cost of never being able to swim again!",
+ "arcs": [
+  {
+   "arc": 0,
+   "title": "Specials",
+   "description": "Occasionally, the One Pace team likes to have some extra fun, so we made animated specials. See alternative storylines with twists you might not have expected.",
+   "episodes": [
+    {
+     "arc": 0,
+     "episode": 1,
+     "title": "One Piece Fan Letter",
+     "description": "As the Straw Hat Pirates reunite on the Sabaody Archipelago, the various members of the island are drawn together like pieces of a puzzle, their love of certain members of the crew driving their actio",
+     "released": null
+    },
+    {
+     "arc": 0,
+     "episode": 2,
+     "title": "Wapol's Omnivorous Hurrah",
+     "description": "Having been propelled onto an unknown island by Luffy, Wapol experiences life as a homeless man for the first time. Eventually, he uses his Baku Baku powers to create unique toys by fusing different o",
+     "released": null
+    }
+   ]
+  },
+  {
+   "arc": 1,
+   "title": "Romance Dawn",
+   "description": "Monkey D. Luffy sets out on an adventure to form a crew, find the legendary One Piece, and become the pirate king.",
+   "episodes": [
+    {
+     "arc": 1,
+     "episode": 1,
+     "title": "Romance Dawn, the Dawn of an Adventure",
+     "description": "Influenced by the straw-hat-wearing pirate Red-Haired Shanks, an enthusiastic young boy named Monkey D. Luffy dreams of one day becoming King of the Pirates.",
+     "released": "2025-05-03T00:00:00.000Z"
+    },
+    {
+     "arc": 1,
+     "episode": 2,
+     "title": "They Call Him \"Straw Hat\" Luffy",
+     "description": "While Alvida and her pirates plunder a cruise ship, they come across a barrel containing a strange boy named Monkey D. Luffy. The timid Koby befriends Luffy, and they share their grand dreams with eac",
+     "released": "2025-05-03T00:00:00.000Z"
+    },
+    {
+     "arc": 1,
+     "episode": 3,
+     "title": "The Pirate King and the Master Swordsman",
+     "description": "In search of members for his pirate crew, Luffy with his new friend Koby arrive at Shells Town. There, they track down the renowned Pirate Hunter Zoro but run afoul of Helmeppo, son of the infamous Ca",
+     "released": "2025-05-03T00:00:00.000Z"
+    },
+    {
+     "arc": 1,
+     "episode": 4,
+     "title": "The First",
+     "description": "Luffy convinces the captive Zoro to join his pirate crew, but they must first defeat the tyrannical Captain Morgan.",
+     "released": "2025-05-03T00:00:00.000Z"
+    }
+   ]
+  },
+  {
+   "arc": 2,
+   "title": "Orange Town",
+   "description": "Luffy and Zoro run afoul of a flashy crew of pirates and their captain, Buggy the Clown. They are joined by a young girl named Nami who helps them navigate this predicament.",
+   "episodes": [
+    {
+     "arc": 2,
+     "episode": 1,
+     "title": "Enter: Nami",
+     "description": "Nami, a street-smart girl who loves money and tangerines, makes Luffy's acquaintance. To save herself and steal a map to the Grand Line, she tricks Luffy into allowing her to turn him over to the infa",
+     "released": "2025-09-07T00:00:00.000Z"
+    },
+    {
+     "arc": 2,
+     "episode": 2,
+     "title": "Treasure",
+     "description": "Luffy meets a small dog guarding his late master’s store. Meanwhile, Beast Tamer Mohji, Cabaji the Acrobat, and the lion Richie show up in the streets of Orange Town to get revenge for Captain Buggy's",
+     "released": "2025-09-07T00:00:00.000Z"
+    },
+    {
+     "arc": 2,
+     "episode": 3,
+     "title": "Pirate Buggy \"the Clown\"",
+     "description": "Shockingly, it turns out Captain Buggy and Red-Haired Shanks share a common history. When the bombastic clown rips Shanks' straw hat, Luffy's rage knows no bounds.",
+     "released": "2025-09-07T00:00:00.000Z"
+    }
+   ]
+  },
+  {
+   "arc": 29,
+   "title": "Fishman Island",
+   "description": "The path the to the New World takes the Straw Hats thousands of leagues under the sea to the underwater Fishman Island. However, the island's dark past is reaching a breaking point, and Luffy and his ",
+   "episodes": [
+    {
+     "arc": 29,
+     "episode": 1,
+     "title": "To the Deep Sea",
+     "description": "Encased in a protective bubble, the Sunny departs for Fishman Island far under the sea. As the Straw Hats marvel at the sights, Franky tells the crew about their greatest ally in their time apart. But",
+     "released": "2026-09-03T00:00:00.000Z"
+    },
+    {
+     "arc": 29,
+     "episode": 2,
+     "title": "Adventure in the Deep Sea",
+     "description": "Luffy, Zoro, and Sanji leave the relative safety of the Sunny to face the Kraken in its own territory. Putting their powerful new skills to work, they survive the encounter but are swept away by a dow",
+     "released": "2026-10-11T00:00:00.000Z"
+    },
+    {
+     "arc": 29,
+     "episode": 3,
+     "title": "10,000 Meters Under the Sea",
+     "description": "After a near miss with a creepy undersea ship and Fishman Island in sight, Luffy’s crew is halted by a group of fishmen riding atop sea kings. But time is of the essence, so the Straw Hats attempt a d",
+     "released": "2026-11-15T00:00:00.000Z"
+    },
+    {
+     "arc": 29,
+     "episode": 4,
+     "title": "Adventure on Fishman Island",
+     "description": "The mermaids of Fishman Island give the Straw Hats a warm welcome, but Sanji is struck with a sudden medical emergency! Luffy and co. take their anemic friend to the Mermaid Cafe to rest, where they a",
+     "released": "2026-12-25T00:00:00.000Z"
+    }
+   ]
+  },
+  {
+   "arc": 36,
+   "title": "Egghead",
+   "description": "Futuristic tech, giant alien monsters, battle robots, superhuman clones... Who are all these people calling themselves Dr. Vegapunk, and why is the government after one of their own?",
+   "episodes": [
+    {
+     "arc": 36,
+     "episode": 1,
+     "title": "New Emperors",
+     "description": "The Straw Hats rave over new bounties, and Crocodile and Mihawk pay Buggy a visit. Elsewhere, Dragon and his revolutionaries are shocked when they read about Sabo in the news, and an old comrade retur",
+     "released": "2024-09-07T00:00:00.000Z"
+    },
+    {
+     "arc": 36,
+     "episode": 2,
+     "title": "The Matter Involving Captain Koby",
+     "description": "The three-way struggle between the Marines, the Blackbeard Pirates, and the Kuja Pirates comes to an end when an unexpected figure shows up. On the Sunny, the Straw Hats talk about the recent incident",
+     "released": "2024-09-07T00:00:00.000Z"
+    },
+    {
+     "arc": 36,
+     "episode": 3,
+     "title": "Future Island Egghead",
+     "description": "Sabo contacts his comrades, which prompts a certain eavesdropper to take action against an entire island nation! Meanwhile, Luffy, Chopper, and Jinbe alongside a mysterious girl become separated from ",
+     "released": "2025-01-11T00:00:00.000Z"
+    }
+   ]
+  }
+ ]
+}

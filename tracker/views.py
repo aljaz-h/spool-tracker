@@ -70,6 +70,7 @@ from . import (
     list_alerts,
     notification_prefs,
     notifications,
+    other_sources,
     planner,
     push,
     ratelimit,
@@ -2800,6 +2801,11 @@ def _episode_panel_context(request, profile, title, tmdb_id, details, force_seas
     }
     number_of_seasons = details["number_of_seasons"] if details else None
     if not number_of_seasons:
+        # 0.215.2: the status button still shows a COMPLETED status the person set.
+        if profile and title:
+            context["show_completed"] = WatchProgress.objects.filter(
+                profile=profile, title=title, status=WatchProgress.Status.COMPLETED
+            ).exists()
         return context
     context["seasons"] = list(range(1, number_of_seasons + 1))
 
@@ -3045,6 +3051,8 @@ def title_detail(request, pk):
     context.update(_tmdb_copy_context(title, details))
     if details and not title.tmdb_removed_on:
         tmdb_copies.queue_capture(title)
+    if context.get("tmdb_source_pending"):
+        other_sources.queue_fetch(title)
     return render(request, "tracker/title_detail.html", context)
 
 
@@ -3067,7 +3075,16 @@ def _title_details_noting_404(title, media_type, tmdb_id):
 
 def _tmdb_copy_context(title, details):
     """The "No longer on TMDB" label and the Details panel's "Saved copy"
-    row (0.215.0): only for a title TMDB removed."""
+    row (0.215.0): only for a title TMDB removed. A show another episode
+    list answers for (0.215.2, other_sources.py) says "Not on TMDB" and
+    names the list, here and in the footer."""
+    source = other_sources.for_title(title)
+    if source is not None:
+        if other_sources.saved_on(title):
+            return {"tmdb_removed": True, "tmdb_source": source, "tmdb_copy_saved_on": None, "tmdb_standin": False}
+        return {"tmdb_removed": bool(title.tmdb_removed_on), "tmdb_source_pending": True,
+                "tmdb_copy_saved_on": tmdb_copies.copy_saved_on(title) if title.tmdb_removed_on else None,
+                "tmdb_standin": bool(title.tmdb_removed_on) and tmdb_copies.copy_saved_on(title) is None}
     if not title.tmdb_removed_on:
         return {"tmdb_removed": False}
     saved_on = tmdb_copies.copy_saved_on(title)
@@ -4188,7 +4205,14 @@ def _season_cards_and_completion(profile, title, details):
     tmdb_id = title.external_ids.get("tmdb") if title else None
     number_of_seasons = details["number_of_seasons"] if details else None
     if not number_of_seasons:
-        return {"season_cards": [], "show_completed": False}
+        # 0.215.2: no season data (a title TMDB removed, without a copy) is no
+        # reason to forget the status the person set - the button shows it.
+        return {
+            "season_cards": [],
+            "show_completed": bool(profile and title) and WatchProgress.objects.filter(
+                profile=profile, title=title, status=WatchProgress.Status.COMPLETED
+            ).exists(),
+        }
     tv_details = tmdb.get_tv_details(tmdb_id) if tmdb_id else None
     watched_counts_by_season = selectors.watched_episode_counts_by_season(profile, title) if profile and title else {}
     tv_seasons_by_number = {s["season_number"]: s for s in tv_details["seasons"]} if tv_details else {}
@@ -8870,9 +8894,15 @@ def _tmdb_removed_rows():
             candidate = (
                 Title.objects.filter(external_ids__tmdb=str(title.tmdb_candidate_id)).exclude(pk=title.pk).first()
             )
+        source = other_sources.for_title(title)
         rows.append({
             "title": title,
             "ref": f"{ref[0]}/{ref[1]}" if ref else "",
+            # 0.215.2: a show another episode list answers for, and the
+            # watched episodes that list doesn't have (never deleted).
+            "source": source,
+            "source_on": other_sources.saved_on(title) if source else None,
+            "mismatches": other_sources.mismatches(title) if source else [],
             "saved_on": tmdb_copies.copy_saved_on(title),
             "candidate_id": title.tmdb_candidate_id,
             "candidate": candidate,

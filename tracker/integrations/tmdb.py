@@ -552,6 +552,17 @@ def _copy_answer(path, params, reason):
         return None
 
 
+def _source_answer(path):
+    """other_sources.answer, never raising: a list that can't be read is no list."""
+    try:
+        from tracker import other_sources
+
+        return other_sources.answer(path)
+    except Exception:
+        logger.warning("Other episode list lookup failed for %s", path, exc_info=True)
+        return None
+
+
 def _list_request(path, params=None, api_key=None, ttl=None):
     """ttl overrides the per-endpoint default from _ttl_for(). api_key lets a caller resolve it once and pass it through, rather
     than each call hitting _api_key()'s own InstanceConfig.load() DB read -
@@ -560,6 +571,13 @@ def _list_request(path, params=None, api_key=None, ttl=None):
     already-pooled cache/HTTP clients."""
     from django.core.cache import cache
 
+    # 0.215.2 (other_sources.py): a show TMDB doesn't have, answered from
+    # another episode list first - even with no TMDB key, and without
+    # asking TMDB. Not for real_answers(), which wants TMDB's own word.
+    if not _REAL_ONLY.get():
+        sourced = _source_answer(path)
+        if sourced is not None:
+            return sourced
     api_key = api_key if api_key is not None else _api_key()
     if not api_key:
         return {"results": [], "total_pages": 0}
