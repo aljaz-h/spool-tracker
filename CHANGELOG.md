@@ -8,6 +8,12 @@ migration/env step or breaking an existing workflow.
 
 ## [Unreleased]
 
+### Planned
+- Exact anime times for later seasons: follow AniList's season links by id
+  from the stored MyAnimeList id to the season that is airing.
+
+## [0.215.3] - 2026-12-30
+
 ### Changed
 - Publishing: a version's image is built once. A push whose `VERSION` is
   already published stops before building, so it can't replace a released
@@ -23,10 +29,6 @@ migration/env step or breaking an existing workflow.
 ### Fixed
 - A test's fake TMDB matched image addresses by prefix (CodeQL alert #27);
   it now compares the host exactly. Tests only.
-
-### Planned
-- Exact anime times for later seasons: follow AniList's season links by id
-  from the stored MyAnimeList id to the season that is airing.
 
 ## [0.215.2] - 2026-12-30
 
