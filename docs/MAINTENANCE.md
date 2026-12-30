@@ -17,8 +17,9 @@ command — no separate migrate step needed.
 Every push to `master` publishes a Docker image tagged with that commit's
 version number (from the `VERSION` file — see [CHANGELOG.md](../CHANGELOG.md)
 for what changed in each one), alongside the usual `:latest`. Those tagged
-images aren't deleted when a newer one ships, so going back to a
-known-good version is just pinning to it instead of `:latest`:
+images aren't deleted when a newer one ships, and a version is never
+built again once it's out (so its digest doesn't change), so going back to
+a known-good version is just pinning to it instead of `:latest`:
 
 - **Pre-built image** (`docker-compose.prod.yml`): change the `image:`
   line for `web`, `worker`, and `scheduler` from
@@ -37,6 +38,54 @@ the version you're rolling back from already ran a migration that
 changed the schema, an older version's code may not agree with it - for
 a pure UI/logic bug this is a non-issue, but if you're unsure, restore
 the [database backup](#backups) taken before you upgraded too.
+
+## Publishing images (for the maintainer)
+
+A push to `master` builds and publishes the image for the version in
+`VERSION` (`:VERSION`, `:latest` and the commit's own tag), then posts it to
+Discord (`.github/workflows/docker-publish.yml`):
+
+- **A version is published once.** Before building, the workflow asks the
+  registry whether `ghcr.io/aljaz-h/spool-tracker:VERSION` exists
+  (`scripts/image_tag_state.sh`). If it does, the workflow stops with an
+  error and builds nothing: bump `VERSION` and `CHANGELOG.md` to ship the
+  change. Only a clear "not found" from the registry counts as new; if the
+  registry doesn't answer, or answers anything unclear, the workflow stops
+  too. Run it again once the registry answers.
+- **Docs and tests don't build.** A push that only changes `docs/`, the
+  README, `tracker/tests*.py`, `tracker/test_samples/`, `scripts/test.ps1`
+  or `docker/test.Dockerfile` starts no build at all.
+
+### Finishing a release that stopped halfway
+
+When the version's image is published but `:latest` wasn't moved, or the
+Discord post failed. Nothing is built; `:latest` is pointed at the image
+that already exists, with the same digest.
+
+1. Check what is missing. Compare the digests of the version and `:latest`:
+
+   ```bash
+   docker buildx imagetools inspect ghcr.io/aljaz-h/spool-tracker:VERSION --format '{{json .Manifest.Digest}}'
+   docker buildx imagetools inspect ghcr.io/aljaz-h/spool-tracker:latest --format '{{json .Manifest.Digest}}'
+   ```
+
+   Same digest: `:latest` is fine, only the Discord post may be missing.
+   The version itself not found: nothing was published; fix the cause and
+   push again, this is not a halfway release.
+2. On GitHub, open **Actions > Finish a release (by hand) > Run workflow**,
+   on `master`.
+3. Enter the version. It must be the one in `VERSION` on `master` (an older
+   one is refused, so `:latest` never moves back) and already published
+   (anything else is refused too).
+4. Tick **Point :latest at this version** if `:latest` is behind, and
+   **Post this version to Discord** only if the post is missing (it is off
+   by default, so a release isn't announced twice).
+5. Run it. The log ends with `:latest now points at VERSION (sha256:...)`;
+   check that digest against step 1.
+
+To check the `:latest` step without changing anything:
+`bash scripts/point_latest.sh VERSION --dry-run` (e.g. `0.215.2`) prints the digest
+`:latest` would get and writes nothing.
 
 ## Backups
 

@@ -12,6 +12,24 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.215.3] - 2026-12-30
+
+### Changed
+- Publishing: a version's image is built once. A push whose `VERSION` is
+  already published stops before building, so it can't replace a released
+  image or move `:latest`; if the registry doesn't answer clearly, it
+  stops too. A push that only changes tests builds nothing, like one that
+  only changes the docs.
+
+### Added
+- "Finish a release (by hand)" workflow, for a release that stopped
+  halfway: points `:latest` at the version's existing image (same digest,
+  nothing built) and can post it to Discord. Steps in docs/MAINTENANCE.md.
+
+### Fixed
+- A test's fake TMDB matched image addresses by prefix (CodeQL alert #27);
+  it now compares the host exactly. Tests only.
+
 ## [0.215.2] - 2026-12-30
 
 ### Changed

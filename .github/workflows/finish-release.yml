@@ -1,0 +1,72 @@
+name: Finish a release (by hand)
+
+# Only started by hand (Actions > "Finish a release (by hand)" > Run
+# workflow), never by a push. For a release that stopped halfway: the
+# version's image is published, but :latest or the Discord post isn't.
+# Builds nothing: :latest is pointed at the image that already exists.
+# Steps: docs/MAINTENANCE.md, "Finishing a release that stopped halfway".
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to finish (must be the one in VERSION on master, and already published)"
+        required: true
+        type: string
+      move_latest:
+        description: "Point :latest at this version"
+        type: boolean
+        default: true
+      post_discord:
+        description: "Post this version to Discord"
+        type: boolean
+        default: false
+
+concurrency:
+  group: docker-release
+  cancel-in-progress: false
+
+jobs:
+  finish:
+    # Only from master.
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ inputs.version }}
+      IMAGE_REF: ghcr.io/aljaz-h/spool-tracker
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version is master's and already published
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          current="$(tr -d '[:space:]' < VERSION)"
+          if [ "$VERSION" != "$current" ]; then
+            echo "::error::$VERSION is not the version on master ($current). Only the current release can be finished, so :latest never moves back."
+            exit 1
+          fi
+          state="$(bash scripts/image_tag_state.sh "$VERSION")" || exit 1
+          if [ "$state" != exists ]; then
+            echo "::error::$IMAGE_REF:$VERSION is not published, so there is nothing to finish. Push to master to build it."
+            exit 1
+          fi
+
+      # Copies the version's manifest to :latest byte for byte (the same
+      # digest), reads it back to check, and builds nothing.
+      - name: Point :latest at the published image
+        if: inputs.move_latest
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/point_latest.sh "$VERSION"
+
+      - name: Post to Discord
+        if: inputs.post_discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          REPO_URL: https://github.com/${{ github.repository }}
+        run: bash scripts/notify_discord.sh

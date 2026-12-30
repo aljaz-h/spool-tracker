@@ -2,6 +2,7 @@
 
 import datetime
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlsplit
 
 import requests
 from django.contrib.auth.models import User
@@ -94,7 +95,7 @@ class FakeTmdb:
     def get(self, url, params=None, timeout=None):
         path = url.split("/3/", 1)[1] if "/3/" in url else url
         self.calls.append((path, dict(params or {})))
-        if url.startswith("https://image.tmdb.org"):
+        if urlsplit(url).hostname == "image.tmdb.org":  # the exact host, not a prefix (CodeQL #27)
             return _response(200)
         if self.state == "down":
             raise requests.ConnectionError("down")
