@@ -7,8 +7,9 @@ table: nobody defines new ones from the UI); what a profile has earned is
 the title behind it is later deleted.
 
 0.214.0 (docs/BADGES.md): up to ten tiers a badge worth 5 / 10 / 20 / 40 / 80 /
-120 / 170 / 230 / 300 / 400 XP (genre badges half, rounded up; one-offs 50),
-and a tier that fewer than a quarter of the household holds pays 1.5x. XP adds
+120 / 170 / 230 / 300 / 400 XP (genre badges half, rounded up; one-offs 50).
+0.215.2: how rare a tier is in the household is still shown, but no longer
+pays extra (it made levels depend on household size). XP adds
 up to a level, 1 to 100 (level L takes 96 * (L - 1) + 4 * (L - 1)^2 XP), with a
 new rank every ten levels (Newcomer ... Legend). The 29 badges from before keep
 their keys and their first five goals and XP.
@@ -59,8 +60,6 @@ TIER_XP = (5, 10, 20, 40, 80, 120, 170, 230, 300, 400)
 MAX_TIERS = len(TIER_XP)
 TIER_COUNT = MAX_TIERS  # the most tiers a badge can have
 ONE_OFF_XP = 50
-RARE_SHARE = 0.25
-RARE_MULTIPLIER = 1.5
 NEW_TIER_HOURS = 24
 # A profile whose own history hasn't moved still catches up on the badges that
 # count the rest of the household (and the calendar, for Member) now and then.
@@ -468,8 +467,8 @@ def to_go_text(badge, n):
 
 
 def base_xp(tier, badge=None):
-    """A tier's XP before the rare bonus: the table, half (rounded up) for a
-    genre badge, ONE_OFF_XP for a one-off."""
+    """A tier's XP: the table, half (rounded up) for a genre badge,
+    ONE_OFF_XP for a one-off."""
     if badge is not None and badge.one_off:
         return ONE_OFF_XP
     xp = TIER_XP[tier - 1]
@@ -489,12 +488,49 @@ def tier_holders():
 
 
 def tier_xp(tier, holders, size, badge=None):
-    """What a tier pays: its base XP, 1.5x when under a quarter of the
-    household holds it (never in a household of one, where nothing is rare)."""
-    base = base_xp(tier, badge)
-    if size > 1 and holders / size < RARE_SHARE:
-        return int(base * RARE_MULTIPLIER + 0.5)
-    return base
+    """What a tier pays: its base XP, however many in the household hold it.
+    (Until 0.215.2 a tier under a quarter of the household paid 1.5x; a big
+    household got it for almost everything and a profile alone never did.
+    holders and size stay in the signature for the callers that show rarity.)"""
+    return base_xp(tier, badge)
+
+
+RARE_XP_NOTICE = "rare_xp"
+
+
+def recount_without_rare_bonus(tier_model, profile_model):
+    """0.215.2, once (migration 0107): every earned tier is set to its base XP,
+    and each profile's total and seen level follow - quietly: no level-up rows,
+    unlock pop-ups, notifications or feed posts. Tiers, dates and pins are
+    untouched. A profile whose XP went down gets RARE_XP_NOTICE in
+    pending_notices (one message on its badges page). Takes the models so the
+    migration can pass its historical ones. Returns {profile id: (before,
+    after)} for the profiles that changed."""
+    changed = {}
+    for row in tier_model.objects.all().only("pk", "badge_key", "tier", "xp").iterator():
+        badge = BADGE_BY_KEY.get(row.badge_key)
+        if badge is None or not 1 <= row.tier <= MAX_TIERS:
+            continue
+        xp = base_xp(row.tier, badge)
+        if row.xp != xp:
+            tier_model.objects.filter(pk=row.pk).update(xp=xp)
+    totals = {}
+    for profile_id, xp in tier_model.objects.values_list("profile_id", "xp"):
+        totals[profile_id] = totals.get(profile_id, 0) + xp
+    for profile in profile_model.objects.all().only("pk", "badge_xp", "badge_level_seen", "pending_notices"):
+        before, after = profile.badge_xp, totals.get(profile.pk, 0)
+        if before == after:
+            continue
+        fields = {"badge_xp": after}
+        if profile.badge_level_seen:
+            fields["badge_level_seen"] = level_info(after).level
+        if after < before:
+            notices = list(profile.pending_notices or [])
+            if RARE_XP_NOTICE not in notices:
+                fields["pending_notices"] = notices + [RARE_XP_NOTICE]
+        profile_model.objects.filter(pk=profile.pk).update(**fields)
+        changed[profile.pk] = (before, after)
+    return changed
 
 
 def rarity_text(holders, size):

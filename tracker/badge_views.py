@@ -17,6 +17,20 @@ from .models import Profile
 SORTS = (("progress", "Progress"), ("rarity", "Rarity"), ("name", "Name"))
 DEFAULT_CATEGORY = "milestones"
 NOTICE = "Badges now go up to tier 10 and levels up to 100. Your badges and XP are all still here."
+# 0.215.2: only for profiles whose XP went down (badges.recount_without_rare_bonus).
+RARE_XP_NOTICE_TEXT = "Rare tiers no longer give extra XP, so your level may be lower. Your badges are all still here."
+
+
+def _notices(me, target):
+    """The one-time messages for your own badges page, oldest first."""
+    if target.pk != me.pk:
+        return []
+    out = []
+    if not me.badges_notice_closed:
+        out.append(NOTICE)
+    if badges.RARE_XP_NOTICE in (me.pending_notices or []):
+        out.append(RARE_XP_NOTICE_TEXT)
+    return out
 
 
 def _me(request):
@@ -158,7 +172,7 @@ def _page(request, category):
         # The sort form adds profile (a hidden input) and sort itself.
         "sort_url": _category_url(category, target, target),
         "household": Profile.objects.order_by("display_name"),
-        "notice": NOTICE if target.pk == me.pk and not me.badges_notice_closed else "",
+        "notices": _notices(me, target),
         "vh": viewing.header(request, "badges", me, target),
     }
     if request.headers.get("HX-Request") and request.headers.get("HX-Target") == "bdg-panel" and data:
@@ -180,10 +194,11 @@ def badges_category(request, category):
 @login_required
 @require_POST
 def badges_notice_close(request):
+    """Closes the one-time messages shown together (both, if both were up)."""
     me = _me(request)
-    if not me.badges_notice_closed:
-        me.badges_notice_closed = True
-        me.save(update_fields=["badges_notice_closed"])
+    me.badges_notice_closed = True
+    me.pending_notices = [n for n in (me.pending_notices or []) if n != badges.RARE_XP_NOTICE]
+    me.save(update_fields=["badges_notice_closed", "pending_notices"])
     return HttpResponse("")
 
 

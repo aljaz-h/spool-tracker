@@ -1051,6 +1051,16 @@ def sync_title_release(title_id, skip_tvmaze=False):
 
 
 @shared_task
+def other_source_refresh(key):
+    """0.215.2 (other_sources.py): the first fetch of another episode list,
+    queued when the show's page is opened and nothing is saved yet."""
+    from . import other_sources
+
+    source = other_sources.by_key(key)
+    return other_sources.refresh(source) if source else "unknown"
+
+
+@shared_task
 def capture_tmdb_copy(title_id):
     """0.215.0 (tmdb_copies.py): a title page was viewed and its copy is
     missing or due - saved from what the page loaded, asking TMDB only for
@@ -1075,6 +1085,13 @@ def tmdb_copies_nightly():
     if not cache.add(tmdb_copies.NIGHTLY_LOCK, 1, 6 * 3600):
         return "already running"
     try:
+        # 0.215.2: other episode lists first; they need neither TMDB nor the copy switch.
+        from . import other_sources
+
+        try:
+            other_sources.nightly()
+        except Exception:
+            logger.exception("Refreshing the other episode lists failed")
         stats = tmdb_copies.nightly()
     finally:
         cache.delete(tmdb_copies.NIGHTLY_LOCK)

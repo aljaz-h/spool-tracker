@@ -12,6 +12,42 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.215.2] - 2026-12-30
+
+### Changed
+- **Badges: rare tiers no longer give extra XP.** A tier used to pay 1.5x
+  when under a quarter of the household held it, so a big household
+  levelled up much faster than someone alone. How rare a tier is still
+  shows on the badge. Everyone's XP is recounted once during the update
+  (migration 0107), quietly: no popups, notifications or feed posts.
+  Badges, tiers and pinned badges all stay, even above the new level's pin
+  limit. People whose level went down see one note on the badges page.
+
+### Added
+- **One Pace from the OnePacerr community list.** TMDB no longer has One
+  Pace (tv/336584), so its episodes now come from the community list
+  (eltharynd/one-pace-api): an arc is a season, the specials are season 0
+  and don't count for progress. Seasons, marking episodes, Up next,
+  progress, the calendar and badges work as for any show. The list is
+  saved in the database and refreshed every night while somebody has the
+  show; if it can't be fetched or its format changes, the old episodes
+  stay and the log says why. Only numbers, names, descriptions and dates
+  are read. The page says "Not on TMDB" and names the list, also in the
+  footer. Watched episodes the list doesn't have, or names differently,
+  are never deleted: they are listed in the log and in Settings >
+  Maintenance. Built as a small list of other sources, so another show
+  can be added later.
+
+### Fixed
+- A show without a known episode count (One Pace) said "Watching" on its
+  page but "You: Finished" in the Household tile. Both now use one rule:
+  with an unknown total, the status you set.
+- Server > Integrations' "Clear" now also clears a key the current secret
+  key can't read.
+- Mark as watched > Other date on an episode cut the date off. The popover
+  is as wide as the title's, and the time moves under the date when both
+  don't fit.
+
 ## [0.215.1] - 2026-12-29
 
 ### Security: check your secret key if you used setup.ps1

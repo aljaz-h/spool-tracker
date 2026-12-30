@@ -1,8 +1,6 @@
-{% load icons %}
-{% comment %}
-done: green "Watched" only when the show is finished or you are all caught up - the progress card's own state (progress_state: caught_up / finished) when TMDB gave one, else the old COMPLETED-progress flag (show_completed). Anything partway through is the blue "Watching".
-{% endcomment %}
-{% if progress_state %}{% if progress_state == "caught_up" or progress_state == "finished" %}{% firstof "1" as done %}{% endif %}{% elif show_completed %}{% firstof "1" as done %}{% endif %}
+{% load icons ui %}
+{# 0.215.2: status is show_progress.show_status, the one rule this button and the Household rows share: Dropped when set; with a known total the episodes decide; without one, the status you set. #}
+{% tv_status progress_state progress show_completed watch_count as status %}
 {% comment %}
 0.210.3 (mockup 52): a grey status button with an arrow - Watching (blue play), Caught up or Finished (green check),
 Dropped (x). A show not started has no status button: its main button is "Mark S1E1 watched" (next_ep), and marking a
@@ -36,7 +34,8 @@ already uses elsewhere (Dashboard/Discover/similar rows) - a blue play
 icon + "Watching" while watched but not COMPLETED, the green check only
 once show_completed is actually true.
 {% endcomment %}
-{% if watch_count == 0 and progress.status != "dropped" and next_ep %}
+{% if status == "not_started" or status == "planned" %}{% if next_ep %}{% firstof "1" as hide_status %}{% endif %}{% endif %}
+{% if hide_status %}
 <div class="hidden" id="tv-watched-wrap-{{ title.pk }}" {% if oob %}hx-swap-oob="true"{% endif %}></div>
 {% else %}
 <div class="relative flex-1 min-w-0" id="tv-watched-wrap-{{ title.pk }}" {% if oob %}hx-swap-oob="true"{% endif %} x-data="{
@@ -52,9 +51,9 @@ once show_completed is actually true.
     @click="togglePanel($el)"
     :aria-expanded="open.toString()"
     aria-haspopup="true"
-    class="atile tl-status {% if progress.status == "dropped" %}is-dropped{% elif watch_count == 0 %}is-idle{% elif done %}atile-green{% else %}atile-primary{% endif %}"
+    class="atile tl-status {% if status == "dropped" %}is-dropped{% elif status == "completed" %}atile-green{% elif status == "watching" %}atile-primary{% else %}is-idle{% endif %}"
     :class="open && 'ring-2 ring-white/40'"
-  >{% if progress.status == "dropped" %}{% icon "x" %}<span>Dropped</span>{% elif watch_count == 0 %}<span>Not started</span>{% elif done %}{% icon "check" %}<span>{% if progress_state == "caught_up" %}Caught up{% else %}Finished{% if watch_count > 1 %}<span class="tl-times"> {{ watch_count }} times</span>{% endif %}{% endif %}</span>{% else %}{% icon "play-fill" %}<span>Watching</span>{% endif %}{% icon "chevron-down" "tl-chev" %}</button>
+  >{% if status == "dropped" %}{% icon "x" %}<span>Dropped</span>{% elif status == "not_started" or status == "planned" %}<span>Not started</span>{% elif status == "completed" %}{% icon "check" %}<span>{% if progress_state == "caught_up" %}Caught up{% else %}Finished{% if watch_count > 1 %}<span class="tl-times"> {{ watch_count }} times</span>{% endif %}{% endif %}</span>{% else %}{% icon "play-fill" %}<span>Watching</span>{% endif %}{% icon "chevron-down" "tl-chev" %}</button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"

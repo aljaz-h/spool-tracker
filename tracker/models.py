@@ -222,6 +222,10 @@ class Profile(models.Model):
     # from before then were given False (migration 0105), so they see it once;
     # a profile made since has nothing to be told.
     badges_notice_closed = models.BooleanField(default=True)
+    # One-time messages still to show this person, by key (0.215.2: "rare_xp"
+    # on the badges page, for profiles whose XP went down when rare tiers
+    # stopped paying extra). A message is removed once it has been closed.
+    pending_notices = models.JSONField(default=list, blank=True)
     # DoesTheDogDie topic ids this person wants first in content warnings.
     # Private: only this person sees them (never household pages, the API,
     # logs or share pages); kept in their own backup.
@@ -2052,7 +2056,7 @@ class ProfileBadgeTier(models.Model):
     """One tier of one badge a profile has earned (the catalog itself is the
     static registry in tracker/badges.py). Rows are only ever added: an earned
     tier is kept if the title behind it is later deleted. xp is what the tier
-    paid when it was earned (rare tiers pay 1.5x). earned_at is NULL for tiers
+    paid (its base XP; until 0.215.2 rare tiers paid 1.5x). earned_at is NULL for tiers
     backfilled the first time badges were computed, whose real date is
     unknown. notified is whether the unlock toast has been shown."""
 

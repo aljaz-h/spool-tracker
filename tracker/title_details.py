@@ -68,7 +68,11 @@ def first_pass(now=None):
 
 
 def pending(now=None):
-    """first_pass, plus shows still on the air last looked up REFRESH_AIRING ago."""
+    """first_pass, plus shows still on the air last looked up REFRESH_AIRING ago.
+    Not the shows another episode list answers for (0.215.2,
+    other_sources.py): their seasons are saved when the list is."""
+    from . import other_sources
+
     now = now or timezone.now()
     airing = (
         Title.objects.filter(_has_tmdb_id(), details_found=True, details_checked_at__lt=now - REFRESH_AIRING)
@@ -76,7 +80,7 @@ def pending(now=None):
         .exclude(show_status__in=ENDED_STATUSES)
         .exclude(external_ids__tmdb="")
     )
-    return first_pass(now) | airing
+    return (first_pass(now) | airing).exclude(id__in=other_sources.title_ids())
 
 
 def progress(now=None):

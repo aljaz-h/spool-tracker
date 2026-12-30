@@ -39997,15 +39997,16 @@ class BadgeEngineTests(TestCase):
         self.assertEqual([badges.pin_limit(n) for n in range(1, 101, 10)], [3, 4, 5, 6, 7, 8, 9, 10, 10, 10])
         self.assertEqual((badges.pin_limit(10), badges.pin_limit(11), badges.pin_limit(100)), (3, 4, 10))
 
-    def test_rare_tiers_pay_one_and_a_half_times_only_in_a_household(self):
+    def test_rare_tiers_pay_their_base_xp_in_any_household(self):
+        # 0.215.2: the 1.5x rare bonus is gone (it was 8, 120 and 30 below).
         from tracker import badges
 
-        self.assertEqual(badges.tier_xp(1, 0, 1), 5)  # alone: nothing is rare
-        self.assertEqual(badges.tier_xp(1, 0, 4), 8)  # 0 of 4 hold it: rare
-        self.assertEqual(badges.tier_xp(5, 0, 4), 120)
-        self.assertEqual(badges.tier_xp(2, 1, 4), 10)  # exactly a quarter: not rare
+        self.assertEqual(badges.tier_xp(1, 0, 1), 5)  # alone
+        self.assertEqual(badges.tier_xp(1, 0, 4), 5)  # 0 of 4 hold it: rare, no extra
+        self.assertEqual(badges.tier_xp(5, 0, 4), 80)
+        self.assertEqual(badges.tier_xp(2, 1, 4), 10)
         self.assertEqual(badges.tier_xp(2, 2, 4), 10)
-        self.assertEqual(badges.tier_xp(3, 1, 5), 30)  # under a quarter
+        self.assertEqual(badges.tier_xp(3, 1, 5), 20)  # under a quarter, no extra
 
     def test_counters_for_movies(self):
         from tracker import badges
@@ -40158,7 +40159,7 @@ class BadgeEngineTests(TestCase):
         badges.rebuild(self.profile)
         self.assertTrue(ProfileBadgeTier.objects.filter(profile=self.profile, badge_key="first_watch", tier=1).exists())
 
-    def test_rare_tiers_pay_extra_when_earned_in_a_household(self):
+    def test_rare_tiers_pay_their_base_xp_when_earned_in_a_household(self):
         from tracker import badges
 
         other = Profile.objects.create(user=User.objects.create_user("peer", password="pass12345"), display_name="Peer")
@@ -40168,7 +40169,7 @@ class BadgeEngineTests(TestCase):
         self._watch(self._title())
         badges.rebuild(self.profile)
         tier = ProfileBadgeTier.objects.get(profile=self.profile, badge_key="first_watch", tier=1)
-        self.assertEqual(tier.xp, 8)  # nobody else holds it: 5 x 1.5, rounded
+        self.assertEqual(tier.xp, 5)  # nobody else holds it: 0.215.2 pays no rare bonus (it was 8)
 
     def test_history_changes_mark_the_profile_stale(self):
         from tracker import badges

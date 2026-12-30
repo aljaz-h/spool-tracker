@@ -119,6 +119,29 @@ def _typical_minutes(title, details):
 ENDED_STATUSES = ("Ended", "Canceled")
 
 
+def show_status(stored, complete, played):
+    """0.215.2: the one rule for where a person is with a show, used by the
+    title page's status button and its Household rows (they disagreed for a
+    show without a known episode count, like a title TMDB removed).
+    stored: their WatchProgress status or None. complete: True/False when the
+    released total is known (everything out has been watched or not), None
+    when it isn't. played: they have plays of it.
+    Returns "dropped", "completed", "watching", "planned" or "not_started":
+    a status they set to Dropped always shows; with a known total the
+    episodes decide; without one, the status they set."""
+    if stored == "dropped":
+        return "dropped"
+    if complete is None:
+        if stored:
+            return stored
+        return "watching" if played else "not_started"
+    if complete:
+        return "completed"
+    if played:
+        return "watching"
+    return "planned" if stored == "planned" else "not_started"
+
+
 def build(profile, title, details):
     """{"percent", "watched", "total", "left", "watched_minutes",
     "left_minutes", "complete", "state"} or None when there is nothing to

@@ -340,6 +340,28 @@ def ui_ext_scores(scores, stars=None):
     return {"scores": scores or [], "stars": stars, "star_list": star_list}
 
 
+@register.simple_tag
+def tv_status(progress_state, progress, show_completed, watch_count):
+    """The title page's show status button (title_tv_watched_button.html),
+    by show_progress.show_status - the same rule as its Household rows.
+    progress_state: the progress card's state (None without a known total),
+    progress: the WatchProgress or None, show_completed: it is COMPLETED."""
+    from tracker.show_progress import show_status
+
+    stored = getattr(progress, "status", None) or ("completed" if show_completed else None)
+    complete = progress_state in ("caught_up", "finished") if progress_state else None
+    return show_status(stored, complete, bool(watch_count))
+
+
+@register.filter
+def other_source(title):
+    """The other episode list a show's episodes come from (0.215.2,
+    other_sources.py), or None. No database query."""
+    from tracker import other_sources
+
+    return other_sources.for_title(title)
+
+
 @register.inclusion_tag("tracker/partials/secret_key_banners.html")
 def secret_key_banners():
     """The owner's banners about the secret key and the database password

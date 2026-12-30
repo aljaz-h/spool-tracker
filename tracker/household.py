@@ -38,20 +38,18 @@ def _furthest(plays):
 
 
 def _tv_status(member, watched, total):
-    """The stored status, else watching. A count only says "completed" against
-    TMDB's released total; without one nobody is called finished."""
-    status = member["progress_status"]
-    if status is None and member["plays"]:
-        status = "completed" if total and watched >= total else "watching"
-    return status
+    """show_progress.show_status, the title button's own rule: with TMDB's
+    released total the episodes decide; without one, the status set."""
+    from .show_progress import show_status
+
+    complete = watched >= total if total else None
+    return show_status(member["progress_status"], complete, bool(member["plays"]))
 
 
 def _tv_row(member, viewer_watched, total, is_you, now):
     plays = member["plays"]
     watched = _episode_count(plays) if plays else 0
     status = _tv_status(member, watched, total)
-    if status is None:
-        status = "not_started"
     relative = None
     if not is_you and watched:
         diff = watched - viewer_watched

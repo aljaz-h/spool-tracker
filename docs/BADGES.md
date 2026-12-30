@@ -11,7 +11,7 @@ The badges feature is inspired by WeTrakr and Cinetrak.
 | XP | 5 | 10 | 20 | 40 | 80 | 120 | 170 | 230 | 300 | 400 |
 | Genre badges | 3 | 5 | 10 | 20 | 40 | 60 | 85 | 115 | 150 | 200 |
 
-Genre badges give half, rounded up. A one-off gives 50 XP. A tier held by fewer than a quarter of the household pays 1.5x (only in a household with more than one profile). Every tier of every badge gives 80,959 XP before rare bonuses.
+Genre badges give half, rounded up. A one-off gives 50 XP. How rare a tier is in the household is shown on the badge, but gives no extra XP (until 0.215.2 a tier fewer than a quarter of the household held paid 1.5x, so levels depended on household size). Every tier of every badge gives 80,959 XP.
 
 ## Tiers and rims
 

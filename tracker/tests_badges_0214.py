@@ -651,9 +651,9 @@ class EveryNewBadgeAtItsFirstGoalTests(_History, TestCase):
         gold = {(next(b.key for b in tiered if b.category == c), 5) for c in badges.TIERED_CATEGORIES if c != "household"}
         self.assertEqual(counter.meta(gold, 1)["all_gold"], 9)
         self.assertEqual(counter.meta(gold, 3)["all_gold"], 8)
-        # No rare bonus when alone.
+        # 0.215.2: no rare bonus, alone or not (it was 30 in a household of five).
         self.assertEqual(badges.tier_xp(3, 0, 1), 20)
-        self.assertEqual(badges.tier_xp(3, 0, 5), 30)
+        self.assertEqual(badges.tier_xp(3, 0, 5), 20)
 
 
 class OldGoalsAndLevelsTests(TestCase):
