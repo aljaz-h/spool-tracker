@@ -37,7 +37,7 @@
     {% endfor %}
   {% endif %}
   {% if tmdb_rows %}
-    <p class="sq-group">Not in your library</p>
+    <p class="sq-group"><span class="max-lg:hidden">Not in your library</span><span class="lg:hidden">More titles</span></p>
     {% for r in tmdb_rows %}
       {% with kind=r|preview_media_type %}
         <a href="{% url 'title_preview' kind r.tmdb_id %}" class="sq-row" data-row

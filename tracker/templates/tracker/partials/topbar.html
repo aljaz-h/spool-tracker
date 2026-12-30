@@ -8,7 +8,9 @@
   search, the bell, the household and the account menu. Hero pages slide
   their artwork up under it; plain pages show the page colour through it.
   Below lg: the pill hides and the bottom nav (bottom_nav.html) and its
-  sheet carry navigation; the wordmark and the household button stay.
+  sheets carry navigation; the wordmark and the bell stay - the bell as a
+  link to the notifications page, where the household button used to be
+  (0.216.0: Household moved into the bottom bar).
   Every menu: a button with aria-expanded, Escape and a click outside close
   it, its links are ordinary links (hx-boost).
 {% endcomment %}
@@ -76,10 +78,18 @@
             </div>
           </div>
         </div>
+        {# Phones: the bell with its number opens the notifications page. Its own count: #notifications-badge (above) is the one htmx's out-of-band updates target and must stay unique. #}
+        {% url 'notifications_list' as notifications_url %}
+        <a href="{{ notifications_url }}" hx-boost="true" class="nav-icon lg:hidden" aria-label="Notifications{% if unread_notification_count %}, {{ unread_notification_count }} unread{% endif %}" {% if request.resolver_match.url_name == 'notifications_list' %}aria-current="page"{% endif %}>
+          <span class="relative">
+            {% icon "bell" "ico-nav w-[21px] h-[21px]" %}
+            {% if unread_notification_count %}<span class="nav-bell-count">{% if unread_notification_count > 99 %}99+{% else %}{{ unread_notification_count }}{% endif %}</span>{% endif %}
+          </span>
+        </a>
       {% endif %}
 
       {% if other_profiles %}
-        <div class="relative" @click.outside="open = false" @keydown.escape.window="if (open) { open = false; $refs.btn.focus() }" x-data="{
+        <div class="relative max-lg:hidden" @click.outside="open = false" @keydown.escape.window="if (open) { open = false; $refs.btn.focus() }" x-data="{
           open: false,
           togglePanel() {
             this.open = !this.open;
@@ -163,44 +173,7 @@
     </div>
   </div>
 
-  {% comment %}
-    Phones (below lg:): the Search tab in the bottom nav opens this
-    full-width bar under the header. It is never display:none or
-    visibility:hidden (opacity and pointer-events only), so the bottom
-    nav's tap can focus the input synchronously - iOS Safari only raises
-    the keyboard for a focus() made inside the tap itself.
-  {% endcomment %}
-  <div
-    @click="mobileSearchOpen = false"
-    :class="{ 'opacity-100 pointer-events-auto': mobileSearchOpen, 'opacity-0 pointer-events-none': !mobileSearchOpen }"
-    class="fixed inset-0 top-16 bg-black/60 z-40 lg:hidden opacity-0 pointer-events-none transition-opacity duration-(--motion-menu)"
-  ></div>
-  <div
-    @keydown.escape.window="mobileSearchOpen = false"
-    :class="{ 'opacity-100 pointer-events-auto': mobileSearchOpen, 'opacity-0 pointer-events-none': !mobileSearchOpen }"
-    class="fixed inset-x-0 top-16 z-40 bg-base-100 px-3 pb-3 pt-1 lg:hidden opacity-0 pointer-events-none transition-opacity duration-(--motion-menu)"
-  >
-    <form method="get" action="{% url 'search' %}" role="search" class="field h-12 pr-1.5">
-      {% icon "search" "w-5 h-5 text-ink-dim flex-none" %}
-      <input
-        x-ref="mobileSearchInput"
-        tabindex="-1" :tabindex="mobileSearchOpen ? 0 : -1"
-        type="text" name="q" value="{{ request.GET.q }}"
-        aria-label="Search"
-        class="!text-base"
-        placeholder="Search movies, shows, anime…"
-      >
-      <button
-        type="button"
-        @click="mobileSearchOpen = false"
-        tabindex="-1" :tabindex="mobileSearchOpen ? 0 : -1"
-        aria-label="Close search"
-        class="w-9 h-9 flex-none rounded-full flex items-center justify-center text-ink-dim hover:text-base-content hover:bg-base-200"
-      >
-        {% icon "x" "ico-sm w-4 h-4" %}
-      </button>
-    </form>
-  </div>
+  {# Phones: the bottom bar's Search opens the search screen (search_overlay.html), with results while typing (0.216.0). #}
 
   {# Native modal <dialog>: showModal() traps focus and Escape closes it. On phones it is a bottom sheet (app.css, #profile_popup_modal) whose handle closes on tap or a downward drag. #}
   <dialog id="profile_popup_modal" class="modal" aria-modal="true" aria-labelledby="profile-popup-title">

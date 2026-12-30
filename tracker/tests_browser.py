@@ -3287,3 +3287,453 @@ class TopVeilBrowserTests(_BrowserCase):
         page.goto(f"{self.live_server_url}/history/", wait_until="networkidle")
         self._long(page)
         self.assertEqual(self._at(page, 300)["display"], "none")
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class PhoneSheetBrowserTests(_BrowserCase):
+    """0.216.0 (phone-prompt.md version 1): below 64rem every menu, dropdown and
+    popup opens as the one bottom sheet. Every menu button on every page is
+    opened at 390 and 360 and its sheet measured; then the ways to close one,
+    the bar, the search screen and the rows that used to scroll sideways."""
+
+    PAGES = ("/", "/movies/trending/", "/search/?q=star", "/lists/", "/lists/{list}/", "/titles/{movie}/", "/titles/{show}/",
+             "/titles/{show}/episode/1/2/", "/stats/", "/profile/{maja}/stats/", "/history/", "/profile/{maja}/history/",
+             "/calendar/", "/activity/", "/badges/", "/badges/category/movies/", "/notifications/all/", "/settings/",
+             "/settings/?tab=preferences", "/settings/?tab=security", "/settings/?tab=backups", "/settings/?tab=logs")
+
+    # Every button that opens something (the same search as the 8202 menu run).
+    FIND = """() => [...document.querySelectorAll('button[aria-haspopup], button[aria-expanded], .dd-btn, .ui-picker-input')]
+      .filter(b => { const r = b.getBoundingClientRect(); const s = getComputedStyle(b);
+        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !b.closest('[aria-hidden=true], .dock-bar, #sq-root, .is-sheet, .rowdd-hidden'); })
+      .map((b, i) => { b.dataset.probe = i; return i; })"""
+
+    # Whatever is open now: every sheet, and anything that looks like a menu but is not one.
+    OPEN = """() => { const vis = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+        return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05; };
+      const sheets = [...document.querySelectorAll('.is-sheet')].filter(vis).map(e => {
+        const box = e.matches('dialog') ? (e.querySelector('.is-sheet-box') || e) : e; const r = box.getBoundingClientRect();
+        const tab = document.querySelector('.dock-bar .dock-tab'); const t = tab && tab.getBoundingClientRect();
+        const hit = t && document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2);
+        return {cls: String(e.className).slice(0, 50), left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+                role: e.getAttribute('role') || (e.matches('dialog') ? 'dialog' : null), handle: !!e.querySelector('.sheet-handle'),
+                barCovered: !hit || !hit.closest('.dock-bar')}; });
+      const loose = [...document.querySelectorAll(':popover-open, .spool-popover-open, dialog[open], [role=menu], [role=listbox], [x-ref=panel], .menu-surface')]
+        .filter(vis).filter(e => !e.closest('.is-sheet') && !e.querySelector('.is-sheet') && !e.closest('.dock-bar, #sq-root, .dd'))
+        .map(e => String(e.className).slice(0, 60));
+      return {sheets, loose, w: innerWidth, h: innerHeight, sw: document.scrollingElement.scrollWidth,
+              locked: document.documentElement.classList.contains('sheet-lock')}; }"""
+
+    def setUp(self):
+        from . import tests as unit_tests
+
+        self.user = User.objects.create_user("phone216", password="pass12345")
+        self.profile = Profile.objects.create(user=self.user, display_name="Aljaz")
+        self.maja = Profile.objects.create(user=User.objects.create_user("maja216", password="pass12345"), display_name="Maja")
+        self.client.force_login(self.user)
+        now = timezone.now()
+        self.movie = Title.objects.create(media_type=MediaType.MOVIE, name="Star Harbor", year=2024, runtime_minutes=101,
+                                          external_ids={"tmdb": "11", "tmdb_kind": "movie"})
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Kestrel Point", year=2023,
+                                         external_ids={"tmdb": "12", "tmdb_kind": "tv"})
+        for i in range(6):
+            ep, _ = Episode.objects.get_or_create(title=self.show, season=1, episode=i + 1, defaults={"runtime_minutes": 40})
+            WatchEvent.objects.create(profile=self.profile, title=self.show, episode=ep, watched_at=now - timedelta(days=i, hours=2))
+        WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=now - timedelta(days=9), user_rating=8)
+        WatchEvent.objects.create(profile=self.maja, title=self.movie, watched_at=now - timedelta(hours=5), user_rating=9)
+        self.list = WatchList.objects.create(profile=self.profile, name="Weekend")
+        for t in (self.movie, self.show):
+            WatchListItem.objects.create(watchlist=self.list, title=t)
+
+        details = {**unit_tests.TitleTilesBase.details("tv"), "name": "Kestrel Point", "number_of_seasons": 1,
+                   "number_of_episodes": 6, "seasons": [(1, 6)], "last_episode_to_air": {"season_number": 1}, "episode_runtime": 40}
+        targets = [(f"tracker.integrations.tmdb.{name}", {"return_value": default, "create": True}) for name, default in (
+            ("get_director", None), ("get_directors", []), ("get_watch_providers", []), ("get_credits", []),
+            ("get_similar", []), ("get_backdrops", []), ("get_trailer", None), ("get_keywords", []),
+            ("get_recommendations", []))]
+        targets += [
+            ("tracker.integrations.tmdb.get_full_details", {"return_value": details}),
+            ("tracker.integrations.tmdb.get_tv_details", {"return_value": {"number_of_episodes": 6, "episode_run_time": 40,
+                                                                           "seasons": [{"season_number": 1, "episode_count": 6}]}}),
+            ("tracker.integrations.tmdb.get_season_details", {"return_value": {"episodes": []}}),
+            ("tracker.integrations.tmdb.search", {"return_value": {"results": []}}),
+            ("tracker.integrations.tmdb.discover_by_decades", {"side_effect": lambda *a, **k: {"results": _fake_results(24), "page": 1, "total_pages": 1}}),
+            ("tracker.integrations.tmdb.hero_titles", {"side_effect": lambda *a, **k: []}),
+            ("tracker.integrations.tmdb.genres", {"side_effect": lambda *a, **k: []}),
+            ("tracker.completion._backfill_episode_runtimes", {"return_value": None}),
+            ("tracker.views._media_gallery_context", {"return_value": {"trailer": None, "gallery_items": [], "gallery_image_urls": []}}),
+            ("tracker.views._dispatch_sync_task_safely", {}),
+        ]
+        for target, kwargs in targets:
+            patcher = patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        from django.core.cache import cache
+        cache.clear()
+
+    def _path(self, p):
+        return p.format(list=self.list.pk, movie=self.movie.pk, show=self.show.pk, maja=self.maja.pk)
+
+    def _phone(self, width=390, height=844):
+        return self._page(width=width, height=height, has_touch=True, is_mobile=True)
+
+    def _go(self, page, path):
+        page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+        page.add_style_tag(content="*{animation-duration:1ms!important;transition-duration:1ms!important}")
+        page.wait_for_timeout(250)
+
+    def _top_sheets(self, page):
+        return page.evaluate(self.OPEN)
+
+    def _menus(self, width, height, reopen=True):
+        """Open every menu button on every page, one at a time (page reloaded for each)."""
+        from urllib.parse import urlsplit
+
+        page = self._phone(width, height)
+        page.route("https://image.tmdb.org/**", lambda r: r.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False)))
+        opened, kinds = 0, set()
+        for raw in self.PAGES:
+            path = self._path(raw)
+            self._go(page, path)
+            if raw == "/":
+                self._assert_css_loaded(page)
+            for i in page.evaluate(self.FIND):
+                with self.subTest(size=(width, height), page=raw, trigger=i):
+                    self._go(page, path)
+                    page.evaluate(self.FIND)
+                    btn = page.locator(f"[data-probe='{i}']")
+                    if not btn.count():
+                        continue
+                    info = btn.evaluate("""b => ({label: (b.getAttribute('aria-label') || b.textContent).trim().replace(/\\s+/g, ' ').slice(0, 40),
+                        menu: b.hasAttribute('aria-haspopup') || b.matches('.dd-btn, .ui-picker-input'), poster: !!b.closest('.discover-tile, .poster-card')})""")
+                    where = (width, height, raw, info["label"])
+                    btn.scroll_into_view_if_needed()
+                    if info["poster"]:
+                        # A poster's buttons show after a first tap on the poster, as on a phone.
+                        tile = btn.locator("xpath=ancestor::*[contains(@class,'discover-tile') or contains(@class,'poster-card')][1]")
+                        tile.evaluate("t => t.scrollIntoView({block: 'center'})")
+                        page.wait_for_timeout(100)
+                        box = tile.bounding_box()
+                        page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] * 0.3)
+                        page.wait_for_timeout(250)
+                        self.assertEqual(urlsplit(page.url).path, path.split("?")[0], ("the first tap on a poster left the page", where))
+                        btn.scroll_into_view_if_needed()
+                    btn.tap()
+                    page.wait_for_timeout(450)
+                    state = self._top_sheets(page)
+                    # Nothing opens beside its button any more, and the page never scrolls sideways.
+                    self.assertEqual(state["loose"], [], where)
+                    self.assertLessEqual(state["sw"], width, ("page scrolls sideways", where))
+                    if not state["sheets"]:
+                        # Only a "See all" or a fold (no aria-haspopup) may open nothing.
+                        self.assertFalse(info["menu"], ("a menu button opened no sheet", where))
+                        continue
+                    opened += 1
+                    kinds.add(state["sheets"][-1]["cls"])
+                    self._assert_sheet(state, width, height, where)
+                    url = page.url
+                    for attempt in range(2 if reopen else 1):
+                        if attempt:
+                            # The same button opens it again (its own open/closed flag was reset).
+                            btn.tap()
+                            page.wait_for_timeout(450)
+                            self.assertEqual(len(self._top_sheets(page)["sheets"]), 1, ("did not open a second time", where))
+                        page.keyboard.press("Escape")
+                        page.wait_for_timeout(500)
+                        after = self._top_sheets(page)
+                        self.assertEqual(after["sheets"], [], ("Escape left it open", where))
+                        self.assertFalse(after["locked"], where)
+                        self.assertEqual(page.url, url, where)
+                        self.assertTrue(btn.evaluate("b => b === document.activeElement || b.contains(document.activeElement)"),
+                                        ("focus did not come back", where))
+        page.close()
+        return opened, kinds
+
+    def _assert_sheet(self, state, width, height, where):
+        s = state["sheets"][-1]
+        self.assertGreaterEqual(s["left"], -0.5, where)
+        self.assertLessEqual(s["right"], width + 0.5, where)
+        self.assertLessEqual(s["bottom"], height + 0.5, where)
+        self.assertGreaterEqual(s["top"], height * 0.15 - 1, ("taller than 85%", where))
+        self.assertTrue(s["barCovered"], ("the bar shows over the sheet", where))
+        self.assertEqual(s["role"], "dialog", where)
+        self.assertTrue(s["handle"], where)
+        self.assertTrue(state["locked"], where)
+
+    def test_every_menu_on_every_page_opens_as_a_sheet_inside_the_screen(self):
+        for width in (390, 360):
+            opened, kinds = self._menus(width, 844 if width == 390 else 780)
+            # The pages' menus (sort, filters, Watched, Add to list, Viewing, Compare, dates, row menus...).
+            self.assertGreaterEqual(opened, 30, width)
+            self.assertTrue(any("dd-pop" in k for k in kinds) and any("row-dd-menu" in k for k in kinds), kinds)
+
+    def test_every_menu_fits_a_phone_on_its_side(self):
+        for width, height in ((844, 390), (800, 360)):
+            opened, _ = self._menus(width, height, reopen=False)
+            self.assertGreaterEqual(opened, 30, (width, height))
+
+    def _open_you(self, page):
+        page.locator(".dock-bar button", has_text="You").tap()
+        page.wait_for_timeout(450)
+        self.assertEqual(len(self._top_sheets(page)["sheets"]), 1)
+
+    def test_back_outside_tap_and_swipe_close_the_sheet_and_stay_on_the_page(self):
+        page = self._phone()
+        self._go(page, "/lists/")
+        url = page.url
+        # Back closes the sheet, not the page.
+        self._open_you(page)
+        page.go_back()
+        page.wait_for_timeout(500)
+        self.assertEqual(self._top_sheets(page)["sheets"], [])
+        self.assertEqual(page.url, url)
+        # A tap outside closes it, and does not reach the link under it.
+        self._open_you(page)
+        page.touchscreen.tap(195, 60)
+        page.wait_for_timeout(500)
+        self.assertEqual(self._top_sheets(page)["sheets"], [])
+        self.assertEqual(page.url, url)
+        # A swipe down from the handle.
+        self._open_you(page)
+        h = page.locator(".is-sheet .sheet-handle").bounding_box()
+        x, y = h["x"] + h["width"] / 2, h["y"] + h["height"] / 2
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        for step in range(1, 9):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y + step * 25}]})
+            page.wait_for_timeout(16)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_timeout(600)
+        self.assertEqual(self._top_sheets(page)["sheets"], [])
+        self.assertEqual(page.url, url)
+        # After all that, one Back still leaves the page as usual (no stale entries left behind).
+        self._go(page, "/stats/")
+        page.go_back()
+        page.wait_for_url(url)
+        # And a link inside a sheet goes where it says.
+        self._open_you(page)
+        page.locator(".is-sheet a.you-tile", has_text="History").tap()
+        page.wait_for_url(f"{self.live_server_url}/history/")
+        self.assertEqual(self._top_sheets(page)["sheets"], [])
+
+    def test_back_steps_out_of_nested_sheets_one_at_a_time(self):
+        quiet = Title.objects.create(media_type=MediaType.MOVIE, name="Quiet Hours", year=2025, runtime_minutes=95,
+                                     external_ids={"tmdb": "13", "tmdb_kind": "movie"})
+        page = self._phone()
+        self._go(page, "/")
+        # Household, then a person's popup from it (the sheet hands over to the popup).
+        self._go(page, "/lists/")
+        url = page.url
+        page.locator(".dock-bar button", has_text="Household").tap()
+        page.wait_for_selector("#household-sheet-rows .hhs-row")
+        page.wait_for_timeout(300)
+        page.locator("#household-sheet-rows .hhs-row").first.tap()
+        page.wait_for_selector("#profile_popup_modal[open]")
+        page.wait_for_timeout(500)
+        state = self._top_sheets(page)
+        self.assertEqual(len(state["sheets"]), 1, state)
+        self._assert_sheet(state, 390, 844, "profile popup")
+        page.go_back()
+        page.wait_for_timeout(500)
+        self.assertEqual(self._top_sheets(page)["sheets"], [])
+        self.assertEqual(page.url, url)
+        page.go_back()
+        page.wait_for_url(f"{self.live_server_url}/")
+        # Mark watched, then its date picker on top: Back closes one at a time.
+        self._go(page, f"/titles/{quiet.pk}/")
+        url = page.url
+        page.locator("button[aria-haspopup]:visible", has_text="Mark watched").first.tap()
+        page.wait_for_timeout(450)
+        self.assertEqual(len(self._top_sheets(page)["sheets"]), 1)
+        page.locator(".is-sheet button", has_text="Other date").tap()
+        page.wait_for_timeout(300)
+        page.locator(".is-sheet .ui-picker-input:visible").first.tap()
+        page.wait_for_timeout(450)
+        state = self._top_sheets(page)
+        self.assertEqual(len(state["sheets"]), 2, state)
+        self._assert_sheet(state, 390, 844, "date picker")
+        page.go_back()
+        page.wait_for_timeout(500)
+        self.assertEqual(len(self._top_sheets(page)["sheets"]), 1)
+        self.assertEqual(page.url, url)
+        page.go_back()
+        page.wait_for_timeout(500)
+        self.assertEqual(self._top_sheets(page)["sheets"], [])
+        self.assertEqual(page.url, url)
+        page.go_back()
+        page.wait_for_url(f"{self.live_server_url}/")
+
+    def test_the_page_behind_does_not_scroll(self):
+        page = self._phone()
+        self._go(page, "/stats/")
+        self._open_you(page)
+        page.mouse.wheel(0, 600)
+        page.wait_for_timeout(300)
+        self.assertEqual(page.evaluate("scrollY"), 0)
+
+    def _lit(self, page):
+        return page.evaluate("() => [...document.querySelectorAll('.dock-bar .dock-tab.is-active')].map(t => t.querySelector('span:last-child').textContent.trim())")
+
+    def test_one_bar_item_lit_also_while_search_or_a_sheet_is_open(self):
+        page = self._phone()
+        self._go(page, "/lists/")
+        self.assertEqual(self._lit(page), ["You"])
+        page.locator(".dock-bar button", has_text="Household").tap()
+        page.wait_for_timeout(500)
+        self.assertEqual(self._lit(page), ["Household"])
+        self.assertIn("Maja", page.locator("#household-sheet-rows").inner_text())
+        self.assertIn("Rated Star Harbor 9", page.locator("#household-sheet-rows").inner_text())
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(400)
+        self.assertEqual(self._lit(page), ["You"])
+        page.locator(".dock-bar button", has_text="Search").tap()
+        page.wait_for_timeout(400)
+        self.assertEqual(self._lit(page), ["Search"])
+        # The bell is at the top right now.
+        bell = page.locator(".app-header a[href='/notifications/all/']:visible").bounding_box()
+        self.assertGreater(bell["x"], 390 / 2)
+
+    def test_search_shows_results_while_typing(self):
+        # Before 0.216.0 "star" showed nothing until Enter: the phone bar was a plain form.
+        page = self._phone()
+        self._go(page, "/")
+        page.locator(".dock-bar button", has_text="Search").tap()
+        page.keyboard.type("star")
+        page.wait_for_selector("#sq-root .sq-row", timeout=5000)
+        panel = page.locator("#sq-root .sq-panel")
+        self.assertIn("In your library", panel.inner_text())
+        self.assertIn("Star Harbor", panel.inner_text())
+        box = panel.bounding_box()
+        self.assertEqual((box["x"], box["width"]), (0, 390))
+        self.assertEqual(page.url, f"{self.live_server_url}/")
+        page.go_back()
+        page.wait_for_timeout(400)
+        self.assertFalse(panel.is_visible())
+        self.assertEqual(page.url, f"{self.live_server_url}/")
+
+    def test_named_regressions_person_popup_and_dropdowns_into_the_bar(self):
+        # 0.215.3 at 390: the Viewing menu on someone's Stats opened 26px off the left
+        # edge; the sort and filter menus on Lists, a list, History, Stats and Activity
+        # opened down into the bottom bar.
+        page = self._phone()
+        for raw, button in (("/profile/{maja}/stats/", ".vh-menu-btn"), ("/lists/", ".dd-btn"), ("/lists/{list}/", ".dd-btn"),
+                            ("/history/", ".dd-btn"), ("/stats/", ".cmp-pill-button"), ("/activity/", ".dd-btn")):
+            with self.subTest(page=raw):
+                self._go(page, self._path(raw))
+                btn = page.locator(f"{button}:visible").first
+                if not btn.count():
+                    self.fail(f"no {button} on {raw}")
+                btn.scroll_into_view_if_needed()
+                btn.tap()
+                page.wait_for_timeout(450)
+                state = self._top_sheets(page)
+                self.assertEqual(len(state["sheets"]), 1, state)
+                s = state["sheets"][0]
+                self.assertGreaterEqual(s["left"], -0.5)
+                self.assertTrue(s["barCovered"])
+
+    def test_rows_never_scroll_sideways_and_long_rows_fade(self):
+        for width in (390, 360):
+            page = self._phone(width)
+            for raw in self.PAGES:
+                with self.subTest(width=width, page=raw):
+                    self._go(page, self._path(raw))
+                    bad = page.evaluate("""() => [...document.querySelectorAll('.seg, .tabs-line, .discover-tabs, .st-jump, .bdg-nav, .ntf-cats, .cw-pills, .tl-tabs')]
+                        .filter(e => e.offsetParent && !e.closest('.rowdd-hidden') && !e.classList.contains('rowdd-hidden') && e.scrollWidth > e.clientWidth + 1)
+                        .map(e => e.className)""")
+                    self.assertEqual(bad, [])
+                    self.assertLessEqual(page.evaluate("document.scrollingElement.scrollWidth"), width)
+            # A row that does scroll (cast, posters) fades at its right end, and not once scrolled to the end.
+            self._go(page, self._path("/titles/{show}/"))
+            fades = page.evaluate("""() => [...document.querySelectorAll('[data-hfade]')].filter(e => e.offsetParent)
+                .map(e => [e.dataset.hfade, getComputedStyle(e).maskImage || getComputedStyle(e).webkitMaskImage])""")
+            for value, mask in fades:
+                if value:
+                    self.assertIn("gradient", mask)
+                    self.assertEqual(page.evaluate("() => getComputedStyle(document.querySelector('[data-hfade]')).pointerEvents"), "auto")
+
+    # Everything tappable in view: is a 44x44 box around its middle its own?
+    # Probing the hit test counts ::before/::after hit areas, and finds a
+    # neighbour that would take the tap. Exempt (WCAG 2.5.8's own exceptions):
+    # links inside running text, and the heatmap's day cells.
+    AUDIT44 = r"""() => {
+      const out = [];
+      const sel = 'a[href], button, [role=button], [role=option], [role=tab], input:not([type=hidden]), select, summary, label[for]';
+      const skip = (e) => e.closest('.heat-grid, .sr-only, [aria-hidden=true], .rowdd-hidden, .spool-tooltip, [inert], .dock-bar .dock-tab-search-key');
+      const inText = (e) => {
+        if (e.tagName !== 'A' || !/^inline/.test(getComputedStyle(e).display)) return false;
+        const p = e.parentElement;
+        return !!p && (p.textContent || '').trim().length > (e.textContent || '').trim().length + 3;
+      };
+      const head = document.querySelector('.app-header'), dock = document.querySelector('.dock-bar');
+      const top = head && getComputedStyle(head).position === 'fixed' ? head.getBoundingClientRect().bottom : 0;
+      const bottom = dock && dock.offsetParent ? dock.getBoundingClientRect().top : innerHeight;
+      const sheetOpen = !!document.querySelector('.is-sheet');
+      for (const e of document.querySelectorAll(sel)) {
+        const r = e.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        const s = getComputedStyle(e);
+        if (s.visibility === 'hidden' || +s.opacity === 0 || s.pointerEvents === 'none') continue;
+        if (skip(e) || inText(e)) continue;
+        if (e.matches('label[for]')) { const i = document.getElementById(e.htmlFor); if (i && i.getBoundingClientRect().height >= 43.5) continue; }
+        if (e.labels && [...e.labels].some(l => l.getBoundingClientRect().height >= 43.5 && l.getBoundingClientRect().width >= 43.5)) continue;
+        if (sheetOpen && !e.closest('.is-sheet')) continue;
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const fixed = !!e.closest('.app-header, .dock-bar, .is-sheet');
+        if (!fixed && (cy < top + 24 || cy > bottom - 24)) continue;
+        if (cy < 22 || cy > innerHeight - 22 || cx < 0 || cx > innerWidth) continue;
+        const mine = (x, y) => { const h = document.elementFromPoint(x, y); return !!h && (e.contains(h) || (e.matches('label, input') && h.closest('label') === e.closest('label') && !!h.closest('label'))); };
+        if (!mine(cx, cy)) continue;  // covered here: looked at where it shows
+        const okX = r.width >= 43.5 || (mine(cx - 21.5, cy) && mine(cx + 21.5, cy));
+        const okY = r.height >= 43.5 || (mine(cx, cy - 21.5) && mine(cx, cy + 21.5));
+        if (okX && okY) continue;
+        const label = (e.getAttribute('aria-label') || e.textContent || e.getAttribute('placeholder') || e.name || '').trim().replace(/\s+/g, ' ').slice(0, 24);
+        out.push(`${e.tagName.toLowerCase()}.${String(e.className).split(' ').filter(c => c && !c.includes(':')).slice(0, 2).join('.')} "${label}" ${Math.round(r.width)}x${Math.round(r.height)}`);
+      }
+      return out;
+    }"""
+
+    def _small_targets(self, page):
+        found, y = set(), 0
+        height = page.evaluate("document.scrollingElement.scrollHeight")
+        while y < height:
+            page.evaluate(f"window.scrollTo(0, {y})")
+            page.wait_for_timeout(80)
+            found.update(page.evaluate(self.AUDIT44))
+            y += 500
+        return found
+
+    def test_everything_tappable_is_at_least_44px(self):
+        report = {}
+        for width in (390, 360):
+            page = self._phone(width, 844 if width == 390 else 780)
+            page.route("https://image.tmdb.org/**", lambda r: r.fulfill(status=200, content_type="image/svg+xml", body=_poster_svg(False)))
+            for raw in self.PAGES:
+                self._go(page, self._path(raw))
+                small = self._small_targets(page)
+                # And inside each sheet: the bar's You and Household, and the first row menu.
+                if raw in ("/", "/stats/"):
+                    for opener in (".dock-bar button:has-text('You')", ".dock-bar button:has-text('Household')", ".row-dd"):
+                        loc = page.locator(f"{opener} >> visible=true").first
+                        if loc.count():
+                            page.evaluate("window.scrollTo(0, 0)")
+                            loc.tap()
+                            page.wait_for_timeout(500)
+                            small.update(page.evaluate(self.AUDIT44))
+                            page.keyboard.press("Escape")
+                            page.wait_for_timeout(400)
+                if small:
+                    report[(width, raw)] = sorted(small)
+            page.close()
+        self.assertEqual(report, {}, "\n".join(f"{k}: {v}" for k, v in report.items()))
+
+    def test_computers_keep_their_menus_beside_the_button(self):
+        page = self._page(width=1440)
+        self._go(page, "/lists/")
+        page.locator(".dd-btn:visible").first.click()
+        page.wait_for_timeout(400)
+        self.assertEqual(self._top_sheets(page)["sheets"], [])
+        self.assertEqual(page.locator(".sheet-handle").count(), 0)
+        self.assertEqual(page.locator(".dock-bar:visible").count(), 0)

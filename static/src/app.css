@@ -7959,12 +7959,12 @@ section > .pp-figs {
   border-radius: 9999px;
   background: var(--color-ink-faint);
 }
-@media (min-width: 40rem) {
+@media (min-width: 64rem) {
   .popup-handle {
     display: none;
   }
 }
-@media (max-width: 39.99rem) {
+@media (max-width: 63.99rem) {
   #profile_popup_modal.modal {
     align-items: flex-end;
   }
@@ -16130,8 +16130,9 @@ html.sq-lock {
   .dp-today { padding: 0.375rem 0.75rem; border-radius: 999px; font-size: 0.8125rem; font-weight: 600; color: var(--color-primary); }
   .dp-today:hover { background: var(--color-base-300); }
 
-  /* Phones: every menu is a sheet from the bottom. */
-  @media (max-width: 47.99rem) {
+  /* Phones: every menu is a sheet from the bottom (below the width where the
+     bottom bar shows, 0.216.0; the handle and the rest are sheets.js'). */
+  @media (max-width: 63.99rem) {
     .dd-pop[popover], .dp-pop[popover] {
       left: 0 !important;
       right: 0 !important;
@@ -16236,7 +16237,7 @@ html.sq-lock {
      layers come after ours, hence !important). */
   .confirm-modal > .modal-backdrop { position: fixed !important; inset: 0 !important; }
 
-  @media (max-width: 47.99rem) {
+  @media (max-width: 63.99rem) {
     .dd-pop[popover], .dp-pop[popover] { width: 100%; border-radius: 1.5rem 1.5rem 0 0; padding-top: 1.5rem; }
     .dd-pop[popover]::before, .dp-pop[popover]::before {
       content: "";
@@ -16533,4 +16534,274 @@ html.sq-lock {
 .tl-add-ep-name {
   flex: 1 1 14rem;
   min-width: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Phones (0.216.0, phone-prompt.md version 1): below the width where the
+   bottom bar shows, everything here; computers never match these queries.
+   -------------------------------------------------------------------------- */
+
+/* One sheet for every menu (static/js/sheets.js adds .is-sheet while one is
+   open): from the bottom, over the bottom bar, at most 85% of the screen (less
+   with the keyboard up), scrolling inside, a handle on top. Unlayered and
+   !important on purpose: the panels carry their own fixed/absolute utility
+   classes and inline positions from window.positionPopover. */
+@media (max-width: 63.99rem) {
+  html.sheet-lock { overflow: hidden; overscroll-behavior: none; }
+  .is-sheet:not(dialog),
+  dialog.is-sheet > .is-sheet-box {
+    position: fixed !important;
+    inset: auto 0 var(--sheet-kb, 0px) 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    height: auto !important;
+    max-height: min(85dvh, calc(var(--sheet-vh, 100dvh) - 1rem)) !important;
+    margin: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    padding: 0 0.75rem calc(1rem + env(safe-area-inset-bottom)) !important;
+    border: 0 !important;
+    border-radius: 1.5rem 1.5rem 0 0 !important;
+    background: var(--color-base-200) !important;
+    color: var(--color-base-content);
+    box-shadow: 0 -0.75rem 2.5rem rgb(var(--shadow-rgb) / 0.45) !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    z-index: 90 !important;
+    outline: 0;
+  }
+  .is-sheet:not(dialog)::backdrop { background: rgb(0 0 0 / 0.55); }
+  dialog.is-sheet.modal { place-items: end center !important; align-items: end !important; padding: 0 !important; }
+  /* The sheet's own handle replaces the ones the dropdowns, the confirm box
+     and the person popup drew themselves. */
+  .is-sheet::before, .is-sheet-box::before { content: none !important; display: none !important; }
+  .is-sheet-box > .popup-handle { display: none !important; }
+  .sheet-handle {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 1.625rem;
+    margin: 0 -0.75rem 0.25rem;
+    background: inherit;
+    border-radius: inherit;
+    touch-action: none;
+    cursor: grab;
+  }
+  .sheet-handle::after { content: ""; width: 2.25rem; height: 0.25rem; border-radius: 999px; background: var(--color-track); }
+  .sheet-dragging, .sheet-dragging .is-sheet-box { transition: none !important; }
+  .is-sheet .dd-sheet-head:not(:empty) { padding-top: 0; }
+  body[data-animations="on"] .is-sheet:not(dialog),
+  body[data-animations="on"] dialog.is-sheet > .is-sheet-box { animation: sheet-in var(--motion-sheet) ease-out; }
+}
+@keyframes sheet-in { from { translate: 0 1.5rem; opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) {
+  .is-sheet:not(dialog), dialog.is-sheet > .is-sheet-box { animation: none !important; }
+}
+
+/* You (bottom_sheet.html, mockup 62): profile and level, six buttons in two
+   rows of three, then Settings and Sign out. */
+.you-head { display: flex; align-items: center; gap: 0.875rem; min-width: 0; min-height: 3rem; border-radius: 1rem; }
+.you-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.625rem; }
+.you-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 5.5rem;
+  border-radius: 1.125rem;
+  background: var(--color-base-300);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--color-base-content);
+}
+.you-tile:active { background: var(--color-track); }
+.you-tile:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+/* Household (household_sheet.html, mockup 62): avatar, name, what they did
+   last, the level on the right. */
+.hhs-row {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  width: 100%;
+  min-height: 3.75rem;
+  padding: 0.5rem;
+  border-radius: 1rem;
+  text-align: left;
+}
+.hhs-row:active { background: var(--color-base-300); }
+.hhs-row:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+/* The bell's number on phones (topbar.html). */
+.nav-bell-count {
+  position: absolute;
+  top: -0.45rem;
+  right: -0.6rem;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: var(--color-primary-content);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 63.99rem) {
+  /* The bottom bar: solid enough that page text can't be read through it,
+     and only the .is-active item lit (bottom_nav.html decides which). */
+  .dock-bar { background: rgb(var(--surface-rgb) / 0.97); }
+  @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    .dock-bar { background: rgb(var(--surface-rgb) / 0.95); -webkit-backdrop-filter: blur(24px) saturate(1.1); backdrop-filter: blur(24px) saturate(1.1); }
+  }
+  .dock-tab[aria-current="page"]:not(.is-active) { background: transparent; color: var(--color-ink-dim); }
+
+  /* Search (search_overlay.html): its own full screen above the bar, the
+     box on top, results while typing, no type tabs or key hints. */
+  html.sq-lock .dock-bar { z-index: 85; }
+  .sq-backdrop { display: none !important; }
+  .sq-panel {
+    top: 0 !important;
+    left: 0 !important;
+    right: 0;
+    bottom: 0;
+    width: 100% !important;
+    max-height: none !important;
+    transform: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: var(--color-base-100) !important;
+    padding: calc(0.75rem + env(safe-area-inset-top)) 0 calc(6rem + env(safe-area-inset-bottom));
+  }
+  .sq-field {
+    margin: 0 0.75rem;
+    padding: 0 0.5rem 0 1rem !important;
+    min-height: 3.25rem;
+    border-radius: 999px;
+    background: var(--color-base-200);
+    border: 1px solid var(--color-line);
+  }
+  .sq-field input[type="text"] { font-size: 1.0625rem !important; }
+  .sq-esc { display: none !important; }
+  .sq-tabs { display: none !important; }
+  .sq-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-top: 0.5rem; }
+  .sq-keys { display: none !important; }
+  .sq-foot { border: 0 !important; padding: 0.5rem 0.75rem 0 !important; background: transparent !important; justify-content: stretch !important; }
+  .sq-all { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 3rem; border-radius: 999px; background: var(--color-base-200); color: var(--color-base-content); font-weight: 600; }
+  .sq-add { min-width: 2.75rem; min-height: 2.75rem; }
+  .sq-row { min-height: 3.5rem; }
+}
+.sq-x { display: none; }
+@media (max-width: 63.99rem) {
+  .sq-x { display: flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; flex: none; border-radius: 999px; color: var(--color-ink-dim); }
+  .sq-x:active { background: var(--color-base-300); }
+}
+
+/* Rows on phones (static/js/phone-rows.js): a row of buttons, tabs or
+   filters that doesn't fit becomes one dropdown; the title tabs keep the
+   ones that fit and put the rest in More; rows that scroll sideways fade
+   out where there is more (fully visible to 76% of the width, 55% at 89%,
+   12% at the edge; the same on the left once scrolled). */
+@media (max-width: 63.99rem) {
+  .rowdd-hidden {
+    visibility: hidden !important;
+    max-height: 0 !important;
+    min-height: 0 !important;
+    margin-block: 0 !important;
+    padding-block: 0 !important;
+    border-block-width: 0 !important;
+    overflow-y: hidden !important;
+    pointer-events: none !important;
+  }
+  .row-dd {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    max-width: 100%;
+    min-height: 2.75rem;
+    padding: 0 1rem;
+    border-radius: 999px;
+    background: var(--color-base-200);
+    border: 1px solid var(--color-line);
+    color: var(--color-base-content);
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .row-dd-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-dd:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .row-dd-menu .row-dd-list { display: flex; flex-direction: column; gap: 0.125rem; }
+  .row-dd-menu .dd-opt { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 3.25rem; padding: 0.25rem 0.875rem; border-radius: 0.875rem; font-size: 1rem; text-align: left; }
+  .row-dd-menu .dd-opt[aria-pressed="true"] { background: var(--color-base-300); }
+  .row-dd-menu .dd-opt .dd-opt-check { width: 1rem; height: 1rem; color: var(--color-primary); visibility: hidden; }
+  .row-dd-menu .dd-opt[aria-pressed="true"] .dd-opt-check { visibility: visible; }
+  .row-dd-menu .dd-sheet-head { display: block; padding: 0.25rem 0.875rem 0.625rem; font-size: 1.0625rem; font-weight: 700; }
+  .fit-hidden { display: none !important; }
+  .row-more { display: inline-flex; align-items: center; gap: 0.25rem; }
+
+  [data-hfade="r"] { -webkit-mask-image: linear-gradient(to right, #000 0, #000 76%, rgb(0 0 0 / 0.55) 89%, rgb(0 0 0 / 0.12) 100%); mask-image: linear-gradient(to right, #000 0, #000 76%, rgb(0 0 0 / 0.55) 89%, rgb(0 0 0 / 0.12) 100%); }
+  [data-hfade="l"] { -webkit-mask-image: linear-gradient(to right, rgb(0 0 0 / 0.12) 0, rgb(0 0 0 / 0.55) 11%, #000 24%, #000 100%); mask-image: linear-gradient(to right, rgb(0 0 0 / 0.12) 0, rgb(0 0 0 / 0.55) 11%, #000 24%, #000 100%); }
+  [data-hfade="l r"] { -webkit-mask-image: linear-gradient(to right, rgb(0 0 0 / 0.12) 0, rgb(0 0 0 / 0.55) 11%, #000 24%, #000 76%, rgb(0 0 0 / 0.55) 89%, rgb(0 0 0 / 0.12) 100%); mask-image: linear-gradient(to right, rgb(0 0 0 / 0.12) 0, rgb(0 0 0 / 0.55) 11%, #000 24%, #000 76%, rgb(0 0 0 / 0.55) 89%, rgb(0 0 0 / 0.12) 100%); }
+}
+
+/* 0.216.0 (phone-prompt.md): on phones everything tappable is at least
+   44px high and wide. Round and square buttons grow; a lone text link gets
+   a taller box without moving anything (padding in, the same margin out);
+   in a row of a title and a line under it, the whole row is the target.
+   Links inside running text keep their size (WCAG 2.5.8's own exception). */
+@media (max-width: 63.99rem) {
+  .sch-nav, .season-arrow, .season-pill-chev, .ep-check, .ntf-dismiss, .set-avatar-cam, .hh-avatar,
+  .sch-act, .sch-act.is-static {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .season-pill, .set-key-copy, .lst-chip-btn, .hist-group-btn, .heat-month { min-height: 2.75rem; }
+  .hist-group-btn { height: auto; }
+  .dash-tile-link, .lst-crumb, .tl-fact-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    margin-block: -0.625rem;
+  }
+  .input, .select, textarea.textarea, .dd-btn, .btn, .lst-search, .st-legend button, .sr-field input { min-height: 2.75rem; }
+  .btn-square, .btn-circle, .heat-month, .st-genre-type, .hh-stack .hh-art:only-child, .hh-art { min-width: 2.75rem; }
+  .st-genre-type { justify-content: center; }
+  .media-card a.block.min-w-0 { min-height: 2.75rem; }
+  /* A title link over the line under it: a taller box, drawn above that line. */
+  .hist-card-title, .st-top-name, .st-went-head > a, .sr-best-title a, .ep-crumbs a, .lst-share-btn, label.s-row-title,
+  .dash-hero-title a:not(:has(img)), .sch-tonight-row .min-w-0 > a.block, .ep-name, .st-top-art + .min-w-0 > a.block, .sch-slot-title,
+  .ntf-text > a, .ep-people-show, .lst-desc-toggle, .hero-fact a {
+    position: relative;
+    padding-block: 0.75rem;
+    margin-block: -0.75rem;
+  }
+  .sr-best-title a, .ep-crumbs a, .dash-hero-title a:not(:has(img)), .ntf-text > a, .lst-desc-toggle, .hero-fact a { display: inline-block; }
+  /* A Calendar slot is short (its height is the airtime): the whole slot
+     is its title's target; its buttons stay above. */
+  .sch-slot-title { position: static; padding-block: 0; margin-block: 0; }
+  .sch-slot-title::after { content: ""; position: absolute; inset: 0; }
+  .sch-slot-actions { z-index: 1; }
+  /* Home's Tonight row: the two buttons one above the other again, so the
+     title keeps its room next to 44px buttons. */
+  .dash-tonight .sch-tonight-row > .flex-col { flex-direction: column; gap: 0; }
+  .st-went-head > a { min-width: 2.75rem; }
+  /* 1 to 10 in two rows of five: each one wide enough to tap. */
+  .tl-rate-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .tl-rate-n { min-height: 2.75rem; }
+  /* A switch keeps its look; its hit area is 44px (the ::after, daisyUI uses ::before). */
+  .toggle { position: relative; }
+  .toggle::after { content: ""; position: absolute; inset: -0.625rem -0.25rem; }
 }

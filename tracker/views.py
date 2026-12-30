@@ -9450,6 +9450,30 @@ def nav_counts(request):
 
 
 @login_required
+def household_sheet(request):
+    """The phone Household sheet's rows (partials/household_sheet_rows.html,
+    0.216.0): everyone else in the household with what they did last and
+    their level. Asked for when the sheet opens, so ordinary page loads run
+    none of this. "What they did last" is the newest row the Household
+    page's own feed would show for them (selectors._feed_raw_items, with its
+    sharing rules: nothing from someone who turned activity sharing off),
+    and "watching now" comes first when they are."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        return HttpResponse("")
+    others = Profile.objects.exclude(pk=profile.pk).select_related("watching_title").order_by("display_name")
+    rows = []
+    for p in others:
+        last = None
+        if not p.watching_now:
+            items, _ = selectors._feed_raw_items(1, profile_id=p.pk, kinds={"watched", "rated", "added_to_list"})
+            last = items[0] if items else None
+        level = badges.level_info(p.badge_xp).level if p.show_badges else None
+        rows.append({"p": p, "last": last, "level": level})
+    return render(request, "tracker/partials/household_sheet_rows.html", {"rows": rows})
+
+
+@login_required
 def notifications_panel(request):
     """The header bell's dropdown content - also included directly on
     first page load in base.html, same self-swapping-partial pattern as

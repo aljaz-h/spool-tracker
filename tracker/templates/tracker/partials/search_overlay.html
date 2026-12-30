@@ -5,10 +5,13 @@
   key). Keys: Down from the box moves into the rows, Up/Down move, Enter opens, Esc closes; on a row,
   W marks it watched, R goes to rating it, L adds it to a list. The letters only act on a row, never
   while typing in the box. Enter in the box (or "See all results") opens the full results page.
+  Phones (0.216.0): the bottom bar's Search opens it as its own full screen above the bar (app.css),
+  without the type tabs and key hints; it reports open/closed to the bar with spool:search-state,
+  and the bar closes it with spool:search-hide.
 {% endcomment %}
-<div id="sq-root" x-data="spoolSearch()" @spool:search.window="show()" @keydown.escape.window="escape($event)" x-cloak>
+<div id="sq-root" x-data="spoolSearch()" @spool:search.window="show()" @spool:search-hide.window="hide()" @keydown.escape.window="escape($event)" x-cloak>
   <div x-show="open" x-ref="backdrop" class="sq-backdrop" @click="hide()"></div>
-  <div x-show="open" x-ref="panel" class="sq-panel" role="dialog" aria-modal="true" aria-label="Search"
+  <div x-show="open" x-ref="panel" class="sq-panel" role="dialog" aria-modal="true" aria-label="Search" data-sheet="screen" data-sheet-close="escape({ preventDefault() {} })"
     @keydown="onKey($event)">
     <form action="{% url 'search' %}" method="get" role="search" class="sq-field" @submit="if (!q.trim()) $event.preventDefault()">
       {% icon "search" "w-[22px] h-[22px] text-ink-dim flex-none" %}
@@ -16,6 +19,8 @@
         placeholder="Search titles, people and lists" aria-label="Search" aria-controls="sq-body">
       <input type="hidden" name="type" :value="['movie', 'tv', 'anime'].includes(type) ? type : 'all'">
       <button type="button" class="sq-esc" @click="hide()" aria-label="Close search">Esc</button>
+      {# Phones: clears the box, and closes the screen once it is empty. #}
+      <button type="button" class="sq-x lg:hidden" @click="if (q) { q = ''; load(); $refs.input.focus() } else { hide() }" :aria-label="q ? 'Clear search' : 'Close search'">{% icon "x" "w-5 h-5" %}</button>
     </form>
     <div class="sq-tabs" role="tablist" aria-label="Search in">
       <button type="button" role="tab" class="sq-tab" :aria-selected="(type === 'all').toString()" @click="type = 'all'; load(); $refs.input.focus()">All</button>
@@ -58,6 +63,7 @@
         this.$refs.panel.style.removeProperty('display');
         this.$refs.backdrop.style.removeProperty('display');
         document.documentElement.classList.add('sq-lock');
+        window.dispatchEvent(new CustomEvent('spool:search-state', { detail: { open: true } }));
         this.focusBox(0);
       },
       focusBox(tries) {
@@ -67,8 +73,10 @@
         if (document.activeElement !== box && tries < 10) setTimeout(() => this.focusBox(tries + 1), 30);
       },
       hide() {
+        if (!this.open) return;
         this.open = false; this.menu = false;
         document.documentElement.classList.remove('sq-lock');
+        window.dispatchEvent(new CustomEvent('spool:search-state', { detail: { open: false } }));
         if (this.lastFocus && this.lastFocus.focus) this.lastFocus.focus();
       },
       rows() { return Array.from(this.$refs.body.querySelectorAll('[data-row]')); },

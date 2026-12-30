@@ -296,6 +296,7 @@ urlpatterns = [
     path("settings/backups/<str:kind>/run/", views.backup_run_now, name="backup_run_now"),
     path("settings/backups/<str:kind>/delete/", views.backup_destination_delete, name="backup_destination_delete"),
     path("nav-counts/", views.nav_counts, name="nav_counts"),
+    path("household/sheet/", views.household_sheet, name="household_sheet"),
     path("notifications/", views.notifications_panel, name="notifications_panel"),
     path("notifications/all/", views.notifications_list, name="notifications_list"),
     path("notifications/<int:pk>/read/", views.mark_notification_read, name="mark_notification_read"),

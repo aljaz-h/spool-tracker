@@ -25,13 +25,16 @@
  *
  * Menus open in the top layer (the Popover API), so no dialog, transform or
  * overflow can clip them; they flip upwards when there is no room below and
- * become a sheet from the bottom on phones. Everything is set up once per
+ * become a sheet from the bottom on phones (below the width where the bottom
+ * bar shows, 0.216.0; sheets.js gives them the handle, swipe, back button
+ * and focus return every phone sheet has). pop._uiClose lets sheets.js close
+ * one the same way a choice or Escape would. Everything is set up once per
  * element (data-ui-ready), on load and for every HTMX swap.
  */
 (() => {
   'use strict';
 
-  const PHONE = window.matchMedia('(max-width: 47.99rem)');
+  const PHONE = window.matchMedia('(max-width: 63.99rem)');
   let uid = 0;
   const nextId = (p) => `${p}-${++uid}`;
 
@@ -93,7 +96,13 @@
   document.addEventListener('pointerdown', (e) => {
     if (current && !current.root.contains(e.target)) current.close(false);
   }, true);
-  window.addEventListener('resize', () => { if (current) current.close(false); });
+  // Not for a height-only change on phones: that's the on-screen keyboard.
+  let lastWidth = window.innerWidth;
+  window.addEventListener('resize', () => {
+    const sameWidth = window.innerWidth === lastWidth;
+    lastWidth = window.innerWidth;
+    if (current && !(PHONE.matches && sameWidth)) current.close(false);
+  });
   // On scroll the open menu follows its field; it closes once the field is off screen.
   document.addEventListener('scroll', (e) => {
     if (!current || PHONE.matches || current.pop.contains(e.target)) return;
@@ -365,6 +374,7 @@
       if (!usable(active)) setActive(first());
     });
     pop.addEventListener('toggle', (e) => { if (e.newState === 'closed' && root.classList.contains('is-open')) close(false); });
+    pop._uiClose = () => close(false);
   }
 
   // ---------------------------------------------------------------- dates and times
@@ -518,6 +528,7 @@
         if (refocus) vis.focus({ preventScroll: true });
       },
     };
+    pop._uiClose = () => api.close(false);
     pop.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
     pop.addEventListener('click', (e) => {
       const nav = e.target.closest('.dp-nav');
@@ -619,6 +630,7 @@
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); api.close(); }
       },
     };
+    pop._uiClose = () => api.close(false);
     return api;
   }
 

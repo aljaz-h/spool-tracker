@@ -12,6 +12,43 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.216.0] - 2026-12-30
+
+Phones, part 1 of 3 (below 64rem, where the bottom bar shows). Computers
+look and work as before.
+
+### Changed
+- **One bottom sheet for every menu on phones**: filters, sort, year,
+  Watched, ratings, Add to list, dates, person popups, Household, You and
+  badge popups. It has a handle and closes by swiping down, tapping
+  outside, Escape or Back (Back closes the sheet and stays on the page).
+  It covers the bottom bar, is at most 85% of the screen high, scrolls
+  inside, keeps the page behind still, stays above the keyboard, and moves
+  focus in and back to its button. Screen readers hear a dialog.
+- **Bottom bar**: Home, Browse, Search, Household, You. One item is lit,
+  also while Search or a sheet is open, and the bar is more solid. The
+  bell, with its number, moved to the top right.
+- **You**: your profile and level, then Calendar, Lists, History, Stats,
+  Badges and Wrapped, then Settings and Sign out. Household is its own
+  item now.
+- **Household** (new sheet): everyone else with what they did last and
+  their level, plus "See household activity".
+- **Search** opens its own full screen with results while you type, "In
+  your library" first, then "More titles".
+- Rows of tabs and filters no longer scroll sideways: when they don't fit
+  they become a dropdown, and a title's tabs show what fits plus "More".
+  Rows that do scroll (posters, cast, Continue watching, the heatmap)
+  fade softly at the edge that has more.
+- Everything tappable is at least 44px high and wide. Links inside a
+  sentence (the footer's) keep their size.
+
+### Fixed
+- Typing in search on a phone showed nothing until Enter: the phone's bar
+  was a plain form with no live results.
+- At 390px the Stats "Compare with" picker opened 29px off the left edge,
+  and menus on Lists, a list, History, Stats and Activity opened down
+  into the bottom bar.
+
 ## [0.215.3] - 2026-12-30
 
 ### Changed
