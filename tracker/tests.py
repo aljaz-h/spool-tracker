@@ -11490,13 +11490,15 @@ class TopbarMobileLayoutTests(TestCase):
 
     def test_mobile_search_toggle_and_panel_present(self):
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, "mobileSearchOpen = true")
+        # 0.216.0: the bottom bar's Search opens the search screen (the
+        # quick-search overlay, results while typing) instead of a plain
+        # form under the header.
+        self.assertContains(resp, "window.dispatchEvent(new CustomEvent('spool:search'))")
+        self.assertContains(resp, 'id="sq-root"')
         self.assertContains(resp, f'action="{reverse("search")}"')
-        # The redesign turned the desktop inline bar into a search icon link
-        # ("/" still goes to search), so two forms post to search - the mobile
-        # toggle panel and the quick-search overlay's own field (its Enter
-        # opens the full results) - plus the desktop link.
-        self.assertEqual(resp.content.decode().count(f'action="{reverse("search")}"'), 2)
+        # One form posts to search now - the overlay's own field (its Enter
+        # opens the full results) - plus the desktop search icon link.
+        self.assertEqual(resp.content.decode().count(f'action="{reverse("search")}"'), 1)
         self.assertContains(resp, f'href="{reverse("search")}"')
         self.assertContains(resp, 'aria-keyshortcuts="/"')
 
@@ -30395,33 +30397,47 @@ class MobileLayoutFixesTests(TestCase):
         self.assertContains(resp, "items-stretch lg:items-start")
 
     def test_bottom_sheet_locks_background_scroll(self):
+        # 0.216.0: the You sheet is an ordinary phone sheet; sheets.js keeps
+        # the page behind every sheet still, on <html> (html.sheet-lock),
+        # never by toggling overflow-hidden on <body> (the iOS drift bug).
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(
-            resp, "x-effect=\"document.body.classList.toggle('overflow-hidden', bottomSheetOpen)\""
-        )
+        self.assertContains(resp, 'data-sheet-close="bottomSheetOpen = false"')
+        self.assertContains(resp, "js/sheets.")
+        self.assertNotContains(resp, "document.body.classList.toggle('overflow-hidden'")
+        js = (django_settings.BASE_DIR / "static" / "js" / "sheets.js").read_text(encoding="utf-8")
+        self.assertIn("document.documentElement.classList.add('sheet-lock')", js)
+        css = (django_settings.BASE_DIR / "static" / "src" / "app.css").read_text(encoding="utf-8")
+        self.assertIn("html.sheet-lock { overflow: hidden;", css)
 
     def test_bottom_sheet_drag_no_longer_scrolls_the_page_behind_it(self):
-        resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, "@touchmove.prevent=")
+        # The drag (and any touch outside an open sheet) cancels the page's
+        # own scroll: non-passive touchmove listeners that preventDefault.
+        js = (django_settings.BASE_DIR / "static" / "js" / "sheets.js").read_text(encoding="utf-8")
+        self.assertIn("if (stack.some((s) => s.kind !== 'screen') && !inSheet(e.target)) e.preventDefault();", js)
+        drag = js.split("drag.s.box.style.transform = `translateY(${drag.dy}px)`;", 1)[1].split("}", 1)[0]
+        self.assertIn("e.preventDefault();", drag)
+        self.assertEqual(js.count("{ capture: true, passive: false }"), 2)
 
     def test_mobile_search_focuses_synchronously_not_deferred(self):
         # Neither $nextTick nor a requestAnimationFrame (an earlier fix
         # for the same "takes two taps" bug that still wasn't synchronous
-        # enough for iOS Safari) - a plain, undeferred focus() call now
-        # that the panel is never display:none in the first place.
+        # enough for iOS Safari): the bar's Search sends the event inside
+        # the tap, and the screen focuses its box inside that same call.
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, 'mobileSearchOpen = true; $refs.mobileSearchInput.focus()')
-        self.assertNotContains(resp, "$nextTick(() => $refs.mobileSearchInput.focus())")
-        self.assertNotContains(resp, "requestAnimationFrame(() => requestAnimationFrame(() => $refs.mobileSearchInput.focus()))")
+        html = resp.content.decode()
+        tap = re.search(r'<button(?:(?!<button).)*?aria-label="Search"\s+class="dock-tab', html, re.S).group(0)
+        self.assertIn("window.dispatchEvent(new CustomEvent('spool:search'))", tap)
+        self.assertNotIn("$nextTick", tap)
+        self.assertNotIn("requestAnimationFrame", tap)
 
     def test_mobile_search_panel_is_never_display_none(self):
-        # x-show (and x-cloak, which forces display:none via the global
-        # [x-cloak] rule) would make the input unfocusable while closed -
-        # opacity + pointer-events keeps it a normal, focusable node at
-        # all times, which is what makes synchronous focus() work.
+        # x-show (and x-cloak, which forces display:none) would make the
+        # input unfocusable for a tick: show() takes the panel's
+        # display:none off itself before focusing, so focus() works at once.
         resp = self.client.get(reverse("dashboard"))
-        self.assertContains(resp, "opacity-0 pointer-events-none")
-        self.assertContains(resp, "'opacity-100 pointer-events-auto': mobileSearchOpen")
+        html = resp.content.decode()
+        show = html.split("show() {", 1)[1].split("focusBox(tries) {", 1)[0]
+        self.assertLess(show.index("this.$refs.panel.style.removeProperty('display');"), show.index("this.focusBox(0);"))
 
 
 class RecommendationReplyTests(TestCase):

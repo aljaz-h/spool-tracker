@@ -1,0 +1,25 @@
+{% comment %}
+  context: show_activity_nav (context_processors.py). The phone Household
+  sheet (0.216.0, mockup 62), opened by bottom_nav.html's Household button
+  (householdOpen on base.html's root x-data); included only when there is
+  someone else in the household. The rows (views.household_sheet) load each
+  time it opens, so they are current and page loads don't pay for them.
+  An ordinary phone sheet (static/js/sheets.js); data-sheet-close is how
+  that code closes it.
+{% endcomment %}
+<div
+  x-show="householdOpen"
+  x-cloak
+  data-sheet
+  data-sheet-close="householdOpen = false"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="household-sheet-title"
+  class="lg:hidden fixed inset-x-0 bottom-0 z-50 household-sheet"
+>
+  <h2 id="household-sheet-title" class="px-2 pb-2 text-[19px] font-bold">Household</h2>
+  <div id="household-sheet-rows" hx-get="{% url 'household_sheet' %}" hx-trigger="spool:household-open from:window" hx-swap="innerHTML" aria-live="polite">
+    <p class="px-2 py-6 text-sm text-ink-dim">Loading…</p>
+  </div>
+  {% if show_activity_nav %}<a href="{% url 'activity' %}" @click="householdOpen = false" class="btn btn-soft w-full mt-3 min-h-12">See household activity</a>{% endif %}
+</div>

@@ -1,105 +1,47 @@
 {% load tracker_extras %}
 {% load icons %}
-{# context: none explicit - reads show_activity_nav and other_profiles from context_processors.py (already available everywhere - other_profiles is the same list topbar.html's own Friends dropdown reads). Mobile-only "More" bottom sheet, opened by bottom_nav.html's More button (bottomSheetOpen, on base.html's root x-data). It fades in with a 1rem rise and out the same way, at the sheet time (--motion-sheet, 220ms); a dragged sheet fades out where it was let go. Focus-trapped via @alpinejs/focus's x-trap (vendored static/vendor/alpine-focus.js) since nothing else in this codebase hand-rolls focus trapping. #}
-<div
-  x-show="bottomSheetOpen"
-  x-cloak
-  @click="bottomSheetOpen = false"
-  x-transition.opacity.duration.220ms
-  class="lg:hidden fixed inset-0 bg-black/60 z-40"
-></div>
+{% comment %}
+  context: none explicit - active_profile and my_level from
+  context_processors.py. The phone "You" sheet (0.216.0, mockup 62), opened
+  by bottom_nav.html's You button (bottomSheetOpen, on base.html's root
+  x-data): who you are (avatar, name, level - opens your profile), six
+  buttons for the library pages (Calendar, Lists, History, Stats, Badges,
+  Wrapped; My schedule is a tab on Calendar), then Settings and Sign out.
+  The household has its own sheet now (household_sheet.html).
 
+  It is an ordinary phone sheet (static/js/sheets.js: handle, swipe down,
+  tap outside, Escape, back button, focus in and back); data-sheet-close is
+  how that code closes it.
+{% endcomment %}
 <div
   x-show="bottomSheetOpen"
   x-cloak
-  x-trap="bottomSheetOpen"
-  @keydown.escape.window="bottomSheetOpen = false"
-  @click.outside="bottomSheetOpen = false"
-  x-transition:enter="transition ease-out duration-(--motion-sheet)"
-  x-transition:enter-start="opacity-0 translate-y-4"
-  x-transition:enter-end="opacity-100 translate-y-0"
-  x-transition:leave="transition ease-in duration-(--motion-sheet)"
-  x-transition:leave-start="opacity-100 translate-y-0"
-  x-transition:leave-end="opacity-0 translate-y-4"
+  data-sheet
+  data-sheet-close="bottomSheetOpen = false"
   role="dialog"
   aria-modal="true"
-  aria-label="More"
-  class="lg:hidden fixed inset-x-0 bottom-0 z-50 bg-base-200 rounded-t-3xl shadow-2xl pb-[max(1rem,env(safe-area-inset-bottom))]"
-  x-data="{ dragY: 0, dragging: false, startY: 0 }"
-  @touchstart="dragging = true; dragY = 0; startY = $event.touches[0].clientY"
-  @touchmove.prevent="if (dragging) { dragY = Math.max(0, $event.touches[0].clientY - startY); $el.style.transform = `translateY(${dragY}px)` }"
-  @touchend="
-    dragging = false;
-    if (dragY > 80) {
-      bottomSheetOpen = false;
-      setTimeout(() => { $el.style.transform = ''; }, 260);
-    } else {
-      $el.classList.add('spool-snap-back');
-      $el.style.transform = '';
-      setTimeout(() => $el.classList.remove('spool-snap-back'), 220);
-    }
-  "
+  aria-label="You"
+  class="lg:hidden fixed inset-x-0 bottom-0 z-50 you-sheet"
 >
-  {% comment %}
-    Drag handle - the only part of the sheet the swipe-down listeners
-    above need to live on conceptually, but they're bound to the whole
-    sheet element so a drag started anywhere on it (not just this bar)
-    still works, matching how most native bottom sheets behave.
-
-    @touchmove.prevent (above) stops that same drag from also scrolling
-    whatever's behind the sheet - without it, the browser treats the
-    gesture as an ordinary page scroll in addition to running this
-    handler, so the page visibly moved along with your finger. Paired
-    with base.html's x-effect, which locks body scroll for as long as
-    bottomSheetOpen is true (covers taps/short flicks too, not just an
-    active drag).
-  {% endcomment %}
-  <div class="flex justify-center pt-2.5 pb-1">
-    <div class="w-9 h-1 rounded-full bg-line-strong"></div>
-  </div>
-
-  {% comment %}
-    "You" sheet, opened from the bottom nav's avatar tab: who you are
-    (avatar, name, level - opens your profile), then the pages the other
-    tabs don't cover (the same set as the navbar's Activity and account
-    menus), the household, and Settings / Sign out last.
-  {% endcomment %}
-  <div class="flex items-center justify-between gap-3 px-5 pb-3">
+  <div class="flex items-center justify-between gap-3 px-2 pb-3">
     {% url 'my_profile' as profile_url %}
-    <a href="{{ profile_url }}" @click="bottomSheetOpen = false" class="flex items-center gap-3 min-w-0">
+    <a href="{{ profile_url }}" @click="bottomSheetOpen = false" class="you-head">
       {% if active_profile %}{% include "tracker/partials/avatar.html" with profile=active_profile size="w-12 h-12" text="text-lg" %}{% endif %}
       <span class="min-w-0">
-        <h2 class="text-[17px] font-bold truncate">{% if active_profile %}{{ active_profile.display_name }}{% else %}You{% endif %}</h2>
+        <h2 class="text-[19px] font-bold truncate">{% if active_profile %}{{ active_profile.display_name }}{% else %}You{% endif %}</h2>
         <span class="block text-sm text-ink-dim truncate">{% if my_level %}Level {{ my_level.level }}, {{ my_level.name }}{% else %}Your profile{% endif %}</span>
       </span>
     </a>
-    <button type="button" @click="bottomSheetOpen = false" aria-label="Close" class="icon-plain text-ink-dim flex-none">{% icon "x" "w-5 h-5" %}</button>
   </div>
-  <nav class="px-3 pb-2 flex flex-col" aria-label="Library">
-    <a href="{% url 'calendar' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "calendar-days" "ico-menu w-5 h-5" %}<span class="menu-row-label">Calendar</span></a>
-    <a href="{% url 'lists' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "list-checks" "ico-menu w-5 h-5" %}<span class="menu-row-label">Lists</span></a>
-    <a href="{% url 'history' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "history" "ico-menu w-5 h-5" %}<span class="menu-row-label">History</span></a>
-    <a href="{% url 'stats' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "bar-chart-3" "ico-menu w-5 h-5" %}<span class="menu-row-label">Stats</span></a>
-    {% if show_activity_nav %}<a href="{% url 'activity' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "users" "ico-menu w-5 h-5" %}<span class="menu-row-label">Household activity</span></a>{% endif %}
-    <a href="{% url 'badges' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "medal" "ico-menu w-5 h-5" %}<span class="menu-row-label">Badges</span></a>
-    <a href="{% url 'wrapped' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "star" "ico-menu w-5 h-5" %}<span class="menu-row-label">Wrapped</span></a>
+  <nav class="you-grid" aria-label="Library">
+    <a href="{% url 'calendar' %}" @click="bottomSheetOpen = false" class="you-tile">{% icon "calendar-days" "w-6 h-6" %}<span>Calendar</span></a>
+    <a href="{% url 'lists' %}" @click="bottomSheetOpen = false" class="you-tile">{% icon "list-checks" "w-6 h-6" %}<span>Lists</span></a>
+    <a href="{% url 'history' %}" @click="bottomSheetOpen = false" class="you-tile">{% icon "history" "w-6 h-6" %}<span>History</span></a>
+    <a href="{% url 'stats' %}" @click="bottomSheetOpen = false" class="you-tile">{% icon "bar-chart-3" "w-6 h-6" %}<span>Stats</span></a>
+    <a href="{% url 'badges' %}" @click="bottomSheetOpen = false" class="you-tile">{% icon "medal" "w-6 h-6" %}<span>Badges</span></a>
+    <a href="{% url 'wrapped' %}" @click="bottomSheetOpen = false" class="you-tile">{% icon "star" "w-6 h-6" %}<span>Wrapped</span></a>
   </nav>
-  {% if other_profiles %}
-    {# The household, folded to one row so a big household doesn't fill the sheet. #}
-    <div class="px-3 pb-2" x-data="{ expanded: false }">
-      <button type="button" @click="expanded = !expanded" :aria-expanded="expanded.toString()" class="menu-row w-full">
-        {% icon "users" "ico-menu w-5 h-5" %}<span class="menu-row-label">Household</span><span class="menu-row-hint">{{ other_profiles|length }} other{{ other_profiles|length|pluralize }}</span>
-        <span class="transition-transform text-ink-dim" :class="expanded ? 'rotate-180' : ''">{% icon "chevron-down" "ico-sm w-4 h-4" %}</span>
-      </button>
-      <div x-show="expanded" x-cloak class="flex flex-col pt-1">
-        {% for p in other_profiles %}
-          {% include "tracker/partials/friend_row.html" with p=p close="bottomSheetOpen = false" stacked=True %}
-        {% endfor %}
-      </div>
-    </div>
-  {% endif %}
-  <div class="menu-sep" role="separator"></div>
-  <nav class="px-3 pt-1 pb-4 flex flex-col" aria-label="Account">
+  <nav class="flex flex-col pt-2" aria-label="Account">
     <a href="{% url 'settings' %}" @click="bottomSheetOpen = false" class="menu-row">{% icon "settings" "ico-menu w-5 h-5" %}<span class="menu-row-label">Settings</span></a>
     <form method="post" action="{% url 'logout' %}">
       {% csrf_token %}

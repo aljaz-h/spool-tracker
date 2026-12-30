@@ -1,0 +1,34 @@
+{% load ui activity_ui %}
+{% comment %}
+  context: rows ([{p (Profile), last (a feed row or None), level (int or None)}]),
+  from views.household_sheet. One row per person: avatar, name, what they did
+  last, their level on the right. The row opens their popup, like the Household
+  menu on computers (friend_row.html).
+{% endcomment %}
+{% for row in rows %}{% with p=row.p last=row.last watching=row.p.watching_now %}
+  <button
+    type="button"
+    class="hhs-row"
+    @click="householdOpen = false"
+    onclick="profile_popup_modal.showModal()"
+    hx-get="{% url 'profile_popup' p.id %}"
+    hx-target="#profile-popup-content"
+    hx-swap="innerHTML"
+  >
+    <span class="relative flex-none">
+      {% include "tracker/partials/avatar.html" with profile=p size="w-11 h-11" text="text-[16px]" %}{% if watching %}<span class="live-dot" aria-hidden="true"></span>{% endif %}
+    </span>
+    <span class="min-w-0 flex-1 text-left">
+      <span class="block text-[16px] font-semibold truncate">{{ p.display_name }}</span>
+      <span class="block text-sm text-ink-dim truncate">
+        {% if watching %}Watching {{ watching.name }} now
+        {% elif last %}{% if last.kind == "rated" %}Rated {{ last.title.name }} {{ last.rating }}{% elif last.kind == "added_to_list" %}Added {{ last.title.name }} to {{ last.watchlist.name }}{% else %}Watched {{ last.title.name }}{% if last.episode %} {% epcode last.episode.season last.episode.episode plain=True %}{% endif %}{% endif %}, {{ last.timestamp|ago_short }}
+        {% elif p.last_seen_at %}Active {{ p.last_seen_at|ago_short }}
+        {% else %}No activity yet{% endif %}
+      </span>
+    </span>
+    {% if row.level %}<span class="flex-none text-sm text-ink-dim">Level {{ row.level }}</span>{% endif %}
+  </button>
+{% endwith %}{% empty %}
+  <p class="px-2 py-6 text-sm text-ink-dim">No one else is in the household yet.</p>
+{% endfor %}

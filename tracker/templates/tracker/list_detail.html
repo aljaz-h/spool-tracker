@@ -27,7 +27,7 @@
               {% csrf_token %}
               <button
                 type="submit"
-                class="inline-flex items-center gap-1 hover:text-base-content underline decoration-dotted underline-offset-2 cursor-pointer min-h-6"
+                class="lst-share-btn inline-flex items-center gap-1 hover:text-base-content underline decoration-dotted underline-offset-2 cursor-pointer min-h-6"
                 title="{% if watchlist.is_shared %}Make private{% else %}Share with household{% endif %}"
               >
                 {% if watchlist.is_shared %}shared{% else %}private{% endif %}</button>,
@@ -40,7 +40,7 @@
         </div>
         {% if can_manage and watchlist.is_shared and not watchlist.is_watchlist and editor_candidates %}
           <details class="mt-2 text-[13px]">
-            <summary class="cursor-pointer text-ink-dim hover:text-base-content w-fit underline decoration-dotted underline-offset-2">
+            <summary class="lst-desc-toggle cursor-pointer text-ink-dim hover:text-base-content w-fit underline decoration-dotted underline-offset-2">
               Editors{% if editors %} ({{ editors|length }}){% endif %}
             </summary>
             <form method="post" action="{% url 'update_list_editors' watchlist.id %}" class="mt-2 flex flex-col gap-2 max-w-sm">

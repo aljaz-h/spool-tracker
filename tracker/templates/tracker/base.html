@@ -125,6 +125,8 @@
     plugin's <script> tag ahead of alpinejs.js's own, not after.
   {% endcomment %}
   <script defer src="{% static 'js/ui-controls.js' %}"></script>
+  <script defer src="{% static 'js/sheets.js' %}"></script>
+  <script defer src="{% static 'js/phone-rows.js' %}"></script>
   <script defer src="{% static 'js/live.js' %}"></script>
   <script defer src="{% static 'js/actions.js' %}"></script>
   <script defer src="{% static 'js/history-groups.js' %}"></script>
@@ -416,6 +418,9 @@
     };
     window.positionPopover = (button, panel, width, preferAbove = false, align = 'left') => {
       if (panel.hasAttribute('popover')) window.syncPopover(panel, true);
+      // Phones (0.216.0): the panel opens as a sheet from the bottom
+      // (static/js/sheets.js), so it isn't placed beside its button.
+      if (window.spoolSheets && window.spoolSheets.phone()) return;
       const margin = 8;
       const rect = button.getBoundingClientRect();
       panel.style.maxHeight = '';
@@ -623,29 +628,17 @@
   <a href="#main" class="skip-link">Skip to content</a>
   <div id="spool-progress-bar" class="fixed top-0 left-0 h-[2.5px] w-0 bg-primary z-[200] opacity-0 pointer-events-none transition-[width,opacity] duration-(--motion-menu) ease-out" aria-hidden="true"></div>
   {% comment %}
-    x-effect below locks background scroll for as long as the bottom
-    sheet is open, toggling Tailwind's own overflow-hidden on <body>
-    (not $el - this div isn't the scrolling element, <body> is).
-    Without it, dragging the sheet down (its own touchmove handler in
-    bottom_sheet.html) also dragged the page behind it, since nothing
-    told the browser this gesture wasn't an ordinary scroll.
-
-    Deliberately scoped to bottomSheetOpen alone, not
-    sidebarOpen/mobileSearchOpen too - an earlier version locked for all
-    three "since it's the same bug class", but neither of those two was
-    ever actually reported as scrolling the background, and that wider
-    scope turned out to cause a real, separate bug on iOS Safari: opening
-    then closing the mobile search bar left the bottom nav's own
-    position:fixed visibly desynced from the page during the next scroll
-    (drifting partway up, snapping back on scroll-up) until something
-    else forced a fresh layout pass. Toggling overflow-hidden on <body>
-    is a known trigger for iOS Safari mishandling fixed-position
-    descendants while its dynamic toolbar is also moving - not worth
-    paying that cost anywhere it wasn't actually needed.
+    The phone bar's state (0.216.0): bottomSheetOpen is the You sheet,
+    householdOpen the Household sheet, mobileSearchOpen mirrors the search
+    screen (search_overlay.html reports it with spool:search-state). Both
+    sheets are ordinary phone sheets (static/js/sheets.js), which also keeps
+    the page behind them still - on <html>, never by toggling
+    overflow-hidden on <body>, which made iOS Safari drift the bar after the
+    old phone search bar closed (0.20x).
   {% endcomment %}
   <div
-    x-data="{ mobileSearchOpen: false, bottomSheetOpen: false }"
-    x-effect="document.body.classList.toggle('overflow-hidden', bottomSheetOpen)"
+    x-data="{ mobileSearchOpen: false, bottomSheetOpen: false, householdOpen: false }"
+    @spool:search-state.window="mobileSearchOpen = $event.detail.open"
   >
     <div class="app-content">
       {# 0.213.0 (navbar-blur-prompt.md): the soft blur behind the top bar, coming in with the scroll (base.html's header script sets --p). #}
@@ -678,6 +671,7 @@
     </div>
     {% include "tracker/partials/bottom_nav.html" %}
     {% include "tracker/partials/bottom_sheet.html" %}
+    {% if other_profiles %}{% include "tracker/partials/household_sheet.html" %}{% endif %}
   </div>
 
   <dialog id="confirm_modal" class="modal modal-bottom md:modal-middle confirm-modal" aria-labelledby="confirm-modal-title" aria-describedby="confirm-modal-message">

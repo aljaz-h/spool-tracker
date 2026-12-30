@@ -1,83 +1,83 @@
 {% load icons tracker_extras %}
-{# context: none explicit - reads request.resolver_match directly, same as topbar.html. Mobile/tablet-only (lg:hidden) tab bar: a floating frosted-glass capsule above the bottom edge (.dock-bar in app.css), the current tab on its own lighter pill. At lg: and up the top bar's links take over. #}
+{% comment %}
+  context: none explicit - reads request.resolver_match directly, same as
+  topbar.html. Phone/tablet-only (lg:hidden) tab bar (0.216.0, mockup 61/62):
+  Home, Browse, Search, Household, You on a solid floating capsule (.dock-bar
+  in app.css), the current one on its own lighter pill. At lg: and up the top
+  bar's links take over.
+
+  Exactly one item is lit: the page you're on, or - while the search screen
+  or the Household or You sheet is open - that one instead. The server lights
+  the page's item (so it is right before scripts run); Alpine takes over from
+  the root state in base.html (mobileSearchOpen, householdOpen,
+  bottomSheetOpen). The bell moved to the top bar (topbar.html).
+{% endcomment %}
 {% with url_name=request.resolver_match.url_name %}
+{% with on_home=url_name|eq:"dashboard" on_browse=url_name|in_list:"movies,tv,anime,collection_detail,title_detail,title_preview,episode_detail,person_detail" on_search=url_name|eq:"search" on_household=url_name|in_list:"activity,member_history,member_stats" on_you=url_name|in_list:"my_profile,settings,calendar,history,lists,list_detail,list_stats,stats,badges,badge_detail,wrapped,wrapped_all_time,wrapped_year,wrapped_month,wrapped_review" %}
 <nav
   aria-label="Primary"
   hx-boost="true" data-prefetch
   class="dock-bar lg:hidden fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] bottom-[calc(0.625rem+env(safe-area-inset-bottom))] z-40 flex items-stretch p-1.5 rounded-[28px]"
 >
   {% url 'dashboard' as home_url %}
-  {% include "tracker/partials/nav_item_bottom.html" with href=home_url icon_name="home" label="Home" is_active=url_name|eq:"dashboard" %}
+  <a href="{{ home_url }}" {% if on_home %}aria-current="page"{% endif %} class="dock-tab{% if on_home %} is-active{% endif %}" :class="{ 'is-active': ((mobileSearchOpen || householdOpen || bottomSheetOpen) ? false : {{ on_home|yesno:'true,false' }}) }" @click="if (mobileSearchOpen) $dispatch('spool:search-hide')">
+    {% icon "home" "w-[22px] h-[22px]" %}<span>Home</span>
+  </a>
 
-  {% comment %}
-    Always links to Movies/trending ("Default to Movies" - see the
-    mobile-nav plan) - once actually on Movies/TV/Anime,
-    discover_type_switcher.html (included from base.html, shown only on
-    those three routes) is what lets the user switch/stay without
-    re-tapping this tab.
-  {% endcomment %}
+  {# Always Movies/trending; on Movies/TV/Anime the page's own type switch changes it. #}
   {% url 'movies' category='trending' as discover_url %}
-  {% include "tracker/partials/nav_item_bottom.html" with href=discover_url icon_name="compass" label="Browse" is_active=url_name|in_list:"movies,tv,anime" %}
-
-  {% comment %}
-    Opens the same mobileSearchOpen overlay the (now-hidden-on-mobile)
-    topbar search icon used to (topbar.html) - a button, not a link, like
-    More below, and for the same reason: this doesn't navigate anywhere,
-    it toggles state on the shared root x-data (base.html).
-
-    Plain, undeferred focus() - see topbar.html's own comment next to the
-    search panel for why even a double requestAnimationFrame (an earlier
-    attempt at fixing this exact "takes two taps" bug) still wasn't
-    synchronous enough for iOS Safari to pop the keyboard, and why the
-    panel no longer uses x-show/display:none in the first place.
-  {% endcomment %}
-  <button
-    type="button"
-    @click="mobileSearchOpen = true; $refs.mobileSearchInput.focus()"
-    :aria-expanded="mobileSearchOpen.toString()"
-    aria-haspopup="true"
-    aria-label="Search"
-    class="dock-tab"
-    :class="mobileSearchOpen && 'is-active'"
-  >
-    {% icon "search" "w-[22px] h-[22px]" %}
-    <span>Search</span>
-  </button>
-
-  {% comment %}
-    Alerts: the full notifications page, with the unread count as a badge
-    on the bell. Its own count (not notification_badge.html) - that
-    partial's #notifications-badge id belongs to the desktop bell and is
-    what HTMX's out-of-band updates target, so it must stay unique.
-  {% endcomment %}
-  {% url 'notifications_list' as notifications_url %}
-  <a href="{{ notifications_url }}" class="dock-tab{% if url_name == 'notifications_list' %} is-active{% endif %}" {% if url_name == 'notifications_list' %}aria-current="page"{% endif %} aria-label="Alerts{% if unread_notification_count %}, {{ unread_notification_count }} unread{% endif %}">
-    <span class="relative">
-      {% icon "bell" "w-[22px] h-[22px]" %}
-      {% if unread_notification_count %}<span class="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-primary-content text-[11px] font-bold leading-none flex items-center justify-center">{% if unread_notification_count > 99 %}99+{% else %}{{ unread_notification_count }}{% endif %}</span>{% endif %}
-    </span>
-    <span>Alerts</span>
+  <a href="{{ discover_url }}" {% if on_browse %}aria-current="page"{% endif %} class="dock-tab{% if on_browse %} is-active{% endif %}" :class="{ 'is-active': ((mobileSearchOpen || householdOpen || bottomSheetOpen) ? false : {{ on_browse|yesno:'true,false' }}) }" @click="if (mobileSearchOpen) $dispatch('spool:search-hide')">
+    {% icon "compass" "w-[22px] h-[22px]" %}<span>Browse</span>
   </a>
 
   {% comment %}
-    You: your avatar - opens the sheet (bottom_sheet.html) with your
-    profile, the library pages (Calendar, History, Lists, Stats,
-    Activity), friends, Settings and Log out.
+    Search opens the search screen (search_overlay.html) with results while
+    typing. The event is synchronous, so the box takes focus inside the tap
+    itself - iOS Safari only raises the keyboard for a focus() made there.
   {% endcomment %}
   <button
     type="button"
-    @click="bottomSheetOpen = true"
+    @click="if (mobileSearchOpen) { $dispatch('spool:search-hide') } else { householdOpen = false; bottomSheetOpen = false; window.dispatchEvent(new CustomEvent('spool:search')) }"
+    :aria-expanded="mobileSearchOpen.toString()"
+    aria-haspopup="dialog"
+    aria-label="Search"
+    class="dock-tab{% if on_search %} is-active{% endif %}"
+    :class="{ 'is-active': ((mobileSearchOpen || householdOpen || bottomSheetOpen) ? mobileSearchOpen : {{ on_search|yesno:'true,false' }}) }"
+  >
+    {% icon "search" "w-[22px] h-[22px]" %}<span>Search</span>
+  </button>
+
+  {% if other_profiles %}
+    <button
+      type="button"
+      @click="if (mobileSearchOpen) $dispatch('spool:search-hide'); bottomSheetOpen = false; householdOpen = true; $dispatch('spool:household-open')"
+      :aria-expanded="householdOpen.toString()"
+      aria-haspopup="dialog"
+      aria-label="Household"
+      class="dock-tab{% if on_household %} is-active{% endif %}"
+      :class="{ 'is-active': ((mobileSearchOpen || householdOpen || bottomSheetOpen) ? householdOpen : {{ on_household|yesno:'true,false' }}) }"
+    >
+      {% icon "users" "w-[22px] h-[22px]" %}<span>Household</span>
+    </button>
+  {% endif %}
+
+  {# You: your avatar - opens the sheet (bottom_sheet.html): profile and level, the library pages, Settings and Sign out. #}
+  <button
+    type="button"
+    @click="if (mobileSearchOpen) $dispatch('spool:search-hide'); householdOpen = false; bottomSheetOpen = true"
     :aria-expanded="bottomSheetOpen.toString()"
     aria-haspopup="dialog"
-    class="dock-tab{% if url_name|in_list:'my_profile,settings,calendar,history,member_history,lists,list_detail,stats,member_stats,activity,badges,badge_detail' %} is-active{% endif %}"
-    :class="bottomSheetOpen && 'is-active'"
+    aria-label="You"
+    class="dock-tab{% if on_you %} is-active{% endif %}"
+    :class="{ 'is-active': ((mobileSearchOpen || householdOpen || bottomSheetOpen) ? bottomSheetOpen : {{ on_you|yesno:'true,false' }}) }"
   >
     {% if active_profile %}
-      <span class="w-[24px] h-[24px] rounded-full flex items-center justify-center text-[11px] font-bold border-[1.5px] {% if active_profile.avatar_image %}bg-cover bg-center{% endif %}" style="border-color:{{ active_profile.avatar_tone }};{% if active_profile.avatar_image %}background-image:url('{{ active_profile.avatar_image.url }}'){% else %}background:{{ active_profile.avatar_tone }};color:{{ active_profile.avatar_tone|on_color }};{% endif %}">{% if not active_profile.avatar_image %}{{ active_profile.display_name|first|upper }}{% endif %}</span>
+      <span class="w-[24px] h-[24px] rounded-full flex items-center justify-center text-[11px] font-bold border-[1.5px] {% if active_profile.avatar_image %}bg-cover bg-center{% endif %}" style="border-color:{{ active_profile.avatar_tone }};{% if active_profile.avatar_image %}background-image:url('{{ active_profile.avatar_image.url }}'){% else %}background:{{ active_profile.avatar_tone }};color:{{ active_profile.avatar_tone|on_color }};{% endif %}" aria-hidden="true">{% if not active_profile.avatar_image %}{{ active_profile.display_name|first|upper }}{% endif %}</span>
     {% else %}
       {% icon "user" "w-[22px] h-[22px]" %}
     {% endif %}
     <span>You</span>
   </button>
 </nav>
+{% endwith %}
 {% endwith %}
