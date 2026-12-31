@@ -72,8 +72,26 @@ if ($full -and -not $NoBrowser) {
 
 if ($browserLabels.Count -gt 0) {
     Write-Output "Browser tests on Windows: $($browserLabels -join ' ')"
+    # The venv lives in the main checkout; a git worktree has none of its own,
+    # so look there too (git's common dir is the main checkout's .git).
+    $python = Join-Path $root '.venv\Scripts\python.exe'
+    if (-not (Test-Path $python)) {
+        $common = git -C $root rev-parse --path-format=absolute --git-common-dir 2>$null
+        if ($common) {
+            $main = Join-Path (Split-Path -Parent $common) '.venv\Scripts\python.exe'
+            if (Test-Path $main) { $python = $main }
+        }
+    }
+    if (-not (Test-Path $python)) {
+        Write-Output "Browser tests NOT run: no Python environment found at $root\.venv or in the main checkout. Create one (python -m venv .venv; pip install -r requirements.txt) or pass -NoBrowser."
+        exit 1
+    }
+    Write-Output "Python: $python"
+    # Like the Docker run: test-only keys (a worktree has no .env; tests never reach the network).
+    if (-not $env:DJANGO_SECRET_KEY) { $env:DJANGO_SECRET_KEY = 'test-only' }
+    if (-not $env:TMDB_API_KEY) { $env:TMDB_API_KEY = 'test-only' }
     $env:DATABASE_URL = 'sqlite:///' + (Join-Path $env:TEMP 'spool-browser-tests.sqlite3').Replace('\', '/')
-    & "$root\.venv\Scripts\python.exe" "$root\manage.py" test --noinput --settings=spool.settings_test @extra @browserLabels 2>&1 | Write-Plain
+    & $python "$root\manage.py" test --noinput --settings=spool.settings_test @extra @browserLabels 2>&1 | Write-Plain
     if ($LASTEXITCODE -ne 0) { $status = $LASTEXITCODE }
 }
 exit $status

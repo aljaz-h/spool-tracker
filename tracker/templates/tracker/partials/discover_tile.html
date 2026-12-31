@@ -64,7 +64,7 @@ opacity until hovered/focused (discover-tile-dim, see app.css).
     {% with prog=discover_progress|get_item:key %}{% if prog %}<span class="media-sub">{{ prog.seen }} of {{ prog.total }} episodes</span><span class="st-track tile-progress" role="img" aria-label="{{ prog.pct }}% watched"><span style="width: {{ prog.pct }}%"></span></span>{% endif %}{% endwith %}
     {% if discover_progress|get_item:key %}
     {% elif tile_caption %}<span class="media-sub">{{ tile_caption }}</span>
-    {% elif grid_meta %}<span class="media-sub">{{ item.genre_names.0 }}{% if item.genre_names and item.year %}, {% endif %}{{ item.year|default:"" }}{% if item.vote_average %}{% if item.genre_names or item.year %}, {% endif %}<span title="TMDB score">&#9733; {{ item.vote_average|floatformat:1 }}</span>{% endif %}</span>
+    {% elif grid_meta %}{# 0.217.0, phones: the year and the score only, never cut off (app.css .tile-phone-meta). #}<span class="media-sub tile-phone-meta"><span>{{ item.year|default:"" }}</span>{% if item.vote_average %}<span title="TMDB score">&#9733; {{ item.vote_average|floatformat:1 }}</span>{% endif %}</span><span class="media-sub">{{ item.genre_names.0 }}{% if item.genre_names and item.year %}, {% endif %}{{ item.year|default:"" }}{% if item.vote_average %}{% if item.genre_names or item.year %}, {% endif %}<span title="TMDB score">&#9733; {{ item.vote_average|floatformat:1 }}</span>{% endif %}</span>
     {% elif home_meta %}<span class="media-sub">{{ item.genre_name }}{% if item.genre_name and item.year %}, {% endif %}{{ item.year|default:"" }}</span>
     {% elif hide_type_badge %}{% ui_meta "" item.year item.vote_average %}{% else %}{% ui_meta type_key|default:item.media_type item.year item.vote_average %}{% endif %}
   </a>

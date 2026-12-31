@@ -40468,9 +40468,11 @@ class BadgePagesTests(TestCase):
         self.assertContains(self.client.get(reverse("badges"), {"profile": self.other.pk}), "Buddy")
         self.other.show_badges = False
         self.other.save()
+        # 0.217.0: hidden is left out entirely (no lock, no "private" text).
         resp = self.client.get(reverse("badges"), {"profile": self.other.pk})
-        self.assertContains(resp, "keeps their badges private")
-        self.assertNotContains(resp, "Projectionist")
+        self.assertEqual(resp.status_code, 404)
+        self.assertNotContains(resp, "keeps their badges private", status_code=404)
+        self.assertNotContains(resp, "Projectionist", status_code=404)
         self.assertEqual(self.client.get(reverse("badge_detail", args=["first_watch"]), {"profile": self.other.pk}).status_code, 404)
 
     def test_detail_popup_shows_the_ladder_household_and_pin(self):

@@ -38,6 +38,8 @@
         from: -1,
         to: -1,
         init() {
+          // 0.217.0: phones load the whole season, no Show all.
+          if (matchMedia('(max-width: 63.99rem)').matches) this.all = true;
           if (this.all) return;
           const rows = [...this.$el.querySelectorAll('.ep-row')];
           const upNext = this.$el.querySelector('.ep-row[data-next]');
@@ -79,13 +81,13 @@
             {% elif not ep.aired_on and not ep.watched %}
               <p class="ep-row-desc">No date yet</p>
             {% elif ep.overview %}
-              <p class="ep-row-desc{% if not ep.watched %} spoiler-text{% endif %}">{{ ep.overview }}</p>
+              <p class="ep-row-desc ep-row-overview{% if not ep.watched %} spoiler-text{% endif %}">{{ ep.overview }}</p>
             {% endif %}
             <div class="ep-row-meta-sm meta meta-sm">
               {# The date is in the tile already: not again here (0.213.0). #}
               {% if ep.aired_on %}{% if not ep.release_in or ep.still_url %}<span>{{ ep.aired_on|date:"M j, Y" }}</span>{% endif %}{% endif %}
               {% if ep.runtime %}<span>{{ ep.runtime }} min</span>{% endif %}
-              {% if ep.vote_average %}<span>&#9733; {{ ep.vote_average|floatformat:1 }}</span>{% endif %}
+              {% if ep.vote_average %}<span class="ep-meta-score">&#9733; {{ ep.vote_average|floatformat:1 }}</span>{% endif %}
             </div>
           </div>
           <span class="ep-col ep-col-date">{% if ep.aired_on %}{{ ep.aired_on|date:"M j" }}{% endif %}</span>

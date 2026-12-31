@@ -324,6 +324,9 @@
     const watched = Math.max(0, Number(m[2]) + delta);
     const left = Math.max(0, Number(m[3]) - delta);
     rec.text(node, node.textContent.replace(m[0], `${m[1]}${watched} watched, ${left} left`));
+    // The phones' "N of M watched" beside the season dropdown (0.217.0).
+    const short = document.querySelector('#episodes-panel [data-season-short]');
+    if (short) rec.text(short.firstChild, short.textContent.replace(/^\d+/, String(watched)));
   }
   function rowWatched(rec, ep, plays) {
     const r = row(ep);

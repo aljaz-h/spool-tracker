@@ -6,7 +6,7 @@
       {% ui_empty_state "No profile yet" "Your account isn't linked to a household profile yet." icon="user-circle" size="page" %}
     {% elif is_collections %}
       {% ui_empty_state "Nothing found" "Check that a TMDB API key is configured in Settings." icon="search" size="page" %}
-    {% elif selected_genres or selected_providers or selected_decades or selected_runtime_bucket or request.GET.rating_from or request.GET.rating_to or selected_language or selected_certification or selected_status or selected_availability or selected_origin_country %}
+    {% elif selected_genres or selected_providers or selected_decades or selected_runtime_bucket or rating_set or selected_language or selected_certification or selected_status or selected_availability or selected_origin_country %}
       {% if active_filter_names %}{% with body="Nothing matches "|add:active_filter_names|add:" together. Remove a filter above, or clear them all." %}
       {% ui_empty_state "No matches with these filters" body icon="sliders" size="page" action_label="Clear filters" action_url="?filters_submitted=1" %}
       {% endwith %}{% else %}
@@ -23,7 +23,7 @@
       once, the rest lazily; grid_sizes lets the browser pick the poster
       file for the tile's real width (views.DISCOVER_GRID_SIZES).
     {% endcomment %}
-    <div class="discover-grid">
+    <div class="discover-grid" id="discover-grid">
       {% for item in results %}
         {% if is_collections %}
           {% include "tracker/partials/collection_tile.html" with item=item %}
@@ -41,6 +41,18 @@
     </div>
 
     {% if not is_collections %}
-      <div class="mt-14">{% ui_pagination current_page total_pages base_query %}</div>
+      <div class="mt-14 discover-pages">{% ui_pagination current_page total_pages base_query %}</div>
+      {% comment %}
+        0.217.0, phones: "Load more" instead of pages. The next page's tiles go
+        under these (hx-select), and its own #discover-more replaces this one
+        (empty after the last page). discover.html's script keeps the rows full.
+      {% endcomment %}
+      <div id="discover-more" class="discover-more" data-page="{{ current_page }}">
+        {% if current_page < total_pages %}
+          <button type="button" class="btn btn-soft min-h-11 px-6"
+            hx-get="?{% if base_query %}{{ base_query }}&amp;{% endif %}page={{ current_page|add:1 }}" hx-headers='{"X-Spool-Grid": "1"}' hx-target="#discover-grid" hx-swap="beforeend"
+            hx-select="#discover-grid > *" hx-select-oob="#discover-more" hx-disabled-elt="this">Load more</button>
+        {% endif %}
+      </div>
     {% endif %}
   {% endif %}

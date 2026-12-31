@@ -10,20 +10,21 @@ from tracker import badge_medals, badges
 register = template.Library()
 
 
-@register.filter
-def badge_level(profile):
-    """A profile's level number, or "" when it keeps its badges to itself.
-    (The signed-in profile's own medal is drawn with {% level_dot own=True %}.)"""
-    if profile is None or not getattr(profile, "show_badges", True):
-        return ""
-    return badges.level_info(profile.badge_xp).level
+def _shown(profile, viewer):
+    """badges.visible_to, the one rule: nothing without a viewer."""
+    return profile is not None and viewer is not None and badges.visible_to(viewer, profile)
 
 
 @register.filter
-def badge_level_name(profile):
-    if profile is None or not getattr(profile, "show_badges", True):
-        return ""
-    return badges.level_info(profile.badge_xp).name
+def badge_level(profile, viewer=None):
+    """A profile's level number as `viewer` may see it ({{ p|badge_level:active_profile }}),
+    or "" when it's hidden from them (badges.visible_to)."""
+    return badges.level_info(profile.badge_xp).level if _shown(profile, viewer) else ""
+
+
+@register.filter
+def badge_level_name(profile, viewer=None):
+    return badges.level_info(profile.badge_xp).name if _shown(profile, viewer) else ""
 
 
 @register.simple_tag
@@ -36,12 +37,12 @@ def level_medal(level, size="sm"):
     return format_html('<span class="medal medal-{}">{}</span>', size, medal)
 
 
-@register.inclusion_tag("tracker/badges/level_dot.html")
-def level_dot(profile, own=False, size=""):
-    """The small level medal on an avatar's corner. Nothing is drawn for
-    someone who turned badges off (own=True overrides that for the signed-in
-    profile's own avatar)."""
-    if profile is None or (not own and not getattr(profile, "show_badges", True)):
+@register.inclusion_tag("tracker/badges/level_dot.html", takes_context=True)
+def level_dot(context, profile, own=False, size=""):
+    """The small level medal on an avatar's corner, only where the signed-in
+    profile (active_profile) may see it (badges.visible_to). own=True is
+    the signed-in profile's own avatar."""
+    if profile is None or (not own and not _shown(profile, context.get("active_profile"))):
         return {"level": ""}
     info = badges.level_info(profile.badge_xp)
     return {"level": info.level, "name": info.name, "size": size, "digits": len(str(info.level)),

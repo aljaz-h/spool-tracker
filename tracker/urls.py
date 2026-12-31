@@ -14,6 +14,7 @@ urlpatterns = [
     path("dashboard/start-watching/", views.dashboard_start_watching, name="dashboard_start_watching"),
     path("dashboard/recently-watched/", views.dashboard_recently_watched, name="dashboard_recently_watched"),
     path("dashboard/on-this-day/", views.dashboard_on_this_day, name="dashboard_on_this_day"),
+    path("dashboard/featured-lists/", views.dashboard_featured_lists, name="dashboard_featured_lists"),
     path("dashboard/social-activity/", views.dashboard_social_activity, name="dashboard_social_activity"),
     path("profile/<int:profile_id>/popup/", views.profile_popup, name="profile_popup"),
     path("movies/<str:category>/", views.discover, {"media_type": "movie"}, name="movies"),

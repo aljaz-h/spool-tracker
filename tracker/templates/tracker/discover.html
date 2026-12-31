@@ -35,10 +35,10 @@
     the left, Hide watched / Filters / Sort / layout on the right. Active
     filters show as removable chips underneath (see below).
   {% endcomment %}
-  {% comment %}Phone-only Movies/TV/Anime switch. It sits below the hero so the see-through header never covers it.{% endcomment %}
-  {% include "tracker/partials/discover_type_switcher.html" %}
   <div class="discover-toolbar">
     <div class="discover-toolbar-start">
+      {% comment %}Phone-only Movies/TV/Anime switch (lg:hidden). It sits below the hero so the see-through header never covers it; 0.217.0: a dropdown in the one row of buttons with the category and Filters.{% endcomment %}
+      {% include "tracker/partials/discover_type_switcher.html" %}
       <h1 class="discover-title">{{ page_title }}</h1>
       {% ui_tabs category_tabs "segmented" "Category" "discover-tabs" %}
     </div>
@@ -89,6 +89,7 @@
         toggle() {
           this.open = !this.open;
           if (this.open) this.$nextTick(() => this.fit());
+          if (this.open) window.dispatchEvent(new CustomEvent('discover-filters-open'));
         },
       }">
         {% ui_filters_button active_filter_count 'x-ref="trigger" @click="toggle()" :aria-expanded="open.toString()" aria-haspopup="true"' %}
@@ -109,7 +110,37 @@
               ratingFrom: {{ request.GET.rating_from|default:0 }},
               ratingTo: {{ request.GET.rating_to|default:10 }},
               fmt(n) { return (n === 0 || n === 10) ? n : Number(n).toFixed(1); },
+              // 0.217.0, phones: the button says how many titles the filters as set
+              // here would show (views.discover ?_part=count), asked again on a change.
+              asked: 0,
+              count() {
+                if (!matchMedia('(max-width: 63.99rem)').matches) return;
+                const ask = ++this.asked;
+                // Hide on for watched or watchlisted titles: TMDB's number would be
+                // too high (it doesn't know what was watched), so the button has no number.
+                if (document.querySelector('input[name=discover_watched_display][value=hide]:checked, input[name=discover_watchlisted_display][value=hide]:checked')) {
+                  window.dispatchEvent(new CustomEvent('discover-count', { detail: '' }));
+                  return;
+                }
+                const q = new URLSearchParams(new FormData(document.getElementById('discover-filters-form')));
+                q.set('_part', 'count');
+                fetch(location.pathname + '?' + q, { headers: { 'X-Requested-With': 'fetch' } })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((d) => { if (d && ask === this.asked) window.dispatchEvent(new CustomEvent('discover-count', { detail: d.label })); })
+                  .catch(() => {});
+              },
+              // Sort is in the sheet on phones and beside Filters on computers: the one
+              // that is shown is the one that counts.
+              pickSort(data) {
+                const phone = matchMedia('(max-width: 63.99rem)').matches;
+                const sel = phone ? this.$refs.phoneSort : document.querySelector('.discover-sort select');
+                if (sel) data.set('sort', sel.value);
+              },
             }"
+            @formdata="pickSort($event.formData)"
+            @change.debounce.300ms="count()"
+            x-init="document.addEventListener('change', (e) => { if (/^discover_(watched|watchlisted)_display$/.test(e.target.name || '')) count(); })"
+            @discover-filters-open.window="count()"
           >
             {% comment %}
               Always-present marker, not tied to any one filter - lets the
@@ -121,6 +152,14 @@
               the profile's own genre/provider defaults.
             {% endcomment %}
             <input type="hidden" name="filters_submitted" value="1">
+
+            {# 0.217.0, phones: every filter in this one sheet, so Sort is here too (beside Filters on computers). #}
+            <label class="discover-sheet-sort lg:hidden">
+              <span class="text-[15px] font-semibold">Sort</span>
+              <select data-dd x-ref="phoneSort" aria-label="Sort">
+                {% for value, sort_name in sort_options %}<option value="{{ value }}"{% if value == selected_sort %} selected{% endif %}>{{ sort_name }}</option>{% endfor %}
+              </select>
+            </label>
 
             <details class="group rounded-2xl bg-base-100 px-4 mb-2" open>
               <summary class="flex items-center justify-between gap-3 py-4 min-h-11 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
@@ -182,7 +221,7 @@
               </div>
             </details>
 
-            <details class="group rounded-2xl bg-base-100 px-4 mb-2" {% if request.GET.rating_from or request.GET.rating_to %}open{% endif %}>
+            <details class="group rounded-2xl bg-base-100 px-4 mb-2" {% if rating_set %}open{% endif %}>
               <summary class="flex items-center justify-between gap-3 py-4 min-h-11 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                 <span class="text-[15px] font-semibold">Rating</span>
                 <span class="flex items-center gap-2 text-[13px] text-ink-dim">
@@ -352,7 +391,7 @@
           </div>
 
           <div class="flex-none px-6 py-4 flex items-center gap-3">
-            <button type="submit" form="discover-filters-form" class="btn btn-primary flex-1">Apply filters</button>
+            <button type="submit" form="discover-filters-form" class="btn btn-primary flex-1"><span class="max-lg:hidden">Apply filters</span><span class="lg:hidden" x-data="{ label: '' }" @discover-count.window="label = $event.detail" x-text="label || 'Show {{ count_noun }}'">Show {{ count_noun }}</span></button>
             <a href="?filters_submitted=1" class="btn btn-ghost">Clear all</a>
           </div>
         </div>
@@ -370,7 +409,7 @@
           {% for value, sort_name in sort_options %}<option value="{{ value }}"{% if value == selected_sort %} selected{% endif %}>{{ sort_name }}</option>{% endfor %}
         </select>
       </label>
-      <div class="seg" role="group" aria-label="Layout" x-data="{ layout: document.documentElement.dataset.discoverLayout || 'grid', set(value) { this.layout = value; document.documentElement.dataset.discoverLayout = value; try { localStorage.setItem('spool.discoverLayout', value); } catch (e) {} window.dispatchEvent(new Event('resize')); } }">
+      <div class="seg discover-layout" role="group" aria-label="Layout" x-data="{ layout: document.documentElement.dataset.discoverLayout || 'grid', set(value) { this.layout = value; document.documentElement.dataset.discoverLayout = value; try { localStorage.setItem('spool.discoverLayout', value); } catch (e) {} window.dispatchEvent(new Event('resize')); } }">
         <button type="button" class="seg-item !h-9" :aria-pressed="(layout === 'grid').toString()" aria-label="Grid" @click="set('grid')">{% icon "layout-grid" "w-4 h-4" %}</button>
         <button type="button" class="seg-item !h-9" :aria-pressed="(layout === 'list').toString()" aria-label="List" @click="set('list')">{% icon "list" "w-4 h-4" %}</button>
       </div>
@@ -386,6 +425,68 @@
     {% include "tracker/partials/discover_grid.html" %}
   {% endif %}
   </div>
+  {% if not is_collections %}
+  <script>
+    // 0.217.0, phones and tablets (phone-prompt.md version 2). The grid is
+    // always full rows (three on a phone, as many as fit on a tablet) while
+    // there is more to load: the tiles of a short last row wait (.dg-rest)
+    // and show with the next page. Going to a title
+    // and coming back lands in the same place: the number of pages loaded
+    // and the scroll position are kept in this page's history entry, the
+    // grid then asks for all of them at once (?upto=) and the page scrolls
+    // back. Computers keep the pages and the browser's own behaviour.
+    (function () {
+      var PHONE = window.matchMedia("(max-width: 63.99rem)");
+      var KEY = "spoolDiscover";
+      var panel = document.currentScript && document.currentScript.previousElementSibling;
+      if (!panel || !PHONE.matches) return;
+      var saved = history.state && history.state[KEY];
+      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+      var pagesLoaded = function () {
+        var m = document.getElementById("discover-more");
+        return m ? Number(m.dataset.page) || 1 : 1;
+      };
+      var rows = function () {
+        var grid = document.getElementById("discover-grid");
+        if (!grid) return;
+        var tiles = Array.prototype.filter.call(grid.children, function (el) { return el.nodeType === 1; });
+        tiles.forEach(function (t) { t.classList.remove("dg-rest"); });
+        if (!PHONE.matches || !document.querySelector("#discover-more button")) return;
+        var cols = getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length || 3;
+        for (var k = tiles.length - (tiles.length % cols); k < tiles.length; k++) tiles[k].classList.add("dg-rest");
+      };
+      // Turning a tablet changes how many fit in a row.
+      var resized = 0;
+      window.addEventListener("resize", function () {
+        cancelAnimationFrame(resized);
+        resized = requestAnimationFrame(rows);
+      });
+      var remember = function () {
+        if (!PHONE.matches || !document.getElementById("discover-grid")) return;
+        var state = Object.assign({}, history.state || {});
+        state[KEY] = { pages: pagesLoaded(), y: window.scrollY };
+        try { history.replaceState(state, ""); } catch (e) { /* too large */ }
+      };
+      document.addEventListener("htmx:configRequest", function (e) {
+        var path = e.detail.path || "";
+        if (!saved || saved.pages < 2 || path.indexOf("_part=grid") < 0 || /[?&]page=/.test(path)) return;
+        e.detail.parameters.upto = saved.pages;
+      });
+      document.addEventListener("htmx:afterSettle", function () {
+        if (!document.getElementById("discover-grid")) return;
+        rows();
+        if (saved) {
+          var y = saved.y;
+          saved = null;
+          requestAnimationFrame(function () { window.scrollTo(0, y); });
+        }
+      });
+      panel.addEventListener("click", function (e) { if (e.target.closest("a[href]")) remember(); });
+      window.addEventListener("pagehide", remember);
+      PHONE.addEventListener("change", rows);
+    })();
+  </script>
+  {% endif %}
   {% if not is_collections %}
     {# Under 90 minutes / Continue watching / Airing next (mockups 04-06). #}
     {% url 'discover_shelf' type_key as shelf_url %}

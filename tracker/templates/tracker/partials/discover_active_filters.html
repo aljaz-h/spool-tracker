@@ -17,7 +17,7 @@
 {% endcomment %}
 {% if not is_collections %}
 <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 -mt-1 mb-6">
-{% if selected_genres or selected_providers or selected_decades or selected_runtime_bucket or request.GET.rating_from or request.GET.rating_to or selected_language or selected_certification or selected_status or selected_availability or selected_origin_country %}
+{% if selected_genres or selected_providers or selected_decades or selected_runtime_bucket or rating_set or selected_language or selected_certification or selected_status or selected_availability or selected_origin_country %}
 <div class="flex flex-wrap items-center gap-2" x-data="{
   disable(name) {
     const form = document.getElementById('discover-filters-form');
@@ -45,7 +45,7 @@
   {% for bucket_key, bucket_label, bucket_from, bucket_to in runtime_buckets %}{% if bucket_key == selected_runtime_bucket %}
     <button type="button" class="filter-chip" @click="remove('runtime_bucket')">Runtime: {{ bucket_label }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}{% endfor %}
-  {% if request.GET.rating_from or request.GET.rating_to %}
+  {% if rating_set %}
     <button type="button" class="filter-chip" @click="disable('rating_to'); remove('rating_from')">Rating {{ request.GET.rating_from|default:"0" }}–{{ request.GET.rating_to|default:"10" }} {% icon "x" "ico-sm w-3.5 h-3.5" %}</button>
   {% endif %}
   {% for code, name in languages %}{% if selected_language == code %}

@@ -19,6 +19,12 @@
       x-data="{
         i: 0, n: {{ heroes|length }}, timer: null, hover: false, focus: false,
         go(k) { this.i = k; this.prime(k); this.prime((k + 1) % this.n); },
+        // 0.217.0, phones: Continue watching leaves out the show the hero is on now (app.css .cw-in-hero).
+        mark() {
+          const slide = this.$root.querySelectorAll('.dash-hero-slide')[this.i];
+          const id = slide ? 'watch-progress-card-' + slide.dataset.title : '';
+          document.querySelectorAll('#dash-top .dash-continue .cw-card').forEach((c) => c.classList.toggle('cw-in-hero', c.id === id));
+        },
         resume() { if (!this.hover && !this.focus) this.restart(); },
         prime(k) {
           const img = this.$root.querySelectorAll('.dash-hero-art img')[k];
@@ -34,12 +40,13 @@
           this.timer = setInterval(() => { this.i = (this.i + 1) % this.n; this.prime((this.i + 1) % this.n); }, 8000);
         },
       }"
+      x-effect="i; mark()"
       x-init="restart(); $nextTick(() => { const first = $root.querySelector('.dash-hero-art img'); if (first && !first.complete) first.addEventListener('load', () => prime(1), { once: true }); else prime(1); })"
       @mouseenter="hover = true; clearInterval(timer)" @mouseleave="hover = false; resume()"
       @focusin="focus = true; clearInterval(timer)" @focusout="focus = $root.contains($event.relatedTarget); resume()"
     >
       {% for hero in heroes %}{% with title=hero.title item=hero.item %}
-        <div class="dash-hero-slide" role="group" aria-roledescription="slide" aria-label="{{ forloop.counter }} of {{ heroes|length }}"
+        <div class="dash-hero-slide" data-title="{{ title.pk }}" role="group" aria-roledescription="slide" aria-label="{{ forloop.counter }} of {{ heroes|length }}"
           {% if forloop.first %}data-active{% else %}inert{% endif %}
           :data-active="i === {{ forloop.counter0 }} ? '' : null" :inert="i !== {{ forloop.counter0 }}">
           <div class="dash-hero-art">{% if forloop.first %}{% hero_img hero.art %}{% else %}<img alt="" data-src="{{ hero.art|hero_src }}" data-srcset="{{ hero.art|hero_srcset }}" sizes="{% hero_sizes %}">{% endif %}</div>
@@ -113,8 +120,13 @@
     <section aria-label="Continue watching"{% if not hero %} class="dash-tile"{% endif %}>
       {% if not hero %}<div class="dash-tile-head"><h2 class="dash-tile-title">Continue watching<span class="dash-tile-count">{{ row_items|length }}</span></h2></div>{% endif %}
       <div class="dash-continue">
-        {% for item in row_items %}
-          {% include "tracker/partials/poster_card.html" with title=item.title progress=item width_class="min-w-0" eager=forloop.counter|in_list:"1,2,3,4,5" %}
+        {# The first slide's show is in the row too, but only for phones: there the row leaves out the show the hero is on now, which changes as it turns (mark() above). Computers never show it (.cw-hero-first), as before. #}
+        {% for item in continue_watching %}
+          {% if hero and item is hero.item %}
+            {% include "tracker/partials/poster_card.html" with title=item.title progress=item width_class="min-w-0 cw-hero-first cw-in-hero" %}
+          {% else %}
+            {% include "tracker/partials/poster_card.html" with title=item.title progress=item width_class="min-w-0" eager=forloop.counter|in_list:"1,2,3,4,5,6" %}
+          {% endif %}
         {% endfor %}
       </div>
     </section>

@@ -3045,7 +3045,7 @@ FEED_SHOW = {
 }
 
 
-def activity_days(profile_id=None, kinds=None):
+def activity_days(profile_id=None, kinds=None, viewer=None):
     """Every local day with something in the household feed, newest first - what
     the Activity page pages over, so a busy day never pushes older days out (Q3).
     profile_id: only that member's days."""
@@ -3067,12 +3067,12 @@ def activity_days(profile_id=None, kinds=None):
     if kinds is None or "added_to_list" in kinds:
         days |= set(adds.annotate(d=TruncDate("added_at", tzinfo=tz)).values_list("d", flat=True).distinct().order_by())
     if kinds is None or kinds & {"badge_tier", "level_up"}:
-        days |= {timezone.localtime(i["timestamp"], tz).date() for i in badges.feed_items(limit=500, profile_id=profile_id)}
+        days |= {timezone.localtime(i["timestamp"], tz).date() for i in badges.feed_items(limit=500, profile_id=profile_id, viewer=viewer)}
     days.discard(None)
     return sorted(days, reverse=True)
 
 
-def activity_feed(limit=30, profile_id=None, since=None, until=None, kinds=None):
+def activity_feed(limit=30, profile_id=None, since=None, until=None, kinds=None, viewer=None):
     """What your household has been watching — merges two real, directly-
     derivable action types (watched/rated, added-to-list) across every
     profile. Only meaningful with >1 profile, which is exactly when the
@@ -3081,11 +3081,11 @@ def activity_feed(limit=30, profile_id=None, since=None, until=None, kinds=None)
     not just muted, actually absent from the merged feed. Every episode
     watch/rate (grouped or standalone) carries completed_season/
     completed_series - see episode_totals_for_group's own docstring."""
-    items, _capped = _feed_raw_items(limit, profile_id, since, until, kinds)
+    items, _capped = _feed_raw_items(limit, profile_id, since, until, kinds, viewer=viewer)
     return _finish_feed(items, limit)
 
 
-def _feed_raw_items(limit, profile_id=None, since=None, until=None, kinds=None):
+def _feed_raw_items(limit, profile_id=None, since=None, until=None, kinds=None, viewer=None):
     """activity_feed's rows before grouping, newest first, and whether any
     source returned `limit` rows (so older ones may have been cut)."""
     items = []
@@ -3148,7 +3148,7 @@ def _feed_raw_items(limit, profile_id=None, since=None, until=None, kinds=None):
     from . import badges  # local: badges imports this module
 
     if kinds is None or kinds & {"badge_tier", "level_up"}:
-        badge_items = badges.feed_items(limit, profile_id=profile_id, since=since, until=until)
+        badge_items = badges.feed_items(limit, profile_id=profile_id, since=since, until=until, viewer=viewer)
         capped = capped or len(badge_items) >= limit
         items.extend(badge_items)
     capped = capped or n_events >= limit or n_adds >= limit
@@ -3176,7 +3176,7 @@ def _finish_feed(items, limit):
     return grouped
 
 
-def activity_feed_for_days(days, day_start, limit_per_day, profile_id=None, kinds=None):
+def activity_feed_for_days(days, day_start, limit_per_day, profile_id=None, kinds=None, viewer=None):
     """The Household page's feed for a page of days (newest first): one fetch
     for the whole window, split by local day, each day cut to limit_per_day
     and grouped on its own - the same result as activity_feed() per day, with
@@ -3187,13 +3187,13 @@ def activity_feed_for_days(days, day_start, limit_per_day, profile_id=None, kind
     if not days:
         return []
     since, until = day_start(min(days)), day_start(max(days) + timedelta(days=1))
-    items, capped = _feed_raw_items(limit_per_day * len(days), profile_id, since, until, kinds)
+    items, capped = _feed_raw_items(limit_per_day * len(days), profile_id, since, until, kinds, viewer=viewer)
     feed = []
     if capped:
         for day in days:
             feed.extend(activity_feed(
                 limit=limit_per_day, profile_id=profile_id,
-                since=day_start(day), until=day_start(day + timedelta(days=1)), kinds=kinds,
+                since=day_start(day), until=day_start(day + timedelta(days=1)), kinds=kinds, viewer=viewer,
             ))
         return feed
     by_day = {}

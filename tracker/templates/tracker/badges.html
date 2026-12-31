@@ -21,9 +21,6 @@
 </div>
 {% endif %}
 
-{% if hidden %}
-  {% ui_empty_state hidden_title "They turned badges off in Settings, so their level and tiers aren't shown." icon="lock" size="page" %}
-{% else %}
   {% if notices %}
     <div class="bdg-notice" role="status" x-data="{ open: true }" x-show="open">
       <div class="min-w-0 flex-1">{% for notice in notices %}<p>{{ notice }}</p>{% endfor %}</div>
@@ -66,5 +63,4 @@
       {% include "tracker/badges/panel.html" %}
     </div>
   </div>
-{% endif %}
 {% endblock %}

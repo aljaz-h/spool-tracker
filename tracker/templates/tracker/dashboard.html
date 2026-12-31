@@ -63,7 +63,7 @@
     {% include "tracker/partials/dashboard_monthly_stats.html" %}
     {# Because you finished X, or Recommended for you when there is nothing (TMDB, loads late). #}
     {% url 'dashboard_because' as because_url %}
-    {% include "tracker/partials/lazy_block.html" with url=because_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Because you finished" label="recommendations" %}
+    {% include "tracker/partials/lazy_block.html" with url=because_url trigger="intersect once" wrapper_class="dash-tile dash-wide dash-desk-only" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Because you finished" label="recommendations" %}
     {% include "tracker/partials/dashboard_recommendations.html" %}
     {% if has_household %}
       {% url 'dashboard_social_activity' as social_activity_url %}
@@ -75,8 +75,10 @@
     {% url 'dashboard_recently_watched' as recently_watched_url %}
     {% include "tracker/partials/lazy_block.html" with url=recently_watched_url trigger="intersect once" wrapper_class="dash-tile dash-wide" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Recently watched" label="your recently watched" %}
     {% url 'dashboard_on_this_day' as on_this_day_url %}
-    {% include "tracker/partials/lazy_block.html" with url=on_this_day_url trigger="intersect once" wrapper_class="dash-tile dash-narrow" side="start" skeleton="tracker/partials/skeleton_tile_list.html" heading="On this day" label="On this day" %}
-    {% include "tracker/partials/dashboard_featured_lists.html" %}
+    {% include "tracker/partials/lazy_block.html" with url=on_this_day_url trigger="intersect once" wrapper_class="dash-tile dash-narrow dash-desk-only" side="start" skeleton="tracker/partials/skeleton_tile_list.html" heading="On this day" label="On this day" %}
+    {# 0.217.0: Because you finished, On this day and Featured lists are left out on phones (.dash-desk-only is display: none there, so the block never comes into view and never loads). #}
+    {% url 'dashboard_featured_lists' as featured_lists_url %}
+    {% include "tracker/partials/lazy_block.html" with url=featured_lists_url trigger="intersect once" wrapper_class="dash-tile dash-desk-only" skeleton="tracker/partials/skeleton_tile_posters.html" heading="Featured lists" label="featured lists" %}
   </div>
   <script>
     // Home tiles (mockup 01): every row is a narrow tile and a wide one, in

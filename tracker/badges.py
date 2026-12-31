@@ -33,7 +33,7 @@ from functools import cached_property
 from django.conf import settings
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -1203,6 +1203,17 @@ def visible_to(viewer, target):
     return viewer.pk == target.pk or (target.show_badges and target.share_activity)
 
 
+def visible_q(viewer, field="profile"):
+    """visible_to as a query filter on `field` (a Profile foreign key, or ""
+    for Profile itself): the profiles whose badge data `viewer` may see.
+    With no viewer, only those who show their badges and share activity."""
+    prefix = f"{field}__" if field else ""
+    q = Q(**{f"{prefix}show_badges": True, f"{prefix}share_activity": True})
+    if viewer is not None:
+        q |= Q(**{field or "pk": viewer.pk})
+    return q
+
+
 def mark_stale(profile_id):
     """Cheap: flag a profile for a rebuild on the next page that needs one."""
     Profile.objects.filter(pk=profile_id, badges_stale=False).update(badges_stale=True)
@@ -1583,7 +1594,7 @@ def profile_cards(profile, now=None):
     }
 
 
-def badge_detail(profile, key):
+def badge_detail(profile, key, viewer=None):
     """The detail popup's data for one badge: its tier ladder, the profile's
     progress and who else in the household has reached which tier. A hidden
     badge not earned yet answers masked however it is asked for (its token or
@@ -1621,7 +1632,7 @@ def badge_detail(profile, key):
     if not card["masked"]:
         for pk, tier in ProfileBadgeTier.objects.filter(badge_key=key).values_list("profile_id", "tier"):
             by_profile[pk] = max(by_profile[pk], tier)
-        for other in Profile.objects.filter(pk__in=by_profile, show_badges=True, share_activity=True).order_by("display_name"):
+        for other in Profile.objects.filter(visible_q(viewer or profile, ""), pk__in=by_profile).order_by("display_name"):
             members.append({"profile": other, "tier": by_profile[other.pk],
                             "tier_name": tier_name(badge, by_profile[other.pk])})
         members.sort(key=lambda m: (-m["tier"], m["profile"].display_name.lower()))
@@ -1765,22 +1776,20 @@ def popup_context(viewer, target):
     }
 
 
-def feed_items(limit=30, profile_id=None, since=None, until=None):
+def feed_items(limit=30, profile_id=None, since=None, until=None, viewer=None):
     """Activity-feed entries for tier unlocks and level-ups, for profiles that
     opted in (Settings → Badges: post to the feed) and share their activity.
     Silent first-rebuild tiers (earned_at NULL) never appear. profile_id /
     since / until narrow it in the query (the Activity page's member and day).
-    A level-up keeps the rank name it had when it was reached."""
+    A level-up keeps the rank name it had when it was reached. Who may see
+    whose: visible_to (the viewer's own always show)."""
     items = []
     tiers = ProfileBadgeTier.objects.filter(
+        visible_q(viewer),
         profile__badges_to_feed=True,
-        profile__show_badges=True,
-        profile__share_activity=True,
         earned_at__isnull=False,
     )
-    levels = ProfileLevelUp.objects.filter(
-        profile__badges_to_feed=True, profile__show_badges=True, profile__share_activity=True
-    )
+    levels = ProfileLevelUp.objects.filter(visible_q(viewer), profile__badges_to_feed=True)
     if profile_id is not None:
         tiers, levels = tiers.filter(profile_id=profile_id), levels.filter(profile_id=profile_id)
     if since is not None:
