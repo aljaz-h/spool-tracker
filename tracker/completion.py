@@ -533,7 +533,7 @@ def sync_show_completion(profile, title, ensure_watching=False):
         )
     elif watched_episode_count:
         WatchProgress.objects.filter(profile=profile, title=title, status=WatchProgress.Status.COMPLETED).update(
-            status=WatchProgress.Status.WATCHING
+            status=WatchProgress.Status.WATCHING, status_changed_at=timezone.now()
         )
         if ensure_watching:
             _ensure_watching(profile, title, details)

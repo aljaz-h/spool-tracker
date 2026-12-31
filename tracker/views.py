@@ -3968,7 +3968,7 @@ def title_resume_watching(request, pk):
         raise Http404
     WatchProgress.objects.filter(
         profile=profile, title=title, status__in=[WatchProgress.Status.DROPPED, WatchProgress.Status.ON_HOLD]
-    ).update(status=WatchProgress.Status.WATCHING, last_activity_at=timezone.now())
+    ).update(status=WatchProgress.Status.WATCHING, last_activity_at=timezone.now(), status_changed_at=timezone.now())
     if request.headers.get("HX-Request"):
         # 0.208.2: Drop and Resume live in the hero's status button; its label and menu follow.
         return HttpResponse(

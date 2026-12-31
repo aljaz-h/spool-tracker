@@ -96,6 +96,7 @@ OPTIONS = (
     ("ratings", "Send ratings", "Your ratings of movies, shows and seasons (the same 1 to 10 scale). WeTrakr replaces a rating it already has."),
     ("watchlist", "Send Watchlist", "Unwatched Watchlist titles, as WeTrakr's planning list. A title already on another WeTrakr list moves to planning."),
     ("lists", "Send lists", "Your own lists, as private lists with the same name."),
+    ("statuses", "Send show statuses", "On hold and Dropped, and picking a show up again. If it changed on both sides, the newest change wins. Watches are never added or removed by a status."),
 )
 OPTION_KEYS = tuple(key for key, _label, _help in OPTIONS)
 
@@ -331,7 +332,11 @@ def preview(profile, options=frozenset()):
     plan = build_plan(profile, options)
     records = PushRecord.objects.filter(profile=profile, provider=PROVIDER)
     counts = plan.counts()
-    extras = {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0}
+    extras = {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0, "statuses": 0}
+    if "statuses" in options:
+        from . import wetrakr_statuses
+
+        extras["statuses"] = wetrakr_statuses.pending_sends(profile)
     if "ratings" in options:
         extras["ratings"] = len(_pending_ratings(profile))
     if "watchlist" in options:
@@ -342,7 +347,7 @@ def preview(profile, options=frozenset()):
         extras["list_items"] = sum(len(items) for _list, items in pending_lists)
     to_send = (
         len(plan.movies) + plan.episode_count + plan.rewatch_count
-        + extras["ratings"] + extras["watchlist"] + extras["list_items"]
+        + extras["ratings"] + extras["watchlist"] + extras["list_items"] + extras["statuses"]
     )
     return {
         **counts,
@@ -795,6 +800,7 @@ def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(),
     totals = {
         "sent": 0, "already": 0, "not_found": 0, "errors": 0, "skipped": 0, "uncertain": 0,
         "requests": 0, "labels": [], "extras": {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0},
+        "show_titles": set(),  # shows whose episodes were sent (SPL-66 sends their status again)
     }
 
     if plan.unresolved:
@@ -840,6 +846,7 @@ def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(),
             return totals
         add(apply_show_response(profile, groups, response))
         totals["labels"] += [label(events[0]) for _g, events in groups]
+        totals["show_titles"].update(e.title_id for _g, events in groups for e in events)
 
     # Rewatches: after every first watch, in requests of their own.
     if plan.rewatch_movies or plan.rewatch_shows:
@@ -890,6 +897,7 @@ def _send_rewatches(profile, plan, send, add, totals):
             return False
         add(counts)
         totals["labels"] += [label(events[0]) + " (rewatch)" for _g, events in groups]
+        totals["show_titles"].update(e.title_id for _g, events in groups for e in events)
     return True
 
 

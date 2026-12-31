@@ -215,6 +215,26 @@ found listed. Nothing is added until you press **Bring these in**. The rules:
 - With *Both ways*, nothing loops: what came from WeTrakr is marked as
   already sent, so the daily send never sends it back.
 
+**Show statuses with WeTrakr.** A show's *On hold* and *Dropped* (and picking
+it up again) can follow WeTrakr, both off by default and per person: **Get
+show statuses** on the Get page (with a preview first, like the rest of that
+page) and **Send show statuses** in the send options. Each works in its own
+direction, so with *Both ways* and both switched on a status changed on either
+side shows up on the other after the next sync. The rules:
+
+- If it changed on both sides since the last sync, the newest change wins.
+  A Spool status set before this version has no date, so Spool's stays.
+- A status never adds or removes a watch. A show Spool counts as finished is
+  never changed by a status, a show WeTrakr has that Spool doesn't is left
+  out, and a show whose progress you removed in Spool is not brought back.
+- WeTrakr's own watching, waiting and watched all count as "watching" here,
+  so a caught-up show isn't sent back and forth.
+- WeTrakr calls On hold `hold` when Spool sends it, and still answers
+  `paused`. Episodes Spool sends for a show that is On hold or Dropped move it
+  to watching on WeTrakr, so Spool sends its status again right after.
+- WeTrakr's two status lists are only read when they changed there or Spool
+  has a change to send: on a quiet day this adds no request.
+
 **How Spool keeps WeTrakr requests low.** A routine sync first asks WeTrakr
 what changed since the last one (one request). On a day with no new watches
 that is all it does. When something changed, it reads WeTrakr's change

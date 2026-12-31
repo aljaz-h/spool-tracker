@@ -59,6 +59,9 @@ OPTIONS = (
      "WeTrakr's planning list into your Watchlist. Titles you have already watched are left out."),
     ("lists", "Get lists",
      "Your WeTrakr lists, as private Spool lists with the same names. Titles are only added."),
+    ("statuses", "Get show statuses",
+     ("On hold and Dropped, and picking a show up again. This one changes a show's status in Spool; "
+      "if it changed on both sides, the newest change wins. Watches and finished shows are never changed.")),
 )
 OPTION_KEYS = tuple(key for key, _label, _help in OPTIONS)
 _KIND_TYPE = {"movie": MediaType.MOVIE, "show": MediaType.TV}
@@ -160,6 +163,10 @@ def fetch(get, options, since=None):
                 entry["locked"] = True
             lists.append(entry)
         out["lists"] = lists
+    if "statuses" in options:
+        from . import wetrakr_statuses
+
+        out["statuses"] = wetrakr_statuses.read_remote(get)
     return out
 
 
@@ -343,6 +350,16 @@ def classify(profile, data):
                     not_found.append(f"{_label(entry)} ({remote['name']})")
             rows.append(row)
         preview["lists"] = {"lists": rows, "not_found_titles": not_found[:NOT_FOUND_SHOWN]}
+    if "statuses" in data:
+        from . import wetrakr_statuses
+
+        result = wetrakr_statuses.plan(profile, data["statuses"])
+        preview["statuses"] = {
+            "new": len(result["to_spool"]),
+            "samples": [wetrakr_statuses.label(item) for item in result["to_spool"][:8]],
+            "spool_newer": len(result["to_wetrakr"]),
+            "unknown": len(result["unknown"]),
+        }
     return preview
 
 
@@ -353,7 +370,7 @@ def apply(profile, data, labels_out=None):
     from .watchlists import ensure_watchlist
 
     matcher = _Matcher()
-    added = {"ratings": 0, "watchlist": 0, "list_items": 0, "lists_made": 0}
+    added = {"ratings": 0, "watchlist": 0, "list_items": 0, "lists_made": 0, "statuses": 0}
     not_found = []
 
     def note(text):
@@ -430,6 +447,16 @@ def apply(profile, data, labels_out=None):
                 added["list_items"] += 1
                 note(f"{title.name} ({spool_list.name})")
 
+    if "statuses" in data:
+        from . import wetrakr_statuses
+
+        result = wetrakr_statuses.plan(profile, data["statuses"])
+        wetrakr_statuses.record_agreed(profile, result["agree"])
+        changed = wetrakr_statuses.apply_to_spool(profile, result["to_spool"])
+        added["statuses"] = len(changed)
+        if labels_out is not None:
+            labels_out.extend(changed)
+
     return {**added, "not_found": not_found[:NOT_FOUND_SHOWN], "at": timezone.now().isoformat()}
 
 
@@ -439,11 +466,12 @@ def has_anything(preview):
         (preview.get("ratings") or {}).get("new")
         or (preview.get("watchlist") or {}).get("new")
         or any(row.get("new") for row in (preview.get("lists") or {}).get("lists", []))
+        or (preview.get("statuses") or {}).get("new")
     )
 
 
 def entry_count(data):
-    return len(data.get("ratings", [])) + len(data.get("watchlist", [])) + sum(
+    return len(data.get("ratings", [])) + len(data.get("watchlist", [])) + len(data.get("statuses", [])) + sum(
         len(r["items"]) for r in data.get("lists", [])
     )
 

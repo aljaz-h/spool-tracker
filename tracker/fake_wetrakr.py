@@ -104,7 +104,17 @@ class FakeWeTrakr:
             ("GET", "/sync/tracking/planning/{target}"): FakeWeTrakr._planning_page,
             ("GET", "/sync/lists"): FakeWeTrakr._lists,
             ("GET", "/sync/lists/{id}/items"): FakeWeTrakr._list_items,
+            ("POST", "/sync/tracking"): FakeWeTrakr._post_tracking,
         }
+        # SPL-66: the show status lists. hold is the list's new name; paused
+        # still works and is what the answers say.
+        for name in ("watching", "hold", "paused", "dropped"):
+            self._builtin[("GET", f"/sync/tracking/{name}/{{target}}")] = (
+                lambda fake, user, query, body, name=name: fake._status_page(user, query, name)
+            )
+        self.show_status = {}  # user -> {show_id: {"status", "tracked_at"}}
+        self.known_shows = {}  # show_id -> media
+        self.tracking_posts = []  # (user, body) of every POST /sync/tracking
         self.ratings = {}  # user -> [rating]
         self.planning = {}  # user -> [media]
         self.lists = {}  # user -> [{"id", "name", "locked", "items", "changed_at"}]
@@ -164,7 +174,110 @@ class FakeWeTrakr:
         self.plays.setdefault(user, []).append(play)
         self._touch(user, "episodes", "last_tracking_watched_at", now)
         self._log(user, play, "added", now)
+        self.known_shows.setdefault(show_id, self._media("show", show_id, show_title, tmdb, first_air_date))
+        # A watched episode puts its show in watching, also from hold, dropped or planning.
+        self._set_status(user, show_id, "watching", now)
         return play["play_id"]
+
+    # ---- show statuses (SPL-66) ---------------------------------------------
+
+    def set_show_status(self, user="tester", show_id=None, title="A Show", tmdb=None, status="hold"):
+        """A status given on WeTrakr (watching, hold, dropped, planning, or
+        None to clear it). Returns the show id."""
+        show_id = show_id or self._new_id()
+        self.known_shows.setdefault(show_id, self._media("show", show_id, title, tmdb))
+        self._set_status(user, show_id, status, self.clock())
+        return show_id
+
+    def status_of(self, user, show_id):
+        return (self.show_status.get(user, {}).get(show_id) or {}).get("status")
+
+    def _set_status(self, user, show_id, status, now):
+        status = "hold" if status == "paused" else status
+        rows = self.show_status.setdefault(user, {})
+        old = (rows.get(show_id) or {}).get("status")
+        if old == status:
+            return False
+        if status:
+            rows[show_id] = {"status": status, "tracked_at": now}
+        else:
+            rows.pop(show_id, None)
+        if old:
+            self._touch(user, "shows", "last_tracking_removed_at", now)
+        if status:
+            self._touch(user, "shows", f"last_tracking_{status}_at", now)
+            if status == "hold":
+                self._touch(user, "shows", "last_tracking_paused_at", now)
+        return True
+
+    def _find_show(self, item):
+        if item.get("id") in self.known_shows:
+            return item["id"]
+        tmdb = (item.get("ids") or {}).get("tmdb")
+        for show_id, media in self.known_shows.items():
+            if tmdb and str(media["ids"].get("tmdb")) == str(tmdb):
+                return show_id
+        return None
+
+    def _status_page(self, user, query, name):
+        if query.get("target") != "shows":
+            return 200, [], {"X-Pagination-Page-Count": "1"}
+        want = "hold" if name == "paused" else name
+        rows = []
+        for show_id, row in self.show_status.get(user, {}).items():
+            if row["status"] == want:
+                media = self.known_shows[show_id]
+                rows.append({"obj": {**media, "status": "paused" if want == "hold" else want,
+                                     "tracked_at": _iso(row["tracked_at"])}, "changed_at": row["tracked_at"]})
+        chunk, headers = self._paged(rows, query)
+        return 200, [r["obj"] for r in chunk], headers
+
+    def _post_tracking(self, user, query, body):
+        """Watched movies, watched episodes nested in their show (each a play;
+        a show not seen before is taken as in WeTrakr's catalog), and show
+        statuses (watching, hold or paused, dropped, planning). Anything else
+        comes back in errored."""
+        self.tracking_posts.append((user, body))
+        now = self.clock()
+        added, existing, not_found, errored = {}, {}, [], []
+        for item in body.get("movies") or []:
+            if item.get("status") == "watched":
+                ids = item.get("ids") or {}
+                self.add_movie_play(user, movie_id=item.get("id"), title=f"Movie {item.get('id') or ids.get('tmdb')}",
+                                    tmdb=ids.get("tmdb"), watched_at=item.get("tracked_at"))
+                added["movies"] = added.get("movies", 0) + 1
+        for item in body.get("shows") or []:
+            status = item.get("status")
+            if status == "watched" and item.get("seasons"):
+                show_id = self._find_show(item)
+                if show_id is None:
+                    show_id = item.get("id") or self._new_id()
+                    tmdb = (item.get("ids") or {}).get("tmdb")
+                    self.known_shows[show_id] = self._media("show", show_id, f"Show {show_id}", tmdb)
+                media = self.known_shows[show_id]
+                for season in item["seasons"]:
+                    for episode in season.get("episodes") or []:
+                        self.add_episode_play(user, show_id=show_id, show_title=media["title"],
+                                              tmdb=media["ids"].get("tmdb"), season=season["number"],
+                                              number=episode["number"], watched_at=episode.get("tracked_at"))
+                        added["episodes"] = added.get("episodes", 0) + 1
+                continue
+            if status not in ("watching", "hold", "paused", "dropped", "planning") or item.get("seasons"):
+                errored.append({**item, "message": "not handled by the fake"})
+                continue
+            show_id = self._find_show(item)
+            if show_id is None:
+                not_found.append(item)
+                continue
+            key = "hold" if status == "paused" else status
+            if self._set_status(user, show_id, key, now):
+                added[key] = added.get(key, 0) + 1
+            else:
+                existing[key] = existing.get(key, 0) + 1
+        answer = {"added": added, "existing": existing, "notFound": {"shows": not_found}}
+        if errored:
+            answer["errored"] = {"shows": errored}
+        return 200, answer
 
     @staticmethod
     def _media(kind, title_id, title, tmdb=None, date=None):

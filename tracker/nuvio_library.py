@@ -91,7 +91,7 @@ def import_library(connection, items, labels_out=None, new_progress=frozenset())
                         labels_out.append(f"{title.name} (Watchlist)")
         elif has_status and title.id in new_progress:
             if WatchProgress.objects.filter(profile=profile, title=title).exclude(status=STATUSES[status]).update(
-                status=STATUSES[status]
+                status=STATUSES[status], status_changed_at=timezone.now()
             ):
                 added += 1
                 if labels_out is not None:

@@ -43,6 +43,13 @@
           {% endfor %}
         </div>
       {% endif %}
+      {% if preview.statuses %}
+        <div>
+          <div class="font-semibold text-base-content">Show statuses</div>
+          <div class="text-ink-dim">{{ preview.statuses.new }} show{{ preview.statuses.new|pluralize }} would change in Spool{% if preview.statuses.spool_newer %}, {{ preview.statuses.spool_newer }} set in Spool stay{{ preview.statuses.spool_newer|pluralize:"s," }} as {{ preview.statuses.spool_newer|pluralize:"it is,they are" }}{% endif %}{% if preview.statuses.unknown %}, {{ preview.statuses.unknown }} not in Spool (left out){% endif %}.</div>
+          {% if preview.statuses.samples %}<ul class="mt-1 text-ink-dim">{% for line in preview.statuses.samples %}<li class="truncate">{{ line }}</li>{% endfor %}</ul>{% endif %}
+        </div>
+      {% endif %}
       {% with nf_r=preview.ratings.not_found_titles nf_w=preview.watchlist.not_found_titles nf_l=preview.lists.not_found_titles %}
         {% if nf_r or nf_w or nf_l %}
           <details>
@@ -72,7 +79,7 @@
   {% else %}
     {% if check.status == "paused" %}<p class="text-[13px] text-warning mt-5">WeTrakr's daily request limit was reached. Check again tomorrow.</p>
     {% elif check.status == "error" %}<p class="text-[13px] text-warning mt-5">WeTrakr could not be read just now. Try again in a moment.</p>
-    {% elif check.status == "applied" %}<p class="text-[13px] text-ink-dim mt-5">Done{% if result.at %}: {{ result.ratings }} rating{{ result.ratings|pluralize }}, {{ result.watchlist }} Watchlist title{{ result.watchlist|pluralize }} and {{ result.list_items }} list item{{ result.list_items|pluralize }} added{% endif %}.{% if keep %} New ones follow on every sync.{% endif %}</p>
+    {% elif check.status == "applied" %}<p class="text-[13px] text-ink-dim mt-5">Done{% if result.at %}: {{ result.ratings }} rating{{ result.ratings|pluralize }}, {{ result.watchlist }} Watchlist title{{ result.watchlist|pluralize }} and {{ result.list_items }} list item{{ result.list_items|pluralize }} added{% if result.statuses %}, {{ result.statuses }} show status{{ result.statuses|pluralize:"es" }} changed{% endif %}{% endif %}.{% if keep %} New ones follow on every sync.{% endif %}</p>
       {% if result.not_found %}
         <details class="mt-2 text-[13px]"><summary class="cursor-pointer text-ink-dim">Titles that weren't found</summary>
           <ul class="mt-1 text-ink-dim">{% for name in result.not_found %}<li class="truncate">{{ name }}</li>{% endfor %}</ul>

@@ -143,7 +143,7 @@
     <div class="s-row">
       <div class="s-row-text">
         <div class="s-row-title">Get ratings, Watchlist and lists</div>
-        <p class="s-row-help">{% if account.wetrakr_pull_confirmed %}On{% if account.wetrakr_pull_keep %}, kept in sync{% else %}, once{% endif %}. Only adds; nothing set in Spool is changed.{% else %}Off. Bring more than watch history over from WeTrakr; you see what would come in first.{% endif %}</p>
+        <p class="s-row-help">{% if account.wetrakr_pull_confirmed %}On{% if account.wetrakr_pull_keep %}, kept in sync{% else %}, once{% endif %}.{% if "statuses" in account.wetrakr_pull_confirmed %} Show statuses follow WeTrakr's newest change; everything else only adds.{% else %} Only adds; nothing set in Spool is changed.{% endif %}{% else %}Off. Bring more than watch history over from WeTrakr; you see what would come in first.{% endif %}</p>
       </div>
       <div class="s-row-control"><a href="{% url 'wetrakr_pull' %}" class="s-btn">{% if account.wetrakr_pull_options %}Open{% else %}Choose{% endif %}</a></div>
     </div>

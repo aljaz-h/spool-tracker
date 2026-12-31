@@ -202,7 +202,7 @@ def _watched(profile, media_type, ids):
     nuvio.upsert_history_items(profile, [item])
     if episode is None:
         WatchProgress.objects.filter(profile=profile, title=title, status=WatchProgress.Status.WATCHING).update(
-            status=WatchProgress.Status.COMPLETED
+            status=WatchProgress.Status.COMPLETED, status_changed_at=timezone.now()
         )
     else:
         completion.sync_show_completion(profile, title, ensure_watching=True)

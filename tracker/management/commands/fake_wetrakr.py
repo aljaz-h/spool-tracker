@@ -42,5 +42,7 @@ class Command(BaseCommand):
             fake.add_list(name="Slow cinema", items=[("movie", 504, "Stalker", 1398), ("movie", 503, "Paris, Texas", 655),
                                                      ("movie", 509, "A film nobody can find", None)])
             fake.add_list(name="Old list", items=[("movie", 501, "Arrival", 329865)], locked=True)
+            # SPL-66: Dark is On hold on WeTrakr (its plays put it in watching first).
+            fake.set_show_status(show_id=601, status="hold")
         self.stdout.write(f"Fake WeTrakr on http://{options['host']}:{options['port']} (approval page: /activate).")
         fake_wetrakr.serve(fake, host=options["host"], port=options["port"])

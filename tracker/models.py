@@ -1011,6 +1011,10 @@ class WatchProgress(models.Model):
     duration_seconds = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=12, choices=Status.choices)
     updated_at = models.DateTimeField(auto_now=True)
+    # SPL-66: when status last really changed (stamped by save(); queryset
+    # .update() calls that change it set it themselves). Null for rows not
+    # changed since this was added. WeTrakr status sync: the newest change wins.
+    status_changed_at = models.DateTimeField(null=True, blank=True)
     # When this was last actually watched/moved - unlike updated_at, which
     # every re-sync of an unchanged row bumps, so ordering Continue Watching
     # by it would reshuffle on every sync.
@@ -1028,6 +1032,21 @@ class WatchProgress(models.Model):
 
     def __str__(self):
         return f"{self.profile} · {self.title} ({self.status})"
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        row = super().from_db(db, field_names, values)
+        row._loaded_status = row.__dict__.get("status")
+        return row
+
+    def save(self, *args, **kwargs):
+        if self.status != getattr(self, "_loaded_status", None):
+            self.status_changed_at = timezone.now()
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None and "status_changed_at" not in update_fields:
+                kwargs["update_fields"] = [*update_fields, "status_changed_at"]
+        super().save(*args, **kwargs)
+        self._loaded_status = self.status
 
 
 class WrappedReport(models.Model):
@@ -2610,6 +2629,9 @@ class PushedItem(models.Model):
         WATCHLIST = "watchlist", "Watchlist"
         LIST = "list", "List"
         LIST_ITEM = "list_item", "List item"
+        # SPL-66: a show's status (On hold, Dropped or neither) as both sides
+        # last agreed on it; value "hold", "dropped" or "-".
+        STATUS = "status", "Show status"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="pushed_items")
     provider = models.CharField(max_length=10)
