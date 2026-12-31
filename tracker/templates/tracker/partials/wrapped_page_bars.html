@@ -1,0 +1,6 @@
+{# context: rows [{name, count, pct, top}]. Wrapped's Taste lists (0.219.0): a name, its bar and its number; the top one amber. #}
+<ol class="wpg-hbars">
+  {% for r in rows %}
+    <li><span class="wpg-hbars-name">{{ r.name }}</span><span class="wpg-track"><i class="{% if r.top %}is-best{% endif %}" style="width: {{ r.pct|stringformat:'s' }}%"></i></span><span class="wpg-val">{{ r.count }}</span></li>
+  {% endfor %}
+</ol>

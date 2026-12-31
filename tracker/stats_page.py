@@ -153,14 +153,11 @@ def _bars(win, period, today, start):
 
 
 def _longest_run(days):
-    """The most days in a row among a set of dates."""
-    best = run = 0
-    prev = None
-    for d in sorted(days):
-        run = run + 1 if prev is not None and (d - prev).days == 1 else 1
-        best = max(best, run)
-        prev = d
-    return best
+    """The most days in a row among a set of dates (the one function Wrapped
+    and the badges use too, 0.219.0)."""
+    from .wrapped.numbers import longest_run
+
+    return longest_run(days).days
 
 
 def _count_label(episodes, movies):

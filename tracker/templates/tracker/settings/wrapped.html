@@ -21,14 +21,11 @@
         {% include "tracker/partials/s_toggle.html" with name="wrapped_recaps_enabled" checked=profile.wrapped_recaps_enabled label="Make my recaps" %}
       {% endsettings_row %}
       <div class="set-subrows transition-opacity{% if not profile.wrapped_recaps_enabled %} opacity-50{% endif %}" :class="{ 'opacity-50': !recaps }">
-        {% settings_row title="Every month" help="On the first, for the month before. Kept for a year." %}
+        {% settings_row title="Every month" help="On the 1st at 09:00 your time, for the month before. Kept for a year." %}
           {% include "tracker/partials/s_toggle.html" with name="wrapped_monthly" checked=profile.wrapped_monthly label="Monthly recap" group="recaps" disabled=profile.wrapped_recaps_enabled|yesno:",1" %}
         {% endsettings_row %}
-        {% settings_row title="Every year" help="Early in January, for the year before. Kept for good." %}
+        {% settings_row title="Every year" help="On January 1 at 09:00 your time, for the year before. Kept for good." %}
           {% include "tracker/partials/s_toggle.html" with name="wrapped_yearly" checked=profile.wrapped_yearly label="Yearly recap" group="recaps" disabled=profile.wrapped_recaps_enabled|yesno:",1" %}
-        {% endsettings_row %}
-        {% settings_row title="Year in Review" help="A much longer yearly report with charts, genres, countries, cast and crew." %}
-          {% include "tracker/partials/s_toggle.html" with name="wrapped_year_in_review" checked=profile.wrapped_year_in_review label="Year in Review" group="recaps" disabled=profile.wrapped_recaps_enabled|yesno:",1" %}
         {% endsettings_row %}
       </div>
     </section>

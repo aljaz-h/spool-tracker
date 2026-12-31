@@ -3,7 +3,6 @@ and the public image URL. See tracker/wrapped/ for the stats and rendering."""
 
 import os
 import re
-from datetime import date
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -13,8 +12,9 @@ from django.urls import reverse
 from django.utils.text import slugify
 from django.views.decorators.http import require_POST
 
-from .models import Profile, WatchEvent, WrappedReport
+from .models import Profile, WrappedReport
 from .wrapped import render as wrapped_render
+from .wrapped import page as wrapped_page
 from .wrapped import service
 
 Kind = WrappedReport.Kind
@@ -28,97 +28,108 @@ def _profile_or_404(request):
     return profile
 
 
-def _years_for(profile):
-    """Years worth opening: from the first watch to this year, newest first."""
-    first = WatchEvent.objects.filter(profile=profile).order_by("watched_at").values_list("watched_at", flat=True).first()
-    this_year = date.today().year
-    start = first.year if first else this_year
-    return list(range(this_year, start - 1, -1))
+def _latest_with_plays(profile, today):
+    """(year, month) of the newest month with a play, else today's."""
+    months = wrapped_page.months_with_plays(profile)
+    return months[0] if months else (today.year, today.month)
 
 
 @login_required
 def wrapped_home(request):
-    """/wrapped/ - this year so far."""
-    _profile_or_404(request)
-    return redirect("wrapped_year", year=date.today().year)
-
-
-def _page(request, kind, year, month=None):
+    """/wrapped/ - the newest year with a play (in the profile's own today:
+    on January 1 an empty new year isn't the place to land)."""
     profile = _profile_or_404(request)
-    if month is not None and not 1 <= month <= 12:
-        raise Http404
-    label = service.period_label(kind, year, month)
-    report = (
-        WrappedReport.objects.filter(
-            profile=profile, kind=kind, since=service.period_bounds(kind, year, month)[0],
-            status=WrappedReport.Status.SUCCESS,
-        )
-        .order_by("-created_at")
-        .first()
-    )
-    common = {
-        "profile": profile,
-        "kind": kind,
-        "year": year,
-        "month": month if month else (date.today().month if year == date.today().year else 1),
-        "years": _years_for(profile),
-        "months": [(i, name) for i, name in enumerate(
-            ["January", "February", "March", "April", "May", "June", "July",
-             "August", "September", "October", "November", "December"], start=1)],
-        "is_review": kind == Kind.YEAR_IN_REVIEW,
-    }
-    if kind == Kind.YEAR_IN_REVIEW:
-        return render(
-            request,
-            "tracker/wrapped_review.html",
-            {
-                **common,
-                **service.year_in_review_page_context(profile, year),
-                "label": label,
-                "report": report,
-                "filename": service.image_filename(report) if report else "",
-                "saved": service.saved_reports(profile),
-                "create_fields": {"kind": kind, "year": year, "month": ""},
-            },
-        )
+    year, _month = _latest_with_plays(profile, wrapped_page.local_today(profile))
+    return redirect("wrapped_year", year=year)
+
+
+MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
+               "August", "September", "October", "November", "December"]
+
+
+def _share_context(request, profile, period, today):
+    """The Share sheet: today's pictures and their Download until the new
+    ones come (0.219.1) - the card for a month or a year (with its format
+    and what it shows), the Year in Review picture for a year, the All time
+    picture."""
+    def saved(kind, since=None):
+        q = WrappedReport.objects.filter(profile=profile, kind=kind, status=WrappedReport.Status.SUCCESS)
+        if since is not None:
+            q = q.filter(since=since)
+        return q.order_by("-created_at").first()
+
+    out = {}
+    if period.kind == wrapped_page.ALL:
+        report = saved(Kind.ALL_TIME)
+        out["all_time"] = {"report": report, "filename": service.image_filename(report) if report and report.token else "",
+                           "create_fields": {"kind": Kind.ALL_TIME, "year": "", "month": ""}}
+        return out
+    kind = Kind.MONTHLY if period.kind == wrapped_page.MONTH else Kind.YEARLY
+    month = period.month or None
     fmt, hidden = service.parse_options(request.GET)
-    context, count = service.card_context(profile, kind, year, month, fmt=fmt, hidden=hidden, with_images=False)
-    hide = ",".join(context["hidden"])
+    hidden = sorted(service.hidden_from_profile(profile) if hidden is None else hidden)
+    hide = ",".join(hidden)
     frame_url = (
-        reverse("wrapped_month_frame", args=[year, month]) if kind == Kind.MONTHLY
-        else reverse("wrapped_year_frame", args=[year])
+        reverse("wrapped_month_frame", args=[period.year, period.month]) if month
+        else reverse("wrapped_year_frame", args=[period.year])
     ) + f"?fmt={fmt}&hide={hide}"
     width, height = wrapped_render.format_size(fmt)
+    report = saved(kind, service.period_bounds(kind, period.year, month)[0])
+    out["card"] = {
+        "report": report, "filename": service.image_filename(report) if report else "",
+        "create_fields": {"kind": kind, "year": period.year, "month": month or "", "fmt": fmt, "hide": hide},
+        "frame_url": frame_url, "fmt": fmt, "card_height": height, "preview_scale": round(300 / width, 5),
+        "formats": [(key, label, w, h) for key, (label, w, h) in wrapped_render.FORMATS.items()],
+        "options": [(key, label, key not in hidden) for key, label in service.CARD_STATS if key != "name"],
+        "hide_name": "name" in hidden,
+    }
+    if not month:
+        review = saved(Kind.YEAR_IN_REVIEW, service.period_bounds(Kind.YEAR_IN_REVIEW, period.year, None)[0])
+        out["review"] = {"report": review, "filename": service.image_filename(review) if review else "",
+                         "create_fields": {"kind": Kind.YEAR_IN_REVIEW, "year": period.year, "month": ""}}
+    return out
+
+
+def _wrapped_page(request, period):
+    """0.219.0: Month, Year and All time on one page (mockup 63)."""
+    profile = _profile_or_404(request)
+    today = wrapped_page.local_today(profile)
+    data = wrapped_page.page_data(profile, period, today)
+    months = wrapped_page.months_with_plays(profile)
+    latest_year, latest_month = months[0] if months else (today.year, today.month)
+    if period.kind == wrapped_page.MONTH:
+        choices = [(f"{y}-{m}", f"{MONTH_NAMES[m - 1]} {y}") for y, m in months]
+        current = f"{period.year}-{period.month}"
+        month_url = period.url
+        year_url = reverse("wrapped_year", args=[period.year])
+    else:
+        choices = [(str(y), str(y)) for y in sorted({y for y, _m in months}, reverse=True)]
+        current = str(period.year)
+        year_url = reverse("wrapped_year", args=[period.year if period.kind == wrapped_page.YEAR else latest_year])
+        if period.kind == wrapped_page.YEAR and (period.year, latest_month) in months and period.year == latest_year:
+            month_url = reverse("wrapped_month", args=[latest_year, latest_month])
+        elif period.kind == wrapped_page.YEAR:
+            in_year = [m for y, m in months if y == period.year]
+            month_url = reverse("wrapped_month", args=[period.year, in_year[0] if in_year else 12])
+        else:
+            month_url = reverse("wrapped_month", args=[latest_year, latest_month])
+    if current not in {value for value, _label in choices} and period.kind != wrapped_page.ALL:
+        choices = sorted(choices + [(current, period.label)], reverse=True, key=lambda c: tuple(int(x) for x in c[0].split("-")))
     return render(
         request,
-        "tracker/wrapped.html",
+        "tracker/wrapped_page.html",
         {
             "profile": profile,
-            "kind": kind,
-            "year": year,
-            "month": month if month else (date.today().month if year == date.today().year else 1),
-            "label": label,
-            "years": _years_for(profile),
-            "months": [(i, name) for i, name in enumerate(
-                ["January", "February", "March", "April", "May", "June", "July",
-                 "August", "September", "October", "November", "December"], start=1)],
-            "has_history": bool(count),
-            "insight_cards": context["insights"].cards(service.INSIGHT_ORDER),
-            "period_noun": "month" if kind == Kind.MONTHLY else "year",
-            "frame_url": frame_url,
-            "report": report,
-            "filename": service.image_filename(report) if report else "",
-            "is_review": kind == Kind.YEAR_IN_REVIEW,
-            "create_fields": {"kind": kind, "year": year, "month": month or "", "fmt": fmt, "hide": hide},
+            "period": period,
+            "closed": period.closed(today),
+            "data": data,
+            "household": wrapped_page.household(profile, period, today) if data["has_plays"] else None,
+            "choices": choices,
+            "current": current,
+            "tab_urls": {"month": month_url, "year": year_url, "all": reverse("wrapped_all_time")},
+            "share": _share_context(request, profile, period, today) if data["has_plays"] else {},
+            "open_share": "fmt" in request.GET,
             "saved": service.saved_reports(profile),
-            "fmt": fmt,
-            "formats": [(key, label, w, h) for key, (label, w, h) in wrapped_render.FORMATS.items()],
-            "card_height": height,
-            "preview_scale": round(420 / width, 5),
-            "options": [
-                (key, label, key not in context["hidden"]) for key, label in service.CARD_STATS if key != "name"
-            ],
-            "hide_name": "name" in context["hidden"],
         },
     )
 
@@ -126,49 +137,29 @@ def _page(request, kind, year, month=None):
 @login_required
 def wrapped_all_time(request):
     """Everything you've ever watched, on one page - not tied to a period."""
-    profile = _profile_or_404(request)
-    today = date.today()
-    report = (
-        WrappedReport.objects.filter(profile=profile, kind=Kind.ALL_TIME, status=WrappedReport.Status.SUCCESS)
-        .order_by("-created_at")
-        .first()
-    )
-    context = service.all_time_context(profile)
-    return render(
-        request,
-        "tracker/wrapped_all_time.html",
-        {
-            "profile": profile,
-            "kind": "all_time",
-            "has_history": context["stats"].has_data,
-            "label": "All Time",
-            "report": report,
-            "filename": service.image_filename(report) if report and report.token else "",
-            "create_fields": {"kind": Kind.ALL_TIME, "year": "", "month": ""},
-            "year": today.year,
-            "month": today.month,
-            "years": _years_for(profile),
-            "months": [],
-            "is_review": False,
-            "is_all_time": True,
-            **context,
-        },
-    )
+    return _wrapped_page(request, wrapped_page.Period(wrapped_page.ALL))
 
 
 @login_required
 def wrapped_year(request, year):
-    return _page(request, Kind.YEARLY, year)
+    if not 1900 <= year <= 9999:
+        raise Http404
+    return _wrapped_page(request, wrapped_page.Period(wrapped_page.YEAR, year))
 
 
 @login_required
 def wrapped_month(request, year, month):
-    return _page(request, Kind.MONTHLY, year, month)
+    if not 1 <= month <= 12 or not 1900 <= year <= 9999:
+        raise Http404
+    return _wrapped_page(request, wrapped_page.Period(wrapped_page.MONTH, year, month))
 
 
 @login_required
 def wrapped_review(request, year):
-    return _page(request, Kind.YEAR_IN_REVIEW, year)
+    """Year in Review is part of the year's page since 0.219.0; old links
+    and saved recaps land there."""
+    _profile_or_404(request)
+    return redirect("wrapped_year", year=year)
 
 
 def _frame(request, kind, year, month=None):

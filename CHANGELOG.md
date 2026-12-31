@@ -12,6 +12,43 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.219.0] - 2026-12-31
+
+Wrapped, part 1 of 2: the numbers, one page for Month, Year and All time,
+and the "ready" notification. The story and the new share pictures come
+in 0.219.1; until then Share makes today's pictures.
+
+### Changed
+- **One Wrapped page** with Month, Year and All time tabs, a period
+  picker and Share: the number one title's backdrop, hours, episodes,
+  movies and days in a row, the year week by week (days for a month, years
+  for all time) with the type split, your favourites (shows by time,
+  movies by how often), what stood out, your household, taste, badges.
+  A section with nothing to say is left out. Show Trends, Movie Trends, the
+  world map and the watching heatmap are gone from Wrapped (the heatmap
+  stays on Stats). Old Year in Review links open the year; saved recaps
+  are a row at the bottom with "Make it again".
+- **Recaps are on for everybody** (new profiles, and once for existing
+  ones); the switch stays in Settings, Wrapped. They come on the 1st at
+  09:00 in your time zone ("Your December is ready", and on January 1
+  "Your 2026 is ready") with the number one title's poster, at most one
+  per month and one per year, none for a month without a watch. No more
+  separate Year in Review. December 2026 and 2026 are made again once with
+  the new numbers, with one notification.
+- **Numbers**: levels use the 100-level scale ("From level 41 to 63");
+  All time counts every badge tier, a month or year only the dated ones.
+  Every country and studio of a title counts, and totals are real. "Least
+  watched" is gone. All time says "Watching since 2017". The longest
+  streak is one function for Wrapped, Stats and the badge, in your own
+  time zone. Plays with an unknown time don't count for your time or the
+  binge.
+
+### Fixed
+- The streak badge counted days in the server's zone (UTC on most
+  servers), so late-night plays could join days that weren't in a row.
+- Wrapped pages load faster: each title is read once instead of once per
+  play (0.8 s to 0.14 s at 10,000 plays), and periods are cached.
+
 ## [0.218.0] - 2026-12-31
 
 Phones, part 3 of 3 (below 64rem). Computers look and work as before.

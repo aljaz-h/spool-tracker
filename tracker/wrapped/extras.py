@@ -11,8 +11,6 @@ from datetime import datetime, time
 
 from tracker import badges
 from tracker.models import (
-    ProfileBadgeTier,
-    ProfileLevelUp,
     Title,
     WatchEvent,
     WatchListItem,
@@ -52,8 +50,10 @@ def prior_catalog(profile, before):
     genres, countries, directors = set(), set(), set()
     for title in titles.prefetch_related("genres"):
         genres.update(g.name for g in title.genres.all())
-        if title.country:
-            countries.add(normalize_country(title.country))
+        # 0.219.0: every country of a title, not only the first one.
+        for c in (title.countries or ([title.country] if title.country else [])):
+            if c:
+                countries.add(normalize_country(c))
         directors.update(d for d in (title.directors or []) if d)
     return ins.Prior(frozenset(genres), frozenset(countries), frozenset(directors), True)
 
@@ -70,34 +70,40 @@ def finished_shows(profile, since, until):
 
 
 def badges_card(profile, since=None, until=None):
-    """Badge tiers unlocked in [since, until) (all of them when no range),
-    the XP they paid and any level reached. Tiers whose earned_at is NULL
-    were backfilled when badges were first computed - their real date is
-    unknown, so they never count."""
-    tiers = ProfileBadgeTier.objects.filter(profile=profile, earned_at__isnull=False)
-    levels = ProfileLevelUp.objects.filter(profile=profile)
-    if since is not None:
-        tiers = tiers.filter(earned_at__gte=_dt(profile, since), earned_at__lt=_dt(profile, until))
-        levels = levels.filter(reached_at__gte=_dt(profile, since), reached_at__lt=_dt(profile, until))
-    tiers = list(tiers.order_by("earned_at", "badge_key", "tier"))
-    top_level = levels.order_by("-level").first()
-    if not tiers and top_level is None:
+    """Badge tiers for the period and the level it moved through (0.219.0).
+
+    All time counts every tier and shows the current level. A month or a year
+    counts only the tiers with a date in it and says nothing about the ones
+    without; the level is shown from its start to its end when the start can
+    be told, otherwise only the level at the end."""
+    from . import numbers
+
+    all_tiers = numbers._tiers(profile)
+    if not all_tiers:
         return None
+    tiers = list(numbers.tiers_in(profile, since, until).order_by("earned_at", "badge_key", "tier"))
+    if since is not None and not tiers:
+        return None
+    change = numbers.level_change(profile, since, until, tiers=all_tiers)
     xp = sum(t.xp for t in tiers)
-    parts, chip = [], []
-    if tiers:
-        parts.append(ins._plural(len(tiers), "badge tier") + " unlocked")
-        chip.append(f"{len(tiers)} unlocked")
-        if xp:
-            parts[-1] += f", +{xp:,} XP"
-            chip.append(f"+{xp:,} XP")
-    detail = ""
-    if top_level is not None:
-        level_name = badges.level_up_name(top_level)  # the rank it had then
-        detail = f"Reached Level {top_level.level}, {level_name}."
-        if not tiers:
-            parts.append(f"Reached Level {top_level.level}")
-        chip.append(f"Level {top_level.level}")
+    n = len(tiers)
+    if since is None:
+        headline = ins._plural(n, "badge tier")
+        chip = [f"{n} tiers"]
+    else:
+        headline = ins._plural(n, "new tier")
+        chip = [f"{n} new"]
+    if xp:
+        headline += f", +{xp:,} XP"
+        chip.append(f"+{xp:,} XP")
+    if change.moved:
+        detail = f"From level {change.start} to {change.end}"
+    else:
+        detail = f"Level {change.end}, {change.end_name}"
+    if change.new_rank:
+        detail += f", and a new rank: {change.new_rank}"
+    detail += "."
+    chip.append(f"Level {change.end}")
     items = []
     for t in tiers[:8]:
         badge = badges.BADGE_BY_KEY.get(t.badge_key)
@@ -106,7 +112,7 @@ def badges_card(profile, since=None, until=None):
         key="badges",
         label="Badges",
         title="Badges earned" if since is not None else "Badges earned, all time",
-        headline=parts[0],
+        headline=headline,
         detail=detail,
         chip=", ".join(chip),
         items=items,

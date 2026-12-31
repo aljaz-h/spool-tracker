@@ -2,7 +2,7 @@
 <section class="yr-panel" data-section="{{ section_key }}">
   <div class="yr-genres-head">
     <h3 class="yr-h3">{{ heading }}</h3>
-    {% if section.genres %}<dl class="yr-facts yr-facts-inline"><div><dt>Most watched</dt><dd>{{ section.most_watched_genre }}</dd></div><div><dt>Least watched</dt><dd>{{ section.least_watched_genre }}</dd></div><div><dt>Genre count</dt><dd>{{ section.genres|length }}</dd></div></dl>{% endif %}
+    {% if section.genres %}<dl class="yr-facts yr-facts-inline"><div><dt>Most watched</dt><dd>{{ section.most_watched_genre }}</dd></div><div><dt>Genre count</dt><dd>{{ section.genre_count }}</dd></div></dl>{% endif %}
   </div>
   <div class="yr-chart yr-chart-genres" data-chart="genres" data-section="{{ section_key }}"></div>
 </section>

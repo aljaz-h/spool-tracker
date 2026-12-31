@@ -227,9 +227,10 @@ def ensure_streaming_check_task(hour=4, minute=40):
     )
 
 
-def ensure_wrapped_task(hour=5, minute=0):
-    """(Re)creates the daily PeriodicTask that makes any monthly/yearly
-    Wrapped recap that has come due (tasks.generate_wrapped_recaps)."""
+def ensure_wrapped_task(hour="*", minute=0):
+    """(Re)creates the PeriodicTask that makes any monthly/yearly Wrapped
+    recap that has come due (tasks.generate_wrapped_recaps). Hourly since
+    0.219.0: recaps come at 09:00 in each profile's own time zone."""
     schedule, _ = CrontabSchedule.objects.get_or_create(
         minute=str(minute), hour=str(hour), day_of_week="*", day_of_month="*", month_of_year="*"
     )

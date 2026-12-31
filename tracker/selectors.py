@@ -180,6 +180,10 @@ def invalidate_profile_stats_cache(profile_id):
         cache.delete_many(keys)
     except Exception:
         logger.warning("Stats cache invalidation failed for profile %s", profile_id, exc_info=True)
+    # 0.219.0: every cached Wrapped page of the profile (one key per period).
+    from .wrapped.page import bump_generation
+
+    bump_generation(profile_id)
 
 # Settings' Logs tab Action Type filter - each bucket is (key, label,
 # matching DataLog.Action values). "sync" is special: None means "match
@@ -269,12 +273,16 @@ def _distinct_watch_dates(profile):
     and every event is then its own distinct row - the same day listed once per
     watch, which also broke _longest_streak_from_dates (a second watch on a day
     read as a gap)."""
-    return sorted(
-        WatchEvent.objects.filter(profile=profile).order_by().values_list("watched_at__date", flat=True).distinct()
-    )
+    # 0.219.0: the day in the profile's own time zone (wrapped/numbers.py),
+    # not whichever zone happens to be active: the badge job runs without
+    # one (the server's), a page view with the profile's, and Wrapped used
+    # the profile's, so the same history could give different streaks.
+    from .wrapped.numbers import local_days
+
+    return local_days(profile)
 
 
-def _streak_from_dates(dates):
+def _streak_from_dates(dates, today=None):
     """Counts backward from the most recent day that's still "alive" -
     today itself if it already has a watch, otherwise yesterday (today
     isn't over yet, so not having watched something *yet* today isn't a
@@ -285,7 +293,7 @@ def _streak_from_dates(dates):
     a hypothetical edge case. Only two genuinely missed days in a row
     (nothing today or yesterday) actually breaks the streak now."""
     date_set = set(dates)
-    today = timezone.localdate()
+    today = today or timezone.localdate()
     day = today if today in date_set else today - timedelta(days=1)
     current = 0
     while day in date_set:
@@ -295,21 +303,19 @@ def _streak_from_dates(dates):
 
 
 def _longest_streak_from_dates(dates):
-    dates = sorted(set(dates))
-    if not dates:
-        return 0
-    longest = current = 1
-    for prev, cur in zip(dates, dates[1:]):
-        if (cur - prev).days == 1:
-            current += 1
-            longest = max(longest, current)
-        else:
-            current = 1
-    return longest
+    from .wrapped.numbers import longest_run
+
+    return longest_run(dates).days
+
+
+def _profile_today(profile):
+    from .wrapped.entries import profile_tz
+
+    return timezone.now().astimezone(profile_tz(profile)).date()
 
 
 def current_streak(profile):
-    return _streak_from_dates(_distinct_watch_dates(profile))
+    return _streak_from_dates(_distinct_watch_dates(profile), _profile_today(profile))
 
 
 def longest_streak(profile):
@@ -322,7 +328,7 @@ def streaks(profile):
     previously called the two functions separately, each re-fetching and
     re-deduping the same distinct-dates data."""
     dates = _distinct_watch_dates(profile)
-    return _streak_from_dates(dates), _longest_streak_from_dates(dates)
+    return _streak_from_dates(dates, _profile_today(profile)), _longest_streak_from_dates(dates)
 
 
 def continue_watching(profile, media_types=None, limit=8, title_id=None):
