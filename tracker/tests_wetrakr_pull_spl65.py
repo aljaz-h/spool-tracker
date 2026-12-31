@@ -390,6 +390,22 @@ class NothingComesBackTests(KeepInSyncTests):
         made = WatchList.objects.get(profile=self.profile, name="Favourites", is_shared=False)
         self.assertEqual(made.items.count(), 1)
 
+    def test_a_list_shared_after_it_was_linked_gets_nothing_more(self):
+        remote = self.fake.add_list(name="Favourites", items=[("movie", 1, "Arrival", 329865)])
+        self.choose("lists", mode="keep")
+        self.check()
+        self.confirm()
+        linked = WatchList.objects.get(profile=self.profile, name="Favourites")
+        linked.is_shared = True
+        linked.save()
+        self.later(600)
+        self.fake.add_list_item("tester", remote["id"], "show", 2, "Dark", 70523)
+        self.later(60)
+        self.sync()
+        self.assertEqual(sorted(linked.items.values_list("title__name", flat=True)), ["Arrival"])
+        private = WatchList.objects.get(profile=self.profile, name="Favourites", is_shared=False)
+        self.assertEqual(sorted(private.items.values_list("title__name", flat=True)), ["Arrival", "Dark"])
+
     def test_a_check_or_add_that_never_finished_stops_the_waiting(self):
         self.choose("watchlist")
         self.account.refresh_from_db()

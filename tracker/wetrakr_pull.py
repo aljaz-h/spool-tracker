@@ -278,7 +278,10 @@ def _spool_list_for(profile, remote_id, name):
     ).first()
     if sent is not None:
         list_id = sent.key.partition(":")[2]
-        found = WatchList.objects.filter(profile=profile, pk=list_id, is_watchlist=False).first() if list_id.isdigit() else None
+        found = (
+            WatchList.objects.filter(profile=profile, pk=list_id, is_watchlist=False, is_shared=False).first()
+            if list_id.isdigit() else None
+        )
         if found is not None:
             return found
     # Never a list shared with the household: that would show this to others.
