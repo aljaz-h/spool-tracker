@@ -105,6 +105,11 @@ class FakeWeTrakr:
             ("GET", "/sync/lists"): FakeWeTrakr._lists,
             ("GET", "/sync/lists/{id}/items"): FakeWeTrakr._list_items,
             ("POST", "/sync/tracking"): FakeWeTrakr._post_tracking,
+            # SPL-67: the playing list (Continue watching) and scrobbling.
+            ("GET", "/sync/tracking/playing/{target}"): FakeWeTrakr._playing_page,
+            ("POST", "/scrobble/start"): lambda fake, user, query, body: fake._scrobble(user, "start", query, body),
+            ("POST", "/scrobble/pause"): lambda fake, user, query, body: fake._scrobble(user, "pause", query, body),
+            ("POST", "/scrobble/stop"): lambda fake, user, query, body: fake._scrobble(user, "stop", query, body),
         }
         # SPL-66: the show status lists. hold is the list's new name; paused
         # still works and is what the answers say.
@@ -119,6 +124,12 @@ class FakeWeTrakr:
         self.planning = {}  # user -> [media]
         self.lists = {}  # user -> [{"id", "name", "locked", "items", "changed_at"}]
         self.plans = {}  # user -> "free" | "vip"
+        self.playback = {}  # user -> {key: {...}}: the playing list (SPL-67)
+        self.movie_tmdb = {}  # WeTrakr movie id -> tmdb id, so a key is the same whichever id is sent
+        self.scrobbles = []  # (user, action, query, body) of every scrobble call
+        # WeTrakr logs a scrobbled play at its own clock, a little away from
+        # the moment Spool counts the watch.
+        self.scrobble_skew = 7
 
     # ---- seeding ----------------------------------------------------------
 
@@ -155,8 +166,11 @@ class FakeWeTrakr:
             "ids": ids, "release_date": release_date, "watched_at": watched_at or _iso(now), "changed_at": now,
         }
         self.plays.setdefault(user, []).append(play)
+        if tmdb:
+            self.movie_tmdb[play["title_id"]] = tmdb
         self._touch(user, "movies", "last_tracking_watched_at", now)
         self._log(user, play, "added", now)
+        self._end_playback(user, self._movie_key(play["title_id"], tmdb), now)
         return play["play_id"]
 
     def add_episode_play(self, user="tester", show_id=None, show_title="A Show", tmdb=None, season=1, number=1,
@@ -177,7 +191,189 @@ class FakeWeTrakr:
         self.known_shows.setdefault(show_id, self._media("show", show_id, show_title, tmdb, first_air_date))
         # A watched episode puts its show in watching, also from hold, dropped or planning.
         self._set_status(user, show_id, "watching", now)
+        self._end_playback(user, ("episode", show_id, season, number), now)
         return play["play_id"]
+
+    # ---- playback: the playing list, paused writes and scrobbles (SPL-67) ----
+
+    def _movie_key(self, movie_id, tmdb=None):
+        tmdb = tmdb or self.movie_tmdb.get(movie_id)
+        return ("movie", f"tmdb{tmdb}" if tmdb else f"id{movie_id}")
+
+    def set_playback(self, user="tester", kind="movie", title_id=None, title="A Title", tmdb=None, season=None,
+                     number=None, progress=40, runtime=6000, status="paused", at=None):
+        """A title left halfway on WeTrakr (paused) or playing now. For an
+        episode, title_id/title/tmdb are the show's. Returns its key."""
+        now = self.clock() if at is None else at
+        title_id = title_id or self._new_id()
+        if kind == "movie":
+            if tmdb:
+                self.movie_tmdb[title_id] = tmdb
+            key = self._movie_key(title_id, tmdb)
+        else:
+            self.known_shows.setdefault(title_id, self._media("show", title_id, title, tmdb))
+            key = ("episode", title_id, season, number)
+        self.playback.setdefault(user, {})[key] = {
+            "kind": kind, "title_id": title_id, "title": title, "tmdb": tmdb, "season": season, "number": number,
+            "status": status, "progress": progress, "runtime": runtime, "tracked_at": now, "min": 80,
+        }
+        self._touch(user, "movies" if kind == "movie" else "episodes", "last_playback_at", now)
+        return key
+
+    def playback_of(self, user, key):
+        return self.playback.get(user, {}).get(key)
+
+    def _end_playback(self, user, key, now):
+        if self.playback.get(user, {}).pop(key, None) is not None:
+            self._touch(user, "movies" if key[0] == "movie" else "episodes", "last_playback_at", now)
+
+    def _has_play(self, user, key):
+        for play in self.plays.get(user, []):
+            if play["kind"] == "movie" and key[0] == "movie":
+                if self._movie_key(play["title_id"], (play["ids"] or {}).get("tmdb")) == key:
+                    return True
+            elif play["kind"] == "episode" and key == ("episode", play["show_id"], play["season_number"],
+                                                        play["number"]):
+                return True
+        return False
+
+    def _playing_page(self, user, query, body):
+        kind = {"movies": "movie", "episodes": "episode"}.get(query.get("target"))
+        if kind is None:
+            return 400, {"error": "INVALID_TARGET"}
+        rows = []
+        for row in self.playback.get(user, {}).values():
+            if row["kind"] != kind:
+                continue
+            block = {"status": row["status"], "progress_percent": int(row["progress"]),
+                     "runtime_seconds": row["runtime"], "tracked_at": _iso(row["tracked_at"])}
+            if kind == "movie":
+                obj = {**self._media("movie", row["title_id"], row["title"], row["tmdb"]), "playback": block}
+            else:
+                show = self.known_shows.get(row["title_id"]) or self._media("show", row["title_id"], row["title"])
+                obj = {"type": "episode", "id": row["title_id"] * 10000 + row["season"] * 100 + row["number"],
+                       "season_number": row["season"], "number": row["number"],
+                       "show": {"id": show["id"], "title": show["title"], "ids": show["ids"]}, "playback": block}
+            rows.append({"obj": obj, "changed_at": row["tracked_at"]})
+        chunk, headers = self._paged(rows, query)
+        return 200, [r["obj"] for r in chunk], headers
+
+    def _paused_write(self, user, key, describe, item, now):
+        """A paused write (POST /sync/tracking, status paused): "added",
+        "existing" or the errored message - WeTrakr's documented rules."""
+        try:
+            progress = float(item.get("progress"))
+        except (TypeError, ValueError):
+            return "progress is required"
+        if not 0 < progress < 100:
+            return "progress must be greater than 0 and lower than 100"
+        at = _seconds(item["paused_at"]) if item.get("paused_at") else now
+        if at is None or at > now + 1:
+            return "paused_at is in the future"
+        if self._has_play(user, key):
+            return "Already watched!"
+        current = self.playback.get(user, {}).get(key)
+        if current is not None and current["status"] == "playing":
+            return "A playback session is in progress"
+        if current is not None and at <= current["tracked_at"]:
+            return "existing"
+        self.playback.setdefault(user, {})[key] = {
+            **describe, "status": "paused", "progress": progress,
+            "runtime": (current or {}).get("runtime") or describe.get("runtime"), "tracked_at": at, "min": 80,
+        }
+        self._touch(user, "movies" if key[0] == "movie" else "episodes", "last_playback_at", now)
+        return "added"
+
+    def _scrobble_target(self, body):
+        """(key, describe) for a scrobble body, or an (status, error) answer."""
+        movie, show, episode = body.get("movie"), body.get("show"), body.get("episode")
+        if (movie and show) or not (movie or (show and episode)) or body.get("progress") is None:
+            return None, (400, {"error": "INVALID_BODY"})
+        if movie:
+            tmdb = (movie.get("ids") or {}).get("tmdb")
+            if movie.get("id") is None and not tmdb:
+                return None, (404, {"error": "NOT_FOUND"})
+            movie_id = movie.get("id") or next(
+                (mid for mid, t in self.movie_tmdb.items() if str(t) == str(tmdb)), None) or self._new_id()
+            if tmdb:
+                self.movie_tmdb[movie_id] = tmdb
+            return (self._movie_key(movie_id, tmdb),
+                    {"kind": "movie", "title_id": movie_id, "title": movie.get("title") or f"Movie {movie_id}",
+                     "tmdb": tmdb or self.movie_tmdb.get(movie_id), "season": None, "number": None}), None
+        show_id = self._find_show(show)
+        if show_id is None or episode.get("season") is None or episode.get("number") is None:
+            return None, (404, {"error": "NOT_FOUND"})
+        media = self.known_shows[show_id]
+        return (("episode", show_id, int(episode["season"]), int(episode["number"])),
+                {"kind": "episode", "title_id": show_id, "title": media["title"], "tmdb": media["ids"].get("tmdb"),
+                 "season": int(episode["season"]), "number": int(episode["number"])}), None
+
+    def _log_scrobbled_play(self, user, key, describe, now):
+        """A finished scrobble logs one play, at WeTrakr's own clock - none
+        when the title has a play from the last 24 hours (WeTrakr's rule)."""
+        for play in self.plays.get(user, []):
+            same = (self._movie_key(play["title_id"], (play["ids"] or {}).get("tmdb")) == key
+                    if play["kind"] == "movie" else
+                    key == ("episode", play["show_id"], play["season_number"], play["number"]))
+            if same and now - (_seconds(play["watched_at"]) or 0) < 86400:
+                self._end_playback(user, key, now)
+                return None
+        when = _iso(now + self.scrobble_skew)
+        if key[0] == "movie":
+            return self.add_movie_play(user, movie_id=describe["title_id"], title=describe["title"],
+                                       tmdb=describe["tmdb"], watched_at=when)
+        return self.add_episode_play(user, show_id=describe["title_id"], show_title=describe["title"],
+                                     tmdb=describe["tmdb"], season=describe["season"], number=describe["number"],
+                                     watched_at=when)
+
+    def _scrobble(self, user, action, query, body):
+        self.scrobbles.append((user, action, dict(query), body))
+        now = self.clock()
+        target, problem = self._scrobble_target(body)
+        if problem:
+            return problem
+        key, describe = target
+        progress = max(0.0, min(100.0, float(body["progress"])))
+        threshold = int(query.get("min_progress") or 80)
+        rows = self.playback.setdefault(user, {})
+        if action == "start":
+            # Only one title plays at a time: another one playing is closed.
+            for other_key, row in list(rows.items()):
+                if other_key != key and row["status"] == "playing":
+                    if row["progress"] >= row["min"]:
+                        self._log_scrobbled_play(user, other_key, row, now)
+                    else:
+                        row["status"] = "paused"
+                        row["tracked_at"] = now
+            current = rows.get(key) or {}
+            rows[key] = {**describe, "status": "playing", "progress": progress,
+                         "runtime": current.get("runtime") or 6000, "tracked_at": now, "min": threshold}
+            self._touch(user, "movies" if key[0] == "movie" else "episodes", "last_playback_at", now)
+            return 201, {"action": "start", "progress": progress, "media": describe}
+        if action == "pause":
+            current = rows.get(key) or {}
+            rows[key] = {**describe, "status": "paused", "progress": progress,
+                         "runtime": current.get("runtime") or 6000, "tracked_at": now,
+                         "min": current.get("min", threshold)}
+            self._touch(user, "movies" if key[0] == "movie" else "episodes", "last_playback_at", now)
+            return 200, {"action": "pause", "progress": progress}
+        if progress >= threshold:
+            self._log_scrobbled_play(user, key, describe, now)
+            self._end_playback(user, key, now)
+            return 201, {"action": "scrobble", "progress": progress}
+        current = rows.get(key) or {}
+        rows[key] = {**describe, "status": "paused", "progress": progress,
+                     "runtime": current.get("runtime") or 6000, "tracked_at": now, "min": threshold}
+        self._touch(user, "movies" if key[0] == "movie" else "episodes", "last_playback_at", now)
+        return 200, {"action": "pause", "progress": progress}
+
+    def run_out_sessions(self, user="tester"):
+        """What WeTrakr's clock does to a session nobody stopped once its
+        runtime is up: it is closed as watched."""
+        now = self.clock()
+        for key, row in list(self.playback.get(user, {}).items()):
+            if row["status"] == "playing":
+                self._log_scrobbled_play(user, key, row, now)
 
     # ---- show statuses (SPL-66) ---------------------------------------------
 
@@ -240,7 +436,26 @@ class FakeWeTrakr:
         self.tracking_posts.append((user, body))
         now = self.clock()
         added, existing, not_found, errored, plays = {}, {}, [], [], []
+        errored_movies = []
+
+        def paused(key, describe, item, errored_into):
+            outcome = self._paused_write(user, key, describe, item, now)
+            if outcome in ("added", "existing"):
+                into = added if outcome == "added" else existing
+                into["paused"] = into.get("paused", 0) + 1
+            else:
+                errored_into.append({**item, "error": outcome})
+
         for item in body.get("movies") or []:
+            if item.get("status") == "paused":
+                ids = item.get("ids") or {}
+                key = self._movie_key(item.get("id"), ids.get("tmdb"))
+                describe = {"kind": "movie", "title_id": item.get("id") or self._new_id(),
+                            "title": f"Movie {item.get('id') or ids.get('tmdb')}",
+                            "tmdb": ids.get("tmdb") or self.movie_tmdb.get(item.get("id")), "season": None,
+                            "number": None}
+                paused(key, describe, item, errored_movies)
+                continue
             if item.get("status") == "watched":
                 ids = item.get("ids") or {}
                 play_id = self.add_movie_play(user, movie_id=item.get("id"), title=f"Movie {item.get('id') or ids.get('tmdb')}",
@@ -249,6 +464,25 @@ class FakeWeTrakr:
                 plays.append({"type": "movie", "play_id": play_id, "watched_at": item.get("tracked_at") or _iso(now)})
         for item in body.get("shows") or []:
             status = item.get("status")
+            if not status and item.get("seasons"):
+                # SPL-67: episodes left halfway, each with its own status
+                # (paused on the show itself would mean on hold).
+                show_id = self._find_show(item)
+                if show_id is None:
+                    not_found.append(item)
+                    continue
+                media = self.known_shows[show_id]
+                for season in item["seasons"]:
+                    for episode in season.get("episodes") or []:
+                        if episode.get("status") != "paused":
+                            errored.append({**item, "error": "status is required"})
+                            continue
+                        describe = {"kind": "episode", "title_id": show_id, "title": media["title"],
+                                    "tmdb": media["ids"].get("tmdb"), "season": season["number"],
+                                    "number": episode["number"]}
+                        paused(("episode", show_id, season["number"], episode["number"]), describe,
+                               {**item, **episode}, errored)
+                continue
             if status == "watched" and item.get("seasons"):
                 show_id = self._find_show(item)
                 if show_id is None:
@@ -280,8 +514,8 @@ class FakeWeTrakr:
         if plays:
             added["plays"] = plays
         answer = {"added": added, "existing": existing, "notFound": {"shows": not_found}}
-        if errored:
-            answer["errored"] = {"shows": errored}
+        if errored or errored_movies:
+            answer["errored"] = {"shows": errored, "movies": errored_movies}
         return 200, answer
 
     @staticmethod

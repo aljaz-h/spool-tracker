@@ -62,6 +62,9 @@ OPTIONS = (
     ("statuses", "Get show statuses",
      ("On hold and Dropped, and picking a show up again. This one changes a show's status in Spool; "
       "if it changed on both sides, the newest change wins. Watches and finished shows are never changed.")),
+    ("progress", "Get Continue watching",
+     ("Where you left a movie or episode halfway on WeTrakr, onto Continue watching. This one moves a position "
+      "in Spool; if it changed on both sides, the newest wins. Watches and statuses are never changed.")),
 )
 OPTION_KEYS = tuple(key for key, _label, _help in OPTIONS)
 _KIND_TYPE = {"movie": MediaType.MOVIE, "show": MediaType.TV}
@@ -167,6 +170,10 @@ def fetch(get, options, since=None):
         from . import wetrakr_statuses
 
         out["statuses"] = wetrakr_statuses.read_remote(get)
+    if "progress" in options:
+        from . import wetrakr_progress
+
+        out["progress"] = wetrakr_progress.read_remote(get)
     return out
 
 
@@ -360,6 +367,17 @@ def classify(profile, data):
             "spool_newer": len(result["to_wetrakr"]),
             "unknown": len(result["unknown"]),
         }
+    if "progress" in data:
+        from . import wetrakr_progress
+
+        result = wetrakr_progress.plan(profile, data["progress"])
+        preview["progress"] = {
+            "new": len(result["to_spool"]),
+            "samples": [wetrakr_progress.label(item) for item in result["to_spool"][:8]],
+            "spool_newer": result["spool_newer"],
+            "left_out": result["left_out"],
+            "unknown": len(result["unknown"]),
+        }
     return preview
 
 
@@ -370,7 +388,7 @@ def apply(profile, data, labels_out=None):
     from .watchlists import ensure_watchlist
 
     matcher = _Matcher()
-    added = {"ratings": 0, "watchlist": 0, "list_items": 0, "lists_made": 0, "statuses": 0}
+    added = {"ratings": 0, "watchlist": 0, "list_items": 0, "lists_made": 0, "statuses": 0, "progress": 0}
     not_found = []
 
     def note(text):
@@ -457,6 +475,16 @@ def apply(profile, data, labels_out=None):
         if labels_out is not None:
             labels_out.extend(changed)
 
+    if "progress" in data:
+        from . import wetrakr_progress
+
+        result = wetrakr_progress.plan(profile, data["progress"])
+        wetrakr_progress.record_agreed(profile, result["agree"])
+        moved = wetrakr_progress.apply_to_spool(profile, result["to_spool"])
+        added["progress"] = len(moved)
+        if labels_out is not None:
+            labels_out.extend(moved)
+
     return {**added, "not_found": not_found[:NOT_FOUND_SHOWN], "at": timezone.now().isoformat()}
 
 
@@ -467,11 +495,13 @@ def has_anything(preview):
         or (preview.get("watchlist") or {}).get("new")
         or any(row.get("new") for row in (preview.get("lists") or {}).get("lists", []))
         or (preview.get("statuses") or {}).get("new")
+        or (preview.get("progress") or {}).get("new")
     )
 
 
 def entry_count(data):
-    return len(data.get("ratings", [])) + len(data.get("watchlist", [])) + len(data.get("statuses", [])) + sum(
+    return len(data.get("ratings", [])) + len(data.get("watchlist", [])) + len(data.get("statuses", [])) + len(
+        data.get("progress", [])) + sum(
         len(r["items"]) for r in data.get("lists", [])
     )
 

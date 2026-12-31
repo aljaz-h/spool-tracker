@@ -12,7 +12,7 @@
     <form method="post" action="{% url 'wetrakr_pull_options' %}" class="surface p-5 mt-5">
       {% csrf_token %}
       <div class="font-semibold text-[13.5px]">What to get</div>
-      <p class="text-[12.5px] text-ink-dim mt-1">All off by default. Ratings, Watchlist and lists only add: nothing set in Spool is changed, and removing something on WeTrakr removes nothing here. Show statuses are the exception: they change a show's status in Spool.</p>
+      <p class="text-[12.5px] text-ink-dim mt-1">All off by default. Ratings, Watchlist and lists only add: nothing set in Spool is changed, and removing something on WeTrakr removes nothing here. Show statuses and Continue watching are the exceptions: they change a show's status or where you left a title in Spool.</p>
       <div class="flex flex-col gap-2.5 mt-3">
         {% for key, label, help_text, on, reviewed in options %}
           <label class="flex items-start gap-3 cursor-pointer">
@@ -32,7 +32,7 @@
         </label>
         <label class="flex items-start gap-3 cursor-pointer">
           <input type="radio" name="mode" value="keep" class="radio radio-primary radio-sm mt-0.5" {% if keep %}checked{% endif %}>
-          <span class="text-[13.5px] leading-snug">Keep in sync<span class="block text-[12.5px] text-ink-dim">For a backup: new ratings, Watchlist titles and list items come in on every sync, and show statuses follow.</span></span>
+          <span class="text-[13.5px] leading-snug">Keep in sync<span class="block text-[12.5px] text-ink-dim">For a backup: new ratings, Watchlist titles and list items come in on every sync, and show statuses and Continue watching follow.</span></span>
         </label>
       </div>
       <button type="submit" class="btn btn-soft btn-sm mt-4">Save</button>

@@ -35,6 +35,7 @@ from . import (
     wetrakr_pull,
     wetrakr_push,
     wetrakr_removed,
+    wetrakr_progress,
     wetrakr_statuses,
 )
 from .integrations import animelist, fanart, mdblist, myanimelist, nuvio, simkl, tmdb, tmdb_account, trakt, tvmaze, wetrakr
@@ -450,6 +451,7 @@ def sync_wetrakr_history(profile_id):
     if pushes:
         _push_wetrakr(account)
     _sync_wetrakr_statuses(account)  # after the plays: they can move a show to watching on WeTrakr
+    _sync_wetrakr_progress(account)
     return created
 
 
@@ -596,6 +598,79 @@ def _sync_wetrakr_statuses(account):
     return changed
 
 
+def _wetrakr_progress_directions(account):
+    """(get, send) for SPL-67's Continue watching, the same way as statuses."""
+    can_get = (
+        sync_direction.allows_pull(account) and account.wetrakr_pull_keep
+        and "progress" in wetrakr_pull.confirmed(account)
+    )
+    can_send = (
+        sync_direction.allows_push(account) and account.push_confirmed_at is not None
+        and "progress" in wetrakr_push.active_options(account)
+    )
+    return bool(can_get), bool(can_send)
+
+
+def _sync_wetrakr_progress(account):
+    """SPL-67: Continue watching positions, both ways as switched on
+    (tracker/wetrakr_progress.py). Reads WeTrakr's playing list only when it
+    moved there (last_playback_at); sends only positions that moved in Spool,
+    all in one request per 100 titles - however often a title was paused.
+    Nothing at all when both switches are off. Returns how many moved."""
+    can_get, can_send = _wetrakr_progress_directions(account)
+    if not (can_get or can_send) or not instance_config.key_is_set("wetrakr"):
+        return 0
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    profile = account.profile
+    state = dict((account.wetrakr_sync_state or {}).get("progress") or {})
+    current = state.get("stamps")
+    rows = None
+    try:
+        if can_get:
+            activities = getattr(account, "_wetrakr_activities", None) or _wetrakr_call(
+                account, client_id, client_secret, wetrakr.get_last_activities,
+            )
+            current = wetrakr_progress.stamps(activities)
+            if wetrakr_progress.needs_read(state.get("stamps"), current):
+                rows = wetrakr_progress.read_remote(_wetrakr_getter(account, client_id, client_secret))
+    except wetrakr.WeTrakrQuotaError:
+        return 0
+    result = wetrakr_progress.plan(profile, rows)
+    wetrakr_progress.record_agreed(profile, result["agree"])
+    to_spool = result["to_spool"] if can_get else []
+    to_wetrakr = result["to_wetrakr"] if can_send else []
+
+    moved = 0
+    if to_spool or to_wetrakr:
+        writes = []
+
+        def spend():
+            if writes:
+                time.sleep(wetrakr_push.SECONDS_BETWEEN_WRITES)
+            writes.append(1)
+            return True
+
+        def post(body):
+            return _wetrakr_call(account, client_id, client_secret, wetrakr.post_tracking, body)
+
+        def run():
+            labels = wetrakr_progress.apply_to_spool(profile, to_spool)
+            labels += wetrakr_progress.send(profile, to_wetrakr, post, spend)
+            return len(labels), labels
+
+        try:
+            moved = _run_sync(
+                profile, ExternalAccount.Provider.WETRAKR, run, direction="push" if to_wetrakr else "pull",
+            )
+        except wetrakr.WeTrakrQuotaError:
+            return 0
+    if rows is not None or (can_get and current):
+        account.refresh_from_db(fields=["wetrakr_sync_state"])
+        account.wetrakr_sync_state = {**(account.wetrakr_sync_state or {}), "progress": {"stamps": current}}
+        account.save(update_fields=["wetrakr_sync_state"])
+    return moved
+
+
 def _save_pull_state(account, pull_state):
     account.refresh_from_db(fields=["wetrakr_sync_state"])
     account.wetrakr_sync_state = {**(account.wetrakr_sync_state or {}), "pull": pull_state}
@@ -611,7 +686,8 @@ def _pull_wetrakr_extras(account):
 
     options = wetrakr_pull.confirmed(account)
     pull_state = dict((account.wetrakr_sync_state or {}).get("pull") or {})
-    options = [o for o in options if o != "statuses"]  # SPL-66: _sync_wetrakr_statuses
+    # SPL-66/67: _sync_wetrakr_statuses and _sync_wetrakr_progress
+    options = [o for o in options if o not in ("statuses", "progress")]
     if not options or not account.wetrakr_pull_keep or not pull_state.get("since"):
         return 0
     client_id, client_secret = instance_config.get_wetrakr_credentials()
@@ -636,7 +712,8 @@ def _pull_wetrakr_extras(account):
         result = wetrakr_pull.apply(account.profile, data, labels_out=labels)
         account.wetrakr_pull_result = result
         account.save(update_fields=["wetrakr_pull_result"])
-        return result["ratings"] + result["watchlist"] + result["list_items"] + result.get("statuses", 0), labels
+        return result["ratings"] + result["watchlist"] + result["list_items"] + result.get("statuses", 0) + result.get(
+            "progress", 0), labels
 
     try:
         added = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, fetch_and_apply)
@@ -704,7 +781,8 @@ def wetrakr_pull_apply(profile_id):
         result = wetrakr_pull.apply(account.profile, data, labels_out=labels)
         account.wetrakr_pull_result = result
         account.save(update_fields=["wetrakr_pull_result"])
-        return result["ratings"] + result["watchlist"] + result["list_items"] + result.get("statuses", 0), labels
+        return result["ratings"] + result["watchlist"] + result["list_items"] + result.get("statuses", 0) + result.get(
+            "progress", 0), labels
 
     try:
         added = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, run)
@@ -730,7 +808,7 @@ def wetrakr_pull_apply(profile_id):
 # clock difference between this server and WeTrakr.
 _WETRAKR_JOURNAL_OVERLAP = timedelta(seconds=5)
 # wetrakr_sync_state keys the history sync doesn't own.
-_WETRAKR_STATE_KEPT = ("quota_low_on", "pull", "statuses", "play_ids_mapped")
+_WETRAKR_STATE_KEPT = ("quota_low_on", "pull", "statuses", "progress", "play_ids_mapped")
 _WETRAKR_FIRST_MARK_OVERLAP = timedelta(minutes=10)
 _WETRAKR_JOURNAL_MAX_PAGES = 100
 # Plays/entries remembered so the journal's overlap never re-applies them.
@@ -1014,6 +1092,7 @@ def push_wetrakr_history(profile_id):
         return 0
     sent = _push_wetrakr(account)
     _sync_wetrakr_statuses(account)
+    _sync_wetrakr_progress(account)
     return sent
 
 

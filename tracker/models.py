@@ -2641,6 +2641,10 @@ class PushedItem(models.Model):
         # SPL-68: a Spool watch whose play was removed on WeTrakr; key
         # "event:<WatchEvent id>", value "ask" (waiting for a click) or "keep".
         REMOVED = "removed", "Removed on WeTrakr"
+        # SPL-67: where a title was left halfway, as both sides last agreed
+        # on it; key "title:<Title id>", value "<season>x<episode>:<percent>"
+        # ("-:<percent>" for a movie).
+        PROGRESS = "progress", "Continue watching"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="pushed_items")
     provider = models.CharField(max_length=10)

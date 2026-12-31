@@ -235,6 +235,24 @@ side shows up on the other after the next sync. The rules:
 - WeTrakr's two status lists are only read when they changed there or Spool
   has a change to send: on a quiet day this adds no request.
 
+**Continue watching with WeTrakr.** Where you left a movie or an episode
+halfway can be kept the same in Spool and WeTrakr, off by default: **Get
+Continue watching** on the Get page (with a preview first) and **Send Continue
+watching** in the send options, each its own direction.
+
+- Spool keeps one position per title (for a show, the episode you are in);
+  WeTrakr keeps a whole percent per movie or episode. A position that comes
+  back rounded by a percent is the same one, so nothing goes back and forth.
+- If a position moved on both sides since they last agreed, the newest wins.
+- A position never adds or removes a watch and never changes a status: a
+  title that is On hold, Dropped or finished in Spool is left out, and so is
+  one Spool doesn't have. A position from before a watch Spool already has of
+  that movie or episode isn't brought back, and neither is one you cleared in
+  Spool while WeTrakr's stayed the same.
+- A title WeTrakr is playing right now is taken once it is paused there.
+- Spool reads WeTrakr's playing list only when it changed there, and sends
+  every moved position in one request per sync, however often you paused.
+
 **Watches removed on WeTrakr.** Spool never removes a watch by itself, since
 it may be your backup. On the WeTrakr card, **Ask about watches removed on
 WeTrakr** (off by default) makes a removal on WeTrakr a question instead: the
