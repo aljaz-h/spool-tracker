@@ -202,6 +202,14 @@ only watch history is reviewable so far; continue-watching progress
 stays routine-sync-only for now, so it starts appearing the day after a
 first reviewed import via the normal daily sync, not gated behind it.
 
+After the first sync, Spool reads only what changed in Nuvio since the
+last one (Nuvio's own change feeds), so routine syncs stay quick for a
+long history. If the changes can't be trusted (an error, or the feed
+looks reset), that sync reads everything instead, and a sync that fails
+is read again in full detail next time. A watch removed in Nuvio is
+never deleted in Spool. Signing in to Nuvio again starts over with one
+full read.
+
 #### Sending your history to Nuvio
 
 Settings & Import → Nuvio → **Send my history to Nuvio** → *Review and

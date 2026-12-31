@@ -1591,6 +1591,11 @@ class NuvioConnection(models.Model):
     # put back.
     get_library = models.BooleanField(default=False)
     library_seen = models.JSONField(default=dict, blank=True)
+    # SPL-61: where the last sync's reading of Nuvio's change feeds ended
+    # (an event id). None reads everything once; a sync that fails leaves
+    # them as they were, so its changes are read again next time.
+    watched_cursor = models.BigIntegerField(null=True, blank=True)
+    progress_cursor = models.BigIntegerField(null=True, blank=True)
 
     # Duck-typed to match ExternalAccount's shape so scheduling.py's
     # ensure_periodic_task/remove_periodic_task and the provider-keyed

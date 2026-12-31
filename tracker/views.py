@@ -10691,6 +10691,9 @@ def _finish_nuvio_connect(request, profile, email, refresh_token, nuvio_profile)
             # go-ahead.
             "push_confirmed_at": None,
             "watchlist_confirmed_at": None,
+            # Another account or profile has its own change feed (SPL-61).
+            "watched_cursor": None,
+            "progress_cursor": None,
         },
     )
     connection.set_refresh_token(refresh_token)

@@ -315,6 +315,30 @@ def _push_nuvio(connection):
     return sent
 
 
+def _nuvio_changes(access_token, connection, kind, cursor, read_all):
+    """(items, cursor to keep) for one of Nuvio's feeds. With a cursor, the
+    changes after it; without one, or when the changes can't be trusted,
+    everything - with the feed's position taken before reading, so nothing
+    that happens during the read is missed next time (reading it twice is
+    harmless: every row is matched, never added twice). None as the cursor
+    to keep means the next sync reads everything again."""
+    profile_id = connection.nuvio_profile_id
+    if cursor is not None:
+        try:
+            now_at = nuvio.fetch_delta_cursor(access_token, profile_id, kind)
+            if now_at < cursor:
+                raise nuvio.DeltaUnusable(f"{kind} feed went back from {cursor} to {now_at}")
+            return nuvio.fetch_changes(access_token, profile_id, kind, cursor)
+        except Exception as exc:  # noqa: BLE001 - any doubt: read everything instead
+            logger.warning("Nuvio %s changes unusable for profile %s (%s) - reading everything", kind, connection.profile_id, exc)
+    try:
+        start = nuvio.fetch_delta_cursor(access_token, profile_id, kind)
+    except Exception as exc:  # noqa: BLE001 - no position: the next sync reads everything again
+        logger.warning("Nuvio %s feed position unavailable for profile %s (%s)", kind, connection.profile_id, exc)
+        start = None
+    return read_all(), start
+
+
 def _pull_nuvio(connection, profile_id):
     def fetch_and_upsert():
         from . import nuvio_push
@@ -324,8 +348,17 @@ def _pull_nuvio(connection, profile_id):
         # with the send (SPL-56), before anything else can fail.
         access_token = nuvio_push.open_session(connection)
 
-        watched = nuvio.fetch_watched_items(access_token, connection.nuvio_profile_id)
-        progress = nuvio.fetch_watch_progress(access_token, connection.nuvio_profile_id)
+        # SPL-61: only what changed since the last sync, when that can be
+        # trusted; otherwise everything, as before.
+        watched, watched_cursor = _nuvio_changes(
+            access_token, connection, "watched", connection.watched_cursor,
+            lambda: nuvio.fetch_watched_items(access_token, connection.nuvio_profile_id),
+        )
+        progress, progress_cursor = _nuvio_changes(
+            access_token, connection, "progress", connection.progress_cursor,
+            lambda: nuvio.fetch_watch_progress(access_token, connection.nuvio_profile_id),
+        )
+        cursors["watched"], cursors["progress"] = watched_cursor, progress_cursor
         labels = []
         created = nuvio.upsert_history_items(connection.profile, watched, labels_out=labels)
         had_status = set(WatchProgress.objects.filter(profile=connection.profile).values_list("title_id", flat=True))
@@ -343,9 +376,13 @@ def _pull_nuvio(connection, profile_id):
             created += nuvio_library.import_library(connection, library, labels_out=labels, new_progress=new_progress)
         return created, labels
 
+    cursors = {}
     created = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, fetch_and_upsert)
+    # Moved on only now the sync succeeded, so a failed one loses nothing.
+    connection.watched_cursor = cursors.get("watched")
+    connection.progress_cursor = cursors.get("progress")
     connection.last_synced_at = timezone.now()
-    connection.save(update_fields=["last_synced_at"])
+    connection.save(update_fields=["last_synced_at", "watched_cursor", "progress_cursor"])
     try:
         # Friends menu "Watching" state - never allowed to fail the sync itself.
         watching.refresh_nuvio_watching(connection.profile)
