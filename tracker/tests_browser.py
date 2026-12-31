@@ -215,9 +215,14 @@ class BrowserLayoutTests(_BrowserCase):
         for width in (1440, 390):
             with self.subTest(width=width):
                 page = self._page(width=width)
-                page.goto(f"{self.live_server_url}/stats/", wait_until="networkidle")
-                self._assert_css_loaded(page)
-                charts = page.evaluate("""() => [...document.querySelectorAll('.st-bars')].filter(o => o.offsetParent).map(o => {
+                # 0.218.0: phones show Stats one section at a time; the same charts, by section.
+                paths = ["/stats/"] if width > 1023 else ["/stats/?section=overview", "/stats/?section=when", "/stats/?section=taste"]
+                charts = []
+                for path in paths:
+                    self._css.clear()
+                    page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+                    self._assert_css_loaded(page)
+                    charts += page.evaluate("""() => [...document.querySelectorAll('.st-bars')].filter(o => o.offsetParent).map(o => {
                     const tile = o.closest('.dash-tile').getBoundingClientRect();
                     const rows = [...o.children].map(li => {
                         const bar = li.querySelector('.st-bar'), track = li.querySelector('.st-bar-track');
@@ -3302,7 +3307,8 @@ class PhoneSheetBrowserTests(_BrowserCase):
     the bar, the search screen and the rows that used to scroll sideways."""
 
     PAGES = ("/", "/movies/trending/", "/search/?q=star", "/lists/", "/lists/{list}/", "/titles/{movie}/", "/titles/{show}/",
-             "/titles/{show}/episode/1/2/", "/stats/", "/profile/{maja}/stats/", "/history/", "/profile/{maja}/history/",
+             "/titles/{show}/episode/1/2/", "/stats/", "/stats/?section=when", "/stats/?section=titles", "/stats/?section=taste",
+             "/stats/?section=household", "/stats/?section=badges", "/profile/{maja}/stats/", "/history/", "/profile/{maja}/history/",
              "/calendar/", "/activity/", "/badges/", "/badges/category/movies/", "/notifications/all/", "/settings/",
              "/settings/?tab=preferences", "/settings/?tab=security", "/settings/?tab=backups", "/settings/?tab=logs")
 
@@ -3621,7 +3627,7 @@ class PhoneSheetBrowserTests(_BrowserCase):
         # opened down into the bottom bar.
         page = self._phone()
         for raw, button in (("/profile/{maja}/stats/", ".vh-menu-btn"), ("/lists/", ".dd-btn"), ("/lists/{list}/", ".dd-btn"),
-                            ("/history/", ".dd-btn"), ("/stats/", ".cmp-pill-button"), ("/activity/", ".dd-btn")):
+                            ("/history/", ".dd-btn"), ("/stats/?section=household", ".cmp-pill-button"), ("/activity/", ".dd-btn")):
             with self.subTest(page=raw):
                 self._go(page, self._path(raw))
                 btn = page.locator(f"{button}:visible").first
@@ -4000,3 +4006,163 @@ class PhoneV2PagesBrowserTests(_BrowserCase):
         page = self._page(width=1440, height=900)
         self._go(page, self._path("/titles/{movie}/"))
         self.assertLess(page.locator("#tl-rate-tile").bounding_box()["x"], page.locator(".tl-tabs").bounding_box()["x"])
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class PhoneV3BrowserTests(_BrowserCase):
+    """0.218.0 (phone-prompt.md version 3): Stats one section at a time with
+    its own address, History's one row and Load more, Lists' small rows and
+    Badges' category dropdown. Computers keep their pages. Every menu on these
+    pages is opened by PhoneSheetBrowserTests."""
+
+    setUp = PhoneSheetBrowserTests.setUp
+    _path = PhoneSheetBrowserTests._path
+    _phone = PhoneSheetBrowserTests._phone
+    _go = PhoneSheetBrowserTests._go
+    _top_sheets = PhoneSheetBrowserTests._top_sheets
+    _assert_sheet = PhoneSheetBrowserTests._assert_sheet
+    OPEN = PhoneSheetBrowserTests.OPEN
+    SECTIONS = "[...document.querySelectorAll('.st-section')].map(s => s.id)"
+
+    def _pick(self, page, text):
+        page.locator(".is-sheet .dd-opt", has_text=text).first.tap()
+
+    def test_stats_one_section_with_its_own_address_and_back(self):
+        page = self._phone()
+        self._go(page, "/stats/")
+        self.assertIn("section=overview", page.url)
+        self.assertEqual(page.evaluate(self.SECTIONS), ["st-overview"])
+        page.locator(".row-dd:visible").last.tap()
+        page.wait_for_timeout(400)
+        self._assert_sheet(self._top_sheets(page), 390, 844, "stats sections")
+        self._pick(page, "When")
+        page.wait_for_url("**section=when**")
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.evaluate(self.SECTIONS), ["st-when"])
+        self.assertEqual(self._top_sheets(page)["sheets"], [])
+        page.locator(".st-period a", has_text="All time").tap()
+        page.wait_for_url("**period=all**")
+        page.wait_for_load_state("networkidle")
+        self.assertIn("section=when", page.url)
+        self.assertEqual(page.evaluate(self.SECTIONS), ["st-when"])
+        page.go_back()
+        page.wait_for_load_state("networkidle")
+        page.wait_for_timeout(300)
+        self.assertNotIn("period=all", page.url)
+        self.assertIn("section=when", page.url)
+        page.go_back()
+        page.wait_for_load_state("networkidle")
+        page.wait_for_timeout(300)
+        self.assertIn("section=overview", page.url)
+        self.assertEqual(page.evaluate(self.SECTIONS), ["st-overview"])
+        # A section address on a computer: the whole page, at that section.
+        page = self._page(width=1440, height=900)
+        self._go(page, "/stats/?section=when")
+        self.assertNotIn("section=", page.url)
+        self.assertTrue(page.url.endswith("#st-when"), page.url)
+        self.assertGreater(len(page.evaluate(self.SECTIONS)), 1)
+
+    def test_history_one_row_toolbar_above_the_heatmap_and_load_more(self):
+        now = timezone.now()
+        for i in range(6, 14):  # 14 days with plays this year, one last year
+            WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=now - timedelta(days=i, hours=1))
+        WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=now - timedelta(days=400))
+        for width, height in ((390, 844), (360, 780)):
+            with self.subTest(width=width):
+                page = self._phone(width, height)
+                self._go(page, "/history/")
+                page.wait_for_selector("#heatmap-panel")
+                row = page.evaluate("""() => ['.hist-toolbar-row > .row-dd', '.hist-toolbar .dd:has(.hist-year)', '.hist-find'].map(s => {
+                    const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.right)]; })""")
+                self.assertEqual(len({top for top, _ in row}), 1, row)  # one row
+                self.assertLessEqual(max(right for _, right in row), width)
+                heat_top = page.evaluate("document.querySelector('.hist-heat').getBoundingClientRect().top")
+                self.assertLess(row[0][0], heat_top)  # above the heatmap
+                self.assertFalse(page.locator(".hist-search").is_visible())
+                self.assertFalse(page.locator(".hist-pager").is_visible())
+                self.assertEqual(page.locator("#hist-days > .hist-day").count(), 10)
+                page.locator("#hist-load button").scroll_into_view_if_needed()
+                page.locator("#hist-load button").tap()
+                page.wait_for_function("document.querySelectorAll('#hist-days > .hist-day').length > 10")
+                self.assertEqual(page.locator("#hist-days > .hist-day").count(), 15)
+                self.assertEqual(page.locator("#hist-load button").count(), 0)  # the last part
+                page.evaluate("scrollTo(0, 0)")
+                page.locator(".hist-find").tap()
+                self.assertTrue(page.locator(".hist-search").is_visible())
+                page.wait_for_function("document.activeElement && document.activeElement.name === 'q'")
+                # The year menu loads that year's heatmap.
+                last_year = str(now.year - 1)
+                page.locator(".hist-toolbar .dd:has(.hist-year) .dd-btn").tap()
+                page.wait_for_timeout(400)
+                self._assert_sheet(self._top_sheets(page), width, height, "history year")
+                self._pick(page, last_year)
+                page.wait_for_function(f"document.getElementById('heatmap-panel').dataset.year === '{last_year}'")
+                scroll = page.evaluate("(() => { const s = document.querySelector('.hist-heat .heat-scroll'); return [s.scrollLeft, s.scrollWidth - s.clientWidth]; })()")
+                self.assertGreaterEqual(scroll[0], scroll[1] - 2, scroll)  # a past year opens at December
+                self.assertLessEqual(page.evaluate("document.scrollingElement.scrollWidth"), width)
+        page = self._page(width=1440, height=900)
+        self._go(page, "/history/")
+        self.assertFalse(page.locator(".hist-find").is_visible())
+        self.assertFalse(page.locator("#hist-load").is_visible())
+        self.assertTrue(page.locator(".hist-search").is_visible())
+
+    def test_lists_watchlist_then_small_rows(self):
+        wl = WatchList.objects.filter(profile=self.profile, is_watchlist=True).first() or \
+            WatchList.objects.create(profile=self.profile, name="Watchlist", is_watchlist=True)
+        WatchListItem.objects.create(watchlist=wl, title=self.movie)
+        WatchList.objects.create(profile=self.profile, name="Cosy", is_shared=True)
+        page = self._phone()
+        self._go(page, "/lists/")
+        self.assertFalse(page.locator(".lst-grid").is_visible())
+        self.assertTrue(page.locator(".lst-wl").is_visible())
+        self.assertEqual(page.locator(".lst-row:visible").count(), 2)
+        heights = page.evaluate("[...document.querySelectorAll('.lst-row')].map(r => r.getBoundingClientRect().height)")
+        self.assertTrue(all(h <= 90 for h in heights), heights)
+        filters = page.evaluate("""() => ['.lst-filters > div > .row-dd', '.lst-filters > .dd'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top))""")
+        self.assertEqual(len(set(filters)), 1, filters)
+        page.locator(".lst-filters .row-dd").tap()
+        page.wait_for_timeout(400)
+        self._assert_sheet(self._top_sheets(page), 390, 844, "whose lists")
+        self._pick(page, "Shared")
+        page.wait_for_timeout(300)
+        self.assertEqual(page.locator(".lst-row:visible").count(), 1)
+        self.assertIn("Cosy", page.locator(".lst-row:visible").inner_text())
+        self.assertLessEqual(page.evaluate("document.scrollingElement.scrollWidth"), 390)
+        page = self._page(width=1440, height=900)
+        self._go(page, "/lists/")
+        self.assertTrue(page.locator(".lst-grid").is_visible())
+        self.assertFalse(page.locator(".lst-phone").is_visible())
+
+    def test_badges_level_almost_there_then_a_category_dropdown_that_stays(self):
+        page = self._phone()
+        self._go(page, "/badges/")
+        tops = page.evaluate("""() => ['.bdg-level', '.bdg-side > .row-dd', '.bdg-panel'].map(s => document.querySelector(s).getBoundingClientRect().top)""")
+        self.assertEqual(tops, sorted(tops))
+        almost = page.locator(".bdg-almost")
+        if almost.count():
+            top = almost.evaluate("e => e.getBoundingClientRect().top")
+            self.assertTrue(tops[0] < top < tops[1])
+        self.assertFalse(page.locator(".bdg-nav").is_visible())
+        cols = page.evaluate("getComputedStyle(document.querySelector('.bdg-panel .bdg-grid, .bdg-panel .bdg-ms-grid')).gridTemplateColumns.split(' ').length")
+        self.assertEqual(cols, 2)
+        page.evaluate("scrollTo(0, document.querySelector('.bdg-panel').offsetTop + 300)")
+        page.wait_for_timeout(200)
+        stuck = page.evaluate("document.querySelector('.bdg-side > .row-dd').getBoundingClientRect().top")
+        self.assertTrue(0 <= stuck < 140, stuck)  # stays at the top
+        page.locator(".bdg-side > .row-dd").tap()
+        page.wait_for_timeout(400)
+        self._assert_sheet(self._top_sheets(page), 390, 844, "badge categories")
+        self._pick(page, "TV")
+        page.wait_for_url("**/badges/category/tv/**")
+        page.wait_for_load_state("networkidle")
+        page.wait_for_timeout(300)
+        self.assertEqual(page.locator(".bdg-side > .row-dd").count(), 1)  # the old one is gone
+        self.assertIn("TV", page.locator(".bdg-side > .row-dd").inner_text())
+        self.assertLessEqual(page.evaluate("document.scrollingElement.scrollWidth"), 390)
+        page = self._page(width=1440, height=900)
+        self._go(page, "/badges/")
+        self.assertTrue(page.locator(".bdg-nav").is_visible())
+        self.assertEqual(page.locator(".row-dd").count(), 0)

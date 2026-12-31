@@ -2,6 +2,31 @@
 {% load tracker_extras icons ui badges_ui activity_ui %}
 {% block title %}{% if vh %}{{ vh.title|capfirst }}{% else %}Stats{% endif %} | Spool{% endblock %}
 {% block content %}
+  {% if profile %}
+  <script>
+    // 0.218.0 (phone-prompt.md version 3): phones show one section at its own
+    // address (?section=), computers the whole page. A phone that arrives
+    // without one goes to the section in the #st- hash or Overview; a computer
+    // that gets a section address goes to the whole page at that section.
+    (function () {
+      var PHONE = window.matchMedia("(max-width: 63.99rem)");
+      var go = function () {
+        var q = new URLSearchParams(location.search);
+        var section = q.get("section");
+        if (PHONE.matches && !section) {
+          q.set("section", location.hash.indexOf("#st-") === 0 ? location.hash.slice(4) : "overview");
+          location.replace(location.pathname + "?" + q.toString());
+        } else if (!PHONE.matches && section) {
+          q.delete("section");
+          var rest = q.toString();
+          location.replace(location.pathname + (rest ? "?" + rest : "") + "#st-" + section);
+        }
+      };
+      go();
+      PHONE.addEventListener("change", go);
+    })();
+  </script>
+  {% endif %}
 
   {% comment %}
     Mockup 12: the Activity switch, then the period switch, Export and Wrapped on the right. The period links

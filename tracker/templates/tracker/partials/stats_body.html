@@ -18,18 +18,19 @@
   {% else %}
 
   {# In-page sections (mockup 12's second row of pills). #}
-  <nav class="seg st-jump{% if vh %} st-jump-sticky{% endif %}"{% if vh %} data-stick-bg{% endif %} aria-label="{% if vh %}{{ st_poss|capfirst }} stats sections{% else %}Stats sections{% endif %}" x-data="{ at: 'overview' }" x-init="if (location.hash.startsWith('#st-')) at = location.hash.slice(4)">
+  <nav class="seg st-jump{% if vh %} st-jump-sticky{% endif %}"{% if vh %} data-stick-bg{% endif %} aria-label="{% if vh %}{{ st_poss|capfirst }} stats sections{% else %}Stats sections{% endif %}" x-data="{ at: '{{ section|default:"overview" }}' }" x-init="if (!{{ section|yesno:"true,false" }} && location.hash.startsWith('#st-')) at = location.hash.slice(4)">
     {% if vh %}<span class="st-jump-who">{% include "tracker/partials/avatar.html" with profile=vh.profile size="w-7 h-7" text="text-[12px]" %}<span class="truncate">{{ vh.profile.display_name }}</span></span>{% endif %}
-    <a href="#st-overview" class="seg-item" :class="at === 'overview' && 'is-active'" @click="at = 'overview'">Overview</a>
-    <a href="#st-when" class="seg-item" :class="at === 'when' && 'is-active'" @click="at = 'when'">When</a>
-    <a href="#st-titles" class="seg-item" :class="at === 'titles' && 'is-active'" @click="at = 'titles'">Titles</a>
-    <a href="#st-taste" class="seg-item" :class="at === 'taste' && 'is-active'" @click="at = 'taste'">Taste</a>
-    {% if sx.people %}<a href="#st-people" class="seg-item" :class="at === 'people' && 'is-active'" @click="at = 'people'">People</a>{% endif %}
-    {% if taste_compatibility or compare_available %}<a href="#st-household" class="seg-item" :class="at === 'household' && 'is-active'" @click="at = 'household'">Household</a>{% endif %}
-    {% if badge_summary.badges_shown %}<a href="#st-badges" class="seg-item" :class="at === 'badges' && 'is-active'" @click="at = 'badges'">Badges</a>{% endif %}
+    <a href="#st-overview" data-phone-href="{{ section_links.overview }}" data-section="overview" class="seg-item" :class="at === 'overview' && 'is-active'" @click="at = 'overview'">Overview</a>
+    <a href="#st-when" data-phone-href="{{ section_links.when }}" data-section="when" class="seg-item" :class="at === 'when' && 'is-active'" @click="at = 'when'">When</a>
+    <a href="#st-titles" data-phone-href="{{ section_links.titles }}" data-section="titles" class="seg-item" :class="at === 'titles' && 'is-active'" @click="at = 'titles'">Titles</a>
+    <a href="#st-taste" data-phone-href="{{ section_links.taste }}" data-section="taste" class="seg-item" :class="at === 'taste' && 'is-active'" @click="at = 'taste'">Taste</a>
+    {% if sx.people %}<a href="#st-people" data-phone-href="{{ section_links.people }}" data-section="people" class="seg-item" :class="at === 'people' && 'is-active'" @click="at = 'people'">People</a>{% endif %}
+    {% if taste_compatibility or compare_available %}<a href="#st-household" data-phone-href="{{ section_links.household }}" data-section="household" class="seg-item" :class="at === 'household' && 'is-active'" @click="at = 'household'">Household</a>{% endif %}
+    {% if badge_summary.badges_shown %}<a href="#st-badges" data-phone-href="{{ section_links.badges }}" data-section="badges" class="seg-item" :class="at === 'badges' && 'is-active'" @click="at = 'badges'">Badges</a>{% endif %}
   </nav>
 
   {# ---- Overview ---------------------------------------------------- #}
+  {% if not section or section == "overview" %}
   <section id="st-overview" class="st-section" aria-label="Overview">
     <div class="st-row st-row-top">
       <div class="dash-tile st-spent">
@@ -198,8 +199,10 @@
       </div>
     </div>
   </section>
+  {% endif %}
 
   {# ---- When you watch --------------------------------------------- #}
+  {% if not section or section == "when" %}
   <section id="st-when" class="st-section" aria-labelledby="st-when-title">
     <div class="st-section-head">
       <h2 id="st-when-title" class="st-section-title">When {{ st_watches }}</h2>
@@ -265,8 +268,10 @@
       </div>
     </div>
   </section>
+  {% endif %}
 
   {# ---- Most watched ----------------------------------------------- #}
+  {% if not section or section == "titles" %}
   <section id="st-titles" class="st-section" aria-labelledby="st-titles-title">
     <div class="st-section-head">
       <h2 id="st-titles-title" class="st-section-title">Most watched</h2>
@@ -311,8 +316,10 @@
       {% endif %}
     </div>
   </section>
+  {% endif %}
 
   {# ---- Your taste ------------------------------------------------- #}
+  {% if not section or section == "taste" %}
   <section id="st-taste" class="st-section" aria-labelledby="st-taste-title">
     <div class="st-section-head">
       <h2 id="st-taste-title" class="st-section-title">{{ st_Poss }} taste</h2>
@@ -360,9 +367,11 @@
       </div>
     </div>
   </section>
+  {% endif %}
 
   {# ---- People and studios (only from the credits the titles carry) - #}
   {% if sx.people %}
+    {% if not section or section == "people" %}
     <section id="st-people" class="st-section" aria-labelledby="st-people-title">
       <div class="st-section-head">
         <h2 id="st-people-title" class="st-section-title">People and studios</h2>
@@ -388,12 +397,14 @@
         {% endfor %}
       </div>
     </section>
+    {% endif %}
   {% endif %}
 
   {% endif %}{# end of the numbers that need plays #}
 
   {# ---- Household -------------------------------------------------- #}
   {% if taste_compatibility or compare_available %}
+    {% if not section or section == "household" %}
     <section id="st-household" class="st-section" aria-labelledby="st-household-title">
       <div class="st-section-head">
         <h2 id="st-household-title" class="st-section-title">Household</h2>
@@ -420,10 +431,12 @@
         {% include "tracker/partials/stats_compare.html" %}
       </div>
     </section>
+    {% endif %}
   {% endif %}
 
   {# ---- Badges ----------------------------------------------------- #}
   {% if badge_summary.badges_shown %}
+    {% if not section or section == "badges" %}
     <section id="st-badges" class="st-section" aria-labelledby="st-badges-title">
       <div class="st-section-head">
         <h2 id="st-badges-title" class="st-section-title">Badges</h2>
@@ -468,6 +481,7 @@
         {% endif %}
       </div>
     </section>
+    {% endif %}
   {% endif %}
 
   {% endif %}

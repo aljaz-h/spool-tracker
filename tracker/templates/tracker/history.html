@@ -21,6 +21,8 @@
 
   {% if vh %}{% include "tracker/partials/viewing_header.html" %}{% endif %}
 
+  {# 0.218.0: phones put the toolbar above the heatmap (app.css, .hist-stack); computers keep this order. #}
+  <div class="hist-stack">
   {% if profile %}
     {% if is_own_history %}{% url 'stats_heatmap' as heat_url %}{% else %}{% url 'member_stats_heatmap' profile.pk as heat_url %}{% endif %}
     <div x-data="{ hidden: localStorage.getItem('spool.historyHeatmap') === 'hidden', toggle() { this.hidden = !this.hidden; localStorage.setItem('spool.historyHeatmap', this.hidden ? 'hidden' : 'shown'); } }">
@@ -37,7 +39,7 @@
     </div>
   {% endif %}
 
-  <div x-data="{ selecting: false, selectedCount: 0, recount() { this.selectedCount = [...document.querySelectorAll('[name=event_ids]:checked')].reduce((sum, cb) => sum + cb.value.split(',').length, 0) } }">
+  <div class="hist-stack-rest" x-data="{ selecting: false, selectedCount: 0, recount() { this.selectedCount = [...document.querySelectorAll('[name=event_ids]:checked')].reduce((sum, cb) => sum + cb.value.split(',').length, 0) } }">
     <div id="history-page">
       {% include "tracker/partials/history_toolbar_and_content.html" %}
     </div>
@@ -59,6 +61,7 @@
         >Delete selected</button>
       </div>
     {% endif %}
+  </div>
   </div>
 
 {% endblock %}

@@ -12,6 +12,35 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.218.0] - 2026-12-31
+
+Phones, part 3 of 3 (below 64rem). Computers look and work as before.
+
+### Changed
+- **History on phones**: type, year and search in one row above the
+  heatmap (search is a button that opens the field). The year picks the
+  heatmap's year; the heatmap keeps its size, holds the whole year and
+  opens at the current month (a past year at December), scrolling back to
+  January. Days come in parts with "Load more" instead of page numbers.
+- **Lists on phones**: your Watchlist on top with its posters, then every
+  other list as a small row with three overlapping posters, its name, the
+  number of titles and whether it's shared or private. "All, Mine,
+  Shared" is a dropdown next to Sort. For the server's owner, "Feature on
+  Dashboard" is now also in a shared list's own "…" menu (on phones and
+  computers), since the small rows don't have that button.
+- **Stats on phones**: one section at a time, picked from the dropdown,
+  each at its own address (`?section=when`), so Back goes to the previous
+  section. Only that section is worked out. On a computer a section
+  address opens the whole page at that section.
+- **Badges on phones**: the level, then Almost there, then the categories
+  as a dropdown that stays at the top, then the badges two a row.
+
+### Fixed
+- Activity on phones: the overlapping posters of "added N titles to …"
+  covered the text next to them.
+- On phones, a row turned into a dropdown could leave its old dropdown
+  behind when the row was replaced (Badges' categories after picking one).
+
 ## [0.217.0] - 2026-12-30
 
 Phones, part 2 of 3 (below 64rem). Computers look and work as before.

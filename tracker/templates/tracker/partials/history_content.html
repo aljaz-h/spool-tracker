@@ -35,7 +35,7 @@
   </div>
 {% else %}
   {% if is_own_history %}{% url 'history_group_panel' as group_panel_url %}{% else %}{% url 'member_history_group_panel' profile.pk as group_panel_url %}{% endif %}
-  <div class="hist-days" data-group-panel-url="{{ group_panel_url }}"{% if is_own_history %} data-group-remove-url="{% url 'history_group_remove' %}"{% endif %}>
+  <div id="hist-days" class="hist-days" data-group-panel-url="{{ group_panel_url }}"{% if is_own_history %} data-group-remove-url="{% url 'history_group_remove' %}"{% endif %}>
     {% now "Y-m-d" as today_iso %}
     {% for group in day_groups %}
       <section class="hist-day" aria-labelledby="hist-day-{{ group.date|date:'Ymd' }}">
@@ -91,4 +91,19 @@
       {% endif %}
     </div>
   </nav>
+{% endif %}
+{% if profile and page_obj and not grouped_by_watch_count %}
+  {% comment %}
+    0.218.0, phones (phone-prompt.md version 3): the days come in parts, "Load
+    more" instead of the page numbers above (hidden there). The next part's
+    days go under these (hx-select) and its own #hist-load replaces this one
+    (empty after the last part). Computers keep the page numbers.
+  {% endcomment %}
+  <div id="hist-load" class="hist-load" data-page="{{ page_obj.number }}">
+    {% if page_obj.has_next %}
+      <button type="button" class="btn btn-soft min-h-11 px-6"
+        hx-get="?{{ base_query }}&amp;page={{ page_obj.next_page_number }}" hx-target="#hist-days" hx-swap="beforeend"
+        hx-select="#hist-days > *" hx-select-oob="#hist-load" hx-disabled-elt="this">Load more</button>
+    {% endif %}
+  </div>
 {% endif %}

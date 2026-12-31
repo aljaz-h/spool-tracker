@@ -44919,9 +44919,20 @@ class ListCardMosaicTests(TestCase):
             for i in range(4):
                 title = Title.objects.create(media_type=MediaType.MOVIE, name=f"T{k}{i}", year=2020, poster_url=f"https://image.tmdb.org/t/p/w500/t{k}{i}.jpg")
                 WatchListItem.objects.create(watchlist=wl, title=title)
-        html = self.client.get(reverse("lists")).content.decode()
+        page = self.client.get(reverse("lists")).content.decode()
+        # 0.218.0: the phones' Watchlist and rows come after the grid (hidden on computers).
+        html, phone = page[:page.index('<div class="lst-phone">')], page[page.index('<div class="lst-phone">'):]
         mosaic = re.findall(r'<img src="https://image\.tmdb\.org/t/p/w185/[^"]+" alt=""([^>]*)>', html)
         self.assertEqual(len(mosaic), 16)
+        # Phones: the Watchlist's posters are the first card's (already loading,
+        # so nothing more is fetched); every row's posters load lazily.
+        first_card = re.findall(r'<img src="([^"]+)" alt="" fetchpriority="high"', html)
+        wl = phone[:phone.index('<div class="lst-rows">')]
+        self.assertEqual(re.findall(r'<img src="([^"]+)" alt="">', wl), first_card)
+        rows = phone[phone.index('<div class="lst-rows">'):phone.index('<p class="text-[13px] text-ink-dim mt-6"')]
+        rows = re.findall(r'<img src="[^"]+" alt=""([^>]*)>', rows)
+        self.assertEqual(len(rows), 9)
+        self.assertTrue(all('loading="lazy"' in r for r in rows))
         self.assertEqual(sum('fetchpriority="high"' in m for m in mosaic), 4)
         self.assertEqual(sum('loading="lazy"' in m for m in mosaic), 8)
         self.assertEqual(sum("fetchpriority" not in m and "loading" not in m for m in mosaic), 4)

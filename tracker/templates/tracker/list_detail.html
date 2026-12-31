@@ -84,15 +84,25 @@
         {# Mockup 10: Share - the phone's share sheet, else the link is copied. Who can open it is unchanged (the list's own private/shared setting). #}
         <button type="button" class="sch-nav" x-data="{ done: false }" :aria-label="done ? 'Link copied' : 'Share list'" title="Share list"
           @click="const u = location.href; if (navigator.share) { navigator.share({ title: document.title, url: u }).catch(() => {}); } else if (navigator.clipboard) { navigator.clipboard.writeText(u).then(() => { done = true; setTimeout(() => done = false, 2000); }); }">{% icon "share" "w-5 h-5" %}<span class="sr-only" x-text="done ? 'Link copied' : ''"></span></button>
-        {% if can_manage and not watchlist.is_watchlist %}
+        {% if can_manage and not watchlist.is_watchlist or active_profile.is_owner and watchlist.is_shared %}
           {# The auto-managed Watchlist can't be deleted - see views.delete_list. Mockup 10 keeps Delete behind the "more" button. #}
+          {# 0.218.0: the owner's "Feature on Dashboard" is here too (phones' Lists rows don't show it), same rule as the Lists cards. #}
           <div class="relative" x-data="{ more: false }" @click.outside="more = false" @keydown.escape.window="more = false">
             <button type="button" class="sch-nav" aria-label="More list actions" aria-haspopup="true" :aria-expanded="more.toString()" @click="more = !more">{% icon "ellipsis" "w-5 h-5" %}</button>
             <div x-show="more" x-cloak class="menu-surface absolute right-0 top-full mt-2 z-30 w-48 p-1.5 rounded-2xl">
+              {% if active_profile.is_owner and watchlist.is_shared %}
+                <form method="post" action="{% url 'toggle_list_featured' watchlist.id %}">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                  <button type="submit" class="w-full text-left px-3 min-h-11 rounded-xl text-[14px] hover:bg-base-300">{% if watchlist.is_featured %}Remove from Dashboard{% else %}Feature on Dashboard{% endif %}</button>
+                </form>
+              {% endif %}
+              {% if can_manage and not watchlist.is_watchlist %}
               <form method="post" action="{% url 'delete_list' watchlist.id %}" data-confirm="Delete '{{ watchlist.name }}'? This can't be undone." data-confirm-label="Delete list">
                 {% csrf_token %}
                 <button type="submit" class="w-full text-left px-3 min-h-11 rounded-xl text-[14px] text-error hover:bg-base-300">Delete list</button>
               </form>
+              {% endif %}
             </div>
           </div>
         {% endif %}

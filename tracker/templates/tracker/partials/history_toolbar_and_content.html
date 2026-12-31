@@ -6,14 +6,16 @@
   hx-trigger="change"
   hx-push-url="true"
   class="hist-toolbar"
+  x-data="{ find: {{ query|yesno:"true,false" }} }"
+  :class="find && 'is-finding'"
 >
-  <div class="flex items-center gap-2.5 flex-wrap min-w-0">
+  <div class="hist-toolbar-row flex items-center gap-2.5 flex-wrap min-w-0">
     {% comment %}
       has-checked: (CSS, not a server-rendered class) so the active pill
       updates the instant it's clicked, not only once the HTMX response
       swaps this whole region back in.
     {% endcomment %}
-    <div class="seg" role="radiogroup" aria-label="Type">
+    <div class="seg hist-type" role="radiogroup" aria-label="Type">
       <label class="seg-item cursor-pointer">
         <input type="radio" name="type" value="all" class="sr-only" {% if type_filter == "all" %}checked{% endif %}>All
       </label>
@@ -42,10 +44,25 @@
       hx-trigger="change" listener, which would otherwise double-fire
       the request.
     {% endcomment %}
+    {% comment %}
+      0.218.0, phones (phone-prompt.md version 3): type, year and search in one
+      row. The year is the heatmap's own year menu (hidden on phones): this
+      copy takes its years each time the heatmap loads and hands a pick back
+      to it, so the page asks the database for nothing more. It hides while
+      there is only one year (app.css). Search is a button that opens the
+      field. No name: neither is one of the form's filters.
+    {% endcomment %}
+    <select data-dd="pill" data-dd-label="" class="hist-year lg:hidden" aria-label="Heatmap year"
+      x-data="{ src() { return document.querySelector('#heatmap-panel select[name=year]'); },
+                fill() { const s = this.src(), el = this.$el; el.innerHTML = s ? s.innerHTML : ''; if (s) el.value = s.value; el.dispatchEvent(new Event('ui-sync')); } }"
+      x-init="fill()" @htmx:after-settle.window="fill()"
+      @change.stop="const s = src(); if (s && s.value !== $event.target.value) { s.value = $event.target.value; s.dispatchEvent(new Event('change', { bubbles: true })); }"></select>
+    <button type="button" class="hist-find lg:hidden" :aria-expanded="find.toString()" aria-label="Open search"
+      @click="find = !find; if (find) $nextTick(() => $refs.q.focus())">{% icon "search" "w-5 h-5" %}</button>
     <label class="field hist-search">
       {% icon "search" "w-4 h-4 text-ink-dim flex-none" %}
       <input
-        type="text" name="q" value="{{ query }}"
+        type="text" name="q" value="{{ query }}" x-ref="q"
         placeholder="Search history"
         aria-label="Search history"
         hx-get="{{ history_base_url }}" hx-target="#history-content" hx-push-url="true"

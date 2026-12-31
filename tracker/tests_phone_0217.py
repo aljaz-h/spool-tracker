@@ -3,7 +3,8 @@ Movies/TV/Anime on phones. The server side and the markup that decides it;
 what only a browser can show (rows of three, Load more, the count, the dots,
 coming back to the same place, the season sheet, the movie page's order) is
 in tests_browser.py (PhoneV2BrowserTests)."""
-
+
+import re
 from unittest.mock import patch
 
 from django.conf import settings as django_settings
@@ -265,7 +266,10 @@ class DiscoverTests(PhoneBase):
         self.assertIn('@formdata="pickSort($event.formData)"', html)
         self.assertIn("Show movies</span>", html)
         js = read("js/phone-rows.js")
-        self.assertIn("const ALWAYS_DD = '.discover-type, .discover-tabs';", js)
+        # Always a dropdown (0.218.0 added History's, Lists' and Badges' rows to the list).
+        always = re.search(r"const ALWAYS_DD = '([^']+)';", js).group(1).split(", ")
+        self.assertIn(".discover-type", always)
+        self.assertIn(".discover-tabs", always)
         self.assertIn(":scope > .contents > button", js)  # the title page's later tabs count for More
         base = (TEMPLATES / "base.html").read_text(encoding="utf-8")
         self.assertIn('=== "list" && !matchMedia("(max-width: 63.99rem)").matches', base)  # always the grid on phones
