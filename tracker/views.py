@@ -7766,6 +7766,7 @@ def _settings_page_context(request, profile):
             for value, label in Profile.LandingPage.choices
         ],
         "wrapped_card_stats": _wrapped_card_stats(),
+        "wrapped_hidden": _wrapped_hidden(profile),
         "wrapped_preview": _wrapped_preview(profile),
         "trakt_configured": bool(instance_config.get_trakt_credentials()[0]),
         "simkl_configured": bool(instance_config.get_simkl_credentials()[0]),
@@ -11830,6 +11831,12 @@ def _wrapped_preview(profile):
     except Exception:
         logging.getLogger(__name__).exception("Settings: couldn't look up the latest Wrapped recap")
         return None
+
+
+def _wrapped_hidden(profile):
+    from .wrapped import picture
+
+    return picture.hidden_from_profile(profile)
 
 
 def _wrapped_card_stats():

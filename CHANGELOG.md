@@ -12,6 +12,24 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.219.4] - 2026-12-31
+
+**What was wrong in 0.219.3:** the new share picture read only its own
+options. Someone who had turned off "Top 3 shows and movies" or the
+"Movies, TV and anime split" for the old image got the number one, the
+favourites and the hours back on recaps made for them. With "Number one"
+off, the background was still the number one's backdrop. Changing an
+option while a picture was being made could hand out the picture made
+for the older choices.
+
+### Fixed
+- Options saved for the old image count for the new picture: top titles
+  hides the number one and the other favourites, the split hides hours
+  and titles. Settings, Wrapped shows them that way.
+- With "Number one" off the picture has no backdrop.
+- A picture made for older choices is never kept or shared after the
+  choices change; press the button again.
+
 ## [0.219.3] - 2026-12-31
 
 ### Added

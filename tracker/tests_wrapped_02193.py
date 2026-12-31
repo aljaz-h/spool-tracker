@@ -189,7 +189,7 @@ class PictureAndPopupTests(StoryBase):
         self.profile.save(update_fields=["wrapped_hidden_stats"])
         report = service.generate(self.profile, "yearly", 2025, deliver=False)
         self.assertEqual(report.status, "success")
-        self.assertEqual(report.template_name, "portrait-1")
+        self.assertEqual(report.template_name, "portrait-3")  # 0.219.4: the old "split" now hides "Hours and titles"
         self.assertEqual(render_png.call_args.args[0], "share")
         self.assertEqual(render_png.call_args.args[1]["name"], "")
 
@@ -212,3 +212,35 @@ class PictureAndPopupTests(StoryBase):
         for key, label in picture.SHOW:
             self.assertIn(f"wrapped_show_{key}", html)
             self.assertIn(label, html)
+
+
+class PictureChoicesStayOffTests(StoryBase):
+    """0.219.4: what was turned off for the picture stays off."""
+
+    def test_older_saved_choices_read_as_the_nearest_new_ones(self):
+        self.profile.wrapped_hidden_stats = ["top_titles", "split", "first_last", "name"]
+        self.profile.save(update_fields=["wrapped_hidden_stats"])
+        self.assertEqual(picture.hidden_from_profile(self.profile), {"top", "favourites", "hours", "name"})
+        ctx, _has = picture.context(self.profile, page.Period(page.YEAR, 2025), inline=False)
+        self.assertIsNone(ctx["top"])
+        self.assertEqual(ctx["posters"], [])
+        self.assertEqual(ctx["stats"], [])
+        html = self.html(reverse("settings") + "?tab=wrapped")
+        self.assertNotIn('name="wrapped_show_top" class="checkbox checkbox-primary checkbox-sm" checked', html)
+        self.assertIn('name="wrapped_show_personality" class="checkbox checkbox-primary checkbox-sm" checked', html)
+
+    def test_no_number_one_backdrop_when_number_one_is_off(self):
+        period = page.Period(page.YEAR, 2025)
+        data = page.page_data(self.profile, period)
+        data["hero"]["top5"][0]["backdrop"] = "https://image.tmdb.org/t/p/original/one.jpg"
+        data["hero"]["backdrop"] = "https://image.tmdb.org/t/p/original/one.jpg"
+        with mock.patch.object(page, "page_data", return_value=data):
+            on, _ = picture.context(self.profile, period, hidden=set(), inline=False)
+            off, _ = picture.context(self.profile, period, hidden={"top"}, inline=False)
+        self.assertIn("one.jpg", on["backdrop"])
+        self.assertEqual(off["backdrop"], "")
+
+    def test_the_buttons_never_keep_a_picture_made_for_older_choices(self):
+        js = open("static/js/wrapped-actions.js", encoding="utf-8").read()
+        self.assertIn("group.dataset.choice", js)
+        self.assertIn("The choices changed", js)

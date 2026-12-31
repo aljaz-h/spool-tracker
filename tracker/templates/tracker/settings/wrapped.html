@@ -36,7 +36,7 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 mt-3">
         {% for key, label in wrapped_card_stats %}
           <label class="flex items-center gap-3 min-h-11 text-[0.9375rem] cursor-pointer">
-            <input type="checkbox" name="wrapped_show_{{ key }}" class="checkbox checkbox-primary checkbox-sm" {% if key not in profile.wrapped_hidden_stats %}checked{% endif %}>
+            <input type="checkbox" name="wrapped_show_{{ key }}" class="checkbox checkbox-primary checkbox-sm" {% if key not in wrapped_hidden %}checked{% endif %}>
             {{ label }}
           </label>
         {% endfor %}
