@@ -43305,7 +43305,7 @@ class WetrakrPushOptionTaskTests(WetrakrPushBase):
         event = self.watch_movie()
         WatchEvent.objects.filter(pk=event.pk).update(user_rating=8)
 
-        def post_ratings(token, client_id, body, on_request=None):
+        def post_ratings(token, client_id, body, on_request=None, **kwargs):
             on_request()
             return {}
 

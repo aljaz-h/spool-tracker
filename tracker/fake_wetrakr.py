@@ -14,8 +14,14 @@ response shapes and the limits of WeTrakr's public docs (API 1.0.12):
   (QUOTA_EXCEEDED), the app's daily quota (APP_QUOTA_EXCEEDED; a develop
   key has 2,000 for the whole app), the per-user app quota
   (APP_USER_QUOTA_EXCEEDED), and at most 2 writes in flight per user
-  (CONCURRENCY_LIMIT with Retry-After: 1). Every answer carries the
-  X-Quota-*, X-App-Quota-* and X-App-User-Quota-* headers.
+  (CONCURRENCY_LIMIT with Retry-After: 1), and per minute 200 reads and 60
+  writes (a 429 with only a message). Every answer carries the X-Quota-*,
+  X-App-Quota-*, X-App-User-Quota-* and RateLimit-* headers.
+- Watch history (SPL-64): plays seeded with add_movie_play/add_episode_play
+  (delete_play removes one), served by GET /sync/last_activities, GET
+  /sync/journal (5 s hold-back, 30-day window, JOURNAL_EXPIRED) and GET
+  /sync/tracking/watched/history/{movies|episodes} (normal pages of 100,
+  compact pages of 5,000 walked with `after`, from_date, watched_from/to).
 
 Written from the documented shapes only; nothing of WeTrakr's own code is in
 here. `now` can be moved by tests (fake.clock)."""
@@ -25,6 +31,7 @@ import secrets
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -34,6 +41,28 @@ WRITE_METHODS = {"POST", "PUT", "DELETE"}
 DEVICE_CODES_PER_WINDOW = 5
 DEVICE_CODE_WINDOW = 15 * 60
 REFRESH_GRACE = 60
+MINUTE_LIMITS = {"read": 200, "write": 60}
+JOURNAL_HOLD_BACK = 5
+JOURNAL_RETENTION_DAYS = 30
+
+
+def _iso(seconds):
+    moment = datetime.fromtimestamp(seconds, tz=timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+
+def _seconds(value):
+    """An ISO date or a Unix timestamp -> seconds, or None."""
+    if value in (None, ""):
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 class FakeWeTrakr:
@@ -55,8 +84,174 @@ class FakeWeTrakr:
         self.write_delay = 0.0  # seconds a write takes (to test overlap on a real server)
         self.calls = []  # (method, path)
         self.routes = {}  # (method, path) -> handler(fake, user, query, body) -> (status, body[, headers])
+        self.minute_limits = dict(MINUTE_LIMITS)
+        self.minute_hits = {}  # (user, "read"|"write") -> (window start, count)
+        self.plays = {}  # user -> [play]
+        self.journal = {}  # user -> [entry]
+        self.activities = {}  # user -> {"movies": {...}, "episodes": {...}}
+        self._next_id = 1000
+        self._builtin = {
+            ("GET", "/sync/last_activities"): FakeWeTrakr._last_activities,
+            ("GET", "/sync/journal"): FakeWeTrakr._journal_page,
+            ("GET", "/sync/tracking/watched/history/{target}"): FakeWeTrakr._history,
+            ("GET", "/plan-usage"): lambda fake, user, query, body: (200, {"plan": fake.plans.get(user, "free")}),
+        }
+        self.plans = {}  # user -> "free" | "vip"
 
     # ---- seeding ----------------------------------------------------------
+
+    def _new_id(self):
+        self._next_id += 1
+        return self._next_id
+
+    def _touch(self, user, target, field, at):
+        section = self.activities.setdefault(user, {}).setdefault(target, {})
+        section[field] = _iso(at)
+        section["all"] = max(v for k, v in section.items() if k != "all")
+
+    def _log(self, user, play, status, at):
+        entry = {
+            "entry_id": f"e{self._new_id()}", "category": "watched", "status": status, "action_at": _iso(at),
+            "type": play["kind"], "id": play["title_id"] if play["kind"] == "movie" else play["episode_id"],
+            "title": play["title"] if play["kind"] == "movie" else play["episode_title"],
+            "ids": play["ids"] if play["kind"] == "movie" else play["episode_ids"], "play_id": play["play_id"],
+        }
+        if play["kind"] == "episode":
+            entry.update(media_id=play["show_id"], season_id=play["season_id"],
+                         season_number=play["season_number"], number=play["number"])
+        if status != "removed":
+            entry["watched_at"] = play["watched_at"]
+        self.journal.setdefault(user, []).append(entry)
+
+    def add_movie_play(self, user="tester", movie_id=None, title="A Movie", tmdb=None, release_date="2020-05-01",
+                       watched_at=None, imdb=None):
+        """One movie play, as if watched on WeTrakr now. Returns its play_id."""
+        now = self.clock()
+        ids = {k: v for k, v in (("tmdb", tmdb), ("imdb", imdb)) if v}
+        play = {
+            "play_id": f"p{self._new_id()}", "kind": "movie", "title_id": movie_id or self._new_id(), "title": title,
+            "ids": ids, "release_date": release_date, "watched_at": watched_at or _iso(now), "changed_at": now,
+        }
+        self.plays.setdefault(user, []).append(play)
+        self._touch(user, "movies", "last_tracking_watched_at", now)
+        self._log(user, play, "added", now)
+        return play["play_id"]
+
+    def add_episode_play(self, user="tester", show_id=None, show_title="A Show", tmdb=None, season=1, number=1,
+                         episode_title="", watched_at=None, first_air_date="2019-01-01"):
+        """One episode play, as if watched on WeTrakr now. Returns its play_id."""
+        now = self.clock()
+        show_id = show_id or self._new_id()
+        play = {
+            "play_id": f"p{self._new_id()}", "kind": "episode", "show_id": show_id, "title": show_title,
+            "title_id": show_id, "ids": {"tmdb": tmdb} if tmdb else {}, "first_air_date": first_air_date,
+            "season_id": show_id * 100 + season, "season_number": season, "number": number,
+            "episode_id": show_id * 10000 + season * 100 + number, "episode_title": episode_title,
+            "episode_ids": {}, "watched_at": watched_at or _iso(now), "changed_at": now,
+        }
+        self.plays.setdefault(user, []).append(play)
+        self._touch(user, "episodes", "last_tracking_watched_at", now)
+        self._log(user, play, "added", now)
+        return play["play_id"]
+
+    def delete_play(self, user, play_id):
+        now = self.clock()
+        for play in list(self.plays.get(user, [])):
+            if play["play_id"] == play_id:
+                self.plays[user].remove(play)
+                target = "movies" if play["kind"] == "movie" else "episodes"
+                self._touch(user, target, "last_tracking_removed_at", now)
+                self._log(user, play, "removed", now)
+                return True
+        return False
+
+    # ---- watch history routes ---------------------------------------------
+
+    def _last_activities(self, user, query, body):
+        acts = self.activities.get(user, {})
+        data = {k: dict(v) for k, v in acts.items()}
+        stamps = [v["all"] for v in acts.values() if v.get("all")]
+        if stamps:
+            data["all"] = max(stamps)
+        data["journal_visible_until"] = _iso(self.clock() - JOURNAL_HOLD_BACK)
+        return 200, data
+
+    def _journal_page(self, user, query, body):
+        from_date = _seconds(query.get("from_date"))
+        if from_date is None:
+            return 400, {"error": "INVALID_FROM_DATE"}
+        now = self.clock()
+        oldest = now - JOURNAL_RETENTION_DAYS * 86400
+        if from_date < oldest:
+            return 400, {"error": "JOURNAL_EXPIRED", "oldest": _iso(oldest)}
+        visible_until = now - JOURNAL_HOLD_BACK
+        categories = set(filter(None, (query.get("category") or "").split(",")))
+        entries = [
+            e for e in self.journal.get(user, [])
+            if from_date < _seconds(e["action_at"]) <= visible_until and (not categories or e["category"] in categories)
+        ]
+        entries.sort(key=lambda e: (e["action_at"], e["entry_id"]))
+        limit = min(int(query.get("limit", 100)), 1000)
+        page = int(query.get("page", 1))
+        page_count = max(1, -(-len(entries) // limit))
+        chunk = entries[(page - 1) * limit:page * limit]
+        headers = {"X-Pagination-Page": str(page), "X-Pagination-Page-Count": str(page_count),
+                   "X-Pagination-Item-Count": str(len(entries))}
+        return 200, {"retention_days": JOURNAL_RETENTION_DAYS, "visible_until": _iso(visible_until), "journal": chunk}, headers
+
+    def _history(self, user, query, body):
+        target = query.get("target")
+        if target not in ("movies", "episodes"):
+            return 400, {"error": "INVALID_TARGET"}
+        compact = query.get("compact") == "true"
+        if compact and "page" in query:
+            return 400, {"error": "CURSOR_REQUIRED"}
+        if not compact and "after" in query:
+            return 400, {"error": "CURSOR_NEEDS_COMPACT"}
+        kind = "movie" if target == "movies" else "episode"
+        plays = [p for p in self.plays.get(user, []) if p["kind"] == kind]
+        from_date = _seconds(query.get("from_date"))
+        if query.get("from_date") and from_date is None:
+            return 400, {"error": "INVALID_FROM_DATE"}
+        if from_date is not None:
+            plays = [p for p in plays if p["changed_at"] > from_date]
+        low, high = _seconds(query.get("watched_from")), _seconds(query.get("watched_to"))
+        if low is not None:
+            plays = [p for p in plays if _seconds(p["watched_at"]) >= low]
+        if high is not None:
+            plays = [p for p in plays if _seconds(p["watched_at"]) <= high]
+        plays.sort(key=lambda p: (p["watched_at"], p["play_id"]), reverse=True)
+        if compact:
+            limit = min(int(query.get("limit", 100)), 5000)
+            start = int((query.get("after") or "c0")[1:])
+            chunk = plays[start:start + limit]
+            headers = {"X-Pagination-Next": f"c{start + limit}"} if start + limit < len(plays) else {}
+            return 200, [self._compact_row(p) for p in chunk], headers
+        limit = min(int(query.get("limit", 100)), 100)
+        page = int(query.get("page", 1))
+        page_count = max(1, -(-len(plays) // limit))
+        chunk = plays[(page - 1) * limit:page * limit]
+        headers = {"X-Pagination-Page": str(page), "X-Pagination-Page-Count": str(page_count),
+                   "X-Pagination-Item-Count": str(len(plays))}
+        return 200, [self._full_row(p) for p in chunk], headers
+
+    @staticmethod
+    def _full_row(play):
+        if play["kind"] == "movie":
+            return {"id": play["play_id"], "watched_at": play["watched_at"], "movie": {
+                "id": play["title_id"], "title": play["title"], "ids": play["ids"], "release_date": play["release_date"]}}
+        return {"id": play["play_id"], "watched_at": play["watched_at"], "episode": {
+            "id": play["episode_id"], "title": play["episode_title"], "season_number": play["season_number"],
+            "number": play["number"], "show": {"id": play["show_id"], "title": play["title"], "ids": play["ids"]}}}
+
+    @staticmethod
+    def _compact_row(play):
+        if play["kind"] == "movie":
+            return {"type": "movie", "id": play["title_id"], "ids": play["ids"], "play_id": play["play_id"],
+                    "watched_at": play["watched_at"]}
+        return {"type": "episode", "id": play["episode_id"], "ids": play["episode_ids"], "play_id": play["play_id"],
+                "watched_at": play["watched_at"], "show_id": play["show_id"], "show_ids": play["ids"],
+                "season_id": play["season_id"], "season_number": play["season_number"], "number": play["number"]}
 
     def sign_in(self, user="tester"):
         """Tokens for `user`, as if they had connected: (access, refresh)."""
@@ -116,10 +311,12 @@ class FakeWeTrakr:
         user = self.access_tokens.get(token)
         if user is None:
             return 401, {"error": "TOKEN_REVOKED" if token.startswith("at-") else "INVALID_TOKEN"}, {}
-        limited = self._count(user)
+        limited = self._minute(user, method) or self._count(user)
         if limited:
             return limited
         handler = self.routes.get((method, path)) or self._match_route(method, path)
+        if handler is None:
+            handler = self._builtin.get((method, path)) or self._match_route(method, path, self._builtin)
         if handler is None:
             return 404, {"error": "NOT_FOUND"}, self._quota_headers(user)
         if method in WRITE_METHODS:
@@ -140,9 +337,25 @@ class FakeWeTrakr:
         extra = result[2] if len(result) > 2 else {}
         return status, data, {**self._quota_headers(user), **extra}
 
-    def _match_route(self, method, path):
+    def _minute(self, user, method):
+        """Per-minute window per user: 200 reads, 60 writes. Past it, a 429
+        with only a message (no error code), like WeTrakr."""
+        kind = "write" if method in WRITE_METHODS else "read"
+        now = self.clock()
+        with self.lock:
+            start, count = self.minute_hits.get((user, kind), (now, 0))
+            if now - start >= 60:
+                start, count = now, 0
+            if count >= self.minute_limits[kind]:
+                self.minute_hits[(user, kind)] = (start, count)
+                return 429, {"message": "Too many requests, slow down."}, {
+                    "Retry-After": str(int(60 - (now - start)) + 1), **self._quota_headers(user)}
+            self.minute_hits[(user, kind)] = (start, count + 1)
+        return None
+
+    def _match_route(self, method, path, routes=None):
         """Routes with {placeholders}, e.g. ("GET", "/sync/lists/{id}/items")."""
-        for (m, pattern), handler in self.routes.items():
+        for (m, pattern), handler in (self.routes if routes is None else routes).items():
             if m != method or "{" not in pattern:
                 continue
             want, got = pattern.strip("/").split("/"), path.strip("/").split("/")
@@ -166,7 +379,15 @@ class FakeWeTrakr:
 
     def _quota_headers(self, user):
         used = self.used_today.get(user, 0)
+        now = self.clock()
+        start, count = self.minute_hits.get((user, "read"), (now, 0))
+        minute = {
+            "RateLimit-Limit": str(self.minute_limits["read"]),
+            "RateLimit-Remaining": str(max(0, self.minute_limits["read"] - count)),
+            "RateLimit-Reset": str(max(0, int(60 - (now - start)))),
+        }
         return {
+            **minute,
             "X-Quota-Limit": str(self.user_quota),
             "X-Quota-Remaining": str(max(0, self.user_quota - used)),
             "X-Quota-Reset": "3600",

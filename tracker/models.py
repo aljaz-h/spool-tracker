@@ -1494,6 +1494,11 @@ class ExternalAccount(models.Model):
     wetrakr_plan_checked_at = models.DateTimeField(null=True, blank=True)
     wetrakr_quota_date = models.DateField(null=True, blank=True)
     wetrakr_quota_count = models.PositiveIntegerField(default=0)
+    # SPL-64's lighter sync: the last_activities stamps already read
+    # ("movies"/"episodes"), the journal mark ("journal_mark"), and
+    # "quota_low_on" (the UTC day WeTrakr's own X-Quota-* headers said the
+    # account was nearly out). Empty until the first sync after the update.
+    wetrakr_sync_state = models.JSONField(default=dict, blank=True)
     # TMDB only - every /account/{account_id}/favorite|watchlist/* call
     # needs this numeric id, and TMDB gives no way to look it up except
     # GET /account?session_id=... (see tmdb_account.get_account_id) -

@@ -1,5 +1,8 @@
 import os
+import time
+from collections.abc import Mapping
 from datetime import date, timedelta
+from datetime import timezone as dt_timezone
 from io import StringIO
 from types import SimpleNamespace
 
@@ -444,24 +447,123 @@ def sync_wetrakr_history(profile_id):
     return created
 
 
+# The journal is re-read from a little before the stored mark (entries can
+# share a moment; a play applied twice is a no-op, upsert_history_items
+# dedupes). The first mark after the update starts further back, to cover a
+# clock difference between this server and WeTrakr.
+_WETRAKR_JOURNAL_OVERLAP = timedelta(seconds=5)
+_WETRAKR_FIRST_MARK_OVERLAP = timedelta(minutes=10)
+_WETRAKR_JOURNAL_MAX_PAGES = 100
+_WETRAKR_PLAY_TARGETS = ("movies", "episodes")
+
+
 def _pull_wetrakr(account, profile_id):
-    """The incremental import half of sync_wetrakr_history."""
+    """The import half of sync_wetrakr_history. Asks what changed first
+    (SPL-64), so a day without new plays costs one request:
+
+    - The first run after the update (no journal mark stored yet) is the
+      read every earlier version did: plays added or moved since
+      last_synced_at, both targets, page by page. It then stores a journal
+      mark, so people already connected notice nothing.
+    - Every later run reads GET /sync/last_activities first. When neither
+      movies' nor episodes' last_tracking_watched_at moved, it stops there.
+    - Otherwise it reads the journal (watched only) from the mark. Plays of
+      titles Spool already has are applied straight from it. The journal
+      names no show and has no year, so a target with a play of a title
+      Spool doesn't have yet is read the old way instead, for that target
+      only and since last_synced_at - the result is always what the old read
+      gave. JOURNAL_EXPIRED (a mark older than 30 days) does the same.
+    - Removed plays are left alone, as before.
+
+    On a quota pause nothing is stored (marks, last_synced_at), so the next
+    run reads the same changes again."""
     sync_start = timezone.now()
     client_id, client_secret = instance_config.get_wetrakr_credentials()
+    state = dict(account.wetrakr_sync_state or {})
+    since = account.last_synced_at
+    new_state = {}
 
-    def fetch_and_upsert():
-        labels = []
+    def read_history(cursor, stop_after_target=None):
         items = []
-        cursor = None
         pages_fetched = 0
         while pages_fetched < _WETRAKR_SYNC_MAX_PAGES:
             page_items, cursor = _fetch_wetrakr_page_quota_checked(
-                account, client_id, client_secret, cursor, start_at=account.last_synced_at,
+                account, client_id, client_secret, cursor, start_at=since,
             )
             items.extend(page_items)
             pages_fetched += 1
-            if cursor is None:
+            if cursor is None or (stop_after_target and not cursor.startswith(f"{stop_after_target}:")):
                 break
+        return items
+
+    def read_targets(targets):
+        items = []
+        for target in _WETRAKR_PLAY_TARGETS:
+            if target in targets:
+                items.extend(read_history(f"{target}:1", stop_after_target=target))
+        return items
+
+    def gather():
+        if since is None or not state.get("journal_mark"):
+            items = read_history(None)
+            new_state.update(state, journal_mark=_wetrakr_iso(sync_start - _WETRAKR_FIRST_MARK_OVERLAP))
+            return items
+
+        activities = _wetrakr_call(account, client_id, client_secret, wetrakr.get_last_activities)
+        visible = _wetrakr_parse(activities.get("journal_visible_until"))
+        stamps = {t: (activities.get(t) or {}).get("last_tracking_watched_at") for t in _WETRAKR_PLAY_TARGETS}
+        moved = {t for t, stamp in stamps.items() if stamp and stamp != state.get(t)}
+        new_state.update(state)
+        for target, stamp in stamps.items():
+            parsed = _wetrakr_parse(stamp)
+            # A stamp newer than what the journal shows yet is read again
+            # next time, not stored as seen (WeTrakr's docs).
+            if parsed and (visible is None or parsed <= visible):
+                new_state[target] = stamp
+        if not moved:
+            return []
+
+        from_date = _wetrakr_parse(state["journal_mark"]) - _WETRAKR_JOURNAL_OVERLAP
+        entries, visible_until, page = [], None, 1
+        try:
+            while page <= _WETRAKR_JOURNAL_MAX_PAGES:
+                page_entries, visible_until, more = _wetrakr_call(
+                    account, client_id, client_secret, wetrakr.fetch_journal_page, _wetrakr_iso(from_date), page=page,
+                )
+                entries.extend(page_entries)
+                if not more:
+                    break
+                page += 1
+        except wetrakr.WeTrakrJournalExpired:
+            new_state["journal_mark"] = _wetrakr_iso(sync_start - _WETRAKR_FIRST_MARK_OVERLAP)
+            return read_targets(moved)
+
+        known = _wetrakr_known_titles(entries)
+        from_journal, read_again = [], set()
+        for entry in entries:
+            if entry.get("category") != "watched" or entry.get("status") not in ("added", "updated"):
+                continue
+            target = {"movie": "movies", "episode": "episodes"}.get(entry.get("type"))
+            if target is None or not entry.get("play_id"):
+                continue
+            item = wetrakr.journal_entry_to_item(entry, known)
+            if item is None:
+                read_again.add(target)
+            else:
+                from_journal.append((target, item))
+        items = [item for target, item in from_journal if target not in read_again]
+        items.extend(read_targets(read_again))
+
+        marks = [m for m in (_wetrakr_parse(e.get("action_at")) for e in entries) if m]
+        if marks:
+            new_state["journal_mark"] = _wetrakr_iso(max(marks))
+        elif _wetrakr_parse(visible_until):
+            new_state["journal_mark"] = _wetrakr_iso(_wetrakr_parse(visible_until))
+        return items
+
+    def fetch_and_upsert():
+        labels = []
+        items = gather()
         created = wetrakr.upsert_history_items(account.profile, items, labels_out=labels)
         return created, labels
 
@@ -471,7 +573,10 @@ def _pull_wetrakr(account, profile_id):
         logger.info("sync_wetrakr_history: profile %s paused on quota, last_synced_at unchanged", profile_id)
         return 0
     account.last_synced_at = sync_start
-    account.save(update_fields=["last_synced_at"])
+    account.refresh_from_db(fields=["wetrakr_sync_state"])
+    quota_low_on = (account.wetrakr_sync_state or {}).get("quota_low_on")
+    account.wetrakr_sync_state = {**new_state, **({"quota_low_on": quota_low_on} if quota_low_on else {})}
+    account.save(update_fields=["last_synced_at", "wetrakr_sync_state"])
     logger.info("sync_wetrakr_history: profile %s, %d new watch events", profile_id, created)
     return created
 
@@ -490,7 +595,8 @@ def _push_wetrakr(account):
 
         def call():
             return fn(
-                account.get_access_token(), client_id, *args, on_request=lambda: _record_wetrakr_request(account, cfg)
+                account.get_access_token(), client_id, *args, on_request=lambda: _record_wetrakr_request(account, cfg),
+                on_response=lambda resp: _note_wetrakr_limits(account, cfg, resp),
             )
 
         return _call_with_refresh(account, wetrakr, client_id, client_secret, call)
@@ -792,7 +898,9 @@ def _scan_wetrakr_session(session):
     client_id, client_secret = instance_config.get_wetrakr_credentials()
 
     resuming = "wetrakr_cursor" in session.source_metadata or "wetrakr_raw_items" in session.source_metadata
-    cursor = session.source_metadata.get("wetrakr_cursor")
+    # A fresh scan reads compact pages (up to 5,000 plays a request, SPL-64);
+    # a scan paused before that update carries on with its own cursor.
+    cursor = session.source_metadata.get("wetrakr_cursor") if resuming else wetrakr.first_compact_cursor()
     raw_items = session.source_metadata.get("wetrakr_raw_items", [])
 
     _call_with_refresh(
@@ -2109,6 +2217,8 @@ def _wetrakr_account_budget_ok(account):
     a free-plan account (whose 1000/day WeTrakr does publish) gets
     self-paced, and with a safety margin (WETRAKR_FREE_QUOTA_PAUSE_AT)
     below that, not the exact number."""
+    if (account.wetrakr_sync_state or {}).get("quota_low_on") == timezone.now().date().isoformat():
+        return False
     if account.wetrakr_plan in ("vip", "patron"):
         return True
     return account.wetrakr_quota_count < django_settings.WETRAKR_FREE_QUOTA_PAUSE_AT
@@ -2130,6 +2240,44 @@ def _record_wetrakr_request(account, cfg):
     account.save(update_fields=["wetrakr_quota_date", "wetrakr_quota_count"])
     cfg.wetrakr_app_quota_count += 1
     cfg.save(update_fields=["wetrakr_app_quota_date", "wetrakr_app_quota_count"])
+
+
+# A per-minute window this close to empty waits for its reset (capped) before
+# the next request, instead of running into a 429 (SPL-64).
+_WETRAKR_MINUTE_LOW = 2
+_WETRAKR_MINUTE_WAIT_CAP = 30
+
+
+def _note_wetrakr_limits(account, cfg, resp):
+    """Reads the limits WeTrakr sends back with every answer (see
+    wetrakr.limits_from_headers) and slows down before they run out: the
+    account's own day (X-Quota-Remaining, X-App-User-Quota-Remaining) at or
+    under WETRAKR_QUOTA_HEADROOM pauses this account's WeTrakr syncs until the
+    next UTC day, whatever its plan; the app key's day (X-App-Quota-Remaining)
+    pauses every account, like a live APP_QUOTA_EXCEEDED; an almost empty
+    per-minute window (RateLimit-Remaining) waits for RateLimit-Reset."""
+    headers = getattr(resp, "headers", None)
+    if not isinstance(headers, Mapping):
+        return
+    limits = wetrakr.limits_from_headers(headers)
+    if not limits:
+        return
+    headroom = django_settings.WETRAKR_QUOTA_HEADROOM
+    own = [limits[k] for k in ("user_remaining", "app_user_remaining") if k in limits]
+    if own and min(own) <= headroom:
+        state = dict(account.wetrakr_sync_state or {})
+        today = timezone.now().date().isoformat()
+        if state.get("quota_low_on") != today:
+            state["quota_low_on"] = today
+            account.wetrakr_sync_state = state
+            account.save(update_fields=["wetrakr_sync_state"])
+    if limits.get("app_remaining") is not None and limits["app_remaining"] <= headroom:
+        _saturate_wetrakr_app_quota(cfg)
+    if limits.get("minute_remaining") is not None and limits["minute_remaining"] <= _WETRAKR_MINUTE_LOW:
+        wait = min(max(limits.get("minute_reset", 1), 0), _WETRAKR_MINUTE_WAIT_CAP)
+        if wait:
+            logger.info("WeTrakr: per-minute window nearly used, waiting %ss", wait)
+            time.sleep(wait)
 
 
 def _saturate_wetrakr_app_quota(cfg):
@@ -2176,9 +2324,69 @@ def _fetch_wetrakr_page_quota_checked(account, client_id, client_secret, cursor,
         return wetrakr.fetch_history_page(
             account.get_access_token(), client_id, cursor=cursor, start_at=start_at,
             on_request=lambda: _record_wetrakr_request(account, cfg),
+            on_response=lambda resp: _note_wetrakr_limits(account, cfg, resp),
         )
 
     return _call_with_refresh(account, wetrakr, client_id, client_secret, fetch)
+
+
+def _wetrakr_call(account, client_id, client_secret, fn, *args, **kwargs):
+    """Any other WeTrakr read, budget-checked, counted and limit-aware like
+    _fetch_wetrakr_page_quota_checked."""
+    cfg = InstanceConfig.load()
+    _ensure_wetrakr_budget(account, cfg)
+
+    def call():
+        return fn(
+            account.get_access_token(), client_id, *args,
+            on_request=lambda: _record_wetrakr_request(account, cfg),
+            on_response=lambda resp: _note_wetrakr_limits(account, cfg, resp),
+            **kwargs,
+        )
+
+    return _call_with_refresh(account, wetrakr, client_id, client_secret, call)
+
+
+def _wetrakr_parse(value):
+    from django.utils.dateparse import parse_datetime
+
+    if not value:
+        return None
+    try:
+        parsed = parse_datetime(str(value))
+    except ValueError:
+        return None
+    if parsed is not None and timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, dt_timezone.utc)
+    return parsed
+
+
+def _wetrakr_iso(moment):
+    return moment.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+
+def _wetrakr_known_titles(entries):
+    """{("movie"|"show", wetrakr id): Title} for the journal entries' titles
+    Spool already has (a movie also by its TMDB id; an episode entry names
+    only its show's WeTrakr id)."""
+    from .models import Title, external_ids_q
+
+    known = {}
+    for entry in entries:
+        if entry.get("type") == "movie":
+            key, tmdb_id = ("movie", entry.get("id")), (entry.get("ids") or {}).get("tmdb")
+        elif entry.get("type") == "episode":
+            key, tmdb_id = ("show", entry.get("media_id")), None
+        else:
+            continue
+        if key[1] is None or key in known:
+            continue
+        title = Title.objects.filter(external_ids_q({"wetrakr": str(key[1])})).first()
+        if title is None and tmdb_id:
+            title = Title.objects.filter(external_ids_q({"tmdb": str(tmdb_id), "tmdb_kind": "movie"})).first()
+        if title is not None:
+            known[key] = title
+    return known
 
 
 def _check_wetrakr_plan(account, client_id, force=False):
@@ -2196,6 +2404,7 @@ def _check_wetrakr_plan(account, client_id, force=False):
     _ensure_wetrakr_budget(account, cfg)
     usage = wetrakr.get_plan_usage(
         account.get_access_token(), client_id, on_request=lambda: _record_wetrakr_request(account, cfg),
+        on_response=lambda resp: _note_wetrakr_limits(account, cfg, resp),
     )
     account.wetrakr_plan = usage.get("plan") or ""
     account.wetrakr_plan_checked_at = timezone.now()

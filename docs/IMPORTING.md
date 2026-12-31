@@ -168,7 +168,7 @@ history import.
 top of that your **app key** has its own daily budget shared by every account
 connected to your Spool: a develop key is small (1,000-2,000 requests a day,
 whichever your app's page on WeTrakr shows), a production key gets 300 per
-connected user (minimum 2,000) and is granted on request. Spool paces itself
+connected user (minimum 4,000) and is granted on request. Spool paces itself
 to 900 a day by default; once you have a production key, raise
 `WETRAKR_APP_QUOTA_PAUSE_AT` in `.env` to match. Spool checks which plan an account is on right before
 a scan starts, and self-paces to stay under a free account's limit rather
@@ -181,6 +181,22 @@ and no action is needed; this can take a few days in a row for a very large
 free-tier history. A routine (already-connected, incremental) daily sync
 that hits the quota mid-run simply retries the same small delta on its next
 scheduled run, the same as if nothing had happened.
+
+**How Spool keeps WeTrakr requests low.** A routine sync first asks WeTrakr
+what changed since the last one (one request). On a day with no new watches
+that is all it does. When something changed, it reads WeTrakr's change
+journal and applies the new plays straight from it. If a play belongs to a
+title Spool doesn't have yet, it falls back to reading that part of the
+history the usual way. A first import reads WeTrakr's small "compact" pages
+(up to 5,000 plays per request instead of 100). It names each title from
+Spool's own library or from TMDB, so naming costs no WeTrakr requests. Only
+a play whose title neither can name is read in full, one request each. Spool
+also reads the limits WeTrakr sends back with every answer. When the
+account's or the app key's requests for the day are nearly used up (50 left
+by default, `WETRAKR_QUOTA_HEADROOM`), it pauses WeTrakr until the next day
+(UTC), whatever the plan. When the per-minute allowance is nearly used up,
+it waits for it to reset. The first sync after updating to this version
+still reads the history the usual way, once.
 
 ### Nuvio
 
