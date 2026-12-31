@@ -1,6 +1,6 @@
 {% load icons settings_ui %}
 {# context: row (one entry of views._connected_app_rows, not connected), profile. One row of Ready to connect / Need a key first (mockup 35): the service, then Connect (AniList and Kitsu ask for a username right in the row; Nuvio asks for its email and password in a form that opens under the row). A service the server owner hasn't set up says so; an owner gets Add keys, which opens Integrations. #}
-<div class="set-avail" {% if row.kind == "nuvio" %}x-data="{ open: false }"{% endif %}>
+<div class="set-avail" {% if row.kind == "nuvio" %}x-data="{ open: false }"{% elif row.key == "wetrakr" %}x-data="{ awaiting: {{ wetrakr_awaiting_code|yesno:'true,false' }} }"{% endif %}>
   <div class="set-item">
     <span class="set-logo {% if row.configured %}{{ row.icon_class }}{% else %}grayscale text-ink-dim{% endif %}" aria-hidden="true">{% icon row.icon "w-5 h-5" %}</span>
     <div class="set-item-text basis-56">
@@ -24,8 +24,15 @@
     {% elif row.configured %}
       <div class="set-item-actions">
         <span class="sr-only">{% include "tracker/partials/status_badge.html" with kind="not_connected" %}</span>
-        {# WeTrakr's approval page opens in a new tab so this page (and the code box that appears for an out-of-band redirect) stays put. #}
-        <a href="{{ row.connect_url }}" class="s-btn"{% if row.key == "wetrakr" %} target="_blank" rel="noopener"{% endif %}>Connect{% if row.key == "wetrakr" %}<span class="sr-only"> (opens in a new tab)</span>{% endif %}</a>
+        {% if row.key == "wetrakr" %}
+          {# SPL-63: Connect starts WeTrakr's device sign-in right here: a short code and an Open WeTrakr button, nothing to paste. #}
+          <form method="post" action="{% url 'wetrakr_device_start' %}" hx-post="{% url 'wetrakr_device_start' %}" hx-target="#wetrakr-device" hx-swap="outerHTML">
+            {% csrf_token %}
+            <button type="submit" class="s-btn">Connect</button>
+          </form>
+        {% else %}
+          <a href="{{ row.connect_url }}" class="s-btn">Connect</a>
+        {% endif %}
       </div>
     {% else %}
       <div class="set-item-actions">
@@ -40,8 +47,14 @@
     {% endif %}
   </div>
 
-  {% if row.key == "wetrakr" and wetrakr_awaiting_code %}
-    <form method="post" action="{% url 'wetrakr_paste_code' %}" class="set-inline-form">
+  {% if row.key == "wetrakr" and row.configured %}
+    {% include "tracker/partials/wetrakr_device_panel.html" with device=wetrakr_device %}
+    {# The way it worked before, kept as a backup: WeTrakr's approval page in a new tab. With an out-of-band Redirect URI its code box shows up here as soon as the link is pressed. #}
+    <p class="s-help mt-2">Or <a href="{{ row.connect_url }}" target="_blank" rel="noopener" class="s-link" @click="awaiting = true">sign in on WeTrakr with a redirect instead<span class="sr-only"> (opens in a new tab)</span></a>.</p>
+  {% endif %}
+
+  {% if row.key == "wetrakr" and wetrakr_out_of_band %}
+    <form method="post" action="{% url 'wetrakr_paste_code' %}" class="set-inline-form" x-show="awaiting"{% if not wetrakr_awaiting_code %} x-cloak{% endif %}>
       {% csrf_token %}
       <div class="flex-1 min-w-[12rem]">
         <label for="wetrakr-code" class="s-label">Code from WeTrakr</label>

@@ -11,10 +11,10 @@
    - Simkl: create an app at [Simkl's developer settings page](https://simkl.com/settings/developer/).
    - WeTrakr: get an app at [wetrakr.com/profile/settings/api](https://wetrakr.com/profile/settings/api) (apps are
      added on request during their testing phase - ask on their Discord). It
-     lists your `client_id` and `client_secret`. A new app may only have
-     `urn:ietf:wg:oauth:2.0:oob` as its redirect URI, which Spool cannot use:
-     edit the app and add Spool's callback below as well (leave Spool's
-     optional WeTrakr "Redirect URI" setting blank in that case).
+     lists your `client_id` and `client_secret`. For WeTrakr the
+     `client_id` is enough: **Connect** uses WeTrakr's device sign-in, which
+     needs no redirect URI (so it also works on a home network). Step 2
+     below only matters for the backup way.
 2. Set the app's redirect URI to exactly what Spool will send — scheme,
    host, port, and trailing slash all have to match character-for-character,
    since OAuth2 redirect URIs are matched exactly, not just by origin:
@@ -36,6 +36,22 @@
      through, consistently.
 3. Put the client ID/secret in `.env` and restart the web service:
    `docker compose up -d --force-recreate web`
+   **WeTrakr's Connect** shows a short code and an **Open WeTrakr** button,
+   which opens wetrakr.com/activate with the code filled in (on another
+   device, open that page and type the code). Press **Allow** there and
+   Spool finishes by itself; there is nothing to paste. The code lasts about
+   10 minutes; if it runs out, is denied, or WeTrakr says there were too
+   many tries (5 new codes every 15 minutes), the row says so and offers
+   **Try again**. The old way is still there as a backup: "sign in on
+   WeTrakr with a redirect instead" opens WeTrakr's approval page in a new
+   tab. With the out-of-band `urn:ietf:wg:oauth:2.0:oob` Redirect URI,
+   WeTrakr then shows a code and the box to paste it appears in Spool as
+   soon as you press that link.
+
+   If WeTrakr ever refuses Spool's sign-in for good (you disconnected
+   Spool on WeTrakr, or it went unused for 180 days), syncing stops and the
+   WeTrakr card says **Signed out** with a **Connect again** button. You
+   get one notification about it. Connecting again keeps every setting.
 4. Settings → Connected apps → Connect. Connecting does **not** start reading your
    history: it first asks what Spool may do with the account (below). If you
    choose to import, a scan takes you to **Import Review** (the same page

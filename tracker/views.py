@@ -10,6 +10,7 @@ import random
 import re
 import secrets
 import threading
+import time
 import uuid
 import zipfile
 import zoneinfo
@@ -7620,6 +7621,8 @@ def _connected_app_rows(external_accounts, nuvio_connection, configured):
     for row in rows:
         if row["kind"] != "nuvio":
             row["account"] = external_accounts.get(row["key"])
+            if row["key"] == "wetrakr" and row["account"]:
+                row["signed_out"] = _wetrakr_signed_out(row["account"])
             if row["key"] in ("anilist", "kitsu") and row["account"]:
                 row["account_label"] = f"Reading the list of {row['account'].external_username}"
             else:
@@ -7777,6 +7780,10 @@ def _settings_page_context(request, profile):
         # drops the box instead of leaving it stuck on screen).
         "wetrakr_awaiting_code": bool(request.session.get("wetrakr_awaiting_code"))
         and request.session.get("wetrakr_awaiting_code") == instance_config.get_wetrakr_redirect_uri(),
+        # SPL-63: the backup way's code box appears as soon as its link is
+        # pressed, when the server's Redirect URI is out-of-band.
+        "wetrakr_out_of_band": _is_out_of_band(instance_config.get_wetrakr_redirect_uri() or "https://"),
+        "wetrakr_device": _wetrakr_device_context(request),
         "timezones": PROFILE_TIMEZONES,
         "timezone_groups": PROFILE_TIMEZONE_GROUPS,
         "server_time_zone": django_settings.TIME_ZONE,
@@ -10208,6 +10215,163 @@ def _finish_tmdb_connect(request, profile):
     else:
         messages.success(request, f"Reconnected to TMDB. It is set to \"{account.get_sync_direction_display()}\".")
     return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
+# SPL-63: WeTrakr's device sign-in. The flow lives in the person's own
+# session (the device_code is a one-time secret, kept like the PKCE verifier
+# above), so a reload or a second tab shows the same code.
+WETRAKR_DEVICE_SESSION = "wetrakr_device"
+WETRAKR_DEVICE_ERRORS = {
+    "expired": "The code expired before it was allowed on WeTrakr.",
+    "denied": "Access was denied on WeTrakr.",
+    "used": "That code was already used.",
+    "invalid": "WeTrakr doesn't know that code any more.",
+    "too_many": "Too many tries. WeTrakr allows 5 new codes every 15 minutes, so wait a few minutes.",
+    "bad_key": "WeTrakr didn't accept this server's app key. Ask your server owner to check it.",
+    "suspended": "WeTrakr has suspended this server's app key.",
+    "not_set_up": "WeTrakr isn't set up on this server yet.",
+    "failed": "Couldn't reach WeTrakr. Check the connection and try again.",
+}
+# Polled no faster than WeTrakr's interval; a "slow down" adds this much.
+WETRAKR_SLOW_DOWN_SECONDS = 5
+
+
+def _wetrakr_device_state(request):
+    state = request.session.get(WETRAKR_DEVICE_SESSION)
+    if state and not state.get("error") and time.time() >= state.get("expires_at", 0):
+        state = {"error": "expired"}
+        request.session[WETRAKR_DEVICE_SESSION] = state
+    return state or None
+
+
+def _wetrakr_device_context(request):
+    """What wetrakr_device_panel.html shows, or None when no sign-in is
+    going on."""
+    state = _wetrakr_device_state(request)
+    if not state:
+        return None
+    if state.get("error"):
+        return {"error": state["error"], "message": WETRAKR_DEVICE_ERRORS.get(state["error"], WETRAKR_DEVICE_ERRORS["failed"])}
+    return {
+        "user_code": state["user_code"],
+        "activate_url": wetrakr.activate_url(state["user_code"]),
+        "interval": state["interval"],
+        "minutes_left": max(1, round((state["expires_at"] - time.time()) / 60)),
+    }
+
+
+def _wetrakr_device_reply(request):
+    if request.headers.get("HX-Request"):
+        return render(request, "tracker/partials/wetrakr_device_panel.html", {"device": _wetrakr_device_context(request)})
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
+def _wetrakr_device_fail(request, profile, error):
+    request.session[WETRAKR_DEVICE_SESSION] = {"error": error}
+    DataLog.objects.create(
+        profile=profile, action=CONNECT_ACTIONS["wetrakr"], provider="wetrakr", status=DataLog.Status.FAILED,
+        error_message=WETRAKR_DEVICE_ERRORS[error],
+    )
+
+
+@login_required
+@require_POST
+def wetrakr_device_start(request):
+    """Connect (and Try again): asks WeTrakr for a new device code and shows
+    it with an Open WeTrakr button. Needs no redirect address, so it works on
+    a home network too."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    client_id, _ = instance_config.get_credentials("wetrakr")
+    if not client_id:
+        request.session[WETRAKR_DEVICE_SESSION] = {"error": "not_set_up"}
+        return _wetrakr_device_reply(request)
+    try:
+        data = wetrakr.request_device_code(client_id)
+    except requests.HTTPError as e:
+        status = getattr(e.response, "status_code", None)
+        _wetrakr_device_fail(request, profile, {429: "too_many", 401: "bad_key", 423: "suspended"}.get(status, "failed"))
+        return _wetrakr_device_reply(request)
+    except requests.RequestException:
+        _wetrakr_device_fail(request, profile, "failed")
+        return _wetrakr_device_reply(request)
+    if not data.get("device_code") or not data.get("user_code"):
+        _wetrakr_device_fail(request, profile, "failed")
+        return _wetrakr_device_reply(request)
+    interval = max(1, int(data.get("interval") or 5))
+    now = time.time()
+    request.session[WETRAKR_DEVICE_SESSION] = {
+        "device_code": data["device_code"],
+        "user_code": data["user_code"],
+        "interval": interval,
+        "expires_at": now + int(data.get("expires_in") or 600),
+        "next_poll_at": now + interval,
+    }
+    return _wetrakr_device_reply(request)
+
+
+@login_required
+@require_POST
+def wetrakr_device_poll(request):
+    """Asked by the code panel every few seconds: one question to WeTrakr at
+    most per interval. Approved finishes the connection exactly like the
+    redirect way does; pending keeps waiting; anything else ends with a
+    message and Try again."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    state = _wetrakr_device_state(request)
+    if not state or state.get("error"):
+        return _wetrakr_device_reply(request)
+    now = time.time()
+    if now < state.get("next_poll_at", 0):
+        return _wetrakr_device_reply(request)
+    client_id, _ = instance_config.get_credentials("wetrakr")
+    try:
+        status, data = wetrakr.poll_device_token(state["device_code"], client_id)
+    except requests.RequestException:
+        status, data = None, {}  # a network blip: ask again next time
+    if status == 200 and data.get("access_token"):
+        request.session.pop(WETRAKR_DEVICE_SESSION, None)
+        response = _finish_oauth_connect(request, profile, "wetrakr", data, "")
+        if request.headers.get("HX-Request"):
+            reply = HttpResponse(status=204)
+            reply["HX-Redirect"] = response.url
+            return reply
+        return response
+    error = {404: "invalid", 409: "used", 410: "expired", 418: "denied", 401: "bad_key"}.get(status)
+    if status == 400 and (data.get("error") or "authorization_pending") != "authorization_pending":
+        error = "failed"  # the request itself was wrong, not a pending answer
+    if error:
+        _wetrakr_device_fail(request, profile, error)
+        return _wetrakr_device_reply(request)
+    if status == 429:
+        state["interval"] = state["interval"] + WETRAKR_SLOW_DOWN_SECONDS
+    state["next_poll_at"] = now + state["interval"]
+    request.session[WETRAKR_DEVICE_SESSION] = state
+    return _wetrakr_device_reply(request)
+
+
+@login_required
+@require_POST
+def wetrakr_device_cancel(request):
+    request.session.pop(WETRAKR_DEVICE_SESSION, None)
+    return _wetrakr_device_reply(request)
+
+
+def _wetrakr_signed_out(account):
+    """True when this person's last finished WeTrakr run failed because
+    WeTrakr refused the refresh token for good (SPL-63)."""
+    from .models import SyncLog
+
+    last = (
+        SyncLog.objects.filter(profile=account.profile, provider="wetrakr")
+        .exclude(status=SyncLog.Status.RUNNING)
+        .order_by("-started_at", "-id")
+        .first()
+    )
+    return bool(last and last.status == SyncLog.Status.FAILED and last.error_message == wetrakr.SIGNED_OUT_MESSAGE)
 
 
 def _wetrakr_redirect_uri(request):

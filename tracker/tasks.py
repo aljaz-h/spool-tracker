@@ -58,19 +58,43 @@ def _refresh_account_token(account, provider_module, client_id, client_secret):
     new tokens on success. Returns False (does nothing) rather than
     raising when refresh isn't possible - no refresh_token stored, or no
     redirect_uri captured (accounts connected before that field existed,
-    see models.py) - so the caller falls through to the original 401."""
+    see models.py) - so the caller falls through to the original 401.
+
+    WeTrakr's refresh sends only the refresh token, so it needs no
+    redirect_uri: a device sign-in (SPL-63) has none. A WeTrakr refresh
+    answered with 401 never works again, so it raises
+    wetrakr.WeTrakrSignedOut, which asks the person to connect again."""
+    is_wetrakr = account.provider == ExternalAccount.Provider.WETRAKR
     refresh_token = account.get_refresh_token()
-    if not refresh_token or not account.redirect_uri:
+    if not refresh_token or (not account.redirect_uri and not is_wetrakr):
         return False
-    token_data = provider_module.refresh_access_token(
-        refresh_token, client_id, client_secret, account.redirect_uri
-    )
+    try:
+        token_data = provider_module.refresh_access_token(
+            refresh_token, client_id, client_secret, account.redirect_uri
+        )
+    except requests.HTTPError as e:
+        if is_wetrakr and e.response is not None and e.response.status_code == 401:
+            raise wetrakr.WeTrakrSignedOut(wetrakr.SIGNED_OUT_MESSAGE, response=e.response) from e
+        raise
     expires_in = token_data.get("expires_in")
     account.set_access_token(token_data.get("access_token", ""))
     account.set_refresh_token(token_data.get("refresh_token") or refresh_token)
     account.token_expires_at = timezone.now() + timedelta(seconds=expires_in) if expires_in else None
     account.save(update_fields=["encrypted_access_token", "encrypted_refresh_token", "token_expires_at"])
     return True
+
+
+def _signed_out_already_reported(log):
+    """True when the run before this one (same person and service) already
+    failed with the same "signed out" message."""
+    previous = (
+        SyncLog.objects.filter(profile_id=log.profile_id, provider=log.provider)
+        .exclude(pk=log.pk)
+        .exclude(status=SyncLog.Status.RUNNING)
+        .order_by("-started_at", "-id")
+        .first()
+    )
+    return bool(previous and previous.status == SyncLog.Status.FAILED and previous.error_message == log.error_message)
 
 
 def _call_with_refresh(account, provider_module, client_id, client_secret, call):
@@ -129,7 +153,11 @@ def _run_sync(profile, provider, fetch_and_upsert, direction="pull"):
         log.error_message = str(e)[:500]
         log.finished_at = timezone.now()
         log.save(update_fields=["status", "error_message", "finished_at"])
-        if notifications.sync_failure_needs_alert(log):
+        if isinstance(e, wetrakr.WeTrakrSignedOut):
+            # Never fixes itself: say so at once, but only once.
+            if not _signed_out_already_reported(log):
+                notifications.notify_sync_failure(profile, provider, log.error_message)
+        elif notifications.sync_failure_needs_alert(log):
             notifications.notify_sync_failure(
                 profile, provider, log.error_message, failures=notifications.SYNC_FAILURES_BEFORE_ALERT
             )

@@ -8108,9 +8108,14 @@ class WetrakrPkceOAuthFlowTests(TestCase):
         InstanceConfig.objects.filter(pk=1).update(wetrakr_redirect_uri="")
         self.assertNotContains(self.client.get(url), reverse("wetrakr_paste_code"))
         self._use_oob()
-        self.assertContains(self.client.get(url), reverse("wetrakr_paste_code"))
+        self.assertContains(self.client.get(url), "awaiting: true")
         self.client.post(reverse("wetrakr_paste_code"), {"cancel": "1"})
-        self.assertNotContains(self.client.get(url), reverse("wetrakr_paste_code"))
+        # SPL-63: with an out-of-band Redirect URI the box stays in the page,
+        # hidden, so it can appear the moment the backup link is pressed
+        # (before, it only appeared after a reload).
+        resp = self.client.get(url)
+        self.assertContains(resp, "awaiting: false")
+        self.assertContains(resp, 'x-show="awaiting" x-cloak')
 
     @patch("tracker.views._dispatch_sync_task_safely")
     @patch("tracker.integrations.wetrakr.exchange_code")

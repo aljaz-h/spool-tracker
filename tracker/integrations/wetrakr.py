@@ -60,6 +60,9 @@ TOKEN_URL = "https://api.wetrakr.com/oauth/token"
 TOKEN_REFRESH_URL = "https://api.wetrakr.com/oauth/token/refresh"
 API_BASE = "https://api.wetrakr.com"
 API_VERSION = "1"
+DEVICE_CODE_PATH = "/oauth/device/code"
+DEVICE_TOKEN_PATH = "/oauth/device/token"
+ACTIVATE_URL = "https://wetrakr.com/activate"
 # Plays per page: the documented maximum for the regular (non-compact) history.
 HISTORY_PAGE_SIZE = 100
 USER_AGENT = f"Spool/{version.APP_VERSION} (+https://github.com/aljaz-h/spool-tracker)"
@@ -69,6 +72,15 @@ USER_AGENT = f"Spool/{version.APP_VERSION} (+https://github.com/aljaz-h/spool-tr
 # both, rather than the caller having to know there are two underlying
 # endpoints.
 _HISTORY_TARGETS = ("movies", "episodes")
+
+
+def _url(path):
+    """API_BASE + path, or a fake WeTrakr on a test stack
+    (settings.WETRAKR_API_URL). Unset, nothing changes."""
+    from django.conf import settings
+
+    base = (getattr(settings, "WETRAKR_API_URL", "") or API_BASE).rstrip("/")
+    return f"{base}{path}"
 
 
 def generate_pkce_pair():
@@ -96,7 +108,7 @@ def authorize_url(redirect_uri, state, client_id, code_challenge):
 
 def exchange_code(code, redirect_uri, client_id, client_secret, code_verifier):
     resp = requests.post(
-        TOKEN_URL,
+        _url("/oauth/token"),
         json={
             "code": code,
             "client_id": client_id,
@@ -122,13 +134,56 @@ def refresh_access_token(refresh_token, client_id, client_secret, redirect_uri):
     tasks._call_with_refresh works against this module with zero changes;
     client_secret/redirect_uri are accepted for that and not sent."""
     resp = requests.post(
-        TOKEN_REFRESH_URL,
+        _url("/oauth/token/refresh"),
         json={"refresh_token": refresh_token},
         headers=_headers(None, client_id),
         timeout=10,
     )
     resp.raise_for_status()
     return resp.json()
+
+
+def request_device_code(client_id):
+    """POST /oauth/device/code (SPL-63): starts a device sign-in. Answers
+    {"device_code", "user_code", "verification_url", "expires_in",
+    "interval"}; the user approves user_code on wetrakr.com/activate and
+    Spool polls poll_device_token. WeTrakr allows 5 new codes every 15
+    minutes per IP (429 beyond that). Raises requests.HTTPError on any
+    error status (401 unknown key, 423 app suspended, 429 too many codes).
+    No client_secret: it's optional here and a wrong one is refused."""
+    resp = requests.post(
+        _url(DEVICE_CODE_PATH), json={"client_id": client_id}, headers=_headers(None, client_id), timeout=10
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def poll_device_token(device_code, client_id):
+    """POST /oauth/device/token, once. Returns (status_code, json body):
+    200 tokens (same shape as exchange_code), 400 still waiting (unless the
+    error says the request itself is wrong), 404 unknown code, 409 already
+    used, 410 expired, 418 denied, 429 polling too fast. The caller decides
+    what each means; nothing is raised for those."""
+    resp = requests.post(
+        _url(DEVICE_TOKEN_PATH),
+        json={"code": device_code, "client_id": client_id},
+        headers=_headers(None, client_id),
+        timeout=10,
+    )
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    return resp.status_code, data if isinstance(data, dict) else {}
+
+
+def activate_url(user_code):
+    """wetrakr.com's approval page with the code already filled in (a fake
+    WeTrakr's own page on a test stack, settings.WETRAKR_ACTIVATE_URL)."""
+    from django.conf import settings
+
+    base = getattr(settings, "WETRAKR_ACTIVATE_URL", "") or ACTIVATE_URL
+    return f"{base}?{urlencode({'code': user_code})}"
 
 
 def _headers(access_token, client_id):
@@ -152,7 +207,7 @@ def test_credentials(client_id):
     Raises requests.RequestException on failure, same contract as
     trakt.test_credentials."""
     resp = requests.get(
-        f"{API_BASE}/search/trending", params={"limit": 1}, headers=_headers(None, client_id), timeout=10
+        _url("/search/trending"), params={"limit": 1}, headers=_headers(None, client_id), timeout=10
     )
     resp.raise_for_status()
 
@@ -169,6 +224,15 @@ class WeTrakrQuotaError(requests.HTTPError):
     def __init__(self, error_code, message, response=None):
         super().__init__(message, response=response)
         self.error_code = error_code
+
+
+SIGNED_OUT_MESSAGE = "WeTrakr signed Spool out. Connect WeTrakr again in Settings, Connected apps."
+
+
+class WeTrakrSignedOut(requests.HTTPError):
+    """The refresh token was refused (401): WeTrakr says it will never work
+    again (revoked, expired after 180 days unused, or rotated too long ago),
+    so the person has to connect again (SPL-63)."""
 
 
 _DAY_SCALE_ERROR_CODES = {"QUOTA_EXCEEDED", "APP_QUOTA_EXCEEDED", "APP_USER_QUOTA_EXCEEDED"}
@@ -196,7 +260,7 @@ def _request(method, path, access_token, client_id, on_request=None, **kwargs):
     any call site that doesn't itself loop with its own counting) would
     silently go unrecorded, undercounting real usage against the daily
     ceiling this whole mechanism exists to respect."""
-    url = f"{API_BASE}{path}"
+    url = _url(path)
     headers = _headers(access_token, client_id)
     resp = requests.request(method, url, headers=headers, timeout=15, **kwargs)
     if on_request:
