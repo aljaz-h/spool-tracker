@@ -75,6 +75,23 @@
     </div>
   {% endif %}
 
+  {% if provider == "nuvio" and account.sync_direction != "off" %}
+    {# SPL-58: Watchlist titles to the Nuvio library as Plan to Watch. Switching on opens the preview; nothing is sent until it is confirmed. #}
+    <form method="post" action="{% url 'nuvio_watchlist_toggle' %}" x-data @change="$el.requestSubmit()">
+      {% csrf_token %}
+      {% settings_row title="Send Watchlist" help="Adds your Watchlist to the Nuvio library as Plan to Watch. Titles already there are left as they are; nothing is removed." %}
+        {% if account.send_watchlist %}
+          {% if account.watchlist_confirmed_at %}<a href="{% url 'nuvio_watchlist_preview' %}" class="s-btn">What is pending</a>{% else %}<a href="{% url 'nuvio_watchlist_preview' %}" class="s-btn">Review</a>{% endif %}
+        {% endif %}
+        <label class="flex flex-none min-h-11 min-w-11 items-center justify-end cursor-pointer">
+          <input type="checkbox" role="switch" name="send_watchlist" class="toggle toggle-primary" aria-label="Send my Watchlist to Nuvio" {% if account.send_watchlist %}checked{% endif %}>
+        </label>
+      {% endsettings_row %}
+      {% if account.send_watchlist and not account.watchlist_confirmed_at %}<p class="s-row-help text-warning px-1">Nothing is sent until you have reviewed it.</p>{% endif %}
+      <noscript><button type="submit" class="s-btn">Save</button></noscript>
+    </form>
+  {% endif %}
+
   {% if provider|can_push and account|pushes and provider != "nuvio" %}
     {% push_status account as pstat %}
     <div class="s-row">

@@ -1575,6 +1575,11 @@ class NuvioConnection(models.Model):
     # when a send last ran.
     push_confirmed_at = models.DateTimeField(null=True, blank=True)
     last_pushed_at = models.DateTimeField(null=True, blank=True)
+    # "Send Watchlist" (SPL-58): Watchlist titles go to the Nuvio library as
+    # Plan to Watch. Off until switched on, and nothing is sent until the
+    # preview is confirmed (watchlist_confirmed_at); switching off clears it.
+    send_watchlist = models.BooleanField(default=False)
+    watchlist_confirmed_at = models.DateTimeField(null=True, blank=True)
 
     # Duck-typed to match ExternalAccount's shape so scheduling.py's
     # ensure_periodic_task/remove_periodic_task and the provider-keyed

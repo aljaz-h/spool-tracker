@@ -230,6 +230,22 @@ watch in Spool doesn't remove it in Nuvio. Switching back to importing
 only (or off) forgets the confirmation, so turning sending on again asks
 for a new review. Only watch history is sent this way.
 
+#### Send Watchlist
+
+A separate **Send Watchlist** switch on the Nuvio card (per person, off by
+default) adds the titles on your Spool Watchlist to your Nuvio library as
+*Plan to Watch*. Switching it on opens a preview first: how many titles the
+library is missing, how many are already there, and which can't be matched.
+Nothing is sent until you confirm; after that, titles you add to the
+Watchlist are sent on the card's sync schedule. Spool reads the library
+first and only sends titles that aren't in it, so items already in your
+Nuvio library, and their status, are left exactly as they are. Nothing is
+removed, a title is never added twice, and a title you remove from the
+library in Nuvio isn't added back. Only the Watchlist is sent; your other
+lists stay in Spool. Switching it off stops it and forgets the
+confirmation; it never sends anything while the connection is set to
+"Connected, not syncing".
+
 **Caveat:** Nuvio's sync API (`api.nuvio.tv`) is undocumented and
 reverse-engineered — this integration (`tracker/integrations/nuvio.py`) is
 built from a third-party open-source reference implementation

@@ -146,7 +146,7 @@ def refresh_access_token(refresh_token):
 # The only writes Spool ever makes to Nuvio: adding. Nothing in Nuvio is
 # ever deleted or changed by Spool (SPL-56/57/58); a function that isn't a
 # read or one of these is refused before any request is made.
-WRITE_FUNCTIONS = frozenset({"sync_push_watched_items"})
+WRITE_FUNCTIONS = frozenset({"sync_push_watched_items", "sync_push_library_items"})
 
 
 def _rpc(function_name, access_token, params=None):
@@ -209,6 +209,34 @@ def push_watched_items(access_token, profile_id, items, origin_client_id):
     nothing - Spool only ever sends ones that are missing."""
     return _rpc(
         "sync_push_watched_items", access_token,
+        {"p_profile_id": profile_id, "p_items": items, "p_origin_client_id": origin_client_id},
+    )
+
+
+def fetch_library(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200):
+    """The Nuvio profile's library (sync_pull_library, p_limit/p_offset),
+    paged until a short page; max_pages bounds it like fetch_watched_items."""
+    items = []
+    for page in range(max_pages):
+        batch = _rpc(
+            "sync_pull_library", access_token,
+            {"p_profile_id": profile_id, "p_limit": page_size, "p_offset": page * page_size},
+        )
+        if not batch:
+            break
+        items.extend(batch)
+        if len(batch) < page_size:
+            break
+    return items
+
+
+def push_library_items(access_token, profile_id, items, origin_client_id):
+    """Adds items to a Nuvio profile's library (sync_push_library_items:
+    p_profile_id, p_items, p_origin_client_id). Nuvio's apps send only the
+    items that changed and remove with a separate call, which Spool never
+    makes; Spool sends only items a fresh read showed are not there."""
+    return _rpc(
+        "sync_push_library_items", access_token,
         {"p_profile_id": profile_id, "p_items": items, "p_origin_client_id": origin_client_id},
     )
 

@@ -277,7 +277,13 @@ def sync_nuvio_history(profile_id):
     pulls = sync_direction.allows_pull(connection)
     # SPL-57: "Send from Spool"/"Both ways", once the person reviewed it.
     pushes = sync_direction.allows_push(connection) and connection.push_confirmed_at is not None
-    if not pulls and not pushes:
+    # SPL-58: "Send Watchlist", once switched on and reviewed; never while
+    # the connection is set to do nothing.
+    watchlist = (
+        connection.send_watchlist and connection.watchlist_confirmed_at is not None
+        and connection.sync_direction != sync_direction.OFF
+    )
+    if not pulls and not pushes and not watchlist:
         logger.info("sync_nuvio_history: profile %s has Nuvio set to %s - nothing to do", profile_id, connection.sync_direction)
         return 0
     created = _pull_nuvio(connection, profile_id) if pulls else 0
@@ -285,7 +291,17 @@ def sync_nuvio_history(profile_id):
         # After the read, so what just came from Nuvio is known to be from
         # Nuvio and is never sent back.
         _push_nuvio(connection)
+    if watchlist:
+        _push_nuvio_watchlist(connection)
     return created
+
+
+def _push_nuvio_watchlist(connection):
+    from . import nuvio_watchlist
+
+    sent = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, lambda: nuvio_watchlist.send(connection), direction="push")
+    logger.info("send_nuvio_watchlist: profile %s, %d titles added to the library", connection.profile_id, sent)
+    return sent
 
 
 def _push_nuvio(connection):
@@ -461,6 +477,21 @@ def _push_wetrakr(account):
     account.save(update_fields=["last_pushed_at"])
     logger.info("push_wetrakr: profile %s, %d watches sent", account.profile_id, sent)
     return sent
+
+
+@shared_task
+def send_nuvio_watchlist(profile_id):
+    """"Send Watchlist" (SPL-58), after the person confirmed its preview:
+    adds the Watchlist titles the Nuvio library is missing. Does nothing
+    unless the switch is on and confirmed."""
+    try:
+        connection = NuvioConnection.objects.select_related("profile").get(profile_id=profile_id)
+    except NuvioConnection.DoesNotExist:
+        return 0
+    if not connection.send_watchlist or connection.watchlist_confirmed_at is None:
+        logger.info("send_nuvio_watchlist: profile %s has not confirmed sending the Watchlist", profile_id)
+        return 0
+    return _push_nuvio_watchlist(connection)
 
 
 @shared_task

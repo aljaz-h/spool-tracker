@@ -321,3 +321,147 @@ class KeepNuvioUpToDateTests(NuvioBase):
         self.watch(self.movie)
         self.sync()
         self.assertEqual(self.fake.writes("sync_push_watched_items"), [])
+
+
+@override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+class SendWatchlistTests(NuvioBase):
+    """SPL-58: "Send Watchlist" adds Watchlist titles to the Nuvio library."""
+
+    def setUp(self):
+        super().setUp()
+        from .models import WatchList
+
+        self.watchlist = WatchList.objects.create(profile=self.profile, name="Watchlist", is_watchlist=True)
+        self.other_list = WatchList.objects.create(profile=self.profile, name="Favourites")
+
+    def add(self, title, watchlist=None):
+        from .models import WatchListItem
+
+        return WatchListItem.objects.create(watchlist=watchlist or self.watchlist, title=title)
+
+    def switch(self, on):
+        return self.client.post(reverse("nuvio_watchlist_toggle"), {"send_watchlist": "on"} if on else {})
+
+    def confirm(self):
+        # The view dispatches on a thread; here the task runs in line.
+        run_now = lambda task, args, **kw: task(*args)  # noqa: E731
+        with self.fake.patched(), mock.patch("tracker.views._dispatch_sync_task_safely", side_effect=run_now):
+            return self.client.post(reverse("nuvio_watchlist_preview"))
+
+    def sync(self):
+        from . import tasks
+
+        with self.fake.patched():
+            return tasks.sync_nuvio_history(self.profile.id)
+
+    def test_off_by_default_and_nothing_is_sent(self):
+        self.assertFalse(self.connection.send_watchlist)
+        self.add(self.movie)
+        self.sync()
+        self.assertEqual(self.fake.writes("sync_push_library_items"), [])
+        resp = self.client.get(reverse("settings") + "?tab=connected_apps")
+        self.assertContains(resp, "Send Watchlist")
+
+    def test_switching_on_shows_a_preview_and_sends_nothing(self):
+        self.add(self.movie)
+        self.add(self.show)
+        self.add(self.loose)
+        self.add(self.show, self.other_list)
+        self.fake.add_library(1, "tmdb:1399", "series", "Kestrel Point", status="watching", added_at=5)
+        resp = self.switch(True)
+        self.assertRedirects(resp, reverse("nuvio_watchlist_preview"), fetch_redirect_response=False)
+        with self.fake.patched():
+            resp = self.client.get(reverse("nuvio_watchlist_preview"))
+        preview = resp.context["preview"]
+        self.assertEqual((preview["to_send"], preview["movies"], preview["already"]), (1, 1, 1))
+        self.assertEqual(preview["unmatched"], [(self.loose.id, "Home Video")])
+        self.assertContains(resp, "1 title is missing in the Nuvio library")
+        self.sync()  # scheduled run before the review
+        self.assertEqual(self.fake.writes("sync_push_library_items"), [])
+
+    def test_confirming_adds_missing_titles_as_plan_to_watch(self):
+        self.add(self.movie)
+        self.switch(True)
+        self.confirm()
+        library = self.fake.library(1)
+        item = library[("tt0137523", "movie")]
+        self.assertEqual(item["status"], "plantowatch")
+        self.assertEqual(item["name"], "Glass Harbour")
+        push = self.fake.writes("sync_push_library_items")[0]
+        self.assertTrue(push["p_origin_client_id"].startswith("spool-"))
+        self.assertEqual(push["p_items"][0]["content_type"], "movie")
+        self.assertIsNotNone(push["p_items"][0]["status_updated_at"])
+
+    def test_existing_library_items_and_statuses_are_untouched(self):
+        self.add(self.movie)
+        self.add(self.show)
+        self.fake.add_library(1, "tt0137523", "movie", "Their own name", status="completed", added_at=7)
+        self.fake.add_library(1, "tmdb:1399", "series", "Kestrel Point", status="hold", added_at=8)
+        self.fake.add_library(1, "tt7777777", "movie", "Only in Nuvio", added_at=9)
+        before = {k: dict(v) for k, v in self.fake.library(1).items()}
+        self.switch(True)
+        self.confirm()
+        self.assertEqual(self.fake.writes("sync_push_library_items"), [])
+        self.assertEqual(self.fake.library(1), before)
+
+    def test_titles_are_not_added_twice_or_put_back(self):
+        self.add(self.movie)
+        self.switch(True)
+        self.confirm()
+        self.sync()
+        self.assertEqual(len(self.fake.writes("sync_push_library_items")), 1)
+        # Removed from the library in Nuvio: Spool doesn't add it again.
+        del self.fake.library(1)[("tt0137523", "movie")]
+        self.sync()
+        self.assertEqual(len(self.fake.writes("sync_push_library_items")), 1)
+        self.assertEqual(self.fake.refused, [])
+
+    def test_new_watchlist_titles_go_on_the_schedule(self):
+        self.switch(True)
+        self.confirm()
+        self.add(self.show)
+        self.sync()
+        self.assertIn(("tmdb:1399", "series"), self.fake.library(1))
+
+    def test_other_lists_stay_in_spool(self):
+        self.add(self.movie, self.other_list)
+        self.switch(True)
+        self.confirm()
+        self.assertEqual(self.fake.library(1), {})
+
+    def test_a_failed_send_is_logged_and_tried_again(self):
+        self.add(self.movie)
+        self.switch(True)
+        self.fake.fail_next["sync_push_library_items"] = 503
+        with self.assertRaises(Exception):
+            self.confirm()
+        self.assertEqual(SyncLog.objects.get(direction="push").status, SyncLog.Status.FAILED)
+        self.sync()
+        self.assertIn(("tt0137523", "movie"), self.fake.library(1))
+
+    def test_switching_off_stops_it_and_forgets_the_go_ahead(self):
+        self.switch(True)
+        self.confirm()
+        self.switch(False)
+        self.connection.refresh_from_db()
+        self.assertFalse(self.connection.send_watchlist)
+        self.assertIsNone(self.connection.watchlist_confirmed_at)
+        self.add(self.movie)
+        self.sync()
+        self.assertEqual(self.fake.writes("sync_push_library_items"), [])
+
+    def test_off_direction_sends_nothing(self):
+        self.switch(True)
+        self.confirm()
+        self.connection.refresh_from_db()
+        self.connection.sync_direction = "off"
+        self.connection.save()
+        self.add(self.movie)
+        self.sync()
+        self.assertEqual(self.fake.writes("sync_push_library_items"), [])
+
+    def test_spool_never_calls_a_library_delete(self):
+        from .integrations import nuvio
+
+        with self.assertRaises(ValueError):
+            nuvio._rpc("sync_delete_library_items", "token", {})

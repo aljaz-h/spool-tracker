@@ -10631,6 +10631,7 @@ def _finish_nuvio_connect(request, profile, email, refresh_token, nuvio_profile)
             # there (SPL-57) waits for a new review, never inherits the old
             # go-ahead.
             "push_confirmed_at": None,
+            "watchlist_confirmed_at": None,
         },
     )
     connection.set_refresh_token(refresh_token)
@@ -10654,6 +10655,8 @@ def _finish_nuvio_connect(request, profile, email, refresh_token, nuvio_profile)
         messages.success(request, f"Reconnected to Nuvio. It is set to \"{connection.get_sync_direction_display()}\".")
     if sync_direction.allows_push(connection):
         return redirect("nuvio_send_preview")
+    if connection.send_watchlist:
+        return redirect("nuvio_watchlist_preview")
     return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 
@@ -10902,6 +10905,59 @@ def _forget_push_confirmation(connection):
         # The extras were reviewed along with it; they are reviewed again too.
         if hasattr(connection, "push_options_confirmed"):
             connection.push_options_confirmed = []
+
+
+@login_required
+@require_POST
+def nuvio_watchlist_toggle(request):
+    """The "Send Watchlist" switch (SPL-58). On opens the preview - nothing
+    is sent until it is confirmed there; off stops it and forgets the
+    confirmation."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    connection = get_object_or_404(NuvioConnection, profile=profile)
+    connection.send_watchlist = request.POST.get("send_watchlist") == "on"
+    connection.watchlist_confirmed_at = None
+    connection.save(update_fields=["send_watchlist", "watchlist_confirmed_at"])
+    if connection.send_watchlist:
+        return redirect("nuvio_watchlist_preview")
+    messages.success(request, "Your Watchlist is no longer sent to Nuvio. Nothing already in Nuvio was changed.")
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
+@login_required
+def nuvio_watchlist_preview(request):
+    """What "Send Watchlist" would add to the Nuvio library, before anything
+    is: the POST is the go-ahead, and starts the first send."""
+    from . import nuvio_watchlist
+
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    connection = get_object_or_404(NuvioConnection, profile=profile)
+    back = f"{reverse('settings')}?tab=connected_apps"
+    if not connection.send_watchlist:
+        messages.error(request, "Turn on Send Watchlist first.")
+        return redirect(back)
+    if request.method == "POST":
+        if connection.watchlist_confirmed_at is None:
+            connection.watchlist_confirmed_at = timezone.now()
+            connection.save(update_fields=["watchlist_confirmed_at"])
+        _dispatch_sync_task_safely(tasks.send_nuvio_watchlist, [profile.id])
+        messages.success(request, "Sending your Watchlist to Nuvio started. Its result shows in Settings, Logs.")
+        return redirect(back)
+    try:
+        preview = nuvio_watchlist.preview(connection)
+    except Exception:
+        logging.getLogger(__name__).warning("Nuvio Watchlist preview failed for profile %s", profile.id, exc_info=True)
+        messages.error(request, "Couldn't read your Nuvio library right now. Try again in a minute, or sign in to Nuvio again.")
+        return redirect(back)
+    return render(
+        request, "tracker/nuvio_watchlist.html",
+        {"preview": preview, "connection": connection, "back": back,
+         "needs_confirm": connection.watchlist_confirmed_at is None},
+    )
 
 
 def _push_review(provider):
