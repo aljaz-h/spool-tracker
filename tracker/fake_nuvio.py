@@ -133,7 +133,6 @@ class FakeNuvio:
         for item in body.get("p_items", []):
             self.add_watched(profile, item["content_id"], item["content_type"], item["watched_at"],
                              title=item.get("title", ""), season=item.get("season"), episode=item.get("episode"))
-        return None
 
     def _sync_pull_library(self, body):
         rows = sorted(self._profile(body)["library"].values(), key=lambda r: (r["added_at"], r["content_id"]))
@@ -145,7 +144,6 @@ class FakeNuvio:
         for item in body.get("p_items", []):
             self.add_library(profile, item["content_id"], item["content_type"], item.get("name", ""),
                              status=item.get("status"), added_at=item.get("added_at", 0), poster=item.get("poster"))
-        return None
 
     def _cursor(self, kind, body):
         profile = int(body["p_profile_id"])
@@ -199,7 +197,7 @@ def serve(fake, host="0.0.0.0", port=8299):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}") if length else {}
             status, data = fake.handle(self.path, body=body, headers={"Authorization": self.headers.get("Authorization", "")})

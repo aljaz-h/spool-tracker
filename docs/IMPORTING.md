@@ -230,6 +230,21 @@ watch in Spool doesn't remove it in Nuvio. Switching back to importing
 only (or off) forgets the confirmation, so turning sending on again asks
 for a new review. Only watch history is sent this way.
 
+#### Get library
+
+The **Get library** switch on the Nuvio card (per person, off by default,
+shown while the card imports from Nuvio) brings the titles saved in your
+Nuvio library into Spool on each sync: *Plan to Watch* titles go to your
+Watchlist, and *Watching*, *Completed*, *Dropped* and *On Hold* set the
+show's status in Spool. Spool's own data wins: a show that already has a
+status in Spool keeps it, a title you have already started or watched in
+Spool isn't put on the Watchlist, and a title you remove from the
+Watchlist in Spool isn't added back by a later sync. A status alone never
+creates watch history (a *Completed* show gets no plays; those come from
+Nuvio's watch history). For movies only *Plan to Watch* is used, since a
+movie's watched state already comes from its watch history. Nothing is
+ever removed in Spool, and nothing is sent to Nuvio by this switch.
+
 #### Send Watchlist
 
 A separate **Send Watchlist** switch on the Nuvio card (per person, off by

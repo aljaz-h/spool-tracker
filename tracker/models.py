@@ -1585,6 +1585,12 @@ class NuvioConnection(models.Model):
     # preview is confirmed (watchlist_confirmed_at); switching off clears it.
     send_watchlist = models.BooleanField(default=False)
     watchlist_confirmed_at = models.DateTimeField(null=True, blank=True)
+    # "Get library" (SPL-59): titles saved in the Nuvio library come into
+    # Spool (nuvio_library). Off until switched on. library_seen is
+    # {content_id: status} already handled, so nothing removed in Spool is
+    # put back.
+    get_library = models.BooleanField(default=False)
+    library_seen = models.JSONField(default=dict, blank=True)
 
     # Duck-typed to match ExternalAccount's shape so scheduling.py's
     # ensure_periodic_task/remove_periodic_task and the provider-keyed

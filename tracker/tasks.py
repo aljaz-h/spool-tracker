@@ -328,6 +328,13 @@ def _pull_nuvio(connection, profile_id):
         labels = []
         created = nuvio.upsert_history_items(connection.profile, watched, labels_out=labels)
         nuvio.upsert_progress_items(connection.profile, progress)
+        if connection.get_library:
+            # SPL-59: after the history, so a title already watched isn't
+            # put on the Watchlist.
+            from . import nuvio_library
+
+            library = nuvio.fetch_library(access_token, connection.nuvio_profile_id)
+            created += nuvio_library.import_library(connection, library, labels_out=labels)
         return created, labels
 
     created = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, fetch_and_upsert)

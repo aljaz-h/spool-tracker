@@ -10968,6 +10968,26 @@ def _forget_push_confirmation(connection):
 
 @login_required
 @require_POST
+def nuvio_library_toggle(request):
+    """The "Get library" switch (SPL-59). On starts a sync, which brings in
+    what the Nuvio library has; nothing is ever removed in Spool, so it
+    needs no preview. Off stops it."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    connection = get_object_or_404(NuvioConnection, profile=profile)
+    connection.get_library = request.POST.get("get_library") == "on"
+    connection.save(update_fields=["get_library"])
+    if connection.get_library and sync_direction.allows_pull(connection):
+        _dispatch_sync_task_safely(SYNC_TASKS["nuvio"], [profile.id])
+        messages.success(request, "Getting your Nuvio library. New titles show up when the sync finishes.")
+    elif not connection.get_library:
+        messages.success(request, "Your Nuvio library is no longer read. Nothing already in Spool was changed.")
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
+@login_required
+@require_POST
 def nuvio_watchlist_toggle(request):
     """The "Send Watchlist" switch (SPL-58). On opens the preview - nothing
     is sent until it is confirmed there; off stops it and forgets the

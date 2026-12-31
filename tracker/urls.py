@@ -329,6 +329,7 @@ urlpatterns = [
     path("settings/nuvio/send/", views.nuvio_send_preview, name="nuvio_send_preview"),
     path("settings/nuvio/watchlist/", views.nuvio_watchlist_preview, name="nuvio_watchlist_preview"),
     path("settings/nuvio/watchlist/switch/", views.nuvio_watchlist_toggle, name="nuvio_watchlist_toggle"),
+    path("settings/nuvio/library/switch/", views.nuvio_library_toggle, name="nuvio_library_toggle"),
     path("settings/sync-schedule/<str:provider>/", views.save_sync_schedule, name="save_sync_schedule"),
     path("settings/sync-direction/<str:provider>/", views.save_sync_direction, name="save_sync_direction"),
     path("settings/sync-direction/<str:provider>/setup/", views.sync_direction_setup, name="sync_direction_setup"),
