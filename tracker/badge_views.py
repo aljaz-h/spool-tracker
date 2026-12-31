@@ -142,8 +142,11 @@ def _page(request, category):
     sort = request.GET.get("sort", "progress")
     if sort not in dict(SORTS):
         sort = "progress"
-    hidden = not badges.visible_to(me, target)
-    data = None if hidden else badges.profile_cards(target)
+    # Someone whose badges you may not see has no badges page for you
+    # (the same as their detail popup): no lock, no "private" message.
+    if not badges.visible_to(me, target):
+        raise Http404
+    data = badges.profile_cards(target)
     group = None
     nav = []
     if data:
@@ -161,8 +164,6 @@ def _page(request, category):
     context = {
         "target": target,
         "is_self": target.pk == me.pk,
-        "hidden": hidden,
-        "hidden_title": f"{target.display_name} keeps their badges private.",
         "data": data,
         "group": group,
         "category": category,
@@ -203,7 +204,7 @@ def badges_notice_close(request):
 
 
 def _detail_response(request, me, target, key):
-    detail = badges.badge_detail(target, key)
+    detail = badges.badge_detail(target, key, viewer=me)
     if detail is None:
         raise Http404
     is_self = target.pk == me.pk

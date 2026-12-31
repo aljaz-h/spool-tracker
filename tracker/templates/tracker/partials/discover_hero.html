@@ -78,6 +78,14 @@
             {% endfor %}
           </div>
         </div>
+        {# 0.217.0, phones: small dots instead of the row of posters (a lower hero). #}
+        <div class="dh-dots" role="group" aria-label="Slides">
+          {% for h in hero_items %}
+            <button type="button" class="dh-dot" @click="go({{ forloop.counter0 }}, true)"
+              :aria-current="i === {{ forloop.counter0 }} ? 'true' : null"
+              aria-label="Slide {{ forloop.counter }} of {{ n }}, {{ h.name }}"></button>
+          {% endfor %}
+        </div>
       {% endif %}
       {% include "tracker/partials/hero_mark.html" %}
     </section>

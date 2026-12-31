@@ -1196,11 +1196,13 @@ def discover(media_type, category="popular", page=1, genre_ids=None, year_from=N
             "results": results[skip:skip + item_count],
             "page": page,
             "total_pages": -(-total_results // item_count) if total_results else 0,
+            "total_results": total_results,
         }
     return {
         "results": results,
         "page": page,
         "total_pages": -(-total_pages_raw // page_size) if total_pages_raw else 0,
+        "total_results": first_data.get("total_results") or 0,
     }
 
 
@@ -1311,7 +1313,10 @@ def discover_by_decades(media_type, category="popular", page=1, decades=None, pa
 
     # No cut to item_count: every result of every decade's slice belongs to
     # this page (a page can be a few longer, 42 for 3 decades).
-    return {"results": results, "page": page, "total_pages": total_pages_estimate}
+    # The decades don't overlap, so their totals add up (0.217.0: the phones'
+    # "Show 214 movies").
+    total_results = sum(p.get("total_results") or 0 for p in decade_pages)
+    return {"results": results, "page": page, "total_pages": total_pages_estimate, "total_results": total_results}
 
 
 HERO_TITLES = 10

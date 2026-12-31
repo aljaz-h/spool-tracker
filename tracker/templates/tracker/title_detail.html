@@ -356,7 +356,8 @@
     areas). On phones that column shows only under Overview so it never trails an episode list. More like
     this runs full width at the end.
   {% endcomment %}
-  <div class="tl-body">
+  {# 0.217.0: tl-body-movie lets phones put Your rating and Where to watch first under Overview (app.css). #}
+  <div class="tl-body{% if details.media_type == "movie" %} tl-body-movie{% endif %}">
     <div class="title-main tl-main min-w-0">
       {# The tab bar sticks under the header while the panel scrolls. #}
       <nav class="title-tabs tl-tabs sticky top-16 lg:top-[5.5rem] z-[27]" data-stick-bg aria-label="Title sections">
@@ -385,7 +386,7 @@
           </div>
         {% endif %}
 
-        <div x-show="tab === 'overview'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" {% if seasons %}x-cloak{% endif %} role="tabpanel" class="tl-stack">
+        <div x-show="tab === 'overview'" x-transition:enter="transition-opacity ease-out duration-(--motion-menu)" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" {% if seasons %}x-cloak{% endif %} role="tabpanel" class="tl-stack tl-ov">
           {% include "tracker/partials/title_x_cast_row.html" with pending=lazy_blocks %}
           {% include "tracker/partials/title_x_collection.html" with pending=lazy_blocks %}
 

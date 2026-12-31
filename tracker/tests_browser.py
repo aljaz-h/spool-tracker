@@ -2067,6 +2067,9 @@ class DiscoverGridBrowserTests(_DiscoverCase):
                 title: getComputedStyle(tiles[0].querySelector('.media-title')).fontSize}; }"""
 
     def test_columns_at_every_width_and_every_result_shown(self):
+        # 0.217.0 (phone-prompt.md version 2): below 64rem (where the bottom bar shows)
+        # full rows while Load more has more: three across on a phone, as many as
+        # fit on a tablet (39 or 36 of 40 here).
         widths = {640: None, 820: None, 1024: None, 1280: None, 1366: None, 1440: 8, 1920: 8, 2560: 8, 390: 3, 360: 3}
         for width, fixed in widths.items():
             with self.subTest(width=width):
@@ -2075,7 +2078,10 @@ class DiscoverGridBrowserTests(_DiscoverCase):
                 got = page.evaluate(self._COLUMNS)
                 self.assertEqual(got["cols"], fixed or got["expect"], got)
                 self.assertLessEqual(got["cols"], 8)
-                self.assertEqual((got["shown"], got["total"]), (40, 40), got)  # a short last row stays
+                if width >= 1024:
+                    self.assertEqual((got["shown"], got["total"]), (40, 40), got)  # a short last row stays
+                else:
+                    self.assertEqual((got["shown"], got["total"]), (40 - 40 % got["cols"], 40), got)  # full rows
                 self.assertLessEqual(got["scroll"], got["vw"])
                 if width >= 640:
                     self.assertGreaterEqual(got["tileW"], 148, got)
@@ -2688,40 +2694,36 @@ class DiscoverHeroBrowserTests(_DiscoverCase):
         self.assertEqual(hero.locator(".pa-watch").get_attribute("data-state"), "none")
         self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 0)
 
-    def test_phones_swipe_the_row_below_the_buttons(self):
+    def test_phones_pick_the_slide_with_dots_below_the_buttons(self):
+        # 0.217.0 (phone-prompt.md version 2): below 64rem a lower hero with small dots
+        # takes the place of the row of posters (computers keep the row, above).
         for width, height in ((820, 1180), (390, 844), (360, 780)):
             with self.subTest(width=width):
                 page = self._hero(width=width, height=height, is_mobile=True, has_touch=True)
                 geo = page.evaluate("""() => { const h = document.querySelector('.discover-hero');
-                    const row = h.querySelector('.dh-row'); const acts = h.querySelector('.discover-hero-slide[data-active] .dh-acts');
-                    return {rowTop: row.getBoundingClientRect().top, actsBottom: acts.getBoundingClientRect().bottom,
-                            scrolls: row.scrollWidth > row.clientWidth, overflow: getComputedStyle(row).overflowX,
-                            label: getComputedStyle(h.querySelector('.dh-p-label')).display}; }""")
-                self.assertGreater(geo["rowTop"], geo["actsBottom"])
-                # 820 px: all ten fit; narrower, the row scrolls sideways.
-                self.assertEqual(geo["overflow"], "auto")
-                self.assertEqual(geo["scrolls"], width < 800)
-                self.assertEqual(geo["label"], "none")
+                    const acts = h.querySelector('.discover-hero-slide[data-active] .dh-acts');
+                    const dots = [...h.querySelectorAll('.dh-dot')].map(d => d.getBoundingClientRect());
+                    return {row: h.querySelector('.dh-row').getClientRects().length, n: dots.length, actsBottom: acts.getBoundingClientRect().bottom,
+                            dotsTop: Math.min(...dots.map(d => d.top)), heroBottom: h.getBoundingClientRect().bottom, heights: dots.map(d => d.height),
+                            heroH: h.getBoundingClientRect().height}; }""")
+                self.assertEqual(geo["row"], 0, geo)
+                self.assertEqual(geo["n"], 10, geo)
+                self.assertGreaterEqual(geo["dotsTop"], geo["actsBottom"] - 1, geo)
+                self.assertLessEqual(geo["dotsTop"], geo["heroBottom"], geo)
+                self.assertTrue(all(hh >= 44 for hh in geo["heights"]), geo)
+                self.assertLessEqual(geo["heroH"], 33 * 16 + 1, geo)  # lower than before
                 before = self._state(page)["scrollY"]
-                # Swiping the row doesn't change the slide.
-                page.evaluate("() => document.querySelector('.dh-row').scrollBy(200, 0)")
-                page.wait_for_timeout(100)
-                self.assertEqual(self._state(page)["i"], 0)
-                # A tap picks; the current poster is scrolled into view sideways, the page doesn't move.
-                self._poster(page, 8).tap()
+                # A tap on a dot picks that slide; the page doesn't move.
+                page.locator(".discover-hero .dh-dot").nth(8).tap()
                 page.clock.run_for(400)
                 page.wait_for_timeout(100)
                 state = self._state(page)
-                self.assertEqual((state["i"], state["big"]), (8, 8))
+                self.assertEqual(state["i"], 8)
                 self.assertEqual(state["scrollY"], before)
-                seen = page.evaluate("""() => { const row = document.querySelector('.dh-row').getBoundingClientRect();
-                    const p = document.querySelectorAll('.dh-p')[8].getBoundingClientRect(); return p.left >= row.left - 1 && p.right <= row.right + 1; }""")
-                self.assertTrue(seen)
+                self.assertEqual(page.locator(".discover-hero .dh-dot").nth(8).get_attribute("aria-current"), "true")
                 # A tap leaves nothing behind that stops the slides.
                 page.clock.run_for(6500)
                 self.assertEqual(self._state(page)["i"], 9)
-                self._poster(page, 9).tap()
-                page.wait_for_url("**/titles/preview/movie/910/**")
                 page.context.close()
 
     def _release(self, page, name):
@@ -3737,3 +3739,264 @@ class PhoneSheetBrowserTests(_BrowserCase):
         self.assertEqual(self._top_sheets(page)["sheets"], [])
         self.assertEqual(page.locator(".sheet-handle").count(), 0)
         self.assertEqual(page.locator(".dock-bar:visible").count(), 0)
+
+
+def _fake_discover_page(*a, **k):
+    """214 results in pages of item_count (40 by default), numbered on from page to page."""
+    n = k.get("item_count") or 40
+    page = k.get("page", 1)
+    start = (page - 1) * n + 1
+    return {"results": _fake_results(max(0, min(n, 215 - start)), start=start), "page": page, "total_pages": -(-214 // n), "total_results": 214}
+
+
+class PhoneV2DiscoverBrowserTests(_DiscoverCase):
+    """0.217.0 (phone-prompt.md version 2), Movies/TV/Anime on phones: a lower
+    hero with dots, one row of buttons, every filter in one sheet with "Show
+    214 movies", three across with the year and the score, Load more in full
+    rows, and back to the same place. Computers keep their pages."""
+
+    hero = 5
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch("tracker.integrations.tmdb.discover_by_decades", side_effect=_fake_discover_page)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    SHOWN = "() => [...document.querySelectorAll('#discover-grid > *')].filter(t => getComputedStyle(t).display !== 'none').length"
+
+    def _phone(self, width=390):
+        page = self._discover(width=width, height=844 if width == 390 else 780, is_mobile=True, has_touch=True)
+        page.add_style_tag(content="*{animation-duration:1ms!important;transition-duration:1ms!important}")
+        return page
+
+    def _more(self, page):
+        before = page.evaluate("document.getElementById('discover-more').dataset.page")
+        page.locator("#discover-more button").scroll_into_view_if_needed()
+        page.locator("#discover-more button").tap()
+        page.wait_for_function(f"document.getElementById('discover-more').dataset.page !== '{before}'")
+        page.wait_for_timeout(300)
+
+    def test_one_row_of_buttons_and_full_rows_of_three(self):
+        for width in (390, 360):
+            with self.subTest(width=width):
+                page = self._phone(width)
+                bar = page.evaluate("""() => [...document.querySelectorAll('.discover-toolbar button')]
+                    .filter(b => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden' && !b.closest('.rowdd-hidden, .menu-surface'))
+                    .map(b => { const r = b.getBoundingClientRect(); return {t: (b.innerText.trim() || b.getAttribute('aria-label')), top: r.top, left: r.left, right: r.right, h: r.height}; })""")
+                self.assertEqual([b["t"] for b in bar][:2], ["Movies", "Trending"], bar)
+                self.assertEqual(len(bar), 3, bar)
+                self.assertLess(max(b["top"] for b in bar) - min(b["top"] for b in bar), 2, bar)  # one row
+                self.assertLessEqual(max(b["right"] for b in bar), width - 15, bar)
+                self.assertTrue(all(b["h"] >= 44 for b in bar), bar)
+                self.assertEqual(page.locator(".discover-title").evaluate("e => e.getBoundingClientRect().width"), 1)
+                # Three across, rows full while there is more, the year and the score never cut off.
+                self.assertEqual(page.evaluate(self.SHOWN), 39)
+                lefts = page.evaluate("() => new Set([...document.querySelectorAll('#discover-grid > *')].filter(t => t.offsetParent).map(t => Math.round(t.getBoundingClientRect().left))).size")
+                self.assertEqual(lefts, 3)
+                metas = page.evaluate("""() => [...document.querySelectorAll('.tile-phone-meta')].filter(m => m.offsetParent)
+                    .map(m => [m.innerText.replace(/\\s+/g, ' ').trim(), m.scrollWidth <= m.clientWidth + 0.5])""")
+                self.assertTrue(metas and all(ok for _, ok in metas), metas[:3])
+                self.assertEqual(metas[0][0], "2024 \u2605 7.0")
+                self.assertFalse(page.locator(".discover-pages").is_visible())
+                self._more(page)
+                self.assertEqual(page.evaluate(self.SHOWN), 78)
+                for _ in range(4):
+                    self._more(page)
+                # The last page: everything shows (214 here) and Load more is gone.
+                self.assertEqual(page.evaluate(self.SHOWN), 214)
+                self.assertEqual(page.locator("#discover-more button").count(), 0)
+                self.assertLessEqual(page.evaluate("document.scrollingElement.scrollWidth"), width)
+
+    def test_back_to_the_same_place(self):
+        page = self._phone()
+        self._more(page)
+        page.locator("#discover-grid > *").nth(60).evaluate("t => t.scrollIntoView({block: 'center'})")
+        page.wait_for_timeout(300)
+        y = page.evaluate("scrollY")
+        page.goto(f"{self.live_server_url}/settings/", wait_until="networkidle")
+        page.go_back(wait_until="networkidle")
+        page.wait_for_selector("#discover-grid .discover-tile")
+        page.wait_for_timeout(600)
+        self.assertEqual(page.evaluate(self.SHOWN), 78)
+        self.assertEqual(page.evaluate("document.getElementById('discover-more').dataset.page"), "2")
+        self.assertLess(abs(page.evaluate("scrollY") - y), 4)
+        self.assertEqual(page.locator("#discover-grid > *").nth(60).locator(".media-title").inner_text(), "Title 61")
+
+    def test_every_filter_in_one_sheet_with_the_count(self):
+        page = self._phone()
+        counts = []
+        page.on("request", lambda r: counts.append(r.url) if "_part=count" in r.url else None)
+        page.locator(".discover-toolbar .btn-soft").first.tap()
+        label = "() => document.querySelector('button[form=discover-filters-form]').innerText.trim()"
+        wait = lambda text: page.wait_for_function(f"() => ({label})() === {text!r}")
+        pick = lambda q: page.locator(q).evaluate("e => e.closest('label').click()")
+        self.assertEqual(len(self._sheets(page)), 1)
+        # Without filters a number doesn't help.
+        page.wait_for_timeout(600)
+        self.assertEqual(page.evaluate(label), "Show movies")
+        pick(".is-sheet input[name=runtime_bucket][value=under_90]")
+        wait("Show 214 movies")
+        # Hide watched: TMDB's number would be too high, so it is left out (no request).
+        asked = len(counts)
+        pick(".is-sheet input[name=discover_watched_display][value=hide]")
+        wait("Show movies")
+        self.assertEqual(len(counts), asked)
+        pick(".is-sheet input[name=discover_watched_display][value=show]")
+        wait("Show 214 movies")
+        # Sort is in the sheet; Show applies it with the rest.
+        value = page.evaluate("() => { const s = document.querySelector('.discover-sheet-sort select'); s.value = s.options[1].value; s.dispatchEvent(new Event('change', {bubbles: true})); return s.value; }")
+        # The sheet first takes its history entry back, then the form is sent.
+        page.locator("button[form=discover-filters-form]").tap()
+        page.wait_for_url("**sort=**")
+        self.assertIn(f"sort={value}", page.url)
+        self.assertEqual(page.url.count("sort="), 1)
+        self.assertTrue(counts)
+
+    def _sheets(self, page):
+        return page.evaluate(PhoneSheetBrowserTests.OPEN)["sheets"]
+
+    def test_a_lower_hero_with_dots(self):
+        page = self._phone()
+        self.assertFalse(page.locator(".dh-row-wrap").is_visible())
+        dots = page.locator(".dh-dot")
+        self.assertEqual(dots.count(), 5)
+        self.assertTrue(all(dots.nth(i).bounding_box()["height"] >= 44 for i in range(5)))
+        self.assertLessEqual(page.locator(".discover-hero").bounding_box()["height"], 844 * 0.6 + 1)
+        dots.nth(2).tap()
+        page.wait_for_timeout(300)
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('.discover-hero-slide')].findIndex(s => s.hasAttribute('data-active'))"), 2)
+        self.assertEqual(dots.nth(2).get_attribute("aria-current"), "true")
+
+    def test_tablets_fit_as_many_as_they_can_in_full_rows(self):
+        # Tablets keep the phone menus, bar and Load more, with as many posters
+        # across as fit at about 150-180px.
+        for width, height in ((640, 960), (768, 1024), (820, 1180), (1000, 700)):
+            with self.subTest(width=width):
+                page = self._discover(width=width, height=height, is_mobile=True, has_touch=True)
+                got = page.evaluate(DiscoverGridBrowserTests._COLUMNS)
+                self.assertGreaterEqual(got["cols"], 3, got)
+                self.assertTrue(148 <= got["tileW"] <= 185, got)
+                self.assertEqual(got["shown"], 40 - 40 % got["cols"], got)
+                self.assertTrue(page.locator(".dock-bar").is_visible())
+                self.assertTrue(page.locator("#discover-more button").is_visible())
+                self.assertFalse(page.locator(".discover-pages").is_visible())
+                self._more(page)
+                self.assertEqual(page.evaluate(self.SHOWN), 80 - 80 % got["cols"])
+                self.assertLessEqual(page.evaluate("document.scrollingElement.scrollWidth"), width)
+                page.context.close()
+        # Turning the tablet: the rows are counted again.
+        page = self._discover(width=820, height=1180, is_mobile=True, has_touch=True)
+        page.set_viewport_size({"width": 1000, "height": 700})
+        page.wait_for_timeout(300)
+        got = page.evaluate(DiscoverGridBrowserTests._COLUMNS)
+        self.assertEqual(got["shown"], 40 - 40 % got["cols"], got)
+
+    def test_computers_keep_the_pages(self):
+        page = self._discover()
+        counts = []
+        page.on("request", lambda r: counts.append(r.url) if "_part=count" in r.url else None)
+        self.assertTrue(page.locator(".discover-pages").is_visible())
+        self.assertFalse(page.locator(".discover-more").is_visible())
+        self.assertEqual(page.locator(".tile-phone-meta:visible").count(), 0)
+        self.assertEqual(page.locator(".dh-dot:visible").count(), 0)
+        self.assertTrue(page.locator(".dh-row-wrap").is_visible())
+        self.assertTrue(page.locator(".discover-title").is_visible())
+        self.assertEqual(page.evaluate(self.SHOWN), 40)
+        page.locator(".discover-toolbar .btn-soft").first.click()
+        page.wait_for_timeout(500)
+        self.assertEqual(page.locator("button[form=discover-filters-form]").inner_text().strip(), "Apply filters")
+        self.assertEqual(counts, [])
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class PhoneV2PagesBrowserTests(_BrowserCase):
+    """0.217.0 (phone-prompt.md version 2): Home leaves three tiles out on
+    phones and never asks for them; the show page's seasons are a sheet and
+    every episode is loaded; the movie page has Your rating before the cast."""
+
+    setUp = PhoneSheetBrowserTests.setUp
+    _path = PhoneSheetBrowserTests._path
+    _phone = PhoneSheetBrowserTests._phone
+    _go = PhoneSheetBrowserTests._go
+    _top_sheets = PhoneSheetBrowserTests._top_sheets
+    _assert_sheet = PhoneSheetBrowserTests._assert_sheet
+    OPEN = PhoneSheetBrowserTests.OPEN
+    LEFT_OUT = ("/dashboard/because/", "/dashboard/on-this-day/", "/dashboard/featured-lists/")
+
+    def _home_requests(self, page):
+        asked = []
+        page.on("request", lambda r: asked.append(r.url))
+        self._go(page, "/")
+        for y in range(0, page.evaluate("document.documentElement.scrollHeight") + 900, 300):
+            page.evaluate(f"scrollTo(0, {y})")
+            page.wait_for_timeout(60)
+        page.wait_for_load_state("networkidle")
+        return asked
+
+    def test_home_leaves_three_tiles_out_on_phones_and_never_loads_them(self):
+        asked = self._home_requests(self._phone())
+        for url in self.LEFT_OUT:
+            self.assertFalse(any(url in a for a in asked), url)
+        self.assertTrue(any("/dashboard/trending/" in a for a in asked))
+        asked = self._home_requests(self._page(width=1440, height=900))
+        for url in self.LEFT_OUT:
+            self.assertTrue(any(url in a for a in asked), url)
+
+    def test_seasons_open_as_a_sheet_and_every_episode_shows(self):
+        season = {"episodes": [{"episode_number": e, "name": f"Episode {e} with a long whole name", "still_url": None, "air_date": "2023-01-01",
+                                "vote_average": 7.5, "runtime": 40, "overview": f"Overview {e}."} for e in range(1, 15)]}
+        patcher = patch("tracker.integrations.tmdb.get_season_details", return_value=season)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for width in (390, 360):
+            with self.subTest(width=width):
+                height = 844 if width == 390 else 780
+                page = self._phone(width, height)
+                self._go(page, self._path("/titles/{show}/"))
+                rows = page.evaluate("() => [...document.querySelectorAll('.ep-row')].map(r => !!r.offsetParent)")
+                self.assertTrue(rows and all(rows), rows)
+                self.assertFalse(page.locator(".season-tiles").is_visible())
+                self.assertEqual(page.locator(".ep-row-overview:visible, .ep-meta-score:visible").count(), 0)
+                checks = page.evaluate("[...document.querySelectorAll('.ep-row .ep-check')].filter(c => c.offsetParent).map(c => c.getBoundingClientRect().width)")
+                self.assertTrue(checks and min(checks) >= 48, checks)
+                page.locator(".season-dd-btn").tap()
+                page.wait_for_timeout(450)
+                state = self._top_sheets(page)
+                self.assertEqual(len(state["sheets"]), 1)
+                self._assert_sheet(state, width, height, "seasons")
+                self.assertGreaterEqual(page.locator(".is-sheet .season-opt").count(), 1)
+                self.assertEqual(page.locator(".is-sheet .season-opt[aria-pressed=true]").count(), 1)
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(400)
+                self.assertEqual(self._top_sheets(page)["sheets"], [])
+                self.assertLessEqual(page.evaluate("document.scrollingElement.scrollWidth"), width)
+        # Computers: the row of season tiles, no dropdown.
+        page = self._page(width=1440, height=900)
+        self._go(page, self._path("/titles/{show}/"))
+        self.assertTrue(page.locator(".season-tiles").is_visible())
+        self.assertFalse(page.locator(".season-dd-btn").is_visible())
+
+    def test_movie_rating_before_the_cast(self):
+        from . import tests as unit_tests
+
+        # This setUp serves the show's details for every title: the movie needs its own.
+        patcher = patch("tracker.integrations.tmdb.get_full_details", return_value={**unit_tests.TitleTilesBase.details("movie"), "name": "Star Harbor"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        page = self._phone()
+        self._go(page, self._path("/titles/{movie}/"))
+        tabs = page.locator(".tl-tabs").bounding_box()
+        rate = page.locator("#tl-rate-tile").bounding_box()
+        later = page.evaluate("""() => [...document.querySelectorAll('.tl-ov > *, #tl-household-rail')].filter(e => e.getClientRects().length && e.getBoundingClientRect().height > 1)
+            .map(e => e.getBoundingClientRect().top)""")
+        self.assertGreater(rate["y"], tabs["y"] + tabs["height"] - 1)
+        self.assertTrue(later and all(top > rate["y"] + rate["height"] for top in later), (rate, later))
+        self.assertLessEqual(page.evaluate("document.scrollingElement.scrollWidth"), 390)
+        # Computers: the side column on the left, as before.
+        page = self._page(width=1440, height=900)
+        self._go(page, self._path("/titles/{movie}/"))
+        self.assertLess(page.locator("#tl-rate-tile").bounding_box()["x"], page.locator(".tl-tabs").bounding_box()["x"])

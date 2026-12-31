@@ -17,8 +17,11 @@
   'use strict';
 
   const PHONE = window.matchMedia('(max-width: 63.99rem)');
-  const DD_ROWS = '.discover-tabs, .st-jump, .bdg-nav, .ntf-cats, .set-logs-bar > .seg, .pf-dept-seg, .tabs-line, .cw-pills';
+  const DD_ROWS = '.discover-type, .discover-tabs, .st-jump, .bdg-nav, .ntf-cats, .set-logs-bar > .seg, .pf-dept-seg, .tabs-line, .cw-pills';
   const MORE_ROWS = '.tl-tabs';
+  // Always a dropdown on phones, even when it would fit (0.217.0: Movies/TV/Anime's
+  // one row of buttons: type, category, filters).
+  const ALWAYS_DD = '.discover-type, .discover-tabs';
   const FADE_ROWS = '.media-row, .landscape-row, .dash-continue, .shelf-row, .tl-people, .tl-similar-row, .scroll-row, .heat-scroll, .season-tiles, .lst-added-row, .pp-pins, .tl-scroll, .bdg-almost-list, .pf-years';
   const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true" class="w-4 h-4 flex-none"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true" class="dd-opt-check"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -93,7 +96,7 @@
     let btn = row._rowDd;
     if (!PHONE.matches) { unDropdown(row); return; }
     row.classList.remove('rowdd-hidden');
-    const over = row.clientWidth > 0 && row.scrollWidth > row.clientWidth + 2;
+    const over = row.matches(ALWAYS_DD) ? row.getClientRects().length > 0 : row.clientWidth > 0 && row.scrollWidth > row.clientWidth + 2;
     if (!over) { unDropdown(row); return; }
     if (!btn || !btn.isConnected) {
       btn = document.createElement('button');
@@ -119,9 +122,13 @@
   }
 
   // ------------------------------------------------------------- tabs + More
+  // The tabs, also those inside a display: contents wrapper (the title page's
+  // Cast and Media tabs arrive later inside <span class="contents">).
+  const tabsOf = (seg) => [...seg.querySelectorAll(':scope > button, :scope > a, :scope > .contents > button, :scope > .contents > a')]
+    .filter((b) => !b.classList.contains('row-more'));
   function fitMore(nav) {
     const seg = nav.querySelector(':scope > .seg') || nav;
-    const tabs = [...seg.children].filter((b) => b.matches('button, a') && !b.classList.contains('row-more'));
+    const tabs = tabsOf(seg);
     tabs.forEach((t) => t.classList.remove('fit-hidden'));
     let more = seg.querySelector(':scope > .row-more');
     if (!PHONE.matches || nav.clientWidth === 0 || nav.scrollWidth <= nav.clientWidth + 2) {
@@ -135,7 +142,7 @@
       more.setAttribute('aria-haspopup', 'dialog');
       more.setAttribute('aria-expanded', 'false');
       more.innerHTML = `<span>More</span>${CHEVRON}`;
-      more.addEventListener('click', () => openMenu(more, nav, tabs.filter((t) => t.classList.contains('fit-hidden')), nav.getAttribute('aria-label') || 'More'));
+      more.addEventListener('click', () => openMenu(more, nav, tabsOf(seg).filter((t) => t.classList.contains('fit-hidden')), nav.getAttribute('aria-label') || 'More'));
       seg.appendChild(more);
     }
     const gap = parseFloat(getComputedStyle(seg).columnGap) || 0;

@@ -12,6 +12,51 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.217.0] - 2026-12-30
+
+Phones, part 2 of 3 (below 64rem). Computers look and work as before.
+
+### Changed
+- **Home on phones** leaves out "On this day", "Featured lists" and
+  "Because you finished" and doesn't load them. Continue watching leaves
+  out the show that's in the hero right now. Featured lists now loads on
+  its own on computers too, so Home itself loads a little less.
+- **Show page on phones**: the seasons are one dropdown that opens a sheet
+  with each season's poster, name and how much you've watched. An episode
+  shows its picture, whole name, date and length and a large check button,
+  without the description. The whole season shows at once, no "Show all".
+- **Movie page on phones**: "Your rating" and "Where to watch" come right
+  after the buttons, before the cast, and the line between the director
+  and the cast is gone.
+- **Movies, TV and Anime on phones**: a lower hero with small dots instead
+  of the row of posters; one row of buttons (type, category, filters);
+  every filter, sort included, in one sheet whose button says how many
+  titles it would show ("Show 214 movies") when that helps: without
+  filters, above 1,000, or while Hide is on for watched or watchlisted
+  titles (TMDB doesn't know what you've watched) it just says "Show
+  movies"; under each poster only the year
+  and the score, never cut off; "Load more" instead of pages, always in
+  full rows (three across on a phone; on a tablet, 640 to 1023px, as many
+  as fit at about 150 to 180px); and after opening a title and going back you're at
+  the same place, with the same titles loaded.
+
+### Fixed
+- **Levels and badges of other profiles** follow one rule everywhere: you
+  see them only when that profile shares its activity and shows its
+  badges. This covers the Household menu and sheet, the small level badge
+  on avatars, person popups, the feed, compare, leaderboards and badge
+  holders, notifications and the API. You always see your own. A hidden
+  level is simply left out, and another profile's hidden badges page is
+  "not found" instead of a "keeps their badges private" note.
+- On phones, a title's row of tabs could cut off its last tab ("Age
+  rat…") instead of moving it into "More".
+- Movies, TV and Anime: an untouched rating slider (0 to 10) no longer
+  counts as a filter in the number on the Filters button, and no longer
+  shows a "Rating 0–10" chip.
+- `scripts\test.ps1` finds the main checkout's Python environment from a
+  git worktree too, and fails with a clear message instead of reporting
+  success when it can't run the browser tests.
+
 ## [0.216.0] - 2026-12-30
 
 Phones, part 1 of 3 (below 64rem, where the bottom bar shows). Computers

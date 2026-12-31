@@ -158,6 +158,10 @@ DISCOVER_CATEGORIES = {"trending", "popular", "upcoming", "airing", "top_rated",
 # Tiles per Movies/TV/Anime page: 8 columns x 5 rows at desktop width
 # (0.213.0, was 7 x 5). Fewer columns just leave the last row short.
 DISCOVER_PAGE_ITEMS = 40
+# The phones' filter sheet button, "Show 214 movies" (0.217.0): one, many.
+# Above this the phones' "Show N movies" says just "Show movies" (0.217.0).
+DISCOVER_COUNT_MAX = 1000
+DISCOVER_COUNT_NOUNS = {"movie": ("movie", "movies"), "tv": ("show", "shows"), "anime": ("anime", "anime")}
 # The Discover grid's poster width for the browser's srcset choice (0.213.0,
 # measured): 3 across on a phone; 150-180px from 640 to 1599px wide (4 to 8
 # columns); about 11vw up to the page's widest (211px at 1920); 222px past
@@ -209,6 +213,13 @@ DISCOVER_REGIONS = [
     ("IN", "India"),
 ]
 # tmdb.AVAILABILITY_CHOICES' keys, paired with their filter-panel labels.
+def _discover_rating_set(request):
+    """The rating filter counts only when the slider was moved off 0 to 10
+    (the Filters form always sends both ends)."""
+    rating_from, rating_to = request.GET.get("rating_from"), request.GET.get("rating_to")
+    return (rating_from or "0") not in ("0", "0.0") or (rating_to or "10") not in ("10", "10.0")
+
+
 def _discover_active_filter_names(context, request):
     """Mockup 27: the active Discover filters named in one line for the
     "No matches" state, in the same order as the chips above the grid."""
@@ -216,7 +227,7 @@ def _discover_active_filter_names(context, request):
              if (g["id"] if isinstance(g, dict) else g.id) in context["selected_genres"]]
     names += [f"{d}s" for d, _ in context["decade_options"] if d in context["selected_decades"]]
     names += [label for key, label, *_ in context["runtime_buckets"] if key == context["selected_runtime_bucket"]]
-    if request.GET.get("rating_from") or request.GET.get("rating_to"):
+    if _discover_rating_set(request):
         names.append(f"rated {request.GET.get('rating_from') or 0}–{request.GET.get('rating_to') or 10}")
     names += [name for code, name in context["languages"] if code == context["selected_language"]]
     names += [label for value, label in context["availability_choices"] if value == context["selected_availability"]]
@@ -778,6 +789,17 @@ def dashboard_on_this_day(request):
 
 
 @login_required
+def dashboard_featured_lists(request):
+    """Home's Featured lists tile, loaded when it comes into view (0.217.0:
+    never on phones, where the tile is left out). Nothing when no list is
+    featured, so the tile goes away."""
+    _dashboard_profile(request)
+    return render(
+        request, "tracker/partials/dashboard_featured_lists.html", {"featured_lists": selectors.featured_lists()}
+    )
+
+
+@login_required
 def dashboard_social_activity(request):
     profile = _dashboard_profile(request)
     return render(
@@ -1299,9 +1321,50 @@ def discover(request, media_type, category):
     # catalogs; the two slow, network-bound blocks - the hero and the results grid - are
     # separate requests to this same view (?_part=hero / ?_part=grid, same query string),
     # fetched by the page behind skeletons.
+    active_filter_count = sum(
+        1
+        for active in (
+            genre_ids, selected_providers, decades, selected_runtime_bucket,
+            _discover_rating_set(request),
+            filters["original_language"], selected_availability, selected_certification,
+            selected_status, filters.get("origin_country") if not is_anime else None,
+        )
+        if active
+    )
     part = request.GET.get("_part")
-    if part not in ("hero", "grid"):
+    if part not in ("hero", "grid", "count"):
         part = ""
+    # The phones' Load more asks for the next page's grid alone (0.217.0).
+    if not part and request.headers.get("X-Spool-Grid") == "1":
+        part = "grid"
+    if part == "count":
+        # 0.217.0, phones: the filter sheet's "Show 214 movies", for the
+        # filters as they are set in the sheet right now (one TMDB page,
+        # cached like the grid's). The number only shows when it helps: not
+        # without filters, not above 1,000, and not while Hide is on for
+        # watched or watchlisted titles (TMDB doesn't know what was watched,
+        # so its number would be too high); then it's just "Show movies".
+        plural = DISCOVER_COUNT_NOUNS[media_type][1]
+        # Anime always has the Animation genre: that one isn't a filter anyone set.
+        if not active_filter_count - (1 if is_anime and set(genre_ids) == {tmdb.ANIMATION_GENRE_ID} else 0):
+            return JsonResponse({"count": None, "label": f"Show {plural}"})
+        found = tmdb.discover_by_decades(
+            tmdb_media_type, category=category, page=1, decades=decades, item_count=20,
+            api_key=api_key, air_days=7 if is_anime else 0, **filters,
+        )
+        total = found.get("total_results") or 0
+        if not total:
+            return JsonResponse({"count": 0, "label": f"No {plural} match"})
+        if hide_active or total > DISCOVER_COUNT_MAX:
+            return JsonResponse({"count": None, "label": f"Show {plural}"})
+        noun = DISCOVER_COUNT_NOUNS[media_type][0 if total == 1 else 1]
+        return JsonResponse({"count": total, "label": f"Show {total:,} {noun}"})
+    # 0.217.0, phones: coming back to the page after opening a title loads
+    # every page that was loaded before in one go (?upto=N, at most 10), so
+    # the page can scroll back to the same place.
+    upto = min(_discover_int_param(request, "upto") or 1, 10) if part == "grid" else 1
+    if upto > 1 and page_num != 1:
+        upto = 1
     genre_catalog = tmdb.genres(tmdb_media_type, api_key=api_key)
     hero_items = []
     page = {"results": [], "total_pages": 1}
@@ -1312,9 +1375,13 @@ def discover(request, media_type, category):
         hero_items = [dict(item) for item in _cached_discover_hero(tmdb_media_type, is_anime)]
     elif part == "grid":
         page = tmdb.discover_by_decades(
-            tmdb_media_type, category=category, page=page_num, decades=decades, item_count=item_count,
+            tmdb_media_type, category=category, page=page_num, decades=decades, item_count=item_count * upto,
             api_key=api_key, air_days=7 if is_anime else 0, **filters,
         )
+        if upto > 1:
+            total = page.get("total_results") or 0
+            page = {**page, "total_pages": -(-total // item_count) if total else 0}
+            page_num = upto
 
     # Every result carries genre_ids, not names (see tmdb._normalize_result's
     # own comment) - resolved here against the same genre catalog the
@@ -1330,6 +1397,7 @@ def discover(request, media_type, category):
     query_without_page = request.GET.copy()
     query_without_page.pop("page", None)
     query_without_page.pop("_part", None)
+    query_without_page.pop("upto", None)
     part_query = query_without_page.copy()
     if page_num > 1:
         part_query["page"] = str(page_num)
@@ -1357,6 +1425,7 @@ def discover(request, media_type, category):
         "hero_url": part_url("hero"),
         "grid_lazy": not part,
         "grid_url": part_url("grid"),
+        "count_noun": DISCOVER_COUNT_NOUNS[media_type][1],
         "grid_sizes": DISCOVER_GRID_SIZES,
         "is_anime": is_anime,
         "library_url_name": "movies" if media_type == "movie" else media_type,
@@ -1408,16 +1477,8 @@ def discover(request, media_type, category):
     )
     # The Filters button's badge and the drawer's "N active": one per filter
     # that has a value (genres count once however many are picked).
-    context["active_filter_count"] = sum(
-        1
-        for active in (
-            genre_ids, selected_providers, decades, selected_runtime_bucket,
-            request.GET.get("rating_from") or request.GET.get("rating_to"),
-            filters["original_language"], selected_availability, selected_certification,
-            selected_status, filters.get("origin_country") if not is_anime else None,
-        )
-        if active
-    )
+    context["active_filter_count"] = active_filter_count
+    context["rating_set"] = _discover_rating_set(request)
     context["active_filter_names"] = _discover_active_filter_names(context, request)
     if part == "hero":
         return render(request, "tracker/partials/discover_hero.html", context)
@@ -7158,11 +7219,11 @@ def activity(request):
 
     show = request.GET.get("show") if request.GET.get("show") in selectors.FEED_SHOW else "everything"
     kinds = selectors.FEED_SHOW[show]
-    days = selectors.activity_days(profile_id=selected_member_id, kinds=kinds)
+    days = selectors.activity_days(profile_id=selected_member_id, kinds=kinds, viewer=profile)
     page_obj = Paginator(days, ACTIVITY_DAYS_PER_PAGE).get_page(request.GET.get("page"))
     feed = selectors.activity_feed_for_days(
         page_obj.object_list, _local_day_start, ACTIVITY_FEED_WINDOW,
-        profile_id=selected_member_id, kinds=kinds,
+        profile_id=selected_member_id, kinds=kinds, viewer=profile,
     )
     requested_period = request.GET.get("period")
     leaderboard_period = requested_period if requested_period in ("week", "year") else "week"
@@ -9468,7 +9529,7 @@ def household_sheet(request):
         if not p.watching_now:
             items, _ = selectors._feed_raw_items(1, profile_id=p.pk, kinds={"watched", "rated", "added_to_list"})
             last = items[0] if items else None
-        level = badges.level_info(p.badge_xp).level if p.show_badges else None
+        level = badges.level_info(p.badge_xp).level if badges.visible_to(profile, p) else None
         rows.append({"p": p, "last": last, "level": level})
     return render(request, "tracker/partials/household_sheet_rows.html", {"rows": rows})
 

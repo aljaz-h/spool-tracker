@@ -65,7 +65,43 @@
   }"
 >
 <div class="season-head">
-  <div class="min-w-0">
+  <div class="min-w-0 season-head-main">
+    {% comment %}
+      0.217.0, phones only (phone-prompt.md version 2): the season row of tiles
+      becomes this dropdown. It opens a sheet (sheets.js) with each season's
+      poster, name and progress; picking one swaps #episodes-panel like a tile.
+      Beside it "N of M watched". Computers never show it (app.css .season-dd).
+    {% endcomment %}
+    <div class="season-dd" x-data="{ open: false }" @keydown.escape.window="open = false">
+      <button type="button" class="row-dd season-dd-btn" @click="open = !open" :aria-expanded="open.toString()" aria-haspopup="dialog" aria-label="Season {{ season }}, choose a season">
+        <span class="row-dd-label">Season {{ season }}</span>{% icon "chevron-down" "w-4 h-4" %}
+      </button>
+      <div x-ref="panel" x-show="open" x-cloak data-sheet @click.outside="open = false" class="menu-surface row-dd-menu season-sheet" role="dialog" aria-label="Seasons">
+        <span class="dd-sheet-head">Seasons</span>
+        <div class="row-dd-list">
+          {% for card in season_cards %}
+            {% firstof card.poster_url show_poster_url as opt_poster %}
+            <button type="button"
+              hx-get="{% if title %}{% url 'title_episodes' title.pk %}{% else %}{% url 'title_preview_episodes' preview_media_type preview_tmdb_id %}{% endif %}?season={{ card.number }}"
+              hx-target="#episodes-panel" hx-swap="outerHTML" @click="open = false"
+              class="season-opt" aria-pressed="{% if card.number == season %}true{% else %}false{% endif %}">
+              <span class="season-opt-art">{% if opt_poster %}<img src="{{ opt_poster|tmdb_size:"w185" }}" alt="" loading="lazy" decoding="async" width="40" height="60">{% endif %}</span>
+              <span class="season-opt-text">
+                <span class="season-opt-name">Season {{ card.number }}</span>
+                {% if card.state == "announced" %}
+                  <span class="season-opt-sub">Announced{% if card.air_date %}, {{ card.air_date|date:"Y" }}{% endif %}</span>
+                {% else %}
+                  <span class="season-opt-sub">{{ card.watched_count|thousands }} of {{ card.total_episodes|thousands }} watched</span>
+                  <span class="season-opt-bar" aria-hidden="true"><span style="width: {{ card.percent }}%"></span></span>
+                {% endif %}
+              </span>
+              {% icon "check" "dd-opt-check" %}
+            </button>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    <span class="season-dd-count" data-season-short>{{ season_watched_count|default:0 }} of {{ episodes|length }} watched</span>
     <h2 class="section-title">Season {{ season }}</h2>
     <div class="meta meta-sm mt-1">
       <span>{{ episodes|length }} episode{{ episodes|length|pluralize }}</span>
@@ -97,21 +133,21 @@
       @htmx:after-request.camel="if ($event.detail.successful) open = false"
     >
       {% if card.state == "announced" %}
-        <button type="button" disabled class="season-pill">{% icon "check" "w-4 h-4" %}<span>Mark season watched</span></button>
+        <button type="button" disabled class="season-pill" aria-label="Mark season watched">{% icon "check" "w-4 h-4" %}<span class="season-pill-text">Mark season watched</span></button>
       {% elif card.state == "completed" and title %}
         <button type="button"
           hx-post="{% url 'title_unmark_season_watched' title.pk card.number %}"
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
           hx-confirm="Season {{ card.number }} is complete. Remove every watched mark for it?" data-confirm-label="Unmark"
           class="season-pill is-complete" title="Season watched - click to unmark"
-        >{% icon "check" "w-4 h-4" %}<span>Season watched</span></button>
+        >{% icon "check" "w-4 h-4" %}<span class="season-pill-text">Season watched</span></button>
       {% else %}
         <button type="button"
           hx-post="{{ mark_season_url }}"
           hx-target="#episodes-panel" hx-swap="{{ "outerHTML"|animated_swap:active_profile.animations_enabled }}"
           hx-confirm="Mark every episode of Season {{ card.number }} of “{{ episodes_title_name }}” as watched?" data-confirm-label="Mark watched" data-confirm-tone="neutral"
-          class="season-pill"
-        >{% icon "check" "w-4 h-4" %}<span>Mark season watched</span></button>
+          class="season-pill" aria-label="Mark season {{ card.number }} watched"
+        >{% icon "check" "w-4 h-4" %}<span class="season-pill-text">Mark season watched</span></button>
       {% endif %}
       <button
         type="button" x-ref="chev" @click="toggle()"{% if card.state == "announced" %} disabled{% endif %}

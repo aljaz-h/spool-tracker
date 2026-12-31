@@ -24,7 +24,7 @@
       {% if watching %}
         <span class="block text-sm text-ink-dim truncate"><span class="sr-only">Watching now: </span>Watching {{ watching.name }}{% if p.watching_label %}, {{ p.watching_label }}{% endif %}</span>
       {% elif not me %}
-        <span class="block text-sm text-ink-dim truncate">{% with level_name=p|badge_level_name %}{% if level_name %}{{ level_name }}, {% endif %}{% endwith %}{% if p.last_seen_at %}Active {{ p.last_seen_at|timesince }} ago{% else %}No activity yet{% endif %}</span>
+        <span class="block text-sm text-ink-dim truncate">{% with level_name=p|badge_level_name:active_profile %}{% if level_name %}{{ level_name }}, {% endif %}{% endwith %}{% if p.last_seen_at %}Active {{ p.last_seen_at|timesince }} ago{% else %}No activity yet{% endif %}</span>
       {% endif %}
     </span>
   </button>
