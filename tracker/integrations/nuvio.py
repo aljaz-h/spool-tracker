@@ -59,6 +59,7 @@ silently:
   (via tasks._run_sync) - visible in Settings -> Logs, not silent.
 """
 
+import datetime
 import logging
 import time
 
@@ -75,6 +76,10 @@ _TIMEOUT = 15
 DEFAULT_URL = "https://api.nuvio.tv"
 PUBLISHABLE_KEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN"
 _PAGE_SIZE = 500
+
+
+# SPL-62: how far apart the add-on's and Nuvio's times for one watch may be.
+ADDON_SAME_WATCH = datetime.timedelta(hours=6)
 
 
 def _base():
@@ -560,6 +565,18 @@ def upsert_history_items(profile, items, labels_out=None):
         existing = WatchEvent.objects.filter(
             profile=profile, title=title, episode=episode, watched_at=watched_at
         ).first()
+        if existing is None:
+            # SPL-62: the add-on logs a watch as it ends; Nuvio's own record
+            # of it says a slightly different time. Nuvio keeps one watched
+            # item per movie/episode, so a Nuvio watch of the same one within
+            # ADDON_SAME_WATCH is that watch: it takes Nuvio's time.
+            existing = WatchEvent.objects.filter(
+                profile=profile, title=title, episode=episode, source=WatchEvent.Source.NUVIO,
+                watched_at__gt=watched_at - ADDON_SAME_WATCH, watched_at__lt=watched_at + ADDON_SAME_WATCH,
+            ).first()
+            if existing is not None and existing.watched_at != watched_at:
+                existing.watched_at = watched_at
+                existing.save(update_fields=["watched_at"])
         if existing is None:
             # Nuvio keeps times to the millisecond: a watch Spool sent there
             # (SPL-56) comes back up to a millisecond off. The same title and

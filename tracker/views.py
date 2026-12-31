@@ -10977,6 +10977,66 @@ def _forget_push_confirmation(connection):
             connection.push_options_confirmed = []
 
 
+def _addon_json(data, status=200):
+    # Nuvio and Stremio-style clients fetch add-ons across origins; nothing
+    # here depends on cookies, so any origin may read it.
+    response = JsonResponse(data, status=status)
+    response["Access-Control-Allow-Origin"] = "*"
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def nuvio_addon_manifest(request, token):
+    """SPL-62: the Spool add-on's manifest at the person's private link."""
+    from . import nuvio_addon
+
+    if nuvio_addon.find(token) is None:
+        return _addon_json({"error": "unknown link"}, status=404)
+    return _addon_json(nuvio_addon.manifest())
+
+
+def nuvio_addon_player(request, token, media_type, video_id, extra):
+    """SPL-62: Nuvio's play/pause/stop for one movie or episode."""
+    from . import nuvio_addon
+
+    link = nuvio_addon.find(token)
+    if link is None:
+        return _addon_json({"error": "unknown link"}, status=404)
+    try:
+        done = nuvio_addon.handle_player(link, media_type, video_id, extra)
+    except Exception:
+        # Never in the log: the link (tracker.redact hides it there anyway).
+        logging.getLogger(__name__).exception("Nuvio add-on event failed for profile %s", link.profile_id)
+        return _addon_json({})
+    return _addon_json({"spool": done})
+
+
+@login_required
+@require_POST
+def nuvio_addon_link(request):
+    """SPL-62: "Make a link" / "Make a new link" (the old one stops working)
+    and "Turn off" (?off) for the person's Nuvio add-on."""
+    from . import nuvio_addon
+    from .models import NuvioAddonLink
+
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    get_object_or_404(NuvioConnection, profile=profile)
+    if request.POST.get("off"):
+        NuvioAddonLink.objects.filter(profile=profile).delete()
+        messages.success(request, "The Spool add-on link is turned off. Remove the add-on in Nuvio too.")
+    else:
+        had_one = NuvioAddonLink.objects.filter(profile=profile).exists()
+        nuvio_addon.make_link(profile)
+        messages.success(
+            request,
+            "New link made. The old one no longer works: install the new one in Nuvio." if had_one
+            else "Link made. Add it in Nuvio's add-ons.",
+        )
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
 @login_required
 @require_POST
 def nuvio_library_toggle(request):

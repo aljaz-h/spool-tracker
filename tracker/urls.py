@@ -330,6 +330,13 @@ urlpatterns = [
     path("settings/nuvio/watchlist/", views.nuvio_watchlist_preview, name="nuvio_watchlist_preview"),
     path("settings/nuvio/watchlist/switch/", views.nuvio_watchlist_toggle, name="nuvio_watchlist_toggle"),
     path("settings/nuvio/library/switch/", views.nuvio_library_toggle, name="nuvio_library_toggle"),
+    path("settings/nuvio/addon/", views.nuvio_addon_link, name="nuvio_addon_link"),
+    # SPL-62: the add-on Nuvio calls. <token> is the person's secret.
+    path("nuvio-addon/<str:token>/manifest.json", views.nuvio_addon_manifest, name="nuvio_addon_manifest"),
+    path(
+        "nuvio-addon/<str:token>/player/<str:media_type>/<str:video_id>/<str:extra>.json",
+        views.nuvio_addon_player, name="nuvio_addon_player",
+    ),
     path("settings/sync-schedule/<str:provider>/", views.save_sync_schedule, name="save_sync_schedule"),
     path("settings/sync-direction/<str:provider>/", views.save_sync_direction, name="save_sync_direction"),
     path("settings/sync-direction/<str:provider>/setup/", views.sync_direction_setup, name="sync_direction_setup"),

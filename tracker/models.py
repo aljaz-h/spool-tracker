@@ -1617,6 +1617,23 @@ class NuvioConnection(models.Model):
         return f"{self.profile} · Nuvio ({self.email})"
 
 
+class NuvioAddonLink(models.Model):
+    """SPL-62: a person's private link for the optional Spool add-on in
+    Nuvio, which reports play/pause/stop as they happen. The link's secret
+    is found by its SHA-256 (token_hash) and kept encrypted only so Settings
+    can show the link again; "Make a new link" replaces both, which turns
+    the old link off. No row: no add-on, nothing changes."""
+
+    profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name="nuvio_addon_link")
+    token_hash = models.CharField(max_length=64, unique=True)
+    encrypted_token = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.profile} · Nuvio add-on link"
+
+
 class InstanceConfig(models.Model):
     """Singleton row (always pk=1) holding admin-configurable Trakt/Simkl/
     TMDB credentials, so they're settable from the app instead of only via
