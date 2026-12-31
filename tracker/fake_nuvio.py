@@ -55,6 +55,17 @@ class FakeNuvio:
         row = self.profiles[profile]["watched"].pop((content_id, season, episode))
         self.events["watched"].append((next(self._ids), profile, "delete", dict(row)))
 
+    def add_progress(self, profile, content_id, content_type, position, duration, last_watched, season=None, episode=None):
+        """A Continue Watching entry (position/duration in ms, last_watched
+        epoch ms), keyed like Nuvio's progress_key."""
+        key = f"{content_id}_s{season}e{episode}" if season is not None else content_id
+        row = {"progress_key": key, "content_id": content_id, "content_type": content_type, "video_id": content_id,
+               "season": season, "episode": episode, "position": position, "duration": duration,
+               "last_watched": last_watched, "profile_id": profile}
+        self.profiles[profile]["progress"][key] = row
+        self.events["progress"].append((next(self._ids), profile, "upsert", dict(row)))
+        return row
+
     def add_library(self, profile, content_id, content_type, name, status=None, added_at=0, poster=None):
         row = {"content_id": content_id, "content_type": content_type, "name": name, "poster": poster,
                "added_at": added_at, "status": status, "status_updated_at": added_at if status else None,
@@ -161,6 +172,12 @@ class FakeNuvio:
 
     def _sync_pull_watched_items_delta(self, body):
         return self._delta("watched", body)
+
+    def _sync_get_watch_progress_delta_cursor(self, body):
+        return self._cursor("progress", body)
+
+    def _sync_pull_watch_progress_delta(self, body):
+        return self._delta("progress", body)
 
     def _sync_get_library_delta_cursor(self, body):
         return self._cursor("library", body)

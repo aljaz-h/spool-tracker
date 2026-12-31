@@ -289,3 +289,52 @@ class GetNuvioLibraryTests(TestCase):
         self.fake.add_library(1, "tmdb:3000", "series", "Low Tide")
         self.sync()
         self.assertEqual(self.watchlist_names(), ["Glass Harbour"])
+
+
+@override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+class OnHoldWithNuvioProgressTests(OnHoldBase):
+    """Nuvio keeps re-reporting its Continue Watching entries on every sync:
+    an On hold show stays On hold until it is really played again."""
+
+    def setUp(self):
+        super().setUp()
+        from .fake_nuvio import FakeNuvio
+        from .models import NuvioConnection
+
+        self.fake = FakeNuvio(profiles=(1,))
+        self.connection = NuvioConnection.objects.create(profile=self.profile, email="a@x.com", nuvio_profile_id=1)
+        self.connection.set_refresh_token(self.fake.issue_refresh_token())
+        self.connection.save()
+        self.show.external_ids = {"tmdb": 1399, "nuvio": "tmdb:1399"}
+        self.show.save()
+
+    def sync(self):
+        from . import tasks
+
+        with self.fake.patched(), \
+                mock.patch("tracker.integrations.nuvio._get_or_create_title", return_value=self.show), \
+                mock.patch("tracker.episode_matching.resolve_episode_season", side_effect=lambda t, i, s, e: (s, e)):
+            tasks.sync_nuvio_history(self.profile.id)
+        self.progress.refresh_from_db()
+
+    def test_an_old_entry_does_not_resume_it(self):
+        played = int((timezone.now() - timedelta(days=2)).timestamp() * 1000)
+        self.fake.add_progress(1, "tmdb:1399", "series", 600_000, 2_400_000, played, season=1, episode=2)
+        self.hold()
+        self.sync()
+        self.assertEqual(self.progress.status, "on_hold")
+
+    def test_an_old_near_finished_entry_does_not_complete_it(self):
+        played = int((timezone.now() - timedelta(days=2)).timestamp() * 1000)
+        self.fake.add_progress(1, "tmdb:1399", "series", 2_399_000, 2_400_000, played, season=1, episode=2)
+        self.hold()
+        self.sync()
+        self.assertEqual(self.progress.status, "on_hold")
+
+    def test_a_new_play_resumes_it(self):
+        self.hold()
+        played = int((timezone.now() + timedelta(minutes=5)).timestamp() * 1000)
+        self.fake.add_progress(1, "tmdb:1399", "series", 900_000, 2_400_000, played, season=1, episode=2)
+        self.sync()
+        self.assertEqual(self.progress.status, "watching")
+        self.assertEqual(self.progress.position_seconds, 900)
