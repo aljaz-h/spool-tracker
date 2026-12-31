@@ -151,3 +151,42 @@ class SentWatchComesBackOnceTests(RemovedBase):
         self.later(600)
         self.sync()
         self.assertEqual(self.arrival_watches().count(), 1)
+
+
+class SameMomentPlaysTests(RemovedBase):
+    """Episodes marked watched together share one moment; the answer's plays
+    are matched to a watch only when that is unambiguous, never in order."""
+
+    def test_plays_at_one_moment_are_never_given_to_the_wrong_episode(self):
+        from . import wetrakr_push
+        from .models import Episode
+
+        when = timezone.now().replace(microsecond=0) - timezone.timedelta(days=1)
+        one = WatchEvent.objects.create(profile=self.profile, title=self.dark, watched_at=when,
+                                        episode=Episode.objects.create(title=self.dark, season=1, episode=1))
+        two = WatchEvent.objects.create(profile=self.profile, title=self.dark, watched_at=when,
+                                        episode=Episode.objects.create(title=self.dark, season=1, episode=2))
+        stamp = when.isoformat().replace("+00:00", "Z")
+        answer = {"added": {"plays": [{"type": "episode", "play_id": "p-two", "watched_at": stamp},
+                                      {"type": "episode", "play_id": "p-one", "watched_at": stamp}]}}
+        wetrakr_push.remember_play_ids([one, two], answer)
+        one.refresh_from_db()
+        two.refresh_from_db()
+        self.assertEqual((one.wetrakr_play_id, two.wetrakr_play_id), ("", ""))
+
+    def test_the_next_read_gives_each_episode_its_own_play(self):
+        from .models import Episode
+
+        self.send_on(direction="both")
+        when = timezone.now().replace(microsecond=0) - timezone.timedelta(days=1)
+        events = [WatchEvent.objects.create(profile=self.profile, title=self.dark, watched_at=when,
+                                            episode=Episode.objects.create(title=self.dark, season=1, episode=n))
+                  for n in (1, 2)]
+        self.sync()
+        self.later(600)
+        self.sync()
+        on_wetrakr = {p["number"]: p["play_id"] for p in self.fake.plays["tester"] if p["kind"] == "episode"}
+        for event in events:
+            event.refresh_from_db()
+            self.assertEqual(event.wetrakr_play_id, on_wetrakr[event.episode.episode])
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile, title=self.dark).count(), 2)

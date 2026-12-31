@@ -505,8 +505,13 @@ def _played(response):
 
 
 def remember_play_ids(events, response):
-    """Stores WeTrakr's play id on each sent watch the answer names (added.plays,
-    by kind and moment to the second; SPL-68 ties a removal on WeTrakr to it)."""
+    """Stores WeTrakr's play id on a sent watch the answer names (added.plays;
+    SPL-68 ties a removal on WeTrakr to it). The docs only promise play_id in
+    those rows, so a play is matched by kind and moment to the second, and
+    only when exactly one sent watch and one play share that: episodes
+    marked watched together at one moment are left without an id rather
+    than risk a wrong one (the next read of WeTrakr's history gives each its
+    own, by title and episode)."""
     added = response.get("added") if isinstance(response, dict) else None
     by_moment = {}
     for play in (added or {}).get("plays") or []:
@@ -519,12 +524,14 @@ def remember_play_ids(events, response):
         if when.tzinfo is None:
             when = when.replace(tzinfo=dt_timezone.utc)
         by_moment.setdefault((play.get("type"), _second(when)), []).append(str(play["play_id"])[:40])
+    sent = {}
     for event in events:
-        if event.wetrakr_play_id:
-            continue
-        ids = by_moment.get(("movie" if _is_movie(event) else "episode", _second(event.watched_at)))
-        if ids:
-            WatchEvent.objects.filter(pk=event.pk).update(wetrakr_play_id=ids.pop(0))
+        if not event.wetrakr_play_id:
+            sent.setdefault(("movie" if _is_movie(event) else "episode", _second(event.watched_at)), []).append(event)
+    for key, same in sent.items():
+        ids = by_moment.get(key) or []
+        if len(same) == 1 and len(ids) == 1:
+            WatchEvent.objects.filter(pk=same[0].pk).update(wetrakr_play_id=ids[0])
 
 
 def apply_rewatch_response(profile, units, response):
