@@ -145,14 +145,8 @@ def compute_stats(entries: list[HistoryEntry], profile_timezone: str = "UTC") ->
 
     stats.first_play, stats.last_play = moment(ordered[0]), moment(ordered[-1])
 
-    watch_days = sorted({_parse_watched_at(e.watched_at, tz).date() for e in entries})
-    longest = current = 1
-    for i in range(1, len(watch_days)):
-        if (watch_days[i] - watch_days[i - 1]).days == 1:
-            current += 1
-            longest = max(longest, current)
-        else:
-            current = 1
-    stats.longest_streak_days = longest if watch_days else 0
+    from .numbers import longest_run
+
+    stats.longest_streak_days = longest_run(_parse_watched_at(e.watched_at, tz).date() for e in entries).days
 
     return stats

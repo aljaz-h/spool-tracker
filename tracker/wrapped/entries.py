@@ -57,7 +57,8 @@ def split_countries(raw):
 class HistoryEntry:
     def __init__(self, title, type, genres, rating, watched_at, runtime_minutes,
                  country=None, studio=None, network=None, cast=None, directors=None, writers=None,
-                 poster_url="", backdrop_url="", episode_label="", cast_genders=None, tmdb_id="", release_year=None, is_rewatch=False):
+                 poster_url="", backdrop_url="", episode_label="", cast_genders=None, tmdb_id="", release_year=None, is_rewatch=False,
+                 countries=None, studios=None, time_unknown=False, title_id=None, networks=None):
         self.title = title
         self.type = type
         self.genres = genres
@@ -80,14 +81,29 @@ class HistoryEntry:
         self.tmdb_id = tmdb_id
         self.release_year = release_year
         self.is_rewatch = bool(is_rewatch)
+        # 0.219.0: every country and studio of the title (saved since 0.214.0;
+        # older titles fall back to the one stored above), and whether the
+        # time of day is known (a date-only import is not).
+        self.countries = list(dict.fromkeys(normalize_country(c) for c in (countries or ([country] if country else [])) if c))
+        self.studios = list(dict.fromkeys(s for s in (studios or ([studio] if studio else [])) if s))
+        self.networks = list(dict.fromkeys(n for n in (networks or ([network] if network else [])) if n))
+        self.time_unknown = bool(time_unknown)
+        self.title_id = title_id
 
 
 def profile_tz(profile):
-    """The profile's own timezone, UTC when blank or unknown."""
-    try:
-        return ZoneInfo(profile.timezone) if profile.timezone else ZoneInfo("UTC")
-    except ZoneInfoNotFoundError:
-        return ZoneInfo("UTC")
+    """The profile's own timezone; blank or unknown: the server's TIME_ZONE,
+    as everywhere else in Spool (until 0.219.0 Wrapped fell back to UTC,
+    so its days could differ from Stats' and the badges')."""
+    from django.conf import settings
+
+    for name in (profile.timezone, settings.TIME_ZONE, "UTC"):
+        try:
+            if name:
+                return ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            continue
+    return ZoneInfo("UTC")
 
 
 def history_entries(profile, since, until):
@@ -99,33 +115,50 @@ def history_entries(profile, since, until):
     tz = profile_tz(profile)
     since_dt = datetime.combine(since, time.min, tzinfo=tz)
     until_dt = datetime.combine(until, time.min, tzinfo=tz)
-    events = (
+    from tracker.models import Title
+
+    # 0.219.0: the plays as plain rows and every title once (with its genres
+    # and backdrop). Loading the title with each play decoded its cast JSON
+    # once per play: 0.8 s of an all-time page at 10k plays.
+    rows = list(
         WatchEvent.objects.filter(profile=profile, watched_at__gte=since_dt, watched_at__lt=until_dt)
-        .select_related("title", "episode", "title__fanart_cache")
-        .prefetch_related("title__genres")
-        .order_by("watched_at")
+        .order_by("watched_at", "pk")
+        .values_list(
+            "title_id", "watched_at", "user_rating", "is_rewatch", "time_unknown",
+            "episode__runtime_minutes", "episode__season", "episode__episode", "episode_id",
+        )
     )
-    entries = []
-    for event in events:
-        title = event.title
-        episode = event.episode
-        # Per-entry runtime: the episode's own first, then the title's, else
-        # 0 (a missing figure just doesn't add to the total).
-        runtime = (episode.runtime_minutes if episode else None) or title.runtime_minutes or 0
+    titles = {
+        t.pk: t
+        for t in Title.objects.filter(pk__in={r[0] for r in rows})
+        .select_related("fanart_cache")
+        .prefetch_related("genres")
+    }
+    per_title = {}
+    for pk, title in titles.items():
         try:
             backdrop = title.fanart_cache.backdrop_url
         except Exception:  # no Fanart row for this title
             backdrop = ""
+        per_title[pk] = dict(
+            title=title.name, type=title.media_type, genres=[g.name for g in title.genres.all()],
+            country=title.country or None, studio=title.studio or None, network=title.network or None,
+            cast=title.cast, directors=title.directors, writers=title.writers,
+            poster_url=title.poster_url, backdrop_url=backdrop,
+            cast_genders=title.cast_genders, tmdb_id=str((title.external_ids or {}).get("tmdb") or ""),
+            release_year=title.year, countries=title.countries, studios=title.studios, title_id=pk,
+        )
+    entries = []
+    for title_id, watched_at, rating, rewatch, unknown, ep_runtime, season, number, episode_id in rows:
+        title = titles[title_id]
+        # Per-entry runtime: the episode's own first, then the title's, else
+        # 0 (a missing figure just doesn't add to the total).
+        runtime = (ep_runtime if episode_id else None) or title.runtime_minutes or 0
         entries.append(
             HistoryEntry(
-                title=title.name, type=title.media_type, genres=[g.name for g in title.genres.all()],
-                rating=event.user_rating, watched_at=event.watched_at.isoformat(), runtime_minutes=runtime,
-                country=title.country or None, studio=title.studio or None, network=title.network or None,
-                cast=title.cast, directors=title.directors, writers=title.writers,
-                poster_url=title.poster_url, backdrop_url=backdrop,
-                episode_label=f"{episode.season}x{episode.episode:02d}" if episode else "",
-                cast_genders=title.cast_genders, tmdb_id=str((title.external_ids or {}).get("tmdb") or ""),
-                release_year=title.year, is_rewatch=event.is_rewatch,
+                rating=rating, watched_at=watched_at.isoformat(), runtime_minutes=runtime,
+                episode_label=f"{season}x{number:02d}" if episode_id else "",
+                is_rewatch=rewatch, time_unknown=unknown, **per_title[title_id],
             )
         )
     return entries

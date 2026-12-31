@@ -294,7 +294,8 @@ class Profile(models.Model):
     # The switch for the built-in recaps - separate from wrapped_enabled
     # above, which stays "share my watch history with an external app over
     # the Reports API" and is never turned on by this feature.
-    wrapped_recaps_enabled = models.BooleanField(default=False)
+    # 0.219.0: on for everybody (the default, and once for existing profiles).
+    wrapped_recaps_enabled = models.BooleanField(default=True)
     wrapped_monthly = models.BooleanField(default=True)
     wrapped_yearly = models.BooleanField(default=True)
     wrapped_year_in_review = models.BooleanField(default=False)

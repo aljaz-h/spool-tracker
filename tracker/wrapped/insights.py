@@ -42,6 +42,13 @@ def _plural(n: int, one: str, many: str | None = None) -> str:
 # ---- Rewatches -------------------------------------------------------------
 
 
+def rewatch_summary(entries):
+    """(percent text, most rewatched title, times through) or None - one
+    calculation for the share card and the Wrapped page (0.219.0)."""
+    card = rewatches(entries)
+    return None if card is None else card.summary
+
+
 def rewatches(entries: list[HistoryEntry]) -> InsightCard | None:
     again = [e for e in entries if e.is_rewatch]
     if not again:
@@ -62,7 +69,7 @@ def rewatches(entries: list[HistoryEntry]) -> InsightCard | None:
     times = {t: max(c.values()) for t, c in per_episode.items()}
     top = max(times, key=lambda t: (times[t], sum(per_episode[t].values()), minutes[t], t))
     plays = times
-    return InsightCard(
+    card = InsightCard(
         key="rewatches",
         label="Rewatches",
         title="Rewatches",
@@ -70,23 +77,18 @@ def rewatches(entries: list[HistoryEntry]) -> InsightCard | None:
         detail=f"Most rewatched: {top} ({plays[top]}×).",
         chip=f"{percent_text}, {top} {plays[top]}×",
     )
+    card.summary = (percent_text, top, plays[top])
+    return card
 
 
 # ---- Streak and top genre ---------------------------------------------------
 
 
 def streak(entries: list[HistoryEntry], tz) -> InsightCard | None:
-    days = sorted({_parse_watched_at(e.watched_at, tz).date() for e in entries})
-    if len(days) < 2:
-        return None
-    best_len, best_start, best_end = 1, days[0], days[0]
-    run_start = days[0]
-    for i in range(1, len(days)):
-        if (days[i] - days[i - 1]).days != 1:
-            run_start = days[i]
-        length = (days[i] - run_start).days + 1
-        if length > best_len:
-            best_len, best_start, best_end = length, run_start, days[i]
+    from .numbers import longest_run
+
+    run = longest_run(_parse_watched_at(e.watched_at, tz).date() for e in entries)
+    best_len, best_start, best_end = run.days, run.start, run.end
     if best_len < 2:
         return None
     return InsightCard(
@@ -136,7 +138,15 @@ def habit_entries(entries: list[HistoryEntry]) -> list[HistoryEntry]:
         for i in range(1, len(items)):
             if (times[i] - times[i - 1]).total_seconds() < BULK_MARK_SECONDS:
                 skipped.add(id(items[i]))
-    return [e for e in entries if id(e) not in skipped]
+    # 0.219.0: a play whose time of day isn't known (a date-only import) says
+    # nothing about when you watch either.
+    return [e for e in entries if id(e) not in skipped and not getattr(e, "time_unknown", False)]
+
+
+def known_time(entries):
+    """The plays whose time of day is known (0.219.0): only these count for
+    "your time" and the binge hours."""
+    return [e for e in entries if not getattr(e, "time_unknown", False)]
 
 
 # ---- Binge sessions ---------------------------------------------------------
@@ -170,6 +180,7 @@ def best_show_binge(entries: list[HistoryEntry], tz):
 
 
 def binge(entries: list[HistoryEntry], tz) -> InsightCard | None:
+    entries = known_time(entries)
     if not entries:
         return None
     by_day = _by_day(entries, tz)
@@ -223,6 +234,7 @@ class Heatmap:
 
 
 def heatmap(entries: list[HistoryEntry], tz) -> Heatmap | None:
+    entries = known_time(entries)
     if not entries:
         return None
     grid = [[0] * 24 for _ in range(7)]
@@ -308,10 +320,11 @@ def find_discoveries(entries: list[HistoryEntry], prior: Prior) -> Found | None:
         for g in e.genres:
             if g not in prior.genres and g not in genres:
                 genres[g] = True
-        if e.country and e.country not in prior.countries and e.country not in countries:
-            countries[e.country] = True
-            if first_country is None:
-                first_country = (e.country, {"movie": "film", "tv": "show", "anime": "anime"}.get(e.type, "title"))
+        for c in e.countries:  # 0.219.0: every country of a title
+            if c not in prior.countries and c not in countries:
+                countries[c] = True
+                if first_country is None:
+                    first_country = (c, {"movie": "film", "tv": "show", "anime": "anime"}.get(e.type, "title"))
         for d in e.directors:
             if d and d not in prior.directors and d not in directors:
                 directors[d] = True

@@ -29145,9 +29145,10 @@ class SaveAppearanceWrappedFieldsTests(TestCase):
         self.assertFalse(self.profile.wrapped_monthly)
 
     def test_without_the_marker_nothing_changes(self):
+        before = self.profile.wrapped_recaps_enabled  # 0.219.0: on by default
         self.client.post(reverse("save_appearance"), {})
         self.profile.refresh_from_db()
-        self.assertFalse(self.profile.wrapped_recaps_enabled)
+        self.assertEqual(self.profile.wrapped_recaps_enabled, before)
         self.assertFalse(self.profile.wrapped_enabled)
 
     def test_external_sharing_can_only_be_turned_on_once_a_report_key_exists(self):
@@ -38381,14 +38382,18 @@ class WrappedTests(TestCase):
             self.assertContains(resp, "Download PNG")
 
     def test_year_in_review_is_a_native_page_with_chart_data_and_an_image_button(self):
-        resp = self.client.get(reverse("wrapped_review", args=[self.year]))
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Year in")
-        self.assertContains(resp, 'id="yr-data"')
-        self.assertContains(resp, "wrapped-review")
-        self.assertContains(resp, "Wrapped Show")
-        self.assertContains(resp, "Download PNG")
-        data = resp.context["chart_data"]
+        # 0.219.0: the Year in Review lives on as the picture (until 0.219.1).
+        from tracker.wrapped import service
+
+        doc = _review_doc(self.profile, self.year)
+        self.assertIn("Year in", doc)
+        self.assertIn('id="yr-data"', doc)
+        # The picture inlines static/js/wrapped-review.js (the page linked it).
+        js = (Path(django_settings.BASE_DIR) / "static/js/wrapped-review.js").read_text(encoding="utf-8")
+        self.assertIn(next(line for line in js.splitlines() if len(line.strip()) > 40 and "</" not in line).strip(), doc)
+        self.assertIn("Wrapped Show", doc)
+        self.assertContains(self.client.get(reverse("wrapped_year", args=[self.year])), "Download PNG")
+        data = service.year_in_review_page_context(self.profile, self.year)["chart_data"]
         self.assertEqual(list(data), ["shows", "extras"])  # the page sections plus the heatmap grid
         self.assertEqual(len(data["shows"]["monthly"]), 12)
         self.assertEqual(sum(w["plays"] for w in data["shows"]["weekly"]), 3)
@@ -38435,10 +38440,10 @@ class WrappedTests(TestCase):
         self.assertIn("Couldn't create", resp.json()["message"])
 
     def test_big_numbers_size_themselves_to_their_box(self):
-        resp = self.client.get(reverse("wrapped_review", args=[self.year]))
-        self.assertContains(resp, 'class="yr-tile"')
-        self.assertContains(resp, 'dd style="--n: ')
-        self.assertContains(resp, 'class="yr-bigtile')
+        doc = _review_doc(self.profile, self.year)  # 0.219.0: the Year in Review picture
+        self.assertIn('class="yr-tile"', doc)
+        self.assertIn('dd style="--n: ', doc)
+        self.assertIn('class="yr-bigtile', doc)
 
     def test_downloads_are_named_after_the_kind_the_period_and_when(self):
         from datetime import date
@@ -38487,19 +38492,24 @@ class WrappedTests(TestCase):
         self.assertNotIn("<script src=", html)
 
     def test_pages_are_their_own_shell_not_the_app_chrome(self):
-        for url in (reverse("wrapped_year", args=[self.year]), reverse("wrapped_review", args=[self.year])):
-            resp = self.client.get(url)
-            self.assertContains(resp, "wp-main")
-            self.assertNotContains(resp, 'id="global-search-input"')
+        # 0.219.0 (mockup 63): the page sits in the app with its own nav, back
+        # to Stats; the old review address lands on the year.
+        resp = self.client.get(reverse("wrapped_year", args=[self.year]))
+        self.assertContains(resp, 'class="wpg"')
+        self.assertContains(resp, 'class="wpg-back"')
+        self.assertContains(resp, reverse("stats"))
+        self.assertRedirects(self.client.get(reverse("wrapped_review", args=[self.year])),
+                             reverse("wrapped_year", args=[self.year]), fetch_redirect_response=False)
 
     @patch("tracker.wrapped.export.render_review_png")
     def test_year_in_review_image_is_made_and_served(self, mock_export):
         mock_export.side_effect = lambda context: self._fake_png("year_in_review", context)
         resp = self.client.post(reverse("wrapped_create"), {"kind": "year_in_review", "year": self.year})
-        self.assertRedirects(resp, reverse("wrapped_review", args=[self.year]), fetch_redirect_response=False)
+        self.assertRedirects(resp, reverse("wrapped_year", args=[self.year]), fetch_redirect_response=False)
         report = WrappedReport.objects.get(profile=self.profile, kind="year_in_review")
         self.assertTrue(report.token)
-        page = self.client.get(reverse("wrapped_review", args=[self.year]))
+        page = self.client.get(reverse("wrapped_year", args=[self.year]))  # 0.219.0: in the year's Share sheet
+        self.assertContains(page, "Year in Review picture")
         self.assertContains(page, "Download PNG")
 
     def test_review_document_is_self_contained(self):
@@ -38528,19 +38538,22 @@ class WrappedTests(TestCase):
         self.assertEqual(report.status, "success")
         self.assertTrue(report.token)
         note = Notification.objects.get(profile=self.profile, kind="wrapped_ready")
-        self.assertEqual(note.link, reverse("wrapped_review", args=[self.year]))
+        self.assertEqual(note.link, reverse("wrapped_year", args=[self.year]))  # 0.219.0: the year's page
         self.assertIn("Year in Review", note.message)
 
     def test_the_image_formats_and_options_come_from_the_url(self):
+        # 0.219.0: the picture's options are in the page's Share sheet.
         resp = self.client.get(reverse("wrapped_year", args=[self.year]) + "?fmt=square&hide=name,split")
-        self.assertEqual(resp.context["fmt"], "square")
-        self.assertEqual(resp.context["card_height"], 1080)
-        self.assertTrue(resp.context["hide_name"])
-        self.assertIn("fmt=square", resp.context["frame_url"])
+        card = resp.context["share"]["card"]
+        self.assertEqual(card["fmt"], "square")
+        self.assertEqual(card["card_height"], 1080)
+        self.assertTrue(card["hide_name"])
+        self.assertIn("fmt=square", card["frame_url"])
+        self.assertTrue(resp.context["open_share"])  # a changed option reopens the sheet
         self.assertContains(resp, "Story 9:16")
         self.assertContains(resp, "Hide my name")
         bad = self.client.get(reverse("wrapped_year", args=[self.year]) + "?fmt=nope")
-        self.assertEqual(bad.context["fmt"], "portrait")
+        self.assertEqual(bad.context["share"]["card"]["fmt"], "portrait")
 
     def test_frame_honours_format_and_hidden_options(self):
         resp = self.client.get(reverse("wrapped_year_frame", args=[self.year]) + "?fmt=story&hide=first_last,name")
@@ -38630,6 +38643,9 @@ class WrappedTests(TestCase):
         report = service.generate(self.profile, "monthly", self.year, 3)
         self.assertTrue(report.delivered_discord)
         mock_discord.assert_called_once()
+        # 0.219.0: the notification is the job's announce(), also when the picture fails.
+        self.assertFalse(Notification.objects.filter(profile=self.profile, kind="wrapped_ready").exists())
+        service.announce(self.profile, "monthly", self.year, 3)
         note = Notification.objects.get(profile=self.profile, kind="wrapped_ready")
         self.assertEqual(note.link, reverse("wrapped_month", args=[self.year, 3]))
 
@@ -38662,15 +38678,20 @@ class WrappedTests(TestCase):
     def test_daily_task_makes_each_due_recap(self, mock_generate):
         from datetime import date
 
+        # 0.219.0: hourly, at 09:00 on the 1st in the profile's zone; no
+        # separate Year in Review any more (it's part of the year's page).
+        from datetime import datetime, timezone as dt_tz
+
+        mock_generate.return_value.status = "skipped_no_history"
         self.profile.wrapped_year_in_review = True
+        self.profile.timezone = "UTC"
         self.profile.save()
-        with patch("tracker.tasks.date") as mock_date:
-            mock_date.today.return_value = date(2026, 2, 10)
-            made = tasks.generate_wrapped_recaps()
-        # The month and year that just ended: Jan 2026, 2025, and 2025's review.
-        self.assertEqual(made, 3)
+        with patch("tracker.wrapped.service.update_time", return_value=None):
+            made = tasks.generate_wrapped_recaps(now=datetime(2026, 1, 10, 12, tzinfo=dt_tz.utc))
+        # The month and year that just ended: Dec 2025 and 2025.
+        self.assertEqual(made, 2)
         calls = {(c.args[1], c.args[2], c.args[3]) for c in mock_generate.call_args_list}
-        self.assertEqual(calls, {("monthly", 2026, 1), ("yearly", 2025, None), ("year_in_review", 2025, None)})
+        self.assertEqual(calls, {("monthly", 2025, 12), ("yearly", 2025, None)})
 
     @patch("tracker.wrapped.service.generate")
     def test_daily_task_skips_existing_recaps_and_profiles_with_wrapped_off(self, mock_generate):
@@ -38750,16 +38771,16 @@ class WrappedTests(TestCase):
             self.assertEqual(resp.status_code, 404, token)
 
     def test_year_and_month_pickers_have_no_inline_script(self):
+        # 0.219.0: one period picker; its values are plain numbers ("2025",
+        # "2025-3") that wrapped-actions.js turns into an address.
         resp = self.client.get(reverse("wrapped_year", args=[2025]))
-        self.assertContains(resp, 'data-wp-nav="year"')
-        self.assertContains(resp, 'data-wp-kind="yearly"')
+        self.assertContains(resp, 'data-wp-nav="period"')
         self.assertContains(resp, '<option value="2025"')  # a plain number, never an address
         self.assertNotContains(resp, "this.value")
         self.assertNotContains(resp, "onchange=")
         month = self.client.get(reverse("wrapped_month", args=[2025, 3]))
-        self.assertContains(month, 'data-wp-nav="month" data-wp-year="2025"')
-        self.assertContains(month, 'data-wp-kind="monthly" data-wp-month="3"')
-        self.assertContains(self.client.get(reverse("wrapped_review", args=[2025])), 'data-wp-kind="review"')
+        self.assertContains(month, 'data-wp-nav="period"')
+        self.assertContains(month, '<option value="2025-3" selected')
 
     def test_a_non_discord_webhook_is_not_saved_and_never_contacted(self):
         self.client.post(
@@ -38783,6 +38804,16 @@ class WrappedTests(TestCase):
     def test_pages_need_a_login(self):
         self.client.logout()
         self.assertEqual(self.client.get(reverse("wrapped")).status_code, 302)
+
+
+def _review_doc(profile, year=None):
+    """0.219.0: the Year in Review / All Time layouts live on as the pictures
+    (until 0.219.1); the page itself is the new one. Their HTML, as made."""
+    from tracker.wrapped import export, service
+
+    if year is None:
+        return export.review_document(service.all_time_context(profile), export.ALL_TIME_BODY)
+    return export.review_document(service.year_in_review_page_context(profile, year))
 
 
 class WrappedRetentionTests(TestCase):
@@ -38907,10 +38938,10 @@ class WrappedPhase2Tests(TestCase):
 
     def test_review_page_has_actors_and_actresses_cards(self):
         with patch("tracker.wrapped.trends.tmdb.get_popular_premieres", return_value=[None] * 12):
-            resp = self.client.get(reverse("wrapped_review", args=[self.year]))
-        self.assertContains(resp, "Most Watched Actors")
-        self.assertContains(resp, "Most Watched Actresses")
-        self.assertContains(resp, "Ann Actress")
+            doc = _review_doc(self.profile, self.year)  # 0.219.0: the Year in Review picture
+        self.assertIn("Most Watched Actors", doc)
+        self.assertIn("Most Watched Actresses", doc)
+        self.assertIn("Ann Actress", doc)
 
     @patch("tracker.wrapped.trends.tmdb._api_key", return_value="key")
     @patch("tracker.wrapped.trends.tmdb.get_popular_premieres")
@@ -38939,16 +38970,16 @@ class WrappedPhase2Tests(TestCase):
             [{"month": 1, "tmdb_id": 501, "name": "Cast Movie", "poster_url": None}] + [None] * 11
             if media == "movie" else [None] * 12
         )
-        resp = self.client.get(reverse("wrapped_review", args=[self.year]))
-        self.assertContains(resp, "Movie Trends")
-        self.assertContains(resp, "you watched <b>1</b> of 1")
-        self.assertContains(resp, "yr-trend-check")
+        doc = _review_doc(self.profile, self.year)  # 0.219.0: Trends stay on the picture only
+        self.assertIn("Movie Trends", doc)
+        self.assertIn("you watched <b>1</b> of 1", doc)
+        self.assertIn("yr-trend-check", doc)
+        self.assertNotContains(self.client.get(reverse("wrapped_year", args=[self.year])), "Movie Trends")
 
     @patch("tracker.wrapped.trends.tmdb._api_key", side_effect=RuntimeError("tmdb down"))
     def test_a_trends_failure_just_leaves_the_sections_out(self, _key):
-        resp = self.client.get(reverse("wrapped_review", args=[self.year]))
-        self.assertEqual(resp.status_code, 200)
-        self.assertNotContains(resp, "Movie Trends")
+        doc = _review_doc(self.profile, self.year)  # 0.219.0: the picture keeps Trends until 0.219.1
+        self.assertNotIn("Movie Trends", doc)
 
     def test_popular_premieres_asks_tmdb_once_per_month_and_picks_the_top_result(self):
         from tracker.integrations import tmdb
@@ -39027,14 +39058,18 @@ class WrappedAllTimeTests(TestCase):
         self.assertEqual({c.name for c in stats.countries}, {"United States", "France"})
 
     def test_page_renders_with_its_own_tab_and_no_period_pickers(self):
+        # 0.219.0: the All time tab of the one page; the old layout is the picture.
         resp = self.client.get(reverse("wrapped_all_time"))
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "All Time")
-        self.assertContains(resp, "Where the time went")
-        self.assertContains(resp, "release years")
-        self.assertContains(resp, "Your top shows")
-        self.assertContains(resp, 'data-section="all"')
+        self.assertContains(resp, "All time")
+        self.assertContains(resp, "Release years")
+        self.assertContains(resp, "Shows and anime")
         self.assertNotContains(resp, 'aria-label="Year"')
+        doc = _review_doc(self.profile)
+        self.assertIn("All<br>Time", doc)
+        self.assertIn("Where the time went", doc)
+        self.assertIn("Your top shows", doc)
+        self.assertIn('data-section="all"', doc)
         self.assertContains(resp, reverse("wrapped_all_time"))
         self.assertEqual(self.client.get(reverse("wrapped_year", args=[2025])).status_code, 200)
 
@@ -42233,6 +42268,8 @@ class WrappedInsightsDbTests(TestCase):
     # ---- badges ----------------------------------------------------------
 
     def test_badges_this_period_counts_dated_tiers_xp_and_level_ups_only_inside_the_period(self):
+        # 0.219.0: the level comes from the tiers' XP (the 100-level scale),
+        # not from ProfileLevelUp; all time counts every tier, undated too.
         from tracker.wrapped import extras
 
         def tier(key, n, xp, when):
@@ -42246,23 +42283,31 @@ class WrappedInsightsDbTests(TestCase):
         ProfileLevelUp.objects.filter(pk=up.pk).update(reached_at="2025-03-20T12:00:00Z")
 
         card = extras.badges_card(self.profile, date(2025, 3, 1), date(2025, 4, 1))
-        self.assertEqual(card.headline, "2 badge tiers unlocked, +15 XP")
-        self.assertIn("Reached Level 2", card.detail)
+        self.assertEqual(card.headline, "2 new tiers, +15 XP")
+        # The undated tier could be from before March 1, so the start level
+        # isn't known: only the level at the end (20 XP: level 1).
+        self.assertEqual(card.detail, "Level 1, Newcomer.")
         self.assertEqual(card.items, ["Projectionist, tier 1", "Projectionist, tier 2"])
-        self.assertEqual(card.chip, "2 unlocked, +15 XP, Level 2")
-        # All time: every dated tier, still never the undated one.
+        self.assertEqual(card.chip, "2 new, +15 XP, Level 1")
+        # All time: every tier, the undated one too.
         everything = extras.badges_card(self.profile)
-        self.assertEqual(everything.headline, "3 badge tiers unlocked, +20 XP")
+        self.assertEqual(everything.headline, "4 badge tiers, +25 XP")
         # Nothing in January: no card at all, not an empty one.
         self.assertIsNone(extras.badges_card(self.profile, date(2025, 1, 1), date(2025, 2, 1)))
 
-    def test_badges_card_with_only_a_level_up(self):
+    def test_badges_card_shows_the_level_from_start_to_end_of_the_period(self):
+        # 0.219.0: replaces the old ProfileLevelUp-only card - a level now
+        # only moves with the XP of tiers, so a period without tiers has no card.
         from tracker.wrapped import extras
 
-        up = ProfileLevelUp.objects.create(profile=self.profile, level=3, xp_total=400)
-        ProfileLevelUp.objects.filter(pk=up.pk).update(reached_at="2025-06-01T12:00:00Z")
+        ProfileBadgeTier.objects.create(profile=self.profile, badge_key="projectionist", tier=1, xp=100, earned_at="2025-05-10T12:00:00Z")
+        ProfileBadgeTier.objects.create(profile=self.profile, badge_key="projectionist", tier=2, xp=300, earned_at="2025-06-10T12:00:00Z")
+        up = ProfileLevelUp.objects.create(profile=self.profile, level=9, xp_total=4000)
+        ProfileLevelUp.objects.filter(pk=up.pk).update(reached_at="2025-07-01T12:00:00Z")
         card = extras.badges_card(self.profile, date(2025, 6, 1), date(2025, 7, 1))
-        self.assertEqual(card.headline, "Reached Level 3")
+        self.assertEqual(card.headline, "1 new tier, +300 XP")
+        self.assertEqual(card.detail, "From level 2 to 4.")  # 100 XP -> 400 XP
+        self.assertIsNone(extras.badges_card(self.profile, date(2025, 7, 1), date(2025, 8, 1)))
 
     # ---- Watchlist -------------------------------------------------------
 
@@ -42512,27 +42557,30 @@ class WrappedInsightsDbTests(TestCase):
 
     def test_pages_show_the_new_sections_and_hide_them_when_there_is_nothing(self):
         self._year()
-        review = self.client.get(reverse("wrapped_review", args=[2025]))
-        self.assertContains(review, "Highlights")
-        self.assertContains(review, 'data-chart="heatmap"')
-        self.assertContains(review, "Discoveries")
-        self.assertContains(review, "7 episodes of Binge Show")
-        alltime = self.client.get(reverse("wrapped_all_time"))
-        self.assertContains(alltime, "Highlights")
-        self.assertContains(alltime, 'data-chart="heatmap"')
-        self.assertNotContains(alltime, "Discoveries")
+        # 0.219.0: the pictures keep these panels (until 0.219.1); the page
+        # has "What stood out" and no heatmap (that stays on Stats).
+        review = _review_doc(self.profile, 2025)
+        self.assertIn("Highlights", review)
+        self.assertIn('data-chart="heatmap"', review)
+        self.assertIn("Discoveries", review)
+        self.assertIn("7 episodes of Binge Show", review)
+        alltime = _review_doc(self.profile)
+        self.assertIn("Highlights", alltime)
+        self.assertIn('data-chart="heatmap"', alltime)
+        self.assertNotIn("Discoveries", alltime)
         monthly = self.client.get(reverse("wrapped_month", args=[2025, 3]))
-        self.assertContains(monthly, "This month")
+        self.assertContains(monthly, "What stood out")
+        self.assertContains(monthly, "7 episodes of Binge Show")
         self.assertNotContains(monthly, 'data-chart="heatmap"')
-        # A month with no watches: the empty state, with none of the new panels.
+        # A month with no watches: the empty state, with none of the panels.
         empty = self.client.get(reverse("wrapped_month", args=[2025, 7]))
         self.assertContains(empty, "Nothing watched")
-        self.assertNotContains(empty, "yr-insights")
+        self.assertNotContains(empty, "What stood out")
 
     def test_page_data_includes_the_heatmap_grid(self):
         self._year()
-        resp = self.client.get(reverse("wrapped_review", args=[2025]))
-        extras = json.loads(re.search(r'<script id="yr-data"[^>]*>(.*?)</script>', resp.content.decode(), re.S).group(1))["extras"]
+        doc = _review_doc(self.profile, 2025)  # 0.219.0: the Year in Review picture
+        extras = json.loads(re.search(r'<script id="yr-data"[^>]*>(.*?)</script>', doc, re.S).group(1))["extras"]
         self.assertEqual(len(extras["heatmap"]), 7)
         self.assertTrue(all(len(row) == 24 for row in extras["heatmap"]))
         self.assertEqual(sum(map(sum, extras["heatmap"])), 9)  # the 2025 plays only: 7 episodes and 2 movies
@@ -46835,8 +46883,10 @@ class WrappedSubSwitchesFollowTheMainSwitchTests(TestCase):
         self.assertFalse(self.profile.wrapped_recaps_enabled)
         self.assertEqual((self.profile.wrapped_monthly, self.profile.wrapped_yearly, self.profile.wrapped_year_in_review), (True, False, True))
         html = self.client.get(reverse("settings") + "?tab=wrapped").content.decode()
-        for name in ("wrapped_monthly", "wrapped_yearly", "wrapped_year_in_review"):
+        for name in ("wrapped_monthly", "wrapped_yearly"):
             self.assertIn(" disabled", self._toggle(html, name))
+        # 0.219.0: no separate Year in Review switch (it's part of the year's page).
+        self.assertNotIn('name="wrapped_year_in_review"', html)
         self.assertIn(" checked", self._toggle(html, "wrapped_monthly"))
         self.assertNotIn(" checked", self._toggle(html, "wrapped_yearly"))
         self.assertNotIn(" disabled", self._toggle(html, "wrapped_recaps_enabled"))

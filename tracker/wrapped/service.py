@@ -6,7 +6,7 @@ post). One code path shared by the scheduled Celery tasks and the page's
 import calendar
 import logging
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import requests
 from django.urls import reverse
@@ -236,11 +236,22 @@ def year_in_review_page_context(profile, year):
     }
 
 
+def days_on_spool(profile):
+    """Days since the profile was made (0.219.0: from created_at, not from the
+    first play, which can be years older after an import)."""
+    tz = profile_tz(profile)
+    made = getattr(profile, "created_at", None)
+    if made is None:
+        return 0
+    return max((datetime.now(tz).date() - made.astimezone(tz).date()).days, 0) + 1
+
+
 def all_time_context(profile):
     """Everything the All Time page needs: the whole watch history, not one period."""
     since, until = date(1900, 1, 1), date.today() + timedelta(days=1)
     entries = history_entries(profile, since, until)
     stats = compute_all_time(entries, profile_tz(profile).key)
+    stats.days_on_spool = days_on_spool(profile)
     extra = extras.compute_insights(profile, "all_time", entries, since, until)
     if stats.has_data:
         artwork.decorate_all_time(stats)
@@ -254,7 +265,7 @@ def all_time_context(profile):
         "insight_cards": extra.cards(INSIGHT_ORDER),
         "sections": sections,
         "chart_data": chart,
-        "since_line": f"Since {stats.first_year}, {stats.days_on_spool:,} days on Spool" if stats.has_data else "",
+        "since_line": f"Watching since {stats.first_year}" if stats.has_data else "",
         "cover_tiles": [
             ("Movies", f"{stats.movie_titles:,}"), ("Shows", f"{stats.show_titles:,}"),
             ("Episodes", f"{stats.episodes:,}"), ("Time watched", stats.time_display),
@@ -326,8 +337,6 @@ def page_url(kind, year, month=None):
         return reverse("wrapped_all_time")
     if kind == WrappedReport.Kind.MONTHLY:
         return reverse("wrapped_month", args=[year, month])
-    if kind == WrappedReport.Kind.YEAR_IN_REVIEW:
-        return reverse("wrapped_review", args=[year])
     return reverse("wrapped_year", args=[year])
 
 
@@ -584,13 +593,117 @@ def _deliver(profile, report, path, kind, year, month):
             reason = safe_error(exc)
             logger.warning("Wrapped Discord delivery failed for profile %s: %s", profile.id, reason)
             errors.append(f"Discord: {reason}")
-    link = page_url(kind, year, month)
-    notifications.notify(
-        profile,
-        Notification.Kind.WRAPPED_READY,
-        lookup={"link": link},
-        message=f"Your {report.period_label} Wrapped is ready.",
-    )
+    # 0.219.0: the "ready" notification is sent by announce() below, also
+    # when the picture failed (the page has the numbers either way).
     if errors:
         report.error_message = "; ".join(errors)[:500]
     report.save(update_fields=["delivered_discord", "error_message"])
+
+
+# ---- 0.219.0 (wrapped-prompt.md Part 5): when recaps come and what they say --
+
+UPDATE_YEAR = 2026  # 0.219.0 came out in it: December 2026 and 2026 are made again, once
+UPDATE_MIGRATION = "0108_wrapped_recaps_on"
+READY_HOUR = 9  # on the 1st, in the profile's own time zone
+MAX_FAILED = 3  # a picture that keeps failing isn't retried every hour forever
+
+
+def update_time():
+    """When 0.219.0 was installed (its migration's time): a period that came
+    due before it gets no recap and no notification, except December 2026
+    and 2026."""
+    from django.db.migrations.recorder import MigrationRecorder
+
+    row = MigrationRecorder.Migration.objects.filter(app="tracker", name=UPDATE_MIGRATION).first()
+    return row.applied if row else None
+
+
+def due_periods(profile, now):
+    """The latest closed month and (in January) year at `now`, with the
+    moment they became due: 09:00 on the 1st after them, local time."""
+    from datetime import datetime as dt
+
+    tz = profile_tz(profile)
+    local = now.astimezone(tz)
+    anchor = dt(local.year, local.month, 1, READY_HOUR, tzinfo=tz)
+    if local < anchor:  # before 09:00 on the 1st: last month's turn is still to come
+        prev = (anchor.date() - timedelta(days=1)).replace(day=1)
+        anchor = dt(prev.year, prev.month, 1, READY_HOUR, tzinfo=tz)
+    month_end = anchor.date() - timedelta(days=1)
+    due = [(WrappedReport.Kind.MONTHLY, month_end.year, month_end.month, anchor)]
+    if anchor.month == 1:
+        due.append((WrappedReport.Kind.YEARLY, anchor.year - 1, None, anchor))
+    return due
+
+
+def short_label(kind, year, month):
+    """"December", "2026" - the notification's own words."""
+    if kind == WrappedReport.Kind.MONTHLY:
+        return calendar.month_name[month]
+    return str(year)
+
+
+def announce(profile, kind, year, month, top_title_id=None):
+    """The one notification per period: "Your December is ready", "Your 2026
+    is ready", with the number one title (its poster) and a link to the
+    page. The first one ever also says where recaps are turned off. Safe to
+    call twice: it's looked up on its link and period."""
+    first = not Notification.objects.filter(profile=profile, kind=Notification.Kind.WRAPPED_READY).exists()
+    message = f"Your {short_label(kind, year, month)} is ready."
+    if first:
+        message += " Recaps can be turned off in Settings, Wrapped."
+    link = page_url(kind, year, month)
+    note, _created = notifications.notify(
+        profile, Notification.Kind.WRAPPED_READY,
+        # The period in data: a 0.218.0 note with the same link isn't this one.
+        lookup={"link": link, "data": {"wrapped": f"{kind}:{year}:{month or 0}"}},
+        message=message, title_id=top_title_id,
+    )
+    return note
+
+
+def make_due_recaps(profile, now, since_update=None):
+    """Makes the recaps that are due for one profile and announces them.
+    Returns how many were made. Idempotent: a period with a recap (one that
+    found nothing included) isn't made again; catches up after downtime,
+    since the latest closed month and year are looked at every run."""
+    from . import page as wrapped_page
+
+    Kind = WrappedReport.Kind
+    made = 0
+    pending_notes = []
+    for kind, year, month, ready_at in due_periods(profile, now):
+        if not getattr(profile, "wrapped_monthly" if kind == Kind.MONTHLY else "wrapped_yearly"):
+            continue
+        redo = since_update is not None and (
+            (kind == Kind.YEARLY and year == UPDATE_YEAR) or (kind == Kind.MONTHLY and (year, month) == (UPDATE_YEAR, 12))
+        )
+        if since_update is not None and ready_at < since_update and not redo:
+            continue  # came due before the update: no old-period recaps or notifications
+        since = period_bounds(kind, year, month)[0]
+        rows = WrappedReport.objects.filter(profile=profile, kind=kind, since=since)
+        # Done = made once the period was over (a picture made earlier from
+        # the page, or by 0.218.0 with the old numbers, doesn't count).
+        made_after = max(ready_at, since_update) if since_update is not None else ready_at
+        done = rows.exclude(status=WrappedReport.Status.FAILED).filter(created_at__gte=made_after)
+        if done.exists():
+            continue
+        failed = rows.filter(status=WrappedReport.Status.FAILED, created_at__gte=made_after)
+        if failed.count() >= MAX_FAILED:
+            continue
+        report = generate(profile, kind, year, month)
+        made += 1
+        if report.status == WrappedReport.Status.SKIPPED:
+            continue  # nothing watched: no notification
+        period = (
+            wrapped_page.Period(wrapped_page.MONTH, year, month) if kind == Kind.MONTHLY
+            else wrapped_page.Period(wrapped_page.YEAR, year)
+        )
+        data = wrapped_page.page_data(profile, period)  # also warms the page for the click
+        pending_notes.append((kind, year, month, (data.get("hero") or {}).get("top_title_id"), redo))
+    # December 2026 and 2026 after the update: one notification, the year's.
+    if any(k == Kind.YEARLY and r for k, _y, _m, _t, r in pending_notes):
+        pending_notes = [n for n in pending_notes if not (n[0] == Kind.MONTHLY and n[4])]
+    for kind, year, month, top, _redo in pending_notes:
+        announce(profile, kind, year, month, top)
+    return made

@@ -27,7 +27,7 @@
     {% endif %}
   </div>
   <div class="min-w-0 flex-1">
-    {% if n.title %}
+    {% if n.title and n.kind != "wrapped_ready" %}
       <a href="{% url 'title_detail' n.title.pk %}" class="notification-text">{{ n.display_message }}</a>
     {% elif n.link %}
       <a href="{{ n.link }}" class="notification-text">{{ n.display_message }}</a>

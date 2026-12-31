@@ -1,0 +1,305 @@
+{% extends "tracker/base.html" %}
+{% load static tracker_extras icons badges_ui %}
+{% comment %}
+  0.219.0 (wrapped-prompt.md Part 2, mockup 63): Month, Year and All time on
+  one page. context: profile, period (wrapped.page.Period), closed, data
+  (wrapped.page.build - a section that's None or empty isn't drawn),
+  household, choices [(value, label)], current, tab_urls, share, open_share,
+  saved. The story ("Play your year") comes in 0.219.1.
+{% endcomment %}
+{% block title %}{{ period.label }} Wrapped | Spool{% endblock %}
+{% block content %}
+<div class="wpg">
+  <div class="wpg-head">
+    <a href="{% url 'stats' %}" class="wpg-back">{% icon "chevron-left" "w-4 h-4" %}<span>Stats</span></a>
+    <div class="wpg-controls">
+      <nav class="seg seg-sm" aria-label="Recap">
+        <a href="{{ tab_urls.month }}" class="seg-item{% if period.kind == 'month' %} is-active{% endif %}"{% if period.kind == 'month' %} aria-current="page"{% endif %}>Month</a>
+        <a href="{{ tab_urls.year }}" class="seg-item{% if period.kind == 'year' %} is-active{% endif %}"{% if period.kind == 'year' %} aria-current="page"{% endif %}>Year</a>
+        <a href="{{ tab_urls.all }}" class="seg-item{% if period.kind == 'all' %} is-active{% endif %}"{% if period.kind == 'all' %} aria-current="page"{% endif %}>All time</a>
+      </nav>
+      {% if period.kind != 'all' and choices %}
+        <select data-dd="pill" data-dd-label="" data-wp-nav="period" aria-label="{% if period.kind == 'month' %}Month{% else %}Year{% endif %}">
+          {% for value, label in choices %}<option value="{{ value }}"{% if value == current %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      {% endif %}
+      {% if data.has_plays %}
+        <button type="button" class="pf-pill hist-pill" data-wpg-share>{% icon "share" "w-4 h-4" %}Share</button>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not data.has_plays %}
+    <section class="wpg-empty dash-tile">
+      <h1>{{ period.label }}</h1>
+      <p>Nothing watched {% if period.kind == 'all' %}yet{% else %}in {{ period.label }}{% endif %}. Once something is logged, its recap shows up here.</p>
+    </section>
+  {% else %}
+    {# Hero: the number one title's backdrop. #}
+    <section class="wpg-hero"{% if data.hero.backdrop %} style="--wpg-bg: url('{{ data.hero.backdrop }}')"{% endif %}>
+      <div class="wpg-hero-text">
+        <div class="wpg-who">{% include "tracker/partials/avatar.html" with profile=profile size="w-6 h-6" text="text-[11px]" %}<span>{{ profile.display_name }}</span></div>
+        <h1 class="wpg-big{% if period.kind != 'year' %} wpg-big-word{% endif %}">{{ period.name }}</h1>
+        {% if data.since_year %}<p class="wpg-since">Watching since {{ data.since_year }}</p>{% endif %}
+        <p class="wpg-lede">{{ data.watch_time|capfirst }} of watching. Here's what you did with them.</p>
+      </div>
+      {% if data.hero.posters %}
+        <div class="wpg-fan" aria-hidden="true">
+          {% for src in data.hero.posters %}<img src="{{ src }}" alt="" loading="lazy" class="wpg-fan-{{ forloop.counter }}">{% endfor %}
+        </div>
+      {% endif %}
+    </section>
+
+    {% if data.tiles %}
+      <div class="wpg-tiles wpg-n{{ data.tiles|length }}">
+        {% for t in data.tiles %}
+          <div class="dash-tile wpg-tile"><b>{{ t.value }}</b><span>{{ t.label }}</span>{% if t.note %}<small>{{ t.note }}</small>{% endif %}</div>
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% if data.compare %}<p class="wpg-compare">{{ data.compare }}</p>{% endif %}
+
+    {% if data.chart %}
+      <section class="dash-tile wpg-chart-card" aria-label="{{ data.chart.title }}">
+        <div class="wpg-card-head"><h2>{{ data.chart.title }}</h2><span>{{ data.chart.best }}</span></div>
+        <div class="wpg-bars{% if data.chart.many %} wpg-bars-many{% endif %}" style="--n: {{ data.chart.bars|length }}">
+          {% for b in data.chart.bars %}
+            <div class="wpg-bar" title="{{ b.title }}"><i class="{% if b.best %}is-best{% endif %}" style="height: {{ b.pct|stringformat:'s' }}%"></i><small>{{ b.label }}</small></div>
+          {% endfor %}
+        </div>
+        {% if data.split %}
+          <div class="wpg-split" aria-hidden="true">
+            {% for s in data.split %}<i style="flex: {{ s.share|stringformat:'s' }} 1 0; background: {{ s.colour }}"></i>{% endfor %}
+          </div>
+          <div class="wpg-split-legend">
+            {% for s in data.split %}
+              <div style="flex: {{ s.share|stringformat:'s' }} 1 0"><b><span class="st-dot" style="background: {{ s.colour }}"></span>{{ s.label }}</b><small>{{ s.text }}</small></div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </section>
+    {% endif %}
+
+    {% if data.favourites %}
+      <section class="wpg-section">
+        <div class="wpg-section-head"><h2>Your favourites</h2><span>Shows by time, movies by how often</span></div>
+        <div class="wpg-grid-2">
+          {% for f in data.favourites %}
+            <div class="dash-tile wpg-fav">
+              <div class="wpg-card-head"><h3>{{ f.label }}</h3><span>{{ f.total }} in total</span></div>
+              <a href="{{ f.top.url }}" class="wpg-one"{% if f.top.backdrop %} style="--wpg-bg: url('{{ f.top.backdrop }}')"{% endif %}>
+                {% if f.top.poster %}<img src="{{ f.top.poster }}" alt="" loading="lazy">{% endif %}
+                <span><small>Number 1</small><b>{{ f.top.name }}</b><em>{{ f.top.value }}</em></span>
+              </a>
+              {% if f.rows %}
+                <ol class="wpg-rows">
+                  {% for r in f.rows %}
+                    <li>
+                      <span class="wpg-rank">{{ r.rank }}</span>
+                      {% if r.poster %}<img src="{{ r.poster }}" alt="" loading="lazy">{% else %}<span class="wpg-noposter"></span>{% endif %}
+                      <a href="{{ r.url }}">{{ r.name }}</a>
+                      <span class="wpg-val">{{ r.value }}</span>
+                      <span class="wpg-track"><i style="width: {{ r.pct|stringformat:'s' }}%; background: {{ r.colour }}"></i></span>
+                    </li>
+                  {% endfor %}
+                </ol>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
+
+    {% if data.stood_out or data.moments %}
+      <section class="wpg-section">
+        <div class="wpg-section-head"><h2>What stood out</h2></div>
+        {% if data.stood_out %}
+          <div class="wpg-out">
+            {% for t in data.stood_out %}
+              <div class="dash-tile wpg-out-tile" style="--span: {{ t.span }}"><small>{{ t.label }}</small><b>{{ t.headline }}</b>{% if t.detail %}<p>{{ t.detail }}</p>{% endif %}</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+        {% if data.moments %}
+          <div class="wpg-grid-2 wpg-moments">
+            {% for m in data.moments %}
+              <a href="{{ m.url }}" class="wpg-moment"{% if m.backdrop %} style="--wpg-bg: url('{{ m.backdrop }}')"{% endif %}>
+                <span><small>{{ m.label }}</small><b>{{ m.name }}</b><em>{{ m.what }}</em></span>
+                <time>{{ m.when }}</time>
+              </a>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </section>
+    {% endif %}
+
+    {% if household %}
+      <section class="wpg-section">
+        <div class="wpg-section-head"><h2>Your household</h2><span>{{ household.headline }}</span></div>
+        <div class="wpg-grid-2">
+          <div class="dash-tile">
+            <div class="wpg-card-head"><h3>Who watched the most</h3></div>
+            <ol class="wpg-who-list">
+              {% for w in household.who %}
+                <li>
+                  {% include "tracker/partials/avatar.html" with profile=w.profile size="w-8 h-8" text="text-[12px]" %}
+                  <span class="wpg-who-name">{{ w.profile.display_name }}</span>
+                  <span class="wpg-val">{{ w.hours }}</span>
+                  <span class="wpg-track"><i class="{% if forloop.first %}is-best{% endif %}" style="width: {{ w.pct|stringformat:'s' }}%"></i></span>
+                </li>
+              {% endfor %}
+            </ol>
+          </div>
+          {% if household.all_watched or household.match %}
+            <div class="dash-tile">
+              {% if household.all_watched %}
+                <div class="wpg-card-head"><h3>You all watched</h3></div>
+                <div class="wpg-posters">
+                  {% for t in household.all_watched %}<a href="{{ t.url }}"><img src="{{ t.poster }}" alt="" loading="lazy"><span>{{ t.name }}</span></a>{% endfor %}
+                </div>
+              {% endif %}
+              {% if household.match %}
+                <div class="wpg-match">
+                  {% include "tracker/partials/avatar.html" with profile=household.match.profile size="w-8 h-8" text="text-[12px]" %}
+                  <span><b>{{ household.match.profile.display_name }} is your closest match</b><small>{{ household.match.detail }}</small></span>
+                </div>
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+
+    {% if data.taste or data.release %}
+      <section class="wpg-section">
+        <div class="wpg-section-head"><h2>Taste</h2></div>
+        {% if data.taste.genres or data.taste.countries %}
+          <div class="wpg-grid-2">
+            {% if data.taste.genres %}
+              <div class="dash-tile">
+                <div class="wpg-card-head"><h3>Genres</h3><span>{{ data.taste.genres.total }} in total</span></div>
+                {% include "tracker/partials/wrapped_page_bars.html" with rows=data.taste.genres.rows %}
+              </div>
+            {% endif %}
+            {% if data.taste.countries %}
+              <div class="dash-tile">
+                <div class="wpg-card-head"><h3>Countries</h3><span>{{ data.taste.countries.total }} in total</span></div>
+                {% include "tracker/partials/wrapped_page_bars.html" with rows=data.taste.countries.rows %}
+              </div>
+            {% endif %}
+          </div>
+        {% endif %}
+        {% if data.release %}
+          <div class="dash-tile wpg-chart-card" aria-label="Release years">
+            <div class="wpg-card-head"><h3>Release years</h3><span>{{ data.release.best }}</span></div>
+            <div class="wpg-bars wpg-bars-many wpg-bars-short" style="--n: {{ data.release.bars|length }}">
+              {% for b in data.release.bars %}<div class="wpg-bar" title="{{ b.title }}"><i class="{% if b.best %}is-best{% endif %}" style="height: {{ b.pct|stringformat:'s' }}%"></i><small>{{ b.label }}</small></div>{% endfor %}
+            </div>
+          </div>
+        {% endif %}
+        {% if data.taste.people %}
+          <div class="dash-tile wpg-people wpg-people-{{ data.taste.people|length }}">
+            {% for p in data.taste.people %}
+              <div><small>{{ p.label }}</small><b>{{ p.name }}</b><em>{{ p.count }}</em>{% for o in p.others %}<span>{{ o }}</span>{% endfor %}</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </section>
+    {% endif %}
+
+    {% if data.badges %}
+      <a href="{% url 'badges' %}" class="dash-tile wpg-badges">
+        {% level_medal data.badges.level "lg" %}
+        <span class="wpg-badges-text"><small>Badges</small><b>{{ data.badges.headline }}</b><em>{{ data.badges.detail }}</em></span>
+        {% if data.badges.icons %}<span class="wpg-badges-icons">{% for i in data.badges.icons %}<span title="{{ i.name }}">{% tier_icon i.key i.category i.tier "sm" %}</span>{% endfor %}</span>{% endif %}
+      </a>
+    {% endif %}
+
+    <section class="wpg-end">
+      {% if period.kind == 'all' %}
+        <h2>That's everything so far.</h2>
+        <p>Here's to what you watch next.</p>
+      {% elif closed %}
+        <h2>That was {{ period.name }}.</h2>
+        <p>See you in the next one.</p>
+      {% else %}
+        <h2>That's {{ period.name }} so far.</h2>
+        <p>The rest is still to come.</p>
+      {% endif %}
+      <button type="button" class="btn btn-primary wpg-share-btn" data-wpg-share>{% icon "share" "w-4 h-4" %}Share your {% if period.kind == 'all' %}recap{% else %}{{ period.kind }}{% endif %}</button>
+    </section>
+
+    {# Share: today's pictures until the new ones (0.219.1). #}
+    <dialog class="wpg-sheet" id="wpg-share" aria-label="Share {{ period.label }}"{% if open_share %} data-open{% endif %}>
+      <div class="wpg-sheet-head"><h2>Share {{ period.label }}</h2><button type="button" class="wpg-x" data-wpg-close aria-label="Close">{% icon "x" "w-5 h-5" %}</button></div>
+      {% if share.card %}
+        {% with c=share.card %}
+          <div class="wpg-share-card">
+            <div class="wrapped-card-box" style="--w: 300px; --ch: {{ c.card_height }}; --s: {{ c.preview_scale }}">
+              <iframe src="{{ c.frame_url }}" title="{{ period.label }} picture" class="wrapped-card-frame" style="height: {{ c.card_height }}px" loading="lazy"></iframe>
+            </div>
+            <div>
+              {% include "tracker/partials/wrapped_options.html" with fmt=c.fmt formats=c.formats options=c.options hide_name=c.hide_name %}
+              <div class="wpg-share-actions">{% include "tracker/partials/wrapped_download.html" with report=c.report filename=c.filename create_fields=c.create_fields %}</div>
+            </div>
+          </div>
+        {% endwith %}
+      {% endif %}
+      {% if share.review %}
+        <div class="wpg-share-row">
+          <span><b>Year in Review picture</b><small>The long picture of the whole year.</small></span>
+          <div class="wpg-share-actions">{% include "tracker/partials/wrapped_download.html" with report=share.review.report filename=share.review.filename create_fields=share.review.create_fields %}</div>
+        </div>
+      {% endif %}
+      {% if share.all_time %}
+        <div class="wpg-share-row">
+          <span><b>All time picture</b><small>Everything you've watched, as one picture.</small></span>
+          <div class="wpg-share-actions">{% include "tracker/partials/wrapped_download.html" with report=share.all_time.report filename=share.all_time.filename create_fields=share.all_time.create_fields %}</div>
+        </div>
+      {% endif %}
+    </dialog>
+  {% endif %}
+
+  {% if saved %}
+    <section class="wpg-section wpg-saved">
+      <div class="wpg-section-head"><h2>Saved recaps</h2><span>Yearly recaps are kept. Monthly recaps are kept for a year.</span></div>
+      <div class="wpg-saved-row">
+        {% for item in saved %}
+          <div class="wpg-saved-item">
+            <a href="{{ item.url }}" class="wpg-saved-thumb" aria-label="{{ item.report.period_label }}">{% if item.report.token %}<img src="{% url 'wrapped_image' item.report.token %}" alt="" loading="lazy">{% endif %}</a>
+            <b>{{ item.report.period_label }}</b>
+            <small>{{ item.report.get_kind_display }}</small>
+            {% if item.expires %}<small>Kept until {{ item.expires|date:"M j, Y" }}</small>{% endif %}
+            <span class="wpg-saved-actions">
+              {% if item.report.token %}<a href="{% url 'wrapped_image' item.report.token %}" download="{{ item.filename }}">Download</a>{% endif %}
+              {% with k=item.report.kind %}
+                <form method="post" action="{% url 'wrapped_create' %}" data-create class="contents">
+                  {% csrf_token %}
+                  <input type="hidden" name="kind" value="{{ k }}">
+                  <input type="hidden" name="year" value="{% if k != 'all_time' %}{{ item.report.since.year }}{% endif %}">
+                  <input type="hidden" name="month" value="{% if k == 'monthly' %}{{ item.report.since.month }}{% endif %}">
+                  <button type="submit">Make it again</button>
+                </form>
+              {% endwith %}
+            </span>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+  {% if not profile.wrapped_recaps_enabled %}
+    <p class="wpg-fine">Recaps are off. <a href="{% url 'settings' %}?tab=wrapped">Turn them on in Settings, Wrapped</a> to get one on the 1st of every month.</p>
+  {% endif %}
+</div>
+<script src="{% static 'js/wrapped-actions.js' %}" defer></script>
+<script>
+  (function () {
+    const sheet = document.getElementById('wpg-share');
+    if (!sheet) return;
+    document.querySelectorAll('[data-wpg-share]').forEach((b) => b.addEventListener('click', () => sheet.showModal()));
+    sheet.querySelector('[data-wpg-close]').addEventListener('click', () => sheet.close());
+    sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
+    if (sheet.hasAttribute('data-open')) sheet.showModal();
+  })();
+</script>
+{% endblock %}

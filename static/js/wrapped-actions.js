@@ -20,12 +20,15 @@
       const response = await fetch(window.location.href, { credentials: 'same-origin', headers: { Accept: 'text/html' } });
       if (!response.ok) return;
       const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-      for (const selector of ['[data-wrapped-actions]', '.wp-fine', '.wp-saved']) {
-        const fresh = doc.querySelector(selector);
-        const current = document.querySelector(selector);
-        if (fresh && current) current.replaceWith(fresh);
-        else if (fresh && selector === '.wp-saved') document.querySelector('.wp-stage').after(fresh);
-      }
+      // Every Share group (picture, Year in Review, All time), in order.
+      const freshGroups = doc.querySelectorAll('[data-wrapped-actions]');
+      document.querySelectorAll('[data-wrapped-actions]').forEach((current, i) => {
+        if (freshGroups[i]) current.replaceWith(freshGroups[i]);
+      });
+      const fresh = doc.querySelector('.wpg-saved');
+      const current = document.querySelector('.wpg-saved');
+      if (fresh && current) current.replaceWith(fresh);
+      else if (fresh) document.getElementById('wpg-share').after(fresh);
       hideCopyIfUnsupported();
     } catch (error) {
       console.warn('Wrapped page refresh failed:', error);
@@ -87,6 +90,16 @@
   document.addEventListener('change', (event) => {
     const select = event.target.closest('select[data-wp-nav]');
     if (!select) return;
+    if (select.dataset.wpNav === 'period') {
+      // 0.219.0 page: "2026" (a year) or "2026-12" (a month).
+      const [y, m] = String(select.value).split('-');
+      const year = wholeNumber(y);
+      const month = m === undefined ? null : wholeNumber(m);
+      if (year === null) return;
+      if (month !== null && month <= 12) window.location.assign('/wrapped/' + year + '/' + month + '/');
+      else if (m === undefined) window.location.assign('/wrapped/' + year + '/');
+      return;
+    }
     const chosen = wholeNumber(select.value);
     if (chosen === null) return;
     if (select.dataset.wpNav === 'month') {

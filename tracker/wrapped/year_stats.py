@@ -28,6 +28,23 @@ def _day_first(dt, rest_fmt: str) -> str:
     return f"{dt.day} {dt.strftime(rest_fmt)}"
 
 
+def count_each(entries, attr):
+    """Plays per value of a list field (countries, studios, networks): a play
+    counts once for every one of its title's values (0.219.0). Returns the
+    Counter and the number of plays that had any value, for the percentages."""
+    counter, base = Counter(), 0
+    for e in entries:
+        values = getattr(e, attr, None) or []
+        if values:
+            base += 1
+            counter.update(values)
+    return counter, base or 1
+
+
+def named(counter, base, limit=None):
+    return [NamedCount(n, c, round(c / base * 100)) for n, c in counter.most_common(limit)]
+
+
 def duration_display(minutes: int) -> str:
     hours, mins = divmod(int(minutes), 60)
     if hours and mins:
@@ -107,6 +124,10 @@ class SectionStats:
     secondary: list = field(default_factory=list)
     genres: list = field(default_factory=list)
     countries: list = field(default_factory=list)
+    # 0.219.0: the real number of each, not the length of the shortened list.
+    secondary_count: int = 0
+    genre_count: int = 0
+    country_count: int = 0
     peak_week_label: str | None = None
     peak_week_plays: int = 0
     peak_hour: int | None = None
@@ -132,24 +153,12 @@ class SectionStats:
         return self.secondary[0].name if self.secondary else None
 
     @property
-    def least_watched_secondary(self):
-        return self.secondary[-1].name if self.secondary else None
-
-    @property
     def most_watched_genre(self):
         return self.genres[0].name if self.genres else None
 
     @property
-    def least_watched_genre(self):
-        return self.genres[-1].name if self.genres else None
-
-    @property
     def most_watched_country(self):
         return self.countries[0].name if self.countries else None
-
-    @property
-    def least_watched_country(self):
-        return self.countries[-1].name if self.countries else None
 
     @property
     def max_week_minutes(self):
@@ -245,7 +254,8 @@ def _section_stats(entries, label, secondary_label, secondary_field, year, tz, d
         week = (local.timetuple().tm_yday - 1) // 7 + 1
         week_plays[week] += 1
         week_minutes[week] += e.runtime_minutes
-        hour_counter[local.hour] += 1
+        if not e.time_unknown:  # 0.219.0: a date-only play has no hour
+            hour_counter[local.hour] += 1
     section.monthly_activity = [
         ActivityPoint(calendar.month_abbr[m], month_plays.get(m, 0), month_minutes.get(m, 0)) for m in range(1, 13)
     ]
@@ -281,25 +291,19 @@ def _section_stats(entries, label, secondary_label, secondary_field, year, tz, d
         for t in ordered[:10]
     ]
 
-    secondary = Counter()
-    for e in entries:
-        value = getattr(e, secondary_field)
-        if value:
-            secondary[value] += 1
-    secondary_total = sum(secondary.values()) or 1
-    section.secondary = [NamedCount(n, c, round(c / secondary_total * 100)) for n, c in secondary.most_common(30)]
+    secondary, base = count_each(entries, secondary_field)
+    section.secondary = named(secondary, base, 30)
+    section.secondary_count = len(secondary)
 
     genres = Counter()
     for e in entries:
         genres.update(e.genres)
     section.genres = [NamedCount(n, c) for n, c in genres.most_common(24)]
+    section.genre_count = len(genres)
 
-    countries = Counter()
-    for e in entries:
-        if e.country:
-            countries[e.country] += 1
-    country_total = sum(countries.values()) or 1
-    section.countries = [NamedCount(n, c, round(c / country_total * 100)) for n, c in countries.most_common()]
+    countries, base = count_each(entries, "countries")
+    section.countries = named(countries, base)
+    section.country_count = len(countries)
     return section
 
 
@@ -328,7 +332,7 @@ def compute_year_in_review(entries: list[HistoryEntry], year: int, profile_timez
     def moment(entry):
         return PlayMoment(
             title=entry.title, type=entry.type,
-            watched_at_display=_day_first(_parse_watched_at(entry.watched_at, tz), "%b %Y, %H:%M"),
+            watched_at_display=_day_first(_parse_watched_at(entry.watched_at, tz), "%b %Y" if entry.time_unknown else "%b %Y, %H:%M"),
             play_count_in_period=plays_by_title[entry.title],
             poster_url=entry.poster_url, backdrop_url=entry.backdrop_url, tmdb_id=entry.tmdb_id,
         )
@@ -340,7 +344,8 @@ def compute_year_in_review(entries: list[HistoryEntry], year: int, profile_timez
     for e in ordered:
         local = _parse_watched_at(e.watched_at, tz)
         week_counter[(local.timetuple().tm_yday - 1) // 7 + 1] += 1
-        hour_counter[local.hour] += 1
+        if not e.time_unknown:
+            hour_counter[local.hour] += 1
     if week_counter:
         top_week, top_plays = week_counter.most_common(1)[0]
         start = date(year, 1, 1) + timedelta(days=(top_week - 1) * 7)
@@ -356,8 +361,8 @@ def compute_year_in_review(entries: list[HistoryEntry], year: int, profile_timez
     movie_entries = [e for e in ordered if e.type == "movie"]
     show_entries = [e for e in ordered if e.type in SHOW_TYPES]
     # Shows ranked by how many times they were played, movies by time spent.
-    stats.shows = _section_stats(show_entries, "Shows", "Networks", "network", year, tz, stats.days_covered, "plays")
-    stats.movies = _section_stats(movie_entries, "Movies", "Studios", "studio", year, tz, stats.days_covered, "minutes")
+    stats.shows = _section_stats(show_entries, "Shows", "Networks", "networks", year, tz, stats.days_covered, "plays")
+    stats.movies = _section_stats(movie_entries, "Movies", "Studios", "studios", year, tz, stats.days_covered, "minutes")
 
     # Posters for the cover: the most-watched titles by time, any type.
     minutes, plays, kind, poster, backdrop, tmdb_of = Counter(), Counter(), {}, {}, {}, {}
@@ -417,6 +422,9 @@ class AllTimeSection:
     genres: list = field(default_factory=list)
     countries: list = field(default_factory=list)
     secondary: list = field(default_factory=list)  # (NamedCount, percent of the shown total)
+    secondary_count: int = 0
+    genre_count: int = 0
+    country_count: int = 0
     release_years: list = field(default_factory=list)  # [(year, titles), ...] one per year, gaps filled
 
     @property
@@ -432,16 +440,8 @@ class AllTimeSection:
         return self.genres[0].name if self.genres else None
 
     @property
-    def least_watched_genre(self):
-        return self.genres[-1].name if self.genres else None
-
-    @property
     def most_watched_secondary(self):
         return self.secondary[0].name if self.secondary else None
-
-    @property
-    def least_watched_secondary(self):
-        return self.secondary[-1].name if self.secondary else None
 
     @property
     def singular(self):
@@ -537,14 +537,15 @@ def _all_time_section(entries, label, secondary_label, secondary_field):
     for e in entries:
         genres.update(e.genres)
     section.genres = [NamedCount(n, c) for n, c in genres.most_common(24)]
+    section.genre_count = len(genres)
 
-    countries = Counter(e.country for e in entries if e.country)
-    country_total = sum(countries.values()) or 1
-    section.countries = [NamedCount(n, c, round(c / country_total * 100)) for n, c in countries.most_common()]
+    countries, base = count_each(entries, "countries")
+    section.countries = named(countries, base)
+    section.country_count = len(countries)
 
-    secondary = Counter(getattr(e, secondary_field) for e in entries if getattr(e, secondary_field))
-    secondary_total = sum(secondary.values()) or 1
-    section.secondary = [NamedCount(n, c, round(c / secondary_total * 100)) for n, c in secondary.most_common(8)]
+    secondary, base = count_each(entries, secondary_field)
+    section.secondary = named(secondary, base, 8)
+    section.secondary_count = len(secondary)
     return section
 
 
@@ -559,7 +560,6 @@ def compute_all_time(entries: list[HistoryEntry], profile_timezone: str = "UTC")
     stats.has_data = True
     first = min(_parse_watched_at(e.watched_at, tz) for e in entries)
     stats.first_year = first.year
-    stats.days_on_spool = max((datetime.now(tz).date() - first.date()).days, 0) + 1
     stats.total_minutes = sum(e.runtime_minutes for e in entries)
     stats.episodes = sum(1 for e in entries if e.episode_label)
 
@@ -567,8 +567,8 @@ def compute_all_time(entries: list[HistoryEntry], profile_timezone: str = "UTC")
     show_entries = [e for e in entries if e.type in SHOW_TYPES]
     stats.movie_titles = len({e.title for e in movie_entries})
     stats.show_titles = len({e.title for e in show_entries})
-    stats.movies = _all_time_section(movie_entries, "Movies", "Studios", "studio")
-    stats.shows = _all_time_section(show_entries, "Shows", "Networks", "network")
+    stats.movies = _all_time_section(movie_entries, "Movies", "Studios", "studios")
+    stats.shows = _all_time_section(show_entries, "Shows", "Networks", "networks")
 
     minutes_by_type = Counter()
     for e in entries:
@@ -578,9 +578,8 @@ def compute_all_time(entries: list[HistoryEntry], profile_timezone: str = "UTC")
         if minutes_by_type.get(key):
             stats.split.append((label, key, minutes_by_type[key], round(minutes_by_type[key] / total * 100)))
 
-    countries = Counter(e.country for e in entries if e.country)
-    country_total = sum(countries.values()) or 1
-    stats.countries = [NamedCount(n, c, round(c / country_total * 100)) for n, c in countries.most_common()]
+    countries, base = count_each(entries, "countries")
+    stats.countries = named(countries, base)
 
     # Posters / backdrops for the cover: the most played titles overall.
     overall = sorted(
