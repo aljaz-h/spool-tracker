@@ -227,6 +227,23 @@
       </div>
     {% endif %}
   {% endif %}
+
+  {% if provider == "wetrakr" %}
+    {# SPL-69: off by default; public scores, read with the app key only. #}
+    <div class="s-row">
+      <div class="s-row-text">
+        <div class="s-row-title">Show WeTrakr's community rating</div>
+        <p class="s-row-help">{% if account.wetrakr_show_score %}On. Title pages show WeTrakr's community rating and its votes beside the other scores, once WeTrakr has votes for the title.{% else %}Off. When on, title pages show WeTrakr's community rating beside the other scores. It is fetched only for titles you open.{% endif %}</p>
+      </div>
+      <div class="s-row-control">
+        <form method="post" action="{% url 'wetrakr_score_option' %}">
+          {% csrf_token %}
+          <input type="hidden" name="on" value="{% if account.wetrakr_show_score %}0{% else %}1{% endif %}">
+          <button type="submit" class="s-btn">{% if account.wetrakr_show_score %}Turn off{% else %}Turn on{% endif %}</button>
+        </form>
+      </div>
+    </div>
+  {% endif %}
 </div>
 
 {% sync_is_stale account as stale %}

@@ -87,6 +87,7 @@ from . import (
     tmdb_copies,
     wetrakr_pull,
     wetrakr_push,
+    wetrakr_score,
     totp,
     tvtime_import,
     viewing,
@@ -2760,8 +2761,23 @@ def title_rating_pills_partial(request, pk):
         # The title page shows your rating in its own 1-10 row above these.
         "hide_you": True,
         **_mdblist_ratings_display(title),
+        **wetrakr_score.slot_context(title, profile),
     }
     return render(request, "tracker/partials/title_rating_pills.html", context)
+
+
+@login_required
+def title_wetrakr_score_partial(request, pk):
+    """SPL-69: the WeTrakr score slot asking again while the first fetch
+    runs. Reads what is kept; never asks WeTrakr itself."""
+    title = get_object_or_404(Title, pk=pk)
+    profile = Profile.objects.filter(user=request.user).first()
+    context = {"title": title, **wetrakr_score.slot_context(title, profile)}
+    return render(request, "tracker/partials/title_wetrakr_score.html", context)
+
+
+def _start_wetrakr_score(title_pk):
+    _dispatch_sync_task_safely(tasks.fetch_wetrakr_score, [title_pk])
 
 
 def _apply_anime_filler_flags(title, episodes, season, tv_details):
@@ -3094,6 +3110,7 @@ def title_detail(request, pk):
         **episode_context,
         **_anime_mal_context(title),
         **_mdblist_ratings_context(title),
+        **wetrakr_score.context(title, profile, start=_start_wetrakr_score),
         **_content_warnings_context(profile, tmdb.media_type_for(title) if tmdb_id else None, tmdb_id),
         **collection_context,
         **media_gallery_context,
@@ -11309,6 +11326,27 @@ def wetrakr_removed_option(request):
         messages.success(request, "Spool now asks when a watch is removed on WeTrakr. Nothing is removed by itself.")
     else:
         messages.success(request, "Spool no longer asks about watches removed on WeTrakr.")
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
+@login_required
+@require_POST
+def wetrakr_score_option(request):
+    """Turns "Show WeTrakr's community rating" (SPL-69) on or off. Any
+    direction; it only reads public scores."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    account = ExternalAccount.objects.filter(profile=profile, provider=ExternalAccount.Provider.WETRAKR).first()
+    if account is None:
+        raise Http404
+    on = request.POST.get("on") == "1"
+    account.wetrakr_show_score = on
+    account.save(update_fields=["wetrakr_show_score"])
+    if on:
+        messages.success(request, "Title pages now show WeTrakr's community rating.")
+    else:
+        messages.success(request, "Title pages no longer show WeTrakr's community rating.")
     return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 

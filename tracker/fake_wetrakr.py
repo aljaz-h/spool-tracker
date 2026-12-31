@@ -130,8 +130,58 @@ class FakeWeTrakr:
         # WeTrakr logs a scrobbled play at its own clock, a little away from
         # the moment Spool counts the watch.
         self.scrobble_skew = 7
+        # SPL-69: the public catalog (app key only): titles with their
+        # community score, and switches for a slow or down WeTrakr.
+        self.catalog = {}  # (kind, id) -> media
+        self.catalog_delay = 0.0
+        self.catalog_down = False
+        self.catalog_calls = []  # (path, query, headers) of every catalog read
 
     # ---- seeding ----------------------------------------------------------
+
+    def add_catalog_title(self, kind="movie", title_id=None, title="A Title", tmdb=None, imdb=None,
+                          community=None, votes=0, rating=None):
+        """A title in the public catalog. community/votes: ratings.wetrakr
+        (under audience, as the changelog has it); rating: the plain field,
+        the average of several sources, which Spool must not show."""
+        title_id = title_id or self._new_id()
+        media = {"id": title_id, "type": kind, "title": title, "ids": {"tmdb": tmdb, "imdb": imdb},
+                 "rating": rating if rating is not None else 6.1, "rating_votes": 99999,
+                 "ratings": {"imdb": {"rating": 7.0, "votes": 5000}}}
+        if community is not None:
+            media["ratings"]["wetrakr"] = {"audience": {"rating": community, "votes": votes}}
+        self.catalog[(kind, title_id)] = media
+        return title_id
+
+    def _catalog(self, path, query, headers):
+        with self.lock:
+            self.catalog_calls.append((path, dict(query), dict(headers)))
+            if self.app_used_today >= self.app_quota:
+                return 429, {"error": "APP_QUOTA_EXCEEDED", "message": "This app has a development key, which allows 2000 API requests per day across all its users."}, {}
+            self.app_used_today += 1
+        if self.catalog_delay:
+            time.sleep(self.catalog_delay)
+        if self.catalog_down:
+            return 503, {"error": "UNAVAILABLE"}, {}
+        parts = path.strip("/").split("/")
+        if parts[:2] == ["media", "external"] and len(parts) == 4:
+            source, value = parts[2], parts[3]
+            if source not in ("tmdb", "imdb", "tvdb", "letterboxd"):
+                return 400, {"error": "INVALID_PARAMETER"}, {}
+            hits = [m for (kind, _), m in self.catalog.items()
+                    if str(m["ids"].get(source)) == value and query.get("type") in (None, kind)]
+            if not hits:
+                return 404, {"error": "NOT_FOUND"}, {}
+            if len(hits) > 1:
+                return 409, {"error": "AMBIGUOUS"}, {}
+            return 200, hits[0], {}
+        if len(parts) == 2 and parts[0] in ("movies", "shows") and parts[1].isdigit():
+            # Like WeTrakr, the path does not check the type.
+            for (kind, title_id), media in self.catalog.items():
+                if str(title_id) == parts[1]:
+                    return 200, media, {}
+            return 404, {"error": "NOT_FOUND"}, {}
+        return 404, {"error": "NOT_FOUND"}, {}
 
     def _new_id(self):
         self._next_id += 1
@@ -771,6 +821,8 @@ class FakeWeTrakr:
         if path == "/oauth/token":
             return 400, {"error": "invalid_grant"}, {}
         token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        if not token and (path.startswith("/media/external/") or path.split("/")[1:2] in (["movies"], ["shows"])):
+            return self._catalog(path, query, headers)
         user = self.access_tokens.get(token)
         if user is None:
             return 401, {"error": "TOKEN_REVOKED" if token.startswith("at-") else "INVALID_TOKEN"}, {}

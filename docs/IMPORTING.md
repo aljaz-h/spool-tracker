@@ -273,6 +273,26 @@ event those ignore sends nothing.
 - If a player closes without a stop, WeTrakr ends that session by its own
   clock and may count it as watched. That play then comes into Spool once.
 
+**WeTrakr's community rating.** **Show WeTrakr's community rating** on the
+WeTrakr card (off by default, in any direction) adds WeTrakr's community score
+to the scores on a title's page: the score out of 10 and its votes, named and
+linked to WeTrakr as its terms ask. It is the community score
+(`ratings.wetrakr`), not the plain `rating`, which averages several sources.
+
+- Only titles someone with the option on opens are fetched, in the
+  background, never the whole library. The page never waits: while the first
+  fetch runs the score slot asks again for up to 45 seconds, then gives up.
+- A score is kept for a day and shared by everyone on the server, so opening
+  the page again makes no new request. A title WeTrakr does not have is asked
+  for again after a week; a failure (slow, down) after 30 minutes, and an
+  older score stays on the page meanwhile.
+- These are public reads with the app key only, so they never spend your own
+  daily requests. They stop 100 requests before the app's pause point
+  (`WETRAKR_APP_QUOTA_PAUSE_AT`), so the syncs keep their room.
+- Nothing shows for a title without votes, or when WeTrakr isn't set up on
+  the server or you aren't connected. The link goes to wetrakr.com: WeTrakr's
+  docs give no address for a title's own page.
+
 **Watches removed on WeTrakr.** Spool never removes a watch by itself, since
 it may be your backup. On the WeTrakr card, **Ask about watches removed on
 WeTrakr** (off by default) makes a removal on WeTrakr a question instead: the

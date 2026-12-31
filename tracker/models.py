@@ -768,6 +768,34 @@ class PreviewRatingsCache(models.Model):
         return f"{self.tmdb_kind}/{self.tmdb_id} ratings cache"
 
 
+class WeTrakrScore(models.Model):
+    """SPL-69: WeTrakr's community rating of one title, shared by everyone who
+    turned "Show WeTrakr's community rating" on. Filled in the background the
+    first time such a person opens the title (wetrakr_score.py), refreshed at
+    most once a day, never for the whole library. wetrakr_id is the id
+    WeTrakr answered with - kept here, not in Title.external_ids, so sending
+    to WeTrakr names the title exactly as before."""
+
+    title = models.OneToOneField(Title, on_delete=models.CASCADE, related_name="wetrakr_score")
+    wetrakr_id = models.CharField(max_length=32, blank=True, default="")
+    # "movie" or "show": which WeTrakr page the id belongs to.
+    wetrakr_type = models.CharField(max_length=8, blank=True, default="")
+    rating = models.FloatField(null=True, blank=True)
+    votes = models.PositiveIntegerField(default=0)
+    # The last answer (found or not found); null until the first one.
+    checked_at = models.DateTimeField(null=True, blank=True)
+    # When the background fetch was last started - one fetch at a time.
+    queued_at = models.DateTimeField(null=True, blank=True)
+    # Not before this: a day after an answer, a while after a failure.
+    next_try_at = models.DateTimeField(null=True, blank=True)
+    # The last try failed (slow, down, over the daily budget): the page stops
+    # waiting and keeps any older score.
+    failed = models.BooleanField(default=False)
+
+    def __str__(self):
+        return f"{self.title} WeTrakr score"
+
+
 class ContentWarnings(models.Model):
     """One shared copy of DoesTheDogDie's answers for a TMDB title, used by
     tracked titles, preview pages and every profile alike (anime that share
@@ -1539,6 +1567,8 @@ class ExternalAccount(models.Model):
     # player events waiting to go out and what WeTrakr was last told.
     wetrakr_live = models.BooleanField(default=False)
     wetrakr_live_state = models.JSONField(default=dict, blank=True)
+    # SPL-69: show WeTrakr's community rating on title pages. Off by default.
+    wetrakr_show_score = models.BooleanField(default=False)
     # TMDB only - every /account/{account_id}/favorite|watchlist/* call
     # needs this numeric id, and TMDB gives no way to look it up except
     # GET /account?session_id=... (see tmdb_account.get_account_id) -

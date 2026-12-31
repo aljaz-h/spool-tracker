@@ -733,6 +733,16 @@ def _wetrakr_live_sent(account_pk, event):
 
 
 @shared_task
+def fetch_wetrakr_score(title_id):
+    """SPL-69: WeTrakr's community rating of one title, for its page
+    (tracker/wetrakr_score.py). Started only when someone with the option on
+    opens the title."""
+    from . import wetrakr_score
+
+    wetrakr_score.fetch(title_id)
+
+
+@shared_task
 def wetrakr_live_flush(profile_id):
     """SPL-67: passes the queued player events on to WeTrakr, one after
     another and in order (tracker/wetrakr_live.py). Returns how many went."""

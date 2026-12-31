@@ -53,6 +53,7 @@ urlpatterns = [
         views.title_rating_pills_partial,
         name="title_rating_pills_partial",
     ),
+    path("titles/<int:pk>/wetrakr-score/", views.title_wetrakr_score_partial, name="title_wetrakr_score_partial"),
     path(
         "titles/<int:pk>/episodes/<int:season>/<int:episode_number>/mark-watched/",
         views.episode_mark_watched,
@@ -342,6 +343,7 @@ urlpatterns = [
     path("settings/sync-direction/<str:provider>/setup/", views.sync_direction_setup, name="sync_direction_setup"),
     path("settings/wetrakr/removed/", views.wetrakr_removed_page, name="wetrakr_removed"),
     path("settings/wetrakr/removed/option/", views.wetrakr_removed_option, name="wetrakr_removed_option"),
+    path("settings/wetrakr/score/option/", views.wetrakr_score_option, name="wetrakr_score_option"),
     path("settings/wetrakr/removed/decide/", views.wetrakr_removed_decide, name="wetrakr_removed_decide"),
     path("settings/wetrakr/live/option/", views.wetrakr_live_option, name="wetrakr_live_option"),
     path("settings/wetrakr/get/", views.wetrakr_pull_page, name="wetrakr_pull"),

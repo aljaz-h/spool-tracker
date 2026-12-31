@@ -937,3 +937,49 @@ def _history_item_error(source_row, reason):
         "episode": None, "watched_at": None, "rating": None, "source_external_ids": {},
         "source_row": source_row, "error": reason,
     }
+
+
+# SPL-69: the community rating on title pages. A short wait and one try: the
+# fetch runs in the background, and a slow WeTrakr only means no score yet.
+CATALOG_TIMEOUT = 8
+# WeTrakr's docs give no address for a title's page on wetrakr.com, so the
+# credit links to the site itself (its brand rules allow that credit line).
+SITE_URL = "https://wetrakr.com"
+
+
+def get_catalog(client_id, path, params=None, on_request=None):
+    """One public catalog read with only the app key - no user token, so it
+    never spends anyone's own daily requests. (status, json or None)."""
+    resp = requests.get(_url(path), headers=_headers(None, client_id), params=params or {}, timeout=CATALOG_TIMEOUT)
+    if on_request:
+        on_request()
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    return resp.status_code, data
+
+
+def community_score(media):
+    """(rating 0-10, votes) of the WeTrakr community score in a title object:
+    ratings.wetrakr, whose numbers the changelog puts under audience (a flat
+    { rating, votes } is read too). Never the plain rating field, which
+    averages several sources. None when the object carries no ratings."""
+    if not isinstance(media, dict) or not isinstance(media.get("ratings"), dict):
+        return None
+    block = media["ratings"].get("wetrakr")
+    if not isinstance(block, dict):
+        return (None, 0)
+    if isinstance(block.get("audience"), dict):
+        block = block["audience"]
+    try:
+        rating = float(block["rating"]) if block.get("rating") is not None else None
+    except (TypeError, ValueError):
+        rating = None
+    try:
+        votes = int(block.get("votes") or 0)
+    except (TypeError, ValueError):
+        votes = 0
+    if rating is None or not 0 <= rating <= 10:
+        return (None, 0)
+    return (rating, max(votes, 0))
