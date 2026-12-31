@@ -11022,11 +11022,12 @@ def nuvio_addon_link(request):
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None:
         raise Http404
-    get_object_or_404(NuvioConnection, profile=profile)
     if request.POST.get("off"):
+        # Works with or without a Nuvio connection.
         NuvioAddonLink.objects.filter(profile=profile).delete()
         messages.success(request, "The Spool add-on link is turned off. Remove the add-on in Nuvio too.")
     else:
+        get_object_or_404(NuvioConnection, profile=profile)
         had_one = NuvioAddonLink.objects.filter(profile=profile).exists()
         nuvio_addon.make_link(profile)
         messages.success(

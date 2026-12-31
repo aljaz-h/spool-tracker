@@ -95,6 +95,42 @@ class AddonLinkTests(AddonBase):
         self.assertFalse(NuvioAddonLink.objects.exists())
         self.assertEqual(self.event("movie", "tt0137523", "start", 0, 100).status_code, 404)
 
+    def test_turning_it_off_works_without_a_connection(self):
+        NuvioConnection.objects.all().delete()
+        self.client.post(reverse("nuvio_addon_link"), {"off": "1"})
+        self.assertFalse(NuvioAddonLink.objects.exists())
+
+    def test_disconnecting_nuvio_turns_the_link_off(self):
+        for name in ("disconnect_provider", "disconnect_and_wipe_provider"):
+            with self.subTest(name):
+                self.token = nuvio_addon.make_link(self.profile)
+                NuvioConnection.objects.get_or_create(profile=self.profile, defaults={"email": "a@x.com", "nuvio_profile_id": 1})
+                self.client.post(reverse(name, args=["nuvio"]))
+                self.assertFalse(NuvioAddonLink.objects.exists())
+                self.assertEqual(self.client.get(reverse("nuvio_addon_manifest", args=[self.token])).status_code, 404)
+
+    def test_another_nuvio_account_or_profile_turns_the_link_off(self):
+        def reconnect(email, nuvio_profile):
+            session = {"access_token": "at", "refresh_token": self.fake.issue_refresh_token()}
+            with mock.patch("tracker.integrations.nuvio.authenticate",
+                            return_value=(session, [{"profile_index": nuvio_profile, "name": "P"}])), \
+                    mock.patch("tracker.views._dispatch_sync_task_safely"):
+                self.client.post(reverse("nuvio_connect_submit"), {"email": email, "password": "pw-for-tests-only"})
+
+        reconnect("a@x.com", 1)  # the same account and profile: kept
+        self.assertTrue(NuvioAddonLink.objects.exists())
+        reconnect("a@x.com", 2)
+        self.assertFalse(NuvioAddonLink.objects.exists())
+        nuvio_addon.make_link(self.profile)
+        reconnect("b@x.com", 2)
+        self.assertFalse(NuvioAddonLink.objects.exists())
+
+    def test_sentry_traces_hide_the_link_too(self):
+        url = f"https://spool.example/nuvio-addon/{self.token}/manifest.json"
+        event = {"type": "transaction", "request": {"url": url},
+                 "spans": [{"data": {"url": url}, "description": f"GET {url}"}]}
+        self.assertNotIn(self.token, str(redact.sentry_before_send(event, {})))
+
     def test_only_a_hash_is_looked_up_and_the_link_is_kept_encrypted(self):
         link = NuvioAddonLink.objects.get()
         self.assertNotIn(self.token, link.token_hash)

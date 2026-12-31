@@ -249,7 +249,9 @@ later logs the watch at once instead of at the next sync. The normal sync
 keeps working with or without it.
 
 - Treat the link like a password. **Make a new link** turns the old one
-  off; **Turn off** removes it. A wrong or old link is refused. Spool
+  off; **Turn off** removes it. Disconnecting Nuvio, or signing in to
+  another Nuvio account or profile, turns it off too. A wrong or old link
+  is refused. Spool
   never writes the link to its own logs; if Spool sits behind a reverse
   proxy that logs request paths, those logs will contain it.
 - Your Spool must be reachable from the TV or phone running Nuvio, at the
