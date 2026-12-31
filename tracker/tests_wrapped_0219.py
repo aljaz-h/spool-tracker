@@ -457,30 +457,30 @@ class WrappedReadyTests(Base):
         fresh = Profile.objects.create(user=User.objects.create_user("n219", password="pw-for-tests-only"), display_name="New")
         self.assertTrue(fresh.wrapped_recaps_enabled)
 
-    def _migrate_0109(self, applied_0108):
-        """Runs 0109's data step as if 0108 had been applied at that time."""
+    def _editor(self):
+        from django.db import connection
+
+        return type("Editor", (), {"connection": connection, "add_field": __import__("unittest").mock.Mock()})()
+
+    def _migration(self, name):
         import importlib
 
-        from django.apps import apps
-        from django.db import connection
-        from django.db.migrations.recorder import MigrationRecorder
+        return importlib.import_module(f"tracker.migrations.{name}")
 
-        MigrationRecorder.Migration.objects.filter(app="tracker", name="0108_wrapped_recaps_on").update(applied=applied_0108)
-        mig = importlib.import_module("tracker.migrations.0109_wrapped_discord_switch")
-        mig.note_consent_then_turn_on(apps, type("Editor", (), {"connection": connection})())
-
-    def _profile(self, name, recaps, webhook):
+    def _profile(self, name, recaps, webhook, discord=False):
         user = User.objects.create_user(name, password="pw-for-tests-only")
         return Profile.objects.create(
-            user=user, display_name=name, wrapped_recaps_enabled=recaps,
+            user=user, display_name=name, wrapped_recaps_enabled=recaps, wrapped_discord_enabled=discord,
             wrapped_webhook_url="https://discord.com/api/webhooks/1/test-only" if webhook else "",
         )
 
-    def test_updating_now_turns_recaps_on_but_discord_only_where_recaps_were_on(self):
+    def test_updating_turns_recaps_on_but_discord_only_where_recaps_were_on(self):
+        from django.apps import apps
+
         off_hook = self._profile("offhook", False, True)
         on_hook = self._profile("onhook", True, True)
         off_plain = self._profile("offplain", False, False)
-        self._migrate_0109(timezone.now())  # 0108 ran a moment ago, in this same update
+        self._migration("0108_wrapped_recaps_on").note_consent_then_turn_on(apps, self._editor())
         for p in (off_hook, on_hook, off_plain):
             p.refresh_from_db()
             self.assertTrue(p.wrapped_recaps_enabled, p.display_name)  # page, bell and push for everybody
@@ -488,25 +488,43 @@ class WrappedReadyTests(Base):
         self.assertTrue(on_hook.wrapped_discord_enabled)
         self.assertFalse(off_plain.wrapped_discord_enabled)
 
-    def test_a_server_already_on_0_219_0_keeps_discord_only_where_recaps_were_posted_there(self):
-        from tracker.models import WrappedReport
+    def test_a_server_on_0_219_0_gets_the_switch_off_and_its_recaps_left_alone(self):
+        from unittest import mock
 
-        installed = timezone.now() - timedelta(hours=3)
-        # 0.219.0's 0108 turned recaps on for everybody, so the old switch is gone.
-        posted = self._profile("posted", True, True)
-        was_off = self._profile("wasoff", True, True)
-        made_since = self._profile("madesince", True, True)
-        old = WrappedReport.objects.create(profile=posted, kind="monthly", period_label="Nov 2026",
-                                           since=date(2026, 11, 1), until=date(2026, 12, 1), delivered_discord=True)
-        WrappedReport.objects.filter(pk=old.pk).update(created_at=installed - timedelta(days=30))
-        WrappedReport.objects.create(profile=made_since, kind="monthly", period_label="Nov 2026",
-                                     since=date(2026, 11, 1), until=date(2026, 12, 1), delivered_discord=True)
-        self._migrate_0109(installed)
-        for p in (posted, was_off, made_since):
-            p.refresh_from_db()
-        self.assertTrue(posted.wrapped_discord_enabled)  # posted to Discord before 0.219.0: they had agreed
-        self.assertFalse(was_off.wrapped_discord_enabled)  # nothing shows they agreed
-        self.assertFalse(made_since.wrapped_discord_enabled)  # only posts from after 0.219.0 don't count
+        from django.apps import apps
+
+        mig = self._migration("0109_wrapped_discord_repair")
+        turned_off = self._profile("turnedoff", False, True)  # turned recaps off after 0.219.0
+        editor = self._editor()
+        with mock.patch.object(mig, "has_column", return_value=False):  # 0.219.0's 0108 added no column
+            mig.repair(apps, editor)
+        editor.add_field.assert_called_once()
+        self.assertEqual(editor.add_field.call_args.args[1].name, "wrapped_discord_enabled")
+        self.assertFalse(editor.add_field.call_args.args[1].default)  # off for everybody
+        turned_off.refresh_from_db()
+        self.assertFalse(turned_off.wrapped_recaps_enabled)  # their choice stays
+
+    def test_a_server_on_0_219_1_has_every_discord_guess_undone(self):
+        from django.apps import apps
+        from django.db.migrations.recorder import MigrationRecorder
+
+        guessed = self._profile("guessed", True, True, discord=True)
+        turned_off = self._profile("turnedoff", False, True)
+        MigrationRecorder.Migration.objects.create(app="tracker", name="0109_wrapped_discord_switch")
+        self._migration("0109_wrapped_discord_repair").repair(apps, self._editor())
+        guessed.refresh_from_db()
+        turned_off.refresh_from_db()
+        self.assertFalse(guessed.wrapped_discord_enabled)  # they turn it on themselves
+        self.assertTrue(guessed.wrapped_recaps_enabled)
+        self.assertFalse(turned_off.wrapped_recaps_enabled)
+
+    def test_a_fresh_update_keeps_what_0108_recorded(self):
+        from django.apps import apps
+
+        agreed = self._profile("agreed", True, True, discord=True)
+        self._migration("0109_wrapped_discord_repair").repair(apps, self._editor())
+        agreed.refresh_from_db()
+        self.assertTrue(agreed.wrapped_discord_enabled)
 
     @__import__("unittest").mock.patch("tracker.wrapped.service._post_to_discord")
     def test_recaps_never_go_to_discord_until_the_switch_is_on(self, post):
