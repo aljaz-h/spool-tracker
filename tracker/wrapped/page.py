@@ -28,7 +28,7 @@ from .year_stats import _parse_watched_at
 logger = logging.getLogger(__name__)
 
 MONTH, YEAR, ALL = "month", "year", "all"
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: the hero has the top five (0.219.3, story and picture)
 CACHE_TTL = 60 * 60 * 24 * 7
 MISSING_PICTURE_TTL = 60 * 10
 # Shows and anime / TV / movies: the type colours of mockup 63. Amber marks
@@ -253,7 +253,7 @@ def page_data(profile, period, today=None):
 def build(profile, period, today):
     since, until = period.since, period.until(today)
     entries = history_entries(profile, since, until)
-    data = {"has_plays": bool(entries), "label": period.label}
+    data = {"has_plays": bool(entries), "label": period.label, "plays": len(entries)}
     if not entries:
         return data
     tz = profile_tz(profile)
@@ -272,10 +272,32 @@ def build(profile, period, today):
     data["stood_out"], data["moments"] = _stood_out(profile, period, entries, since, until, tz)
     data["taste"] = _taste(entries, titles)
     data["badges"] = _badges(profile, period, since, until)
+    data["best_day"] = _best_day(entries)
+    data["days"] = max((min(until, today + timedelta(days=1)) - (entries[0].local.date() if period.kind == ALL else since)).days, 1)
     if period.kind == ALL:
         data["since_year"] = entries[0].local.year
         data["release"] = _release(titles, entries)
     return data
+
+
+def _best_day(entries):
+    """The day with the most plays (then the most time): for the story."""
+    days = defaultdict(lambda: [0, 0, 0])  # plays, minutes, episodes
+    for e in entries:
+        if e.time_unknown:
+            continue
+        d = days[e.local.date()]
+        d[0] += 1
+        d[1] += e.runtime_minutes
+        d[2] += 1 if e.episode_label else 0
+    if not days:
+        return None
+    day, (plays, minutes, episodes) = max(days.items(), key=lambda kv: (kv[1][0], kv[1][1], -kv[0].toordinal()))
+    on_day = Counter(e.title_id for e in entries if not e.time_unknown and e.local.date() == day)
+    main = next(e for e in entries if e.title_id == on_day.most_common(1)[0][0])
+    art = _backdrop({"backdrop": main.backdrop_url, "type": main.type, "tmdb_id": main.tmdb_id})
+    return {"date": day, "label": f"{calendar.month_name[day.month]} {day.day}", "plays": plays,
+            "episodes": episodes, "minutes": minutes, "hours": hours_text(minutes), "backdrop": art or ""}
 
 
 # ---- titles ------------------------------------------------------------------
@@ -316,8 +338,15 @@ def _hero(titles):
     top = next((t for t in ranked[:3] if _backdrop(t)), None)
     posters = [t["poster"] for t in ranked if t["poster"]][:5]
     first = ranked[0] if ranked else None
+    # The top five by time, for the story and the share picture.
+    top5 = [{"id": t["id"], "name": t["name"], "type": t["type"], "poster": t["poster"], "plays": t["plays"],
+             "episodes": t["episodes"], "hours": hours_text(t["minutes"]), "minutes": t["minutes"]} for t in ranked[:5]]
+    if top5:
+        _backdrop(ranked[0])
+        top5[0]["backdrop"] = ranked[0].get("backdrop", "")
     return {"backdrop": top["backdrop"] if top else "", "posters": posters,
-            "top_title_id": first["id"] if first else None, "top_poster": first["poster"] if first else ""}
+            "top_title_id": first["id"] if first else None, "top_poster": first["poster"] if first else "",
+            "top5": top5}
 
 
 def _tiles(entries, total):
@@ -335,7 +364,8 @@ def _tiles(entries, total):
         tiles.append({"value": _n(movies), "label": "movie" if movies == 1 else "movies"})
     run = numbers.longest_run(e.local.date() for e in entries)
     if run.days >= 2:
-        tiles.append({"value": _n(run.days), "label": "days in a row", "note": _span(run.start, run.end)})
+        tiles.append({"value": _n(run.days), "label": "days in a row", "note": _span(run.start, run.end),
+                      "start": run.start, "end": run.end})
     return tiles
 
 

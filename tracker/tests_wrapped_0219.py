@@ -668,25 +668,20 @@ class WrappedReadyTests(Base):
             WatchEvent.objects.create(profile=other, title=self.movie, watched_at=when)
 
         counts = {}
+        from tracker.wrapped import page, picture
 
+        # 0.219.3: recaps are the new picture; count the plays it was made from.
         def counted(real):
-            def inner(profile, kind, year, month=None, *a, **k):
-                result = real(profile, kind, year, month, *a, **k)
-                counts[(profile.pk, kind, year, month)] = result[1]
-                return result
-            return inner
-
-        def counted_year(real):
-            def inner(profile, year, *a, **k):
-                result = real(profile, year, *a, **k)
-                counts[(profile.pk, "yearly", year, None)] = result[1]
+            def inner(profile, period, *a, **k):
+                result = real(profile, period, *a, **k)
+                kind = {page.MONTH: "monthly", page.YEAR: "yearly"}[period.kind]
+                counts[(profile.pk, kind, period.year, period.month or None)] = page.page_data(profile, period)["plays"]
                 return result
             return inner
 
         update = datetime(2026, 12, 31, 21, 30, tzinfo=dt_timezone.utc)  # 22:30 in Ljubljana, 16:30 in New York
         first_note = {}
-        with mock.patch.object(service, "card_context", counted(service.card_context)), \
-                mock.patch.object(service, "year_in_review_context", counted_year(service.year_in_review_context)):
+        with mock.patch.object(picture, "context", counted(picture.context)):
             run = datetime(2026, 12, 31, 22, tzinfo=dt_timezone.utc)
             while run <= datetime(2027, 1, 2, tzinfo=dt_timezone.utc):
                 self.run_at(run, update=update)

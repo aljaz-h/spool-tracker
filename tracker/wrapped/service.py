@@ -507,79 +507,65 @@ def generate(profile, kind, year, month=None, deliver=True, fmt=render.DEFAULT_F
     since, until = period_bounds(kind, year, month)
     label = period_label(kind, year, month)
     review = kind == WrappedReport.Kind.YEAR_IN_REVIEW
-    all_time = kind == WrappedReport.Kind.ALL_TIME
-    template_name = "" if (review or all_time) else (fmt if fmt in render.FORMATS else render.DEFAULT_FORMAT)
+    # 0.219.3: Month, Year and All time are the new share picture (picture.py);
+    # the Year in Review stays only for saved recaps made before it.
+    fmt = fmt if fmt in render.FORMATS else render.DEFAULT_FORMAT
+    template_name = ""
+    if not review:
+        from . import picture
+
+        hidden = picture.hidden_from_profile(profile) if hidden is None else {k for k in hidden if k in picture.KEYS}
+        template_name = picture.saved_as(fmt, hidden)
     base = dict(profile=profile, kind=kind, period_label=label, since=since, until=until, template_name=template_name)
 
-    if all_time:
-        # One long page, like the Year in Review, drawn by the browser; the
-        # image is a screenshot of it. Only the latest copy is kept.
-        context = all_time_context(profile)
-        if not context["stats"].has_data:
+    if not review:
+        try:
+            made = picture.render_png(profile, picture.period_for(kind, year, month), fmt, hidden)
+        except Exception as exc:
+            logger.exception("Wrapped picture failed for profile %s (%s)", profile.id, label)
+            return WrappedReport.objects.create(**base, status=WrappedReport.Status.FAILED, error_message=str(exc)[:500])
+        if made is None:
             return WrappedReport.objects.create(**base, status=WrappedReport.Status.SKIPPED)
-        try:
-            from . import export
-
-            token, _path = export.render_review_png(context, export.ALL_TIME_BODY)
-        except Exception as exc:
-            logger.exception("All Time image failed for profile %s", profile.id)
-            return WrappedReport.objects.create(
-                **base, status=WrappedReport.Status.FAILED, error_message=str(exc)[:500]
-            )
-        remove_reports(
-            WrappedReport.objects.filter(profile=profile, kind=kind, status=WrappedReport.Status.SUCCESS)
-        )
-        return WrappedReport.objects.create(**base, token=token, status=WrappedReport.Status.SUCCESS)
-
-    if review:
-        context, count = year_in_review_context(profile, year)
-    else:
-        context, count = card_context(profile, kind, year, month, fmt=template_name, hidden=hidden)
-    if not count:
-        return WrappedReport.objects.create(**base, status=WrappedReport.Status.SKIPPED)
-
-    if review:
-        # The Year in Review is a page first (it's always there to read at
-        # its own URL); the record marks it as made so the daily job doesn't
-        # repeat it, and the image is made the same way as the cards.
-        try:
-            from . import export
-
-            token, _path = export.render_review_png(year_in_review_page_context(profile, year))
-        except Exception as exc:
-            logger.exception("Year in Review image failed for profile %s (%s)", profile.id, label)
-            token = None
-            error = str(exc)[:500]
-        else:
-            error = ""
+        token, path = made
+        # One kept copy per period: a re-created picture replaces the old one.
         remove_reports(
             WrappedReport.objects.filter(profile=profile, kind=kind, since=since, status=WrappedReport.Status.SUCCESS)
         )
-        report = WrappedReport.objects.create(
-            **base, token=token, status=WrappedReport.Status.SUCCESS, error_message=error
-        )
+        report = WrappedReport.objects.create(**base, token=token, status=WrappedReport.Status.SUCCESS)
         if deliver:
-            notifications.notify(
-                profile,
-                Notification.Kind.WRAPPED_READY,
-                lookup={"link": page_url(kind, year, month)},
-                message=f"Your {label} Year in Review is ready.",
-            )
+            _deliver(profile, report, path, kind, year, month)
         return report
 
-    try:
-        token, path = render.render_png("card", context, fmt=template_name)
-    except Exception as exc:
-        logger.exception("Wrapped render failed for profile %s (%s)", profile.id, label)
-        return WrappedReport.objects.create(**base, status=WrappedReport.Status.FAILED, error_message=str(exc)[:500])
+    context, count = year_in_review_context(profile, year)
+    if not count:
+        return WrappedReport.objects.create(**base, status=WrappedReport.Status.SKIPPED)
 
-    # One kept copy per period: a re-created image replaces the old one.
+    # The Year in Review is a page first (it's always there to read at
+    # its own URL); the record marks it as made so the daily job doesn't
+    # repeat it, and the image is made the same way as the cards.
+    try:
+        from . import export
+
+        token, _path = export.render_review_png(year_in_review_page_context(profile, year))
+    except Exception as exc:
+        logger.exception("Year in Review image failed for profile %s (%s)", profile.id, label)
+        token = None
+        error = str(exc)[:500]
+    else:
+        error = ""
     remove_reports(
         WrappedReport.objects.filter(profile=profile, kind=kind, since=since, status=WrappedReport.Status.SUCCESS)
     )
-    report = WrappedReport.objects.create(**base, token=token, status=WrappedReport.Status.SUCCESS)
+    report = WrappedReport.objects.create(
+        **base, token=token, status=WrappedReport.Status.SUCCESS, error_message=error
+    )
     if deliver:
-        _deliver(profile, report, path, kind, year, month)
+        notifications.notify(
+            profile,
+            Notification.Kind.WRAPPED_READY,
+            lookup={"link": page_url(kind, year, month)},
+            message=f"Your {label} Year in Review is ready.",
+        )
     return report
 
 

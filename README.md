@@ -54,7 +54,7 @@ anime list), or synced automatically from a connected account.
 - Shared and private lists (shared lists are creator-only for edit/delete)
 - Stats: watch streaks, genre breakdown, year breakdown, activity heatmap, taste compatibility with other profiles
 - [Badges](docs/BADGES.md): 81 badges, most with up to ten tiers, and XP that takes you through 100 levels
-- Wrapped: one page for a month, a year or all time, made for you on the 1st with a notification, and a share image
+- Wrapped: one page for a month, a year or all time, made for you on the 1st with a notification, a story to play, and a share picture in three sizes
 - [My schedule](docs/SCHEDULE.md): your lists fitted into your free evenings, with a finish-line estimate
 - Two-factor sign-in with any authenticator app, plus backup codes
 - Recommend a title to a housemate - including an anonymous "mystery" recommendation

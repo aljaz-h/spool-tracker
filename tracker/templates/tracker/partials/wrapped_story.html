@@ -1,0 +1,51 @@
+{% load icons badges_ui %}
+{% comment %}
+  0.219.3 (wrapped-prompt.md Part 3, mockup 64): the story. context: story
+  (wrapped.story.cards), period, profile. wrapped-story.js plays it: 6
+  seconds a card, tap right or arrow right next, tap left or arrow left
+  back, hold or space pause, swipe down, X, Escape or the back button
+  close. Pictures are in data-src and load when their card (or the one
+  before it) shows. Screen readers get the whole story as one list.
+{% endcomment %}
+<dialog class="wst" id="wpg-story" aria-label="Your {{ period.label }} story" data-story>
+  <div class="wst-frame">
+    <ol class="sr-only">{% for c in story %}<li>{{ c.sr }}</li>{% endfor %}</ol>
+    <div class="wst-bars" aria-hidden="true">{% for c in story %}<span><i></i></span>{% endfor %}</div>
+    <div class="wst-top">
+      <button type="button" class="wst-btn" data-story-pause aria-label="Pause" aria-pressed="false"><span class="wst-i-pause">{% icon "pause" "w-5 h-5" %}</span><span class="wst-i-play">{% icon "play" "w-5 h-5" %}</span></button>
+      <button type="button" class="wst-btn" data-story-close aria-label="Close">{% icon "x" "w-5 h-5" %}</button>
+    </div>
+    <div class="wst-cards">
+      {% for c in story %}
+        <section class="wst-card wst-{{ c.kind }}{% if c.bg %} wst-has-bg{% endif %}" data-n="{{ c.n }}"{% if not forloop.first %} hidden{% endif %}>
+          {% if c.bg %}<img class="wst-bg" data-src="{{ c.bg }}" alt="">{% endif %}
+          <div class="wst-body">
+            <div class="wst-vis" aria-hidden="true">
+            {% if c.kind == "top" and c.poster %}<img class="wst-poster" data-src="{{ c.poster }}" alt="">{% endif %}
+            <p class="wst-label">{{ c.label }}</p>
+            {% if c.kind == "run" %}<span class="wst-flame">{% if c.tier %}{% tier_icon "streak_keeper" "habits" c.tier "lg" %}{% else %}{% icon "flame" "w-full h-full" %}{% endif %}</span>{% endif %}
+            {% if c.big %}<p class="wst-big{% if c.long %} wst-big-word{% endif %}">{{ c.big }}</p>{% endif %}
+            {% if c.kind == "badges" %}<div class="wst-medal">{% level_medal c.level "lg" %}</div>{% endif %}
+            {% if c.name and c.kind != "best_day" %}<p class="wst-name">{{ c.name }}</p>{% endif %}
+            {% if c.text %}<p class="wst-text">{{ c.text }}</p>{% endif %}
+            {% if c.kind == "best_day" and c.name %}<p class="wst-name">{{ c.name }}</p>{% endif %}
+            {% if c.grid %}<div class="wst-grid">{% for on in c.grid %}<i{% if on %} class="on"{% endif %}></i>{% endfor %}</div>{% endif %}
+            {% if c.rows %}
+              <ul class="wst-rows">
+                {% for r in c.rows %}<li>{% if r.poster %}<img data-src="{{ r.poster }}" alt="">{% else %}<span class="wst-noposter"></span>{% endif %}<b>{{ r.name }}</b><span>{{ r.hours }}</span></li>{% endfor %}
+              </ul>
+            {% endif %}
+            {% if c.who %}
+              <ul class="wst-rows wst-who">
+                {% for w in c.who %}<li>{% include "tracker/partials/avatar.html" with profile=w.profile size="w-10 h-10" text="text-[15px]" %}<b>{{ w.profile.display_name }}</b><span>{{ w.hours }}</span></li>{% endfor %}
+              </ul>
+            {% endif %}
+            {% if c.icons %}<div class="wst-icons">{% for i in c.icons %}{% tier_icon i.key i.category i.tier "md" %}{% endfor %}</div>{% endif %}
+            </div>
+            {% if c.share %}<button type="button" class="btn btn-primary wst-share" data-story-share>{% icon "share" "w-4 h-4" %}{{ c.share }}</button>{% endif %}
+          </div>
+        </section>
+      {% endfor %}
+    </div>
+  </div>
+</dialog>

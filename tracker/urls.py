@@ -226,6 +226,7 @@ urlpatterns = [
     path("wrapped/<int:year>/", wrapped_views.wrapped_year, name="wrapped_year"),
     path("wrapped/<int:year>/review/", wrapped_views.wrapped_review, name="wrapped_review"),
     path("wrapped/<int:year>/<int:month>/", wrapped_views.wrapped_month, name="wrapped_month"),
+    path("wrapped/frame/all-time/", wrapped_views.wrapped_all_time_frame, name="wrapped_all_time_frame"),
     path("wrapped/frame/<int:year>/", wrapped_views.wrapped_year_frame, name="wrapped_year_frame"),
     path("wrapped/frame/<int:year>/<int:month>/", wrapped_views.wrapped_month_frame, name="wrapped_month_frame"),
     path("wrapped/create/", wrapped_views.wrapped_create, name="wrapped_create"),

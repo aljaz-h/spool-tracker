@@ -11,6 +11,60 @@
     document.querySelectorAll('[data-act="copy"], [data-copy-url]').forEach((el) => { if (!canCopy) el.hidden = true; });
   }
   hideCopyIfUnsupported();
+  // The phone's own share menu, where the browser can share a file (0.219.3).
+  const canShareFiles = (() => {
+    try {
+      return !!(navigator.canShare && navigator.canShare({ files: [new File([new Blob(['x'], { type: 'image/png' })], 'x.png', { type: 'image/png' })] }));
+    } catch (error) {
+      return false;
+    }
+  })();
+  document.querySelectorAll('[data-act="share"]').forEach((el) => { el.hidden = !canShareFiles; });
+
+  /* The Share popup's size and "Show on it": the preview and the form follow
+     at once; the picture is only made when Copy, Download or Share is pressed. */
+  document.addEventListener('change', (event) => {
+    const root = event.target.closest('[data-wpg-picture]');
+    if (!root) return;
+    const sized = root.querySelector('input[name="wpg-fmt"]:checked');
+    if (!sized) return;
+    const fmt = sized.value;
+    const hide = [...root.querySelectorAll('input[name="wpg-show"]')].filter((i) => !i.checked).map((i) => i.value).join(',');
+    const query = '?fmt=' + encodeURIComponent(fmt) + '&hide=' + encodeURIComponent(hide);
+    const frame = root.querySelector('iframe');
+    const box = root.querySelector('.wrapped-card-box');
+    const height = parseInt(sized.dataset.h, 10) || 1350;
+    if (box) box.style.setProperty('--ch', height);
+    if (frame) {
+      frame.style.height = height + 'px';
+      frame.src = root.dataset.frame + query;
+    }
+    const group = root.querySelector('[data-wrapped-actions]');
+    if (group) {
+      group.querySelector('input[name="fmt"]').value = fmt;
+      group.querySelector('input[name="hide"]').value = hide;
+      delete group.dataset.url;  // the next press makes a picture with these choices
+      delete group.dataset.name;
+    }
+    // Reload-safe: the address keeps the choices (and reopens the popup).
+    const url = new URL(window.location.href);
+    url.searchParams.set('fmt', fmt);
+    url.searchParams.set('hide', hide);
+    window.history.replaceState(window.history.state, '', url.toString());
+  });
+
+  /* The phone's share menu has to open soon after the tap. Making the
+     picture can take longer than the browser allows, so the file is kept on
+     the group: when the menu is refused, the next tap shares it at once. */
+  async function shareFile(group, url, name) {
+    if (group && group.shareReady && group.shareReady.url === url) return group.shareReady.file;
+    const response = await fetch(url, { credentials: 'same-origin' });
+    if (!response.ok) throw new Error('image not found');
+    const blob = await response.blob();
+    const file = new File([blob], name || 'spool-wrapped.png', { type: 'image/png' });
+    if (group) group.shareReady = { url, file };
+    return file;
+  }
 
   /* A recap was just saved: bring the page up to date without reloading it -
      the buttons (now with Re-create and the image's address), the hint under
@@ -20,11 +74,8 @@
       const response = await fetch(window.location.href, { credentials: 'same-origin', headers: { Accept: 'text/html' } });
       if (!response.ok) return;
       const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-      // Every Share group (picture, Year in Review, All time), in order.
-      const freshGroups = doc.querySelectorAll('[data-wrapped-actions]');
-      document.querySelectorAll('[data-wrapped-actions]').forEach((current, i) => {
-        if (freshGroups[i]) current.replaceWith(freshGroups[i]);
-      });
+      // Only the Saved recaps row: the popup's group already holds the
+      // picture it just made, with the choices as they are now.
       const fresh = doc.querySelector('.wpg-saved');
       const current = document.querySelector('.wpg-saved');
       if (fresh && current) current.replaceWith(fresh);
@@ -125,6 +176,11 @@
     if (button.disabled) return;
     button.disabled = true;
     try {
+      if (act === 'share' && group && group.dataset.url && group.shareReady && group.shareReady.url === group.dataset.url) {
+        await navigator.share({ files: [group.shareReady.file] });
+        flash(button, 'Shared');
+        return;
+      }
       let image;
       let justSaved = false;
       if (button.dataset.copyUrl) image = { url: button.dataset.copyUrl };
@@ -133,7 +189,16 @@
         image = await ensureImage(group);
         justSaved = needsMaking;
       }
-      if (act === 'copy') {
+      if (act === 'share') {
+        const file = await shareFile(group, image.url, image.name);
+        try {
+          await navigator.share({ files: [file] });
+          flash(button, justSaved ? 'Shared and saved' : 'Shared');
+        } catch (error) {
+          if (!error || error.name !== 'NotAllowedError') throw error;
+          flash(button, 'Ready, tap Share again', 6000);
+        }
+      } else if (act === 'copy') {
         await copyImage(image.url);
         flash(button, justSaved ? 'Copied and saved ✓' : 'Copied ✓');
       } else {
@@ -144,7 +209,8 @@
       // up under "Saved recaps" right away.
       if (justSaved) setTimeout(refreshSaved, 1800);
     } catch (error) {
-      flash(button, act === 'copy' ? "Couldn't copy" : "Couldn't make it", 3000);
+      if (error && error.name === 'AbortError') return;  // the share menu was closed
+      flash(button, act === 'copy' ? "Couldn't copy" : act === 'share' ? "Couldn't share" : "Couldn't make it", 3000);
       console.warn('Wrapped image action failed:', error);
     } finally {
       button.disabled = false;

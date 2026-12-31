@@ -9300,7 +9300,7 @@ def save_appearance(request):
             profile.wrapped_yearly = bool(request.POST.get("wrapped_yearly"))
             profile.wrapped_year_in_review = bool(request.POST.get("wrapped_year_in_review"))
         profile.wrapped_hidden_stats = [
-            key for key, _label in wrapped_service.CARD_STATS if not request.POST.get(f"wrapped_show_{key}")
+            key for key, _label in _wrapped_card_stats() if not request.POST.get(f"wrapped_show_{key}")
         ]
         webhook = request.POST.get("wrapped_webhook_url", "").strip()
         # Only a Discord webhook address is kept (the server posts to it); a
@@ -11833,9 +11833,11 @@ def _wrapped_preview(profile):
 
 
 def _wrapped_card_stats():
-    from .wrapped import service as wrapped_service
+    """What the share picture can show (0.219.3: the same six choices as
+    the Share popup's "Show on it")."""
+    from .wrapped import picture
 
-    return wrapped_service.CARD_STATS
+    return picture.SHOW
 
 
 # --- Content warnings (DoesTheDogDie) -------------------------------------

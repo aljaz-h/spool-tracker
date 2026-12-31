@@ -15,6 +15,7 @@ from django.views.decorators.http import require_POST
 from .models import Profile, WrappedReport
 from .wrapped import render as wrapped_render
 from .wrapped import page as wrapped_page
+from .wrapped import picture, story
 from .wrapped import service
 
 Kind = WrappedReport.Kind
@@ -47,47 +48,44 @@ MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
                "August", "September", "October", "November", "December"]
 
 
-def _share_context(request, profile, period, today):
-    """The Share sheet: today's pictures and their Download until the new
-    ones come (0.219.1) - the card for a month or a year (with its format
-    and what it shows), the Year in Review picture for a year, the All time
-    picture."""
-    def saved(kind, since=None):
-        q = WrappedReport.objects.filter(profile=profile, kind=kind, status=WrappedReport.Status.SUCCESS)
-        if since is not None:
-            q = q.filter(since=since)
-        return q.order_by("-created_at").first()
+def _report_kind(period):
+    return {wrapped_page.MONTH: Kind.MONTHLY, wrapped_page.YEAR: Kind.YEARLY}.get(period.kind, Kind.ALL_TIME)
 
-    out = {}
-    if period.kind == wrapped_page.ALL:
-        report = saved(Kind.ALL_TIME)
-        out["all_time"] = {"report": report, "filename": service.image_filename(report) if report and report.token else "",
-                           "create_fields": {"kind": Kind.ALL_TIME, "year": "", "month": ""}}
-        return out
-    kind = Kind.MONTHLY if period.kind == wrapped_page.MONTH else Kind.YEARLY
-    month = period.month or None
-    fmt, hidden = service.parse_options(request.GET)
-    hidden = sorted(service.hidden_from_profile(profile) if hidden is None else hidden)
+
+def _frame_url(period):
+    if period.kind == wrapped_page.MONTH:
+        return reverse("wrapped_month_frame", args=[period.year, period.month])
+    if period.kind == wrapped_page.YEAR:
+        return reverse("wrapped_year_frame", args=[period.year])
+    return reverse("wrapped_all_time_frame")
+
+
+def _share_context(request, profile, period, today):
+    """The Share popup (0.219.3, mockup 64): size, what to show, a live
+    preview, Copy, Download and (on phones) the phone's own share menu."""
+    kind = _report_kind(period)
+    month = period.month if period.kind == wrapped_page.MONTH else None
+    year = period.year if period.kind != wrapped_page.ALL else 0
+    fmt, hidden = picture.parse_options(request.GET)
+    hidden = sorted(picture.hidden_from_profile(profile) if hidden is None else hidden)
     hide = ",".join(hidden)
-    frame_url = (
-        reverse("wrapped_month_frame", args=[period.year, period.month]) if month
-        else reverse("wrapped_year_frame", args=[period.year])
-    ) + f"?fmt={fmt}&hide={hide}"
+    since = service.period_bounds(kind, year, month)[0]
+    report = (
+        WrappedReport.objects.filter(profile=profile, kind=kind, since=since, status=WrappedReport.Status.SUCCESS,
+                                     template_name=picture.saved_as(fmt, hidden))
+        .order_by("-created_at").first()
+    )
     width, height = wrapped_render.format_size(fmt)
-    report = saved(kind, service.period_bounds(kind, period.year, month)[0])
-    out["card"] = {
-        "report": report, "filename": service.image_filename(report) if report else "",
-        "create_fields": {"kind": kind, "year": period.year, "month": month or "", "fmt": fmt, "hide": hide},
-        "frame_url": frame_url, "fmt": fmt, "card_height": height, "preview_scale": round(300 / width, 5),
-        "formats": [(key, label, w, h) for key, (label, w, h) in wrapped_render.FORMATS.items()],
-        "options": [(key, label, key not in hidden) for key, label in service.CARD_STATS if key != "name"],
-        "hide_name": "name" in hidden,
+    return {
+        "title": {wrapped_page.MONTH: "Share your month", wrapped_page.YEAR: "Share your year"}.get(period.kind, "Share your recap"),
+        "report": report,
+        "filename": service.image_filename(report) if report else "",
+        "create_fields": {"kind": kind, "year": year or "", "month": month or "", "fmt": fmt, "hide": hide},
+        "frame_url": _frame_url(period), "fmt": fmt, "hide": hide,
+        "card_height": height, "preview_scale": round(300 / width, 5),
+        "sizes": [(key, label.split()[0], h) for key, (label, _w, h) in wrapped_render.FORMATS.items()],
+        "options": [(key, label, key not in hidden) for key, label in picture.SHOW],
     }
-    if not month:
-        review = saved(Kind.YEAR_IN_REVIEW, service.period_bounds(Kind.YEAR_IN_REVIEW, period.year, None)[0])
-        out["review"] = {"report": review, "filename": service.image_filename(review) if review else "",
-                         "create_fields": {"kind": Kind.YEAR_IN_REVIEW, "year": period.year, "month": ""}}
-    return out
 
 
 def _wrapped_page(request, period):
@@ -113,6 +111,7 @@ def _wrapped_page(request, period):
             month_url = reverse("wrapped_month", args=[period.year, in_year[0] if in_year else 12])
         else:
             month_url = reverse("wrapped_month", args=[latest_year, latest_month])
+    household = wrapped_page.household(profile, period, today) if data["has_plays"] else None
     if current not in {value for value, _label in choices} and period.kind != wrapped_page.ALL:
         choices = sorted(choices + [(current, period.label)], reverse=True, key=lambda c: tuple(int(x) for x in c[0].split("-")))
     return render(
@@ -123,7 +122,8 @@ def _wrapped_page(request, period):
             "period": period,
             "closed": period.closed(today),
             "data": data,
-            "household": wrapped_page.household(profile, period, today) if data["has_plays"] else None,
+            "household": household,
+            "story": story.cards(profile, period, data, household),
             "choices": choices,
             "current": current,
             "tab_urls": {"month": month_url, "year": year_url, "all": reverse("wrapped_all_time")},
@@ -162,28 +162,34 @@ def wrapped_review(request, year):
     return redirect("wrapped_year", year=year)
 
 
-def _frame(request, kind, year, month=None):
-    """The card HTML on its own, for the page's iframe - exactly what the
-    PNG is a screenshot of."""
+def _frame(request, period):
+    """The share picture's HTML on its own, for the Share popup's live
+    preview - the same template the PNG is a screenshot of, with the images
+    loading from their own addresses instead of being inlined."""
     profile = _profile_or_404(request)
-    fmt, hidden = service.parse_options(request.GET)
-    context, _count = service.card_context(profile, kind, year, month, fmt=fmt, hidden=hidden)
-    _width, height = wrapped_render.format_size(context["fmt"])
-    response = HttpResponse(wrapped_render.render_html("card", {**context, "height": height}))
+    fmt, hidden = picture.parse_options(request.GET)
+    response = HttpResponse(picture.render_preview(profile, period, fmt, hidden))
     response["X-Frame-Options"] = "SAMEORIGIN"
     return response
 
 
 @login_required
 def wrapped_year_frame(request, year):
-    return _frame(request, Kind.YEARLY, year)
+    if not 1900 <= year <= 9999:
+        raise Http404
+    return _frame(request, wrapped_page.Period(wrapped_page.YEAR, year))
 
 
 @login_required
 def wrapped_month_frame(request, year, month):
-    if not 1 <= month <= 12:
+    if not 1 <= month <= 12 or not 1900 <= year <= 9999:
         raise Http404
-    return _frame(request, Kind.MONTHLY, year, month)
+    return _frame(request, wrapped_page.Period(wrapped_page.MONTH, year, month))
+
+
+@login_required
+def wrapped_all_time_frame(request):
+    return _frame(request, wrapped_page.Period(wrapped_page.ALL))
 
 
 @login_required
@@ -202,7 +208,10 @@ def wrapped_create(request):
         raise Http404
     if month is not None and not 1 <= month <= 12:
         raise Http404
-    fmt, hidden = service.parse_options(request.POST)
+    if kind == Kind.YEAR_IN_REVIEW:
+        fmt, hidden = service.parse_options(request.POST)
+    else:
+        fmt, hidden = picture.parse_options(request.POST)
     report = service.generate(profile, kind, year, month, deliver=False, fmt=fmt, hidden=hidden)
     if "application/json" in request.headers.get("Accept", ""):
         # The page's Download / Copy buttons make the image in the background.
@@ -229,7 +238,7 @@ def wrapped_create(request):
     url = service.page_url(kind, year, month)
     if kind in (Kind.MONTHLY, Kind.YEARLY):
         # Back to the same format and options the image was made with.
-        hide = ",".join(sorted(hidden if hidden is not None else service.hidden_from_profile(profile)))
+        hide = ",".join(sorted(hidden if hidden is not None else picture.hidden_from_profile(profile)))
         url += f"?fmt={fmt}&hide={hide}"
     return redirect(url)
 

@@ -12,6 +12,29 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.219.3] - 2026-12-31
+
+### Added
+- Wrapped story: "Play your year" (or month) on the Wrapped page opens one
+  fact per card, full screen on phones and an upright card on a computer.
+  Up to 10 cards for a year or all time, 6 for a month; a card without
+  data is left out. It goes on by itself after 6 seconds; tap or arrow
+  keys move, hold or space pauses, swipe down, X, Escape or the back
+  button close it. With reduced motion it doesn't move or go on by
+  itself. Screen readers get the whole story as text.
+- Share popup: size (portrait, square, story), what to show on the
+  picture, a live preview, Copy and Download, and the phone's own share
+  menu where the browser has one.
+
+### Changed
+- The share picture is new: the number one's backdrop, the year very big,
+  and a few large texts. The options in Settings, Wrapped are the
+  picture's own now (my name, hours and titles, number one, other
+  favourites, personality, longest streak).
+- Pictures made before this version stay in Saved recaps and can be made
+  again. Nothing is made, posted or shared until you press a button;
+  Discord still needs its own switch.
+
 ## [0.219.2] - 2026-12-31
 
 **What was wrong in 0.219.1:** its fix decided who had agreed to Discord
