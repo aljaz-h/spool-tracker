@@ -27,13 +27,18 @@ class Command(BaseCommand):
         fake = fake_nuvio.FakeNuvio(email=options["email"], password=options["password"], profiles=(1, 2))
         now = int(time.time() * 1000)
         day = 86_400_000
+        # Half movies, half shows, so every kind of row has something.
+        half = options["titles"] // 2
+        picked = []
+        for kinds, wanted in ((("movie",), options["titles"] - half), (("tv", "anime"), half)):
+            for title in Title.objects.filter(media_type__in=kinds).order_by("pk").iterator():
+                if len([t for t in picked if t.media_type in kinds]) >= wanted:
+                    break
+                if nuvio_ids(title):
+                    picked.append(title)
         seeded = 0
-        for title in Title.objects.order_by("pk").iterator():
-            if seeded >= options["titles"]:
-                break
+        for title in picked:
             ids = nuvio_ids(title)
-            if not ids:
-                continue
             content_id = ids[0]
             if title.media_type == "movie":
                 content_type = "movie"
