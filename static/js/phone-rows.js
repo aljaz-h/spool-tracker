@@ -17,11 +17,11 @@
   'use strict';
 
   const PHONE = window.matchMedia('(max-width: 63.99rem)');
-  const DD_ROWS = '.discover-type, .discover-tabs, .st-jump, .bdg-nav, .ntf-cats, .set-logs-bar > .seg, .pf-dept-seg, .tabs-line, .cw-pills';
+  const DD_ROWS = '.hist-type, .lst-who, .discover-type, .discover-tabs, .st-jump, .bdg-nav, .ntf-cats, .set-logs-bar > .seg, .pf-dept-seg, .tabs-line, .cw-pills';
   const MORE_ROWS = '.tl-tabs';
   // Always a dropdown on phones, even when it would fit (0.217.0: Movies/TV/Anime's
   // one row of buttons: type, category, filters).
-  const ALWAYS_DD = '.discover-type, .discover-tabs';
+  const ALWAYS_DD = '.discover-type, .discover-tabs, .hist-type, .lst-who, .bdg-nav';
   const FADE_ROWS = '.media-row, .landscape-row, .dash-continue, .shelf-row, .tl-people, .tl-similar-row, .scroll-row, .heat-scroll, .season-tiles, .lst-added-row, .pp-pins, .tl-scroll, .bdg-almost-list, .pf-years';
   const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true" class="w-4 h-4 flex-none"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true" class="dd-opt-check"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -75,7 +75,7 @@
       opt.querySelector('.dd-opt-text').textContent = labelOf(item);
       opt.addEventListener('click', () => {
         const choose = () => { item.click(); setTimeout(refreshAll, 60); };
-        const navigates = item.tagName === 'A' && !item.hasAttribute('@click') && !item.getAttribute('href').startsWith('#');
+        const navigates = item.tagName === 'A' && (!item.hasAttribute('@click') || item.hasAttribute('data-phone-href')) && !item.getAttribute('href').startsWith('#');
         if (navigates && window.spoolSheets) window.spoolSheets.leave(choose);
         else { panel._uiClose(); choose(); }
       });
@@ -99,6 +99,10 @@
     const over = row.matches(ALWAYS_DD) ? row.getClientRects().length > 0 : row.clientWidth > 0 && row.scrollWidth > row.clientWidth + 2;
     if (!over) { unDropdown(row); return; }
     if (!btn || !btn.isConnected) {
+      // The row was swapped out for a new one (Badges' categories come back
+      // out of band with each category): its old dropdown goes with it.
+      const prev = row.previousElementSibling;
+      if (prev && prev.classList.contains('row-dd') && prev._row !== row) prev.remove();
       btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'row-dd';
@@ -108,6 +112,7 @@
       btn.addEventListener('click', () => openMenu(btn, row, itemsOf(row), titleOf(row)));
       row.insertAdjacentElement('beforebegin', btn);
       row._rowDd = btn;
+      btn._row = row;
     }
     const items = itemsOf(row);
     const cur = items.find(isActive);
@@ -240,12 +245,38 @@
       rowNow(el);  // observing also reports its size once: that does the fade
     });
   }
+  // ------------------------------------------------------------- phone addresses
+  // A link with data-phone-href goes there on phones (Stats' sections, 0.218.0),
+  // and a link to a Stats page opens one section there: Overview.
+  const STATS_PATH = /^\/(profile\/\d+\/)?stats\/$/;
+  function phoneLinks(root) {
+    (root.querySelectorAll ? [root, ...root.querySelectorAll('a[href]')] : []).forEach((a) => {
+      if (!a.matches || !a.matches('a[href]')) return;
+      if (a.hasAttribute('data-phone-href')) {
+        if (!a.dataset.deskHref) a.dataset.deskHref = a.getAttribute('href');
+        a.setAttribute('href', PHONE.matches ? a.dataset.phoneHref : a.dataset.deskHref);
+        return;
+      }
+      let url;
+      try { url = new URL(a.getAttribute('href'), location.href); } catch (e) { return; }
+      if (url.origin !== location.origin || !STATS_PATH.test(url.pathname)) return;
+      if (PHONE.matches && !url.searchParams.has('section')) {
+        a.dataset.deskHref = a.getAttribute('href');
+        url.searchParams.set('section', 'overview');
+        a.setAttribute('href', url.pathname + url.search);
+      } else if (!PHONE.matches && a.dataset.deskHref) {
+        a.setAttribute('href', a.dataset.deskHref);
+        delete a.dataset.deskHref;
+      }
+    });
+  }
+
   function refreshAll() { document.querySelectorAll(`${DD_ROWS}, ${MORE_ROWS}, ${FADE_ROWS}`).forEach(schedule); }
 
-  document.addEventListener('DOMContentLoaded', () => attach(document.body));
-  document.addEventListener('htmx:load', (e) => attach(e.target));
+  document.addEventListener('DOMContentLoaded', () => { attach(document.body); phoneLinks(document.body); });
+  document.addEventListener('htmx:load', (e) => { attach(e.target); phoneLinks(e.target); });
   document.addEventListener('htmx:afterSettle', () => setTimeout(refreshAll, 0));
   document.addEventListener('alpine:initialized', () => setTimeout(refreshAll, 0));
   window.addEventListener('load', refreshAll);
-  PHONE.addEventListener('change', refreshAll);
+  PHONE.addEventListener('change', () => { refreshAll(); phoneLinks(document.body); });
 })();

@@ -6448,7 +6448,8 @@ def toggle_list_featured(request, list_id):
     watchlist = get_object_or_404(WatchList, pk=list_id)
     watchlist.is_featured = not watchlist.is_featured
     watchlist.save(update_fields=["is_featured"])
-    return redirect("lists")
+    # The list's own menu (0.218.0) sends next= to come back to the list.
+    return _safe_next_redirect(request, request.POST, redirect("lists"))
 
 
 def _render_list_items(request, watchlist, profile):
@@ -6866,6 +6867,14 @@ def _stats_period_links(request, period, today):
     return links
 
 
+def _stats_section_links(request):
+    """Each Stats section's own address (?section=), keeping the page's other
+    choices (period, compare, genre toggles); relative, so a member's Stats
+    stays on that member."""
+    params = [(k, v) for k, v in request.GET.items() if k != "section"]
+    return {key: "?" + urlencode(params + [("section", key)]) for key in STATS_SECTIONS}
+
+
 def _stats_compare_context(request, profile, viewer, genre_type, genre_metric, period=stats_page.DEFAULT_PERIOD, own_sx=None):
     """The Compare section. The picker lists every other profile (greyed out and
     not pickable unless they share their activity); ?compare=<id> only takes
@@ -6974,8 +6983,18 @@ def stats(request, profile_id=None):
     return response
 
 
+# The Stats page's sections, in page order (stats_body.html). On phones only one
+# shows, picked from the dropdown, at its own address (?section=, 0.218.0).
+STATS_SECTIONS = ("overview", "when", "titles", "taste", "people", "household", "badges")
+
+
 def _stats(request, profile, is_own_stats):
     period = stats_page.parse_period(request.GET.get("period"))
+    # No ?section= is the whole page, as on computers; an unknown one is Overview.
+    section = request.GET.get("section")
+    if section is not None and section not in STATS_SECTIONS:
+        section = "overview"
+    shows = lambda *keys: section is None or section in keys
     today = timezone.localdate()
     genre_type = request.GET.get("genre_type")
     genre_type = genre_type if genre_type in GENRE_TYPES else "all"
@@ -6991,6 +7010,8 @@ def _stats(request, profile, is_own_stats):
         "period": period,
         "period_labels": stats_page.period_labels(period, today),
         "periods": _stats_period_links(request, period, today),
+        "section": section,
+        "section_links": _stats_section_links(request),
     }
     # Someone else's stats say their name where your own say "you"/"your"
     # (0.208.2): every heading, note, tooltip and screen reader text.
@@ -7016,20 +7037,34 @@ def _stats(request, profile, is_own_stats):
         # All time: streaks, shows completed, the Watch time tile's totals. The
         # period's own figures (type split, part of the day, release years and
         # the rest) come from stats_page.stats_extras in the template.
-        context.update(selectors.stats_overview(profile))
+        # One section (?section=): only what that section shows is worked out.
+        if shows("overview"):
+            context.update(selectors.stats_overview(profile))
+            context["watch_time_breakdown"] = selectors.watch_time_breakdown(profile)
+            context["daily_average"] = selectors.daily_average(profile)
+        if shows("when"):
+            context["daily_breakdown"] = selectors.daily_breakdown(profile)
 
-        context["watch_time_breakdown"] = selectors.watch_time_breakdown(profile)
-        context["daily_breakdown"] = selectors.daily_breakdown(profile)
-        context["daily_average"] = selectors.daily_average(profile)
-
+        # The level tile (Overview), the Badges section and the section list need this.
         context["badge_summary"] = badges.popup_context(profile if is_own_stats else Profile.objects.filter(user=request.user).first(), profile)
-        if context["badge_summary"].get("badges_shown"):
+        if context["badge_summary"].get("badges_shown") and shows("badges"):
             context["badge_latest"] = badges.latest_cards(profile)
         viewer = profile if is_own_stats else Profile.objects.filter(user=request.user).first()
         # The page's own figures once: the template's {% stats_extras %} and Compare both read them.
         context["stats_sx"] = stats_page.stats_extras(profile, period)
-        context.update(_stats_compare_context(request, profile, viewer, genre_type, genre_metric, period, context["stats_sx"]))
-        if is_own_stats:
+        if shows("household"):
+            context.update(_stats_compare_context(request, profile, viewer, genre_type, genre_metric, period, context["stats_sx"]))
+        else:
+            context["compare_available"] = bool(selectors.compare_others(profile))
+        # A section this profile doesn't have (no people yet, nobody to compare with,
+        # badges hidden) shows Overview instead.
+        if (
+            (section == "people" and not (context["stats_sx"] or {}).get("people"))
+            or (section == "household" and not context["compare_available"])
+            or (section == "badges" and not context["badge_summary"].get("badges_shown"))
+        ):
+            return redirect(request.path + _stats_section_links(request)["overview"])
+        if is_own_stats and shows("household"):
             other_profiles = Profile.objects.exclude(pk=profile.pk).order_by("display_name")
             compatibility = selectors.taste_compatibility_many(profile, other_profiles)
             context["taste_compatibility"] = sorted(

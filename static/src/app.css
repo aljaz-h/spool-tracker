@@ -16931,3 +16931,96 @@ html.sq-lock {
   .discover-more { display: flex; justify-content: center; margin-top: 2rem; }
   .discover-more:not(:has(button)) { display: none; }
 }
+
+/* =====================================================================
+   0.218.0, phones (phone-prompt.md version 3): History, Lists, Stats and the
+   rest, below 64rem (where the bottom bar shows). Computers keep their pages.
+   ===================================================================== */
+.hist-load { display: none; }
+.lst-phone { display: none; }
+@media (min-width: 64rem) {
+  .hist-toolbar .dd:has(.hist-year) { display: none; }
+}
+@media (max-width: 63.99rem) {
+  /* History: type, year and search in one row; the search field opens from
+     its button, on its own line. The heatmap's own year menu is the one in
+     this row. Days come in parts: Load more instead of page numbers. */
+  /* The toolbar above the heatmap, as in mockup 61 (history.html's .hist-stack). */
+  .hist-stack { display: flex; flex-direction: column; }
+  .hist-stack > * { order: 2; }
+  /* Only the type/year/search row goes up; Who, Filters and Select stay
+     under the heatmap, above the days. */
+  .hist-stack-rest, .hist-stack-rest > #history-page, .hist-stack-rest > #history-page > .hist-toolbar { display: contents; }
+  .hist-toolbar > .hist-toolbar-row { order: 1; margin-bottom: 1rem; }
+  .hist-toolbar > :not(.hist-toolbar-row) { order: 3; }
+  .hist-toolbar > div:not(.hist-toolbar-row) { margin-bottom: 1.25rem; }
+  .hist-stack-rest > #history-page > :not(.hist-toolbar), .hist-stack-rest > :not(#history-page) { order: 3; }
+  .hist-toolbar-row { width: 100%; }
+  .hist-toolbar .dd:has(.hist-year):not(:has(option + option)) { display: none; }
+  .hist-toolbar .rowdd-hidden, .lst-filters .rowdd-hidden { position: absolute !important; width: 1px !important; overflow: hidden !important; }
+  .hist-toolbar .row-dd { flex: 0 1 auto; min-width: 0; }
+  .hist-toolbar-row > .hist-find {
+    margin-left: auto; flex: none; width: 2.75rem; height: 2.75rem;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 999px; background: var(--color-base-300); color: var(--color-base-content);
+  }
+  .hist-toolbar.is-finding .hist-find { background: var(--color-base-content); color: var(--color-base-100); }
+  .hist-toolbar:not(.is-finding) .hist-search { display: none; }
+  .hist-toolbar .hist-search { order: 10; flex: 1 1 100%; }
+  .hist-heat .heat-head .dd:has(select[name="year"]) { display: none; }
+  .hist-pager:has(~ .hist-load) { display: none; }
+  .hist-load { display: flex; justify-content: center; margin-top: 1.5rem; }
+  .hist-load:not(:has(button)) { display: none; }
+
+  /* Lists: your Watchlist with its posters, then small rows (lists.html's
+     .lst-phone) instead of the grid of big cards. */
+  /* Activity: the 44px posters of an "added N titles" stack overlap more and
+     get a wider column, so they no longer cover the text next to them. */
+  .hh-stack .hh-art + .hh-art { margin-left: -2.375rem; }
+  .hh-stack:has(.hh-art + .hh-art) { width: 3.5rem; }
+  .hh-row:has(.hh-stack .hh-art + .hh-art) { grid-template-columns: 4.5rem 3.5rem minmax(0, 1fr) auto; }
+  @media (max-width: 639px) {
+    .hh-row:has(.hh-stack .hh-art + .hh-art) { grid-template-columns: 2.5rem 3.5rem minmax(0, 1fr); }
+  }
+
+  .lst-filters { justify-content: flex-start; gap: 0.5rem; }
+  .lst-filters > div:first-child { display: contents; }
+  .lst-filters .lst-tag { order: 2; }
+  .lst-grid { display: none; }
+  .lst-phone { display: flex; flex-direction: column; gap: 1rem; }
+  .lst-wl { display: block; padding: 1rem; border-radius: 1.5rem; background: var(--color-base-200); }
+  .lst-wl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
+  .lst-wl-name { font-size: 1.0625rem; font-weight: 600; }
+  .lst-wl-count, .lst-row-meta { font-size: 0.875rem; color: var(--color-ink-dim); }
+  .lst-wl-posters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
+  .lst-wl-posters .poster { border-radius: 0.75rem; }
+  .lst-wl-empty { grid-column: 1 / -1; font-size: 0.875rem; color: var(--color-ink-dim); }
+  .lst-rows { display: flex; flex-direction: column; padding: 0.5rem; border-radius: 1.5rem; background: var(--color-base-200); }
+  .lst-rows:not(:has(.lst-row:not([style*="display: none"]))) { display: none; }
+  .lst-row { display: flex; align-items: center; gap: 0.875rem; min-height: 4.5rem; padding: 0.5rem; border-radius: 1rem; }
+  .lst-row:active { background: var(--color-base-300); }
+  .lst-row-posters { display: flex; flex: none; width: 4.25rem; }
+  .lst-row-posters .poster { flex: none; width: 2.25rem; border-radius: 0.5rem; box-shadow: 0 0 0 2px var(--color-base-200); }
+  .lst-row-posters .poster + .poster { margin-left: -1.25rem; }
+  .lst-row-posters .poster:nth-child(1) { z-index: 3; }
+  .lst-row-posters .poster:nth-child(2) { z-index: 2; }
+  .lst-row-none { display: flex; align-items: center; justify-content: center; color: var(--color-ink-dim); }
+  .lst-row-text { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+  .lst-row-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lst-row-share { flex: none; display: inline-flex; color: var(--color-ink-dim); }
+
+  /* Badges: the level tile, Almost there, then the categories as one
+     dropdown that stays at the top (phone-rows.js puts it just before the
+     hidden row), then the badges two a row. */
+  .bdg-layout { display: flex; flex-direction: column; gap: 0; }
+  .bdg-side, .bdg-main { display: contents; }
+  .bdg-level { order: 1; margin-bottom: 1.25rem; }
+  .bdg-almost { order: 2; margin-bottom: 1.25rem; }
+  .bdg-side > .row-dd, .bdg-nav { order: 3; }
+  .bdg-panel { order: 4; }
+  .bdg-side > .row-dd {
+    position: sticky; top: calc(var(--topbar-h, 4rem) + 0.5rem); z-index: 5;
+    align-self: flex-start; margin-bottom: 1rem;
+    box-shadow: 0 0 0 0.5rem var(--color-base-100);
+  }
+}

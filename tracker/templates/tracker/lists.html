@@ -40,7 +40,7 @@
     {% if watchlists or all_tags %}
       <div class="lst-filters">
         <div class="flex flex-wrap items-center gap-2">
-          <div class="seg" role="group" aria-label="Whose lists">
+          <div class="seg lst-who" role="group" aria-label="Whose lists">
             <button type="button" class="seg-item" :class="who === 'all' && 'is-active'" :aria-pressed="(who === 'all').toString()" @click="who = 'all'">All</button>
             <button type="button" class="seg-item" :class="who === 'mine' && 'is-active'" :aria-pressed="(who === 'mine').toString()" @click="who = 'mine'">Mine</button>
             <button type="button" class="seg-item" :class="who === 'shared' && 'is-active'" :aria-pressed="(who === 'shared').toString()" @click="who = 'shared'">Shared</button>
@@ -74,6 +74,38 @@
             {% endif %}
           </div>
         {% endfor %}
+      </div>
+      {% comment %}
+        0.218.0, phones (phone-prompt.md version 3, mockup 61): your Watchlist
+        on top with its posters, then every other list as a small row (three
+        overlapping posters, name, number of titles, shared or private).
+        Hidden on computers (app.css), whose grid above is unchanged. The
+        posters are the grid's w185 ones, so the browser reuses them.
+      {% endcomment %}
+      <div class="lst-phone">
+        {% for wl in watchlists %}{% if wl.is_watchlist and wl.profile_id == profile.pk %}
+          <a href="{% url 'list_detail' wl.id %}" class="lst-wl" data-mine="1" data-shared="{{ wl.is_shared|yesno:'1,0' }}" x-show="shows($el)">
+            <span class="lst-wl-head"><span class="lst-wl-name">{{ wl.name }}</span><span class="lst-wl-count">{{ wl.items.all|length }} title{{ wl.items.all|length|pluralize }}</span></span>
+            <span class="lst-wl-posters">
+              {% for item in wl.items.all|slice:":4" %}<span class="poster {% if not item.title.poster_url %}{{ item.title.pk|gradient_class }}{% endif %}">{% if item.title.poster_url %}<img src="{{ item.title.poster_url|tmdb_size:"w185" }}" alt="">{% endif %}</span>{% empty %}<span class="lst-wl-empty">No titles yet</span>{% endfor %}
+            </span>
+          </a>
+        {% endif %}{% endfor %}
+        <div class="lst-rows">
+          {% for wl in watchlists %}{% if not wl.is_watchlist or wl.profile_id != profile.pk %}
+            <a href="{% url 'list_detail' wl.id %}" class="lst-row" data-lst-row="{{ wl.id }}" data-mine="{% if wl.profile_id == profile.pk %}1{% else %}0{% endif %}" data-shared="{{ wl.is_shared|yesno:'1,0' }}"
+               x-show="shows($el)" :style="'order:' + (ranks[sort] ? ranks[sort][$el.dataset.lstRow] : 0)">
+              <span class="lst-row-posters" aria-hidden="true">
+                {% for item in wl.items.all|slice:":3" %}<span class="poster {% if not item.title.poster_url %}{{ item.title.pk|gradient_class }}{% endif %}">{% if item.title.poster_url %}<img src="{{ item.title.poster_url|tmdb_size:"w185" }}" alt="" loading="lazy">{% endif %}</span>{% empty %}<span class="poster lst-row-none">{% icon "list-checks" "w-4 h-4" %}</span>{% endfor %}
+              </span>
+              <span class="lst-row-text">
+                <span class="lst-row-name">{{ wl.name }}</span>
+                <span class="lst-row-meta">{{ wl.items.all|length }} title{{ wl.items.all|length|pluralize }}{% if active_profile and wl.profile_id != active_profile.id %}, by {{ wl.profile.display_name }}{% endif %}</span>
+              </span>
+              <span class="lst-row-share" role="img" aria-label="{% if wl.is_shared %}Shared{% else %}Private{% endif %}">{% if wl.is_shared %}{% icon "users" "w-4 h-4" %}{% else %}{% icon "lock" "w-4 h-4" %}{% endif %}</span>
+            </a>
+          {% endif %}{% endfor %}
+        </div>
       </div>
       <p class="text-[13px] text-ink-dim mt-6" x-show="who !== 'all' && ![...$root.querySelectorAll('[data-lst]')].some(el => shows(el))" x-cloak>No lists here.</p>
       {% if only_empty_watchlist %}
