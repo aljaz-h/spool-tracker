@@ -77,6 +77,13 @@ PUBLISHABLE_KEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN"
 _PAGE_SIZE = 500
 
 
+def _base():
+    """api.nuvio.tv, or a fake Nuvio on a test stack (settings.NUVIO_API_URL)."""
+    from django.conf import settings
+
+    return (getattr(settings, "NUVIO_API_URL", "") or DEFAULT_URL).rstrip("/")
+
+
 def _public_headers():
     return {"apikey": PUBLISHABLE_KEY, "Content-Type": "application/json"}
 
@@ -116,7 +123,7 @@ def _post(url, read_only=False, **kwargs):
 
 def sign_in(email, password):
     resp = _post(
-        f"{DEFAULT_URL}/auth/v1/token",
+        f"{_base()}/auth/v1/token",
         params={"grant_type": "password"},
         headers=_public_headers(),
         json={"email": email, "password": password},
@@ -127,7 +134,7 @@ def sign_in(email, password):
 
 def refresh_access_token(refresh_token):
     resp = _post(
-        f"{DEFAULT_URL}/auth/v1/token",
+        f"{_base()}/auth/v1/token",
         params={"grant_type": "refresh_token"},
         headers=_public_headers(),
         json={"refresh_token": refresh_token},
@@ -136,11 +143,19 @@ def refresh_access_token(refresh_token):
     return resp.json()
 
 
+# The only writes Spool ever makes to Nuvio: adding. Nothing in Nuvio is
+# ever deleted or changed by Spool (SPL-56/57/58); a function that isn't a
+# read or one of these is refused before any request is made.
+WRITE_FUNCTIONS = frozenset({"sync_push_watched_items"})
+
+
 def _rpc(function_name, access_token, params=None):
-    # Every function Spool calls is a sync_pull_* read, so a timed-out one can
-    # be asked again.
+    if not function_name.startswith("sync_pull_") and function_name not in WRITE_FUNCTIONS:
+        raise ValueError(f"Spool does not call {function_name} on Nuvio")
+    # A sync_pull_* read that timed out can be asked again; a write is not
+    # retried after it reached Nuvio (it may have been applied).
     resp = _post(
-        f"{DEFAULT_URL}/rest/v1/rpc/{function_name}",
+        f"{_base()}/rest/v1/rpc/{function_name}",
         read_only=function_name.startswith("sync_pull_"),
         headers=_auth_headers(access_token),
         json=params or {},
@@ -183,6 +198,19 @@ def fetch_watched_items(access_token, profile_id, page_size=_PAGE_SIZE, max_page
             break
         page += 1
     return items
+
+
+def push_watched_items(access_token, profile_id, items, origin_client_id):
+    """Adds watched items to a Nuvio profile (sync_push_watched_items, as
+    Nuvio's own apps call it: p_profile_id, p_items, p_origin_client_id).
+    items: [{content_id, content_type "movie"|"series", title, season,
+    episode, watched_at (epoch ms)}]. Nuvio keeps one item per content_id
+    (and season/episode), so sending one that is there already adds
+    nothing - Spool only ever sends ones that are missing."""
+    return _rpc(
+        "sync_push_watched_items", access_token,
+        {"p_profile_id": profile_id, "p_items": items, "p_origin_client_id": origin_client_id},
+    )
 
 
 def fetch_watch_progress(access_token, profile_id, limit=200):
@@ -439,6 +467,15 @@ def upsert_history_items(profile, items, labels_out=None):
             profile=profile, title=title, episode=episode, watched_at=watched_at
         ).first()
         if existing is None:
+            # Nuvio keeps times to the millisecond: a watch Spool sent there
+            # (SPL-56) comes back up to a millisecond off. The same title and
+            # episode within a second is that same watch, not a new one.
+            existing = WatchEvent.objects.filter(
+                profile=profile, title=title, episode=episode,
+                watched_at__gt=watched_at - datetime.timedelta(seconds=1),
+                watched_at__lt=watched_at + datetime.timedelta(seconds=1),
+            ).first()
+        if existing is None:
             WatchEvent.objects.create(
                 profile=profile, title=title, episode=episode, watched_at=watched_at,
                 source=WatchEvent.Source.NUVIO,
@@ -447,7 +484,8 @@ def upsert_history_items(profile, items, labels_out=None):
             if labels_out is not None:
                 labels_out.append(title.name if episode is None else f"{title.name} S{episode.season}E{episode.episode}")
             touched_watch_keys.add((title.id, episode.id if episode else None))
-        elif not existing.source:
+        elif not existing.source and not existing.push_records.filter(provider="nuvio").exists():
+            # (A watch Spool itself sent to Nuvio keeps its own source.)
             # fetch_watched_items() re-pulls the whole Nuvio history every
             # sync (no incremental cursor), so this branch is how rows
             # logged before the source field existed - or ones a different

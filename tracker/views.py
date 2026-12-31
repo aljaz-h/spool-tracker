@@ -10898,6 +10898,34 @@ def _forget_push_confirmation(connection):
             connection.push_options_confirmed = []
 
 
+@login_required
+def nuvio_send_preview(request):
+    """"Send my history to Nuvio" (SPL-56): reads the Nuvio profile and
+    shows what is missing there - nothing is sent until the person presses
+    Send (the POST), and then only what is still missing."""
+    from . import nuvio_push
+
+    profile = Profile.objects.filter(user=request.user).first()
+    connection = get_object_or_404(NuvioConnection, profile=profile) if profile else None
+    if connection is None:
+        raise Http404
+    back = f"{reverse('settings')}?tab=connected_apps"
+    if request.method == "POST":
+        _dispatch_sync_task_safely(tasks.send_nuvio_history, [profile.id])
+        messages.success(request, "Sending to Nuvio started. Its result shows in Settings, Logs.")
+        return redirect(back)
+    try:
+        preview = nuvio_push.preview(connection)
+    except Exception:
+        logging.getLogger(__name__).warning("Nuvio send preview failed for profile %s", profile.id, exc_info=True)
+        messages.error(request, "Couldn't read your Nuvio profile right now. Try again in a minute, or sign in to Nuvio again.")
+        return redirect(back)
+    return render(
+        request, "tracker/nuvio_send.html",
+        {"preview": preview, "connection": connection, "back": back},
+    )
+
+
 PUSH_MODULES = {"wetrakr": wetrakr_push}
 PUSH_TASKS = {"wetrakr": tasks.push_wetrakr_history}
 

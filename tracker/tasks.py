@@ -279,16 +279,15 @@ def sync_nuvio_history(profile_id):
         return 0
 
     def fetch_and_upsert():
-        session = nuvio.refresh_access_token(connection.get_refresh_token())
-        # Supabase rotates the refresh token on every use (per scrob) -
-        # saved before touching anything else so a later failure in the
-        # fetch/upsert calls below doesn't strand the connection on a
-        # now-invalid refresh token.
-        connection.set_refresh_token(session["refresh_token"])
-        connection.save(update_fields=["encrypted_refresh_token"])
+        from . import nuvio_push
 
-        watched = nuvio.fetch_watched_items(session["access_token"], connection.nuvio_profile_id)
-        progress = nuvio.fetch_watch_progress(session["access_token"], connection.nuvio_profile_id)
+        # Supabase rotates the refresh token on every use (per scrob) -
+        # open_session saves the new one at once, under a row lock shared
+        # with the send (SPL-56), before anything else can fail.
+        access_token = nuvio_push.open_session(connection)
+
+        watched = nuvio.fetch_watched_items(access_token, connection.nuvio_profile_id)
+        progress = nuvio.fetch_watch_progress(access_token, connection.nuvio_profile_id)
         labels = []
         created = nuvio.upsert_history_items(connection.profile, watched, labels_out=labels)
         nuvio.upsert_progress_items(connection.profile, progress)
@@ -440,6 +439,22 @@ def _push_wetrakr(account):
     account.last_pushed_at = timezone.now()
     account.save(update_fields=["last_pushed_at"])
     logger.info("push_wetrakr: profile %s, %d watches sent", account.profile_id, sent)
+    return sent
+
+
+@shared_task
+def send_nuvio_history(profile_id):
+    """"Send my history to Nuvio" (SPL-56), after the person confirmed the
+    preview: sends the movies and episodes Nuvio is missing. Only ever
+    dispatched by that confirmation."""
+    from . import nuvio_push
+
+    try:
+        connection = NuvioConnection.objects.select_related("profile").get(profile_id=profile_id)
+    except NuvioConnection.DoesNotExist:
+        return 0
+    sent = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, lambda: nuvio_push.send(connection), direction="push")
+    logger.info("send_nuvio_history: profile %s, %d watches sent", profile_id, sent)
     return sent
 
 

@@ -1,0 +1,62 @@
+{% extends "tracker/base.html" %}
+{% block title %}Send to Nuvio | Spool{% endblock %}
+{% block content %}
+  {# context: preview (nuvio_push.Plan.preview()), connection, back. SPL-56: what "Send my history to Nuvio" would add, before anything is sent. Same look as push_preview.html. #}
+  <div class="max-w-xl mx-auto py-6">
+    <div class="sch-eyebrow">Nuvio{% if connection.nuvio_profile_name %}, {{ connection.nuvio_profile_name }}{% endif %}</div>
+    <h1 class="text-2xl font-semibold mt-1">Send my history to Nuvio</h1>
+    <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">
+      Nothing has been sent yet. Spool compared your history with your Nuvio profile; this is what Nuvio is missing.
+    </p>
+
+    <div class="surface p-5 mt-5" data-nuvio-preview>
+      {% if preview.to_send %}
+        <p class="text-[15px] font-semibold">{{ preview.to_send }} item{{ preview.to_send|pluralize }} {{ preview.to_send|pluralize:"is,are" }} missing in Nuvio</p>
+      {% endif %}
+      <div class="grid grid-cols-3 gap-3 text-center mt-3">
+        <div><div class="sch-big">{{ preview.movies }}</div><div class="text-[12px] text-ink-dim mt-1">movie{{ preview.movies|pluralize }}</div></div>
+        <div><div class="sch-big">{{ preview.episodes }}</div><div class="text-[12px] text-ink-dim mt-1">episode{{ preview.episodes|pluralize }}</div></div>
+        <div><div class="sch-big">{{ preview.shows }}</div><div class="text-[12px] text-ink-dim mt-1">show{{ preview.shows|pluralize }}</div></div>
+      </div>
+      {% if preview.samples %}
+        <div class="sch-eyebrow mt-5 mb-1.5">For example</div>
+        <ul class="text-[13px] text-ink-dim flex flex-col gap-0.5">
+          {% for name in preview.samples %}<li class="truncate">{{ name }}</li>{% endfor %}
+        </ul>
+      {% else %}
+        <p class="text-[13px] text-ink-dim mt-4">Nuvio already has everything Spool could send.</p>
+      {% endif %}
+    </div>
+
+    <div class="surface p-5 mt-4 text-[13px] text-ink-dim leading-relaxed flex flex-col gap-1.5">
+      <div class="font-semibold text-base-content text-[13.5px]">What stays safe</div>
+      <div>&bull; Only missing movies and episodes are sent, each with its real watch date.</div>
+      <div>&bull; Nothing in Nuvio is deleted or changed.</div>
+      <div>&bull; Watches that came from Nuvio are never sent back to it.</div>
+      <div>&bull; Sending again later adds nothing twice.</div>
+      {% if preview.already %}<div>&bull; Nuvio already has {{ preview.already }} of your movies and episodes.</div>{% endif %}
+      {% if preview.sent_before %}<div>&bull; {{ preview.sent_before }} {{ preview.sent_before|pluralize:"was,were" }} sent before.</div>{% endif %}
+      {% if preview.unfinished %}<div class="text-warning">&bull; {{ preview.unfinished }} show{{ preview.unfinished|pluralize }} you haven't finished may show up in Nuvio's Continue Watching.</div>{% endif %}
+    </div>
+
+    {% if preview.unmatched %}
+      <div class="surface p-5 mt-4 text-[13px] leading-relaxed">
+        <div class="font-semibold text-[13.5px]">Titles Nuvio can't identify</div>
+        <p class="text-ink-dim mt-1">These have no IMDb or TMDB id, so they are not sent. Open one and match it again to send it next time.</p>
+        <ul class="mt-2 flex flex-col gap-0.5">
+          {% for title_id, name in preview.unmatched %}<li class="truncate"><a class="link link-hover" href="{% url 'title_detail' title_id %}">{{ name }}</a></li>{% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    {% if preview.to_send %}
+      <form method="post" action="{% url 'nuvio_send_preview' %}" class="flex items-center gap-3 mt-5">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary btn-sm">Send {{ preview.to_send }} to Nuvio</button>
+        <a href="{{ back }}" class="text-[13px] text-ink-dim hover:text-base-content">Not now</a>
+      </form>
+    {% else %}
+      <div class="mt-5"><a href="{{ back }}" class="btn btn-sm btn-soft">Back to Connected apps</a></div>
+    {% endif %}
+  </div>
+{% endblock %}

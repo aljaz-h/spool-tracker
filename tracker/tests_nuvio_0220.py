@@ -1,0 +1,179 @@
+"""SPL-56/57/58 (0.220.0): sending to Nuvio, tested against a fake Nuvio
+(tracker/fake_nuvio.py) - never the real one."""
+from datetime import datetime, timedelta, timezone as dt_timezone
+from unittest import mock
+
+from django.contrib.auth.models import User
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from .fake_nuvio import FakeNuvio
+from .models import Episode, MediaType, NuvioConnection, Profile, PushRecord, SyncLog, Title, WatchEvent, WatchProgress
+
+
+def ms(moment):
+    return int(moment.timestamp() * 1000)
+
+
+class NuvioBase(TestCase):
+    def setUp(self):
+        self.fake = FakeNuvio(profiles=(1, 2))
+        self.user = User.objects.create_user("nuviosend", password="pw-for-tests-only")
+        self.profile = Profile.objects.create(user=self.user, display_name="Ana")
+        self.connection = NuvioConnection.objects.create(profile=self.profile, email="a@x.com", nuvio_profile_id=1)
+        self.connection.set_refresh_token(self.fake.issue_refresh_token())
+        self.connection.save()
+        self.movie = Title.objects.create(media_type=MediaType.MOVIE, name="Glass Harbour", year=2019,
+                                          external_ids={"tmdb": 550, "imdb": "tt0137523"})
+        self.show = Title.objects.create(media_type=MediaType.TV, name="Kestrel Point", year=2024,
+                                         external_ids={"tmdb": 1399})
+        self.loose = Title.objects.create(media_type=MediaType.MOVIE, name="Home Video", year=2001, external_ids={})
+        self.when = datetime(2026, 3, 1, 20, 15, 30, 123456, tzinfo=dt_timezone.utc)
+        self._ep = 0
+        self.client.force_login(self.user)
+
+    def episode(self, season=1, number=None):
+        self._ep += 1
+        return Episode.objects.create(title=self.show, season=season, episode=number or self._ep, runtime_minutes=40)
+
+    def watch(self, title, episode=None, when=None, **kw):
+        return WatchEvent.objects.create(profile=self.profile, title=title, episode=episode,
+                                         watched_at=when or self.when, **kw)
+
+
+class SendHistoryPreviewTests(NuvioBase):
+    def test_the_preview_counts_what_is_missing_and_sends_nothing(self):
+        self.watch(self.movie)
+        e1, e2 = self.episode(), self.episode()
+        self.watch(self.show, e1)
+        self.watch(self.show, e2)
+        self.watch(self.loose)
+        self.fake.add_watched(1, "tmdb:1399", "series", ms(self.when), season=1, episode=1)  # already there
+        with self.fake.patched():
+            resp = self.client.get(reverse("nuvio_send_preview"))
+        self.assertEqual(resp.status_code, 200)
+        preview = resp.context["preview"]
+        self.assertEqual((preview["movies"], preview["episodes"], preview["to_send"]), (1, 1, 2))
+        self.assertEqual(preview["already"], 1)
+        self.assertEqual(preview["unmatched"], [(self.loose.id, "Home Video")])
+        self.assertContains(resp, "2 items are missing in Nuvio")
+        self.assertContains(resp, "Home Video")
+        self.assertEqual(self.fake.writes("sync_push_watched_items"), [])
+        self.assertFalse(PushRecord.objects.exists())
+
+    def test_unfinished_shows_are_warned_about(self):
+        self.watch(self.show, self.episode())
+        with self.fake.patched():
+            resp = self.client.get(reverse("nuvio_send_preview"))
+        self.assertEqual(resp.context["preview"]["unfinished"], 1)
+        self.assertContains(resp, "Continue Watching")
+        WatchProgress.objects.create(profile=self.profile, title=self.show, status=WatchProgress.Status.COMPLETED)
+        with self.fake.patched():
+            resp = self.client.get(reverse("nuvio_send_preview"))
+        self.assertEqual(resp.context["preview"]["unfinished"], 0)
+
+    def test_the_settings_card_offers_it(self):
+        resp = self.client.get(reverse("settings") + "?tab=connected_apps")
+        self.assertContains(resp, "Send my history to Nuvio")
+        self.assertContains(resp, reverse("nuvio_send_preview"))
+
+    def test_a_nuvio_error_says_so_and_sends_nothing(self):
+        self.fake.fail_next["sync_pull_watched_items"] = 500
+        self.watch(self.movie)
+        with self.fake.patched():
+            resp = self.client.get(reverse("nuvio_send_preview"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps", fetch_redirect_response=False)
+        self.assertEqual(self.fake.writes("sync_push_watched_items"), [])
+
+
+@override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+class SendHistoryTests(NuvioBase):
+    def send(self):
+        from . import tasks
+
+        with self.fake.patched():
+            return tasks.send_nuvio_history(self.profile.id)
+
+    def test_sends_only_missing_items_with_their_real_dates(self):
+        e1 = self.episode()
+        earlier = self.when - timedelta(days=30)
+        self.watch(self.movie, when=earlier)
+        self.watch(self.movie)  # a rewatch: the latest date is sent, once
+        self.watch(self.show, e1)
+        self.assertEqual(self.send(), 2)
+        watched = self.fake.watched(1)
+        self.assertEqual(watched[("tt0137523", None, None)]["watched_at"], ms(self.when))
+        self.assertEqual(watched[("tt0137523", None, None)]["content_type"], "movie")
+        self.assertEqual(watched[("tmdb:1399", 1, 1)]["content_type"], "series")
+        push = self.fake.writes("sync_push_watched_items")[0]
+        self.assertEqual(push["p_profile_id"], 1)
+        self.assertTrue(push["p_origin_client_id"].startswith("spool-"))
+        self.assertEqual(SyncLog.objects.get(direction="push").status, SyncLog.Status.SUCCESS)
+
+    def test_sending_twice_adds_nothing_twice(self):
+        self.watch(self.movie)
+        self.watch(self.show, self.episode())
+        self.assertEqual(self.send(), 2)
+        self.assertEqual(self.send(), 0)
+        self.assertEqual(len(self.fake.writes("sync_push_watched_items")), 1)
+        self.assertEqual(len(self.fake.watched(1)), 2)
+
+    def test_never_deletes_or_changes_what_nuvio_has(self):
+        self.watch(self.movie)
+        older = ms(self.when - timedelta(days=400))
+        self.fake.add_watched(1, "tmdb:550", "movie", older)  # same film, its TMDB id
+        self.fake.add_watched(1, "tt9999999", "movie", older)  # only in Nuvio
+        self.assertEqual(self.send(), 0)
+        self.assertEqual(self.fake.watched(1)[("tmdb:550", None, None)]["watched_at"], older)
+        self.assertIn(("tt9999999", None, None), self.fake.watched(1))
+        self.assertEqual(self.fake.refused, [])
+        self.assertFalse(any("delete" in name for name, _p in self.fake.calls))
+
+    def test_watches_that_came_from_nuvio_are_never_sent_back(self):
+        self.watch(self.movie, source=WatchEvent.Source.NUVIO)  # removed in Nuvio since
+        self.assertEqual(self.send(), 0)
+        self.assertEqual(self.fake.watched(1), {})
+
+    def test_the_next_sync_makes_no_duplicates_in_spool(self):
+        from . import tasks
+
+        self.watch(self.movie)
+        self.watch(self.show, self.episode())
+        self.send()
+        # Title matching (a TMDB lookup) is covered by the Nuvio import tests;
+        # here the pulled ids resolve to the same titles.
+        same_title = lambda media_type, content_id, *a: self.movie if media_type == MediaType.MOVIE else self.show  # noqa: E731
+        with self.fake.patched(), mock.patch("tracker.integrations.nuvio._get_or_create_title", side_effect=same_title):
+            tasks.sync_nuvio_history(self.profile.id)
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 2)
+        self.assertFalse(WatchEvent.objects.filter(source=WatchEvent.Source.NUVIO).exists())  # still Spool's own
+
+    def test_a_failed_send_is_logged_and_sends_the_rest_next_time(self):
+        self.watch(self.movie)
+        self.fake.fail_next["sync_push_watched_items"] = 503
+        with self.assertRaises(Exception):
+            self.send()
+        self.assertEqual(SyncLog.objects.get(direction="push").status, SyncLog.Status.FAILED)
+        self.assertFalse(PushRecord.objects.exists())
+        self.assertEqual(self.send(), 1)
+
+    def test_the_refresh_token_is_kept_after_each_use(self):
+        self.watch(self.movie)
+        before = self.connection.get_refresh_token()
+        self.send()
+        self.connection.refresh_from_db()
+        self.assertNotEqual(self.connection.get_refresh_token(), before)
+        self.assertIn(self.connection.get_refresh_token(), self.fake.refresh_tokens)
+
+    def test_the_post_starts_the_send(self):
+        self.watch(self.movie)
+        with mock.patch("tracker.views._dispatch_sync_task_safely") as dispatch:
+            resp = self.client.post(reverse("nuvio_send_preview"))
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(dispatch.call_args.args[1], [self.profile.id])
+
+    def test_spool_refuses_to_call_any_other_nuvio_write(self):
+        from .integrations import nuvio
+
+        with self.assertRaises(ValueError):
+            nuvio._rpc("sync_delete_watched_items", "token", {})

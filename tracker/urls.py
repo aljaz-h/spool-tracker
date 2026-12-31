@@ -325,6 +325,7 @@ urlpatterns = [
     path("import/mal/callback/", views.oauth_callback, {"provider": "mal"}, name="mal_callback"),
     path("import/nuvio/connect/", views.nuvio_connect_submit, name="nuvio_connect_submit"),
     path("import/nuvio/select-profile/", views.nuvio_select_profile, name="nuvio_select_profile"),
+    path("settings/nuvio/send/", views.nuvio_send_preview, name="nuvio_send_preview"),
     path("settings/sync-schedule/<str:provider>/", views.save_sync_schedule, name="save_sync_schedule"),
     path("settings/sync-direction/<str:provider>/", views.save_sync_direction, name="save_sync_direction"),
     path("settings/sync-direction/<str:provider>/setup/", views.sync_direction_setup, name="sync_direction_setup"),

@@ -41,6 +41,17 @@
     </form>
   {% endif %}
 
+  {% if provider == "nuvio" %}
+    {# SPL-56: a one-time fill-in of what Nuvio is missing; the next page previews it, nothing is sent from here. #}
+    <div class="s-row">
+      <div class="s-row-text">
+        <div class="s-row-title">Send my history to Nuvio</div>
+        <p class="s-row-help">Adds the movies and episodes Nuvio is missing. You see what first; nothing in Nuvio is changed or deleted.</p>
+      </div>
+      <div class="s-row-control"><a href="{% url 'nuvio_send_preview' %}" class="s-btn">Review and send</a></div>
+    </div>
+  {% endif %}
+
   {% if provider|can_push and account|pushes %}
     {% push_status account as pstat %}
     <div class="s-row">

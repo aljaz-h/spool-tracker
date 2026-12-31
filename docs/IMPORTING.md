@@ -202,6 +202,20 @@ only watch history is reviewable so far; continue-watching progress
 stays routine-sync-only for now, so it starts appearing the day after a
 first reviewed import via the normal daily sync, not gated behind it.
 
+#### Sending your history to Nuvio
+
+Settings & Import → Nuvio → **Send my history to Nuvio** → *Review and
+send* opens a preview before anything is sent: how many movies and
+episodes Spool has that your Nuvio profile doesn't, how many are already
+there, and which titles can't be matched (no IMDb or TMDB id). Nothing is
+sent until you press the Send button on that page. Sending only adds
+watches, with their real watch dates; it never removes or changes
+anything already in Nuvio, never sends back a watch that came from Nuvio
+in the first place, and never sends the same watch twice (pressing it
+again sends only what is still missing). A send that fails shows up in
+Settings → Logs and can simply be run again. Note that Nuvio may show
+newly sent shows in its own Continue Watching row.
+
 **Caveat:** Nuvio's sync API (`api.nuvio.tv`) is undocumented and
 reverse-engineered — this integration (`tracker/integrations/nuvio.py`) is
 built from a third-party open-source reference implementation

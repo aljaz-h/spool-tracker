@@ -192,6 +192,10 @@ SESSION_SAVE_EVERY_REQUEST = True
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = env("TIME_ZONE", default="UTC")
+
+# Nuvio's server. Only a test stack sets this, to a fake Nuvio
+# (manage.py fake_nuvio); real servers always use api.nuvio.tv.
+NUVIO_API_URL = env("NUVIO_API_URL", default="")
 USE_I18N = True
 USE_TZ = True
 
