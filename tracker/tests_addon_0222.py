@@ -221,3 +221,33 @@ class LiveWatchingTests(AddonBase):
         self.sync()
         self.assertEqual(self.fake.refused, [])
         self.assertEqual(self.fake.writes("sync_push_watched_items"), [])
+
+
+class FakeNuvioCommandTests(TestCase):
+    """manage.py fake_nuvio (test stacks only): library-only rows use titles
+    nobody has played or tracked, so Get library has something to show."""
+
+    def test_library_rows_avoid_titles_with_history(self):
+        from django.core.management import call_command
+
+        user = User.objects.create_user("cmd", password="pw-for-tests-only")
+        profile = Profile.objects.create(user=user, display_name="Cmd")
+        titles = {}
+        for n in range(1, 5):
+            titles[f"m{n}"] = Title.objects.create(media_type=MediaType.MOVIE, name=f"Film {n}", year=2000 + n,
+                                                   external_ids={"imdb": f"tt000000{n}"})
+            titles[f"s{n}"] = Title.objects.create(media_type=MediaType.TV, name=f"Show {n}", year=2000 + n,
+                                                   external_ids={"tmdb": 100 + n})
+        WatchEvent.objects.create(profile=profile, title=titles["m1"], watched_at=timezone.now())
+        WatchEvent.objects.create(profile=profile, title=titles["m2"], watched_at=timezone.now())
+        WatchProgress.objects.create(profile=profile, title=titles["s1"], status=WatchProgress.Status.WATCHING)
+        seen = {}
+        with mock.patch("tracker.fake_nuvio.serve", side_effect=lambda fake, **kw: seen.setdefault("fake", fake)):
+            call_command("fake_nuvio", "--titles", "8", stdout=mock.MagicMock())
+        library = seen["fake"].library(1)
+        self.assertEqual(len(library), 4)
+        played = {"tt0000001", "tt0000002", "tmdb:101"}
+        self.assertFalse(played & {key[0] for key in library})
+        self.assertEqual(sorted(row["status"] for row in library.values()),
+                         ["hold", "plantowatch", "plantowatch", "watching"])
+        self.assertTrue(seen["fake"].watched(1))
