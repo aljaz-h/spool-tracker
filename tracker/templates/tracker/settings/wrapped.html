@@ -45,7 +45,11 @@
 
     <section class="s-card">
       <h3 class="s-section-title">Post to Discord</h3>
-      <p class="s-section-desc">Optional. Each new recap is also posted there as an image.</p>
+      <p class="s-section-desc">Optional. Each new recap is also posted there as an image. Nothing is posted until you turn this on.</p>
+      {% settings_row title="Post my recaps to Discord" help="To the webhook address below." %}
+        <span class="spool-spinner" aria-hidden="true"></span>
+        {% include "tracker/partials/s_toggle.html" with name="wrapped_discord_enabled" checked=profile.wrapped_discord_enabled label="Post my recaps to Discord" %}
+      {% endsettings_row %}
       <label class="s-label mt-4" for="wrapped-webhook">Webhook address</label>
       <input id="wrapped-webhook" type="url" name="wrapped_webhook_url" value="{{ profile.wrapped_webhook_url }}" placeholder="https://discord.com/api/webhooks/…" class="s-field">
     </section>

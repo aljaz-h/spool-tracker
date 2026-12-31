@@ -38639,6 +38639,7 @@ class WrappedTests(TestCase):
 
         mock_render.side_effect = self._fake_png
         self.profile.wrapped_webhook_url = "https://discord.com/api/webhooks/1/x"
+        self.profile.wrapped_discord_enabled = True  # 0.219.1: their own choice
         self.profile.save()
         report = service.generate(self.profile, "monthly", self.year, 3)
         self.assertTrue(report.delivered_discord)
@@ -38668,6 +38669,7 @@ class WrappedTests(TestCase):
 
         mock_render.side_effect = self._fake_png
         self.profile.wrapped_webhook_url = "https://discord.com/api/webhooks/1/x"
+        self.profile.wrapped_discord_enabled = True  # 0.219.1: their own choice
         self.profile.save()
         report = service.generate(self.profile, "monthly", self.year, 3)
         self.assertEqual(report.status, "success")
@@ -38723,6 +38725,7 @@ class WrappedTests(TestCase):
         )
         self.assertEqual(resp.status_code, 204)
         self.profile.refresh_from_db()
+        self.assertFalse(self.profile.wrapped_discord_enabled)  # a saved webhook alone posts nothing
         self.assertTrue(self.profile.wrapped_yearly)
         self.assertFalse(self.profile.wrapped_monthly)
         self.assertNotIn("first_last", self.profile.wrapped_hidden_stats)

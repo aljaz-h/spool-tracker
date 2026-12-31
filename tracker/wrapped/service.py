@@ -585,7 +585,8 @@ def generate(profile, kind, year, month=None, deliver=True, fmt=render.DEFAULT_F
 
 def _deliver(profile, report, path, kind, year, month):
     errors = []
-    if profile.wrapped_webhook_url:
+    # Only someone who turned "Post my recaps to Discord" on (0.219.1).
+    if profile.wrapped_discord_enabled and profile.wrapped_webhook_url:
         try:
             _post_to_discord(profile.wrapped_webhook_url, path, profile, report.period_label)
             report.delivered_discord = True
