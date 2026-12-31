@@ -12,6 +12,22 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.219.2] - 2026-12-31
+
+**What was wrong in 0.219.1:** its fix decided who had agreed to Discord
+partly by how long ago 0.219.0 had been installed, and on a server already
+on 0.219.0 it turned recaps back on for people who had just turned them
+off. A server that installed 0.219.0 and 0.219.1 within half an hour could
+still post to Discord for people who had never agreed.
+
+### Fixed
+- Who agreed to Discord is now read before anything changes, never
+  guessed. Updating from 0.218.0 or earlier: Discord stays on only where
+  recaps were on and a webhook was saved.
+- Already on 0.219.0 or 0.219.1: "Post my recaps to Discord" is off for
+  everybody until each person turns it on in Settings, Wrapped, and
+  recaps stay exactly as each person left them.
+
 ## [0.219.1] - 2026-12-31
 
 **What was wrong in 0.219.0:** turning recaps on for everybody also turned
