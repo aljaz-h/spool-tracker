@@ -12,6 +12,22 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.219.1] - 2026-12-31
+
+**What was wrong in 0.219.0:** turning recaps on for everybody also turned
+them on for people who had recaps off but a Discord webhook saved. Their
+recaps would have been posted to Discord from January 1, although they had
+never agreed to that. Please update from 0.219.0 to 0.219.1 before
+January 1, 09:00.
+
+### Fixed
+- Recaps being on now means the Wrapped page, the bell and push only.
+  Posting to Discord has its own switch in Settings, Wrapped ("Post my
+  recaps to Discord"), off until you turn it on. It starts on only where
+  you had agreed before: recaps on with a webhook saved, or, on a server
+  already on 0.219.0, a recap that was really posted to Discord before
+  that update. Saving a webhook alone posts nothing.
+
 ## [0.219.0] - 2026-12-31
 
 Wrapped, part 1 of 2: the numbers, one page for Month, Year and All time,

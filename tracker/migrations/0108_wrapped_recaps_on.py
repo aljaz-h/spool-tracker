@@ -1,13 +1,11 @@
-# 0.219.0 (wrapped-prompt.md Part 5): recaps on for everybody - the default
-# for new profiles, and once for the existing ones. The off switch stays in
-# Settings > Wrapped. Changes no data besides the switch; reversing it leaves
-# the switches as they are now.
+# 0.219.0 (wrapped-prompt.md Part 5): recaps on by default for new profiles.
+# 0.219.1: turning them on for the existing profiles moved to 0109, which
+# first notes who had agreed to Discord - as first released, this migration
+# turned recaps on for everybody, which also started Discord posts for
+# profiles that had a webhook saved but recaps off (0109 repairs that on a
+# server that already ran it). Changes no data now.
 
 from django.db import migrations, models
-
-
-def turn_on(apps, schema_editor):
-    apps.get_model("tracker", "Profile").objects.filter(wrapped_recaps_enabled=False).update(wrapped_recaps_enabled=True)
 
 
 class Migration(migrations.Migration):
@@ -19,5 +17,4 @@ class Migration(migrations.Migration):
             name="wrapped_recaps_enabled",
             field=models.BooleanField(default=True),
         ),
-        migrations.RunPython(turn_on, migrations.RunPython.noop),
     ]

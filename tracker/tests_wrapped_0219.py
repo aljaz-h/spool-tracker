@@ -457,16 +457,70 @@ class WrappedReadyTests(Base):
         fresh = Profile.objects.create(user=User.objects.create_user("n219", password="pw-for-tests-only"), display_name="New")
         self.assertTrue(fresh.wrapped_recaps_enabled)
 
-    def test_the_migration_turns_recaps_on_once_for_existing_profiles(self):
+    def _migrate_0109(self, applied_0108):
+        """Runs 0109's data step as if 0108 had been applied at that time."""
         import importlib
 
-        mig = importlib.import_module("tracker.migrations.0108_wrapped_recaps_on")
-        Profile.objects.filter(pk=self.profile.pk).update(wrapped_recaps_enabled=False)
         from django.apps import apps
+        from django.db import connection
+        from django.db.migrations.recorder import MigrationRecorder
 
-        mig.turn_on(apps, None)
-        self.profile.refresh_from_db()
-        self.assertTrue(self.profile.wrapped_recaps_enabled)
+        MigrationRecorder.Migration.objects.filter(app="tracker", name="0108_wrapped_recaps_on").update(applied=applied_0108)
+        mig = importlib.import_module("tracker.migrations.0109_wrapped_discord_switch")
+        mig.note_consent_then_turn_on(apps, type("Editor", (), {"connection": connection})())
+
+    def _profile(self, name, recaps, webhook):
+        user = User.objects.create_user(name, password="pw-for-tests-only")
+        return Profile.objects.create(
+            user=user, display_name=name, wrapped_recaps_enabled=recaps,
+            wrapped_webhook_url="https://discord.com/api/webhooks/1/test-only" if webhook else "",
+        )
+
+    def test_updating_now_turns_recaps_on_but_discord_only_where_recaps_were_on(self):
+        off_hook = self._profile("offhook", False, True)
+        on_hook = self._profile("onhook", True, True)
+        off_plain = self._profile("offplain", False, False)
+        self._migrate_0109(timezone.now())  # 0108 ran a moment ago, in this same update
+        for p in (off_hook, on_hook, off_plain):
+            p.refresh_from_db()
+            self.assertTrue(p.wrapped_recaps_enabled, p.display_name)  # page, bell and push for everybody
+        self.assertFalse(off_hook.wrapped_discord_enabled)  # had recaps off: nothing to Discord
+        self.assertTrue(on_hook.wrapped_discord_enabled)
+        self.assertFalse(off_plain.wrapped_discord_enabled)
+
+    def test_a_server_already_on_0_219_0_keeps_discord_only_where_recaps_were_posted_there(self):
+        from tracker.models import WrappedReport
+
+        installed = timezone.now() - timedelta(hours=3)
+        # 0.219.0's 0108 turned recaps on for everybody, so the old switch is gone.
+        posted = self._profile("posted", True, True)
+        was_off = self._profile("wasoff", True, True)
+        made_since = self._profile("madesince", True, True)
+        old = WrappedReport.objects.create(profile=posted, kind="monthly", period_label="Nov 2026",
+                                           since=date(2026, 11, 1), until=date(2026, 12, 1), delivered_discord=True)
+        WrappedReport.objects.filter(pk=old.pk).update(created_at=installed - timedelta(days=30))
+        WrappedReport.objects.create(profile=made_since, kind="monthly", period_label="Nov 2026",
+                                     since=date(2026, 11, 1), until=date(2026, 12, 1), delivered_discord=True)
+        self._migrate_0109(installed)
+        for p in (posted, was_off, made_since):
+            p.refresh_from_db()
+        self.assertTrue(posted.wrapped_discord_enabled)  # posted to Discord before 0.219.0: they had agreed
+        self.assertFalse(was_off.wrapped_discord_enabled)  # nothing shows they agreed
+        self.assertFalse(made_since.wrapped_discord_enabled)  # only posts from after 0.219.0 don't count
+
+    @__import__("unittest").mock.patch("tracker.wrapped.service._post_to_discord")
+    def test_recaps_never_go_to_discord_until_the_switch_is_on(self, post):
+        from tracker.wrapped import service
+
+        self.profile.wrapped_webhook_url = "https://discord.com/api/webhooks/1/test-only"
+        self.profile.save()
+        self.run_at(datetime(2027, 1, 1, 9, 5, tzinfo=ZoneInfo("Europe/Ljubljana")))
+        post.assert_not_called()
+        self.assertEqual(len(self.notes()), 1)  # the bell still has it
+        self.profile.wrapped_discord_enabled = True
+        self.profile.save()
+        service.generate(self.profile, "monthly", 2026, 12)
+        post.assert_called_once()
 
     def test_nothing_before_nine_on_the_first_then_one_notification_for_the_year(self):
         lj = ZoneInfo("Europe/Ljubljana")

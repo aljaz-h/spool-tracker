@@ -295,7 +295,10 @@ class Profile(models.Model):
     # above, which stays "share my watch history with an external app over
     # the Reports API" and is never turned on by this feature.
     # 0.219.0: on for everybody (the default, and once for existing profiles).
+    # That means the page, the bell and push only: Discord needs its own
+    # switch, wrapped_discord_enabled, which only the person turns on.
     wrapped_recaps_enabled = models.BooleanField(default=True)
+    wrapped_discord_enabled = models.BooleanField(default=False)
     wrapped_monthly = models.BooleanField(default=True)
     wrapped_yearly = models.BooleanField(default=True)
     wrapped_year_in_review = models.BooleanField(default=False)

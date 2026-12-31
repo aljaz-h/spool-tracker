@@ -9307,10 +9307,13 @@ def save_appearance(request):
         # blank clears it, anything else is ignored and the old value stays.
         if not webhook or wrapped_service.is_discord_webhook(webhook):
             profile.wrapped_webhook_url = webhook
+        # Posting to Discord is the person's own choice, never implied by
+        # recaps being on or a webhook being saved.
+        profile.wrapped_discord_enabled = bool(request.POST.get("wrapped_discord_enabled"))
         update_fields.extend(
             [
                 "wrapped_recaps_enabled", "wrapped_monthly", "wrapped_yearly", "wrapped_year_in_review",
-                "wrapped_hidden_stats", "wrapped_webhook_url",
+                "wrapped_hidden_stats", "wrapped_webhook_url", "wrapped_discord_enabled",
             ]
         )
     if "wrapped_sharing_submitted" in request.POST:
