@@ -11314,6 +11314,31 @@ def wetrakr_removed_option(request):
 
 @login_required
 @require_POST
+def wetrakr_live_option(request):
+    """Turns "Show what I'm playing on WeTrakr" (SPL-67) on or off. Only while
+    the card sends to WeTrakr; off drops anything still waiting to go."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    account = ExternalAccount.objects.filter(profile=profile, provider=ExternalAccount.Provider.WETRAKR).first()
+    if account is None:
+        raise Http404
+    on = request.POST.get("on") == "1"
+    if on and not sync_direction.allows_push(account):
+        messages.error(request, "Set WeTrakr to Send from Spool or Both ways to show what you're playing there.")
+        return redirect(f"{reverse('settings')}?tab=connected_apps")
+    account.wetrakr_live = on
+    account.wetrakr_live_state = {}
+    account.save(update_fields=["wetrakr_live", "wetrakr_live_state"])
+    if on:
+        messages.success(request, "WeTrakr now shows what you play through the Nuvio add-on or the scrobble link.")
+    else:
+        messages.success(request, "WeTrakr no longer shows what you're playing.")
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
+@login_required
+@require_POST
 def wetrakr_removed_decide(request):
     """Remove here too / Keep in Spool, for one watch (event=<id>) or for
     every one asked about (all=1)."""

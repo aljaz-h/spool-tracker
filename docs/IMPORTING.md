@@ -253,6 +253,26 @@ watching** in the send options, each its own direction.
 - Spool reads WeTrakr's playing list only when it changed there, and sends
   every moved position in one request per sync, however often you paused.
 
+**Playing now on WeTrakr.** **Show what I'm playing on WeTrakr** on the
+WeTrakr card (off by default, since others may see it there, and only while
+the card sends to WeTrakr) passes play, pause and stop on to WeTrakr as they
+happen. Spool only knows them from the Nuvio add-on and the scrobble link; an
+event those ignore sends nothing.
+
+- One viewing is one watch on both sides. Spool counts a watch at 90% and
+  tells WeTrakr to do the same (WeTrakr's own default is 80%). A finished
+  stop that WeTrakr logged counts as sent, so the history send skips it, and
+  the play WeTrakr logged at its own clock is taken for Spool's watch (within
+  6 hours) when it comes back.
+- WeTrakr asks for events, not a steady stream: a seek or a repeated start
+  sends nothing, a pause goes out only after it has lasted two minutes (a
+  short pause sends nothing), and a stop always goes out, in order.
+- Start and pause stop 100 requests before Spool's own daily pause point, so
+  stops and the sync still go out. A stop the daily limit refuses leaves the
+  watch for the normal history send.
+- If a player closes without a stop, WeTrakr ends that session by its own
+  clock and may count it as watched. That play then comes into Spool once.
+
 **Watches removed on WeTrakr.** Spool never removes a watch by itself, since
 it may be your backup. On the WeTrakr card, **Ask about watches removed on
 WeTrakr** (off by default) makes a removal on WeTrakr a question instead: the

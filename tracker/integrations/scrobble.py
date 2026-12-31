@@ -105,7 +105,7 @@ def record_scrobble(profile, action, media_type, tmdb_id, season, episode_number
     if action == "stop" and progress >= STOP_WATCHED_THRESHOLD:
         from tracker import completion, recommendations, rewatches
 
-        WatchEvent.objects.create(
+        watch = WatchEvent.objects.create(
             profile=profile, title=title, episode=ep, watched_at=timezone.now(), source=WatchEvent.Source.WEBHOOK
         )
         rewatches.recompute_is_rewatch(profile, title, ep)
@@ -116,6 +116,7 @@ def record_scrobble(profile, action, media_type, tmdb_id, season, episode_number
         completion.sync_watchlist_removal(profile, title)
         recommendations.mark_title_watched(profile, title)
         WatchProgress.objects.filter(profile=profile, title=title).delete()
+        _tell_wetrakr(profile, action, title, ep, progress, watch)
         return {"watch_event_created": True, "title_id": title.id}
 
     WatchProgress.objects.update_or_create(
@@ -127,4 +128,18 @@ def record_scrobble(profile, action, media_type, tmdb_id, season, episode_number
             "last_activity_at": timezone.now(),
         },
     )
+    _tell_wetrakr(profile, action, title, ep, progress)
     return {"watch_event_created": False, "title_id": title.id}
+
+
+def _tell_wetrakr(profile, action, title, episode, progress, watch=None):
+    """SPL-67: passed on to WeTrakr when the person switched that on (see
+    tracker/wetrakr_live.py); never fails the scrobble itself."""
+    from tracker import wetrakr_live
+
+    try:
+        wetrakr_live.note(profile, action, title, episode, progress, watch)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception("scrobble: passing it on to WeTrakr failed")

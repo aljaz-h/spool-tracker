@@ -210,6 +210,22 @@
         <div class="s-row-control"><a href="{% url 'push_preview' provider %}" class="s-btn">See which</a></div>
       </div>
     {% endif %}
+    {% if provider == "wetrakr" %}
+      {# SPL-67: off by default - other people may see what you play there. #}
+      <div class="s-row">
+        <div class="s-row-text">
+          <div class="s-row-title">Show what I'm playing on WeTrakr</div>
+          <p class="s-row-help">{% if account.wetrakr_live %}On. Play, pause and stop from the Nuvio add-on or Spool's scrobble link go to WeTrakr as they happen, where others may see them.{% else %}Off. When on, play, pause and stop from the Nuvio add-on or Spool's scrobble link go to WeTrakr as they happen. Others may see what you're watching there.{% endif %} If a player closes without stopping, WeTrakr may count the title as watched by its own clock.</p>
+        </div>
+        <div class="s-row-control">
+          <form method="post" action="{% url 'wetrakr_live_option' %}">
+            {% csrf_token %}
+            <input type="hidden" name="on" value="{% if account.wetrakr_live %}0{% else %}1{% endif %}">
+            <button type="submit" class="s-btn">{% if account.wetrakr_live %}Turn off{% else %}Turn on{% endif %}</button>
+          </form>
+        </div>
+      </div>
+    {% endif %}
   {% endif %}
 </div>
 

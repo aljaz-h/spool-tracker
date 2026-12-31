@@ -1534,6 +1534,11 @@ class ExternalAccount(models.Model):
     wetrakr_pull_result = models.JSONField(default=dict, blank=True)
     # SPL-68: ask what to do when a watch is removed on WeTrakr. Off by default.
     wetrakr_ask_removed = models.BooleanField(default=False)
+    # SPL-67: pass play, pause and stop on to WeTrakr as they happen (others
+    # may see it there). Off by default. The state is the small queue of
+    # player events waiting to go out and what WeTrakr was last told.
+    wetrakr_live = models.BooleanField(default=False)
+    wetrakr_live_state = models.JSONField(default=dict, blank=True)
     # TMDB only - every /account/{account_id}/favorite|watchlist/* call
     # needs this numeric id, and TMDB gives no way to look it up except
     # GET /account?session_id=... (see tmdb_account.get_account_id) -

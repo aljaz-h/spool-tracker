@@ -357,6 +357,22 @@ def post_tracking(access_token, client_id, body, on_request=None, on_response=No
     return resp.json()
 
 
+def post_scrobble(access_token, client_id, action, body, min_progress=None, on_request=None, on_response=None):
+    """POST /scrobble/{start,pause,stop} (SPL-67) - one player event as it
+    happens. min_progress: the percent at which WeTrakr counts the title as
+    watched (its default is 80); sent on start and stop. Returns (HTTP
+    status, answer): a stop answers 201 when it logged the play, 200 when it
+    was kept paused. A title WeTrakr can't place answers 404 (raised)."""
+    params = {"min_progress": int(min_progress)} if min_progress else None
+    resp = _request("POST", f"/scrobble/{action}", access_token, client_id, on_request=on_request,
+                    on_response=on_response, json=body, params=params)
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    return resp.status_code, data
+
+
 def post_ratings(access_token, client_id, body, on_request=None, on_response=None):
     """POST /sync/ratings - rate movies, shows (and, nested in a show by
     number, its seasons and episodes), many at once. Ratings are 0 to 10; rating
@@ -776,6 +792,25 @@ def _extract_play(item):
 
 
 _SAME_PLAY = datetime.timedelta(seconds=1)
+# SPL-67: a watch Spool passed on live (a finished scrobble). WeTrakr logs
+# that play at its own clock, so it comes back a little away from Spool's
+# watch: within SAME_SCROBBLE it is the same one (as nuvio.ADDON_SAME_WATCH).
+SCROBBLED_DETAIL = "sent live (scrobble)"
+SAME_SCROBBLE = datetime.timedelta(hours=6)
+
+
+def _scrobbled_watch(profile, title, episode, watched_at):
+    """The watch Spool passed on live that this play of WeTrakr's is, or None.
+    Only watches Spool scrobbled itself: every other play keeps the exact
+    match above."""
+    from tracker.models import PushRecord, WatchEvent
+
+    near = WatchEvent.objects.filter(
+        profile=profile, title=title, episode=episode, wetrakr_play_id="",
+        watched_at__gt=watched_at - SAME_SCROBBLE, watched_at__lt=watched_at + SAME_SCROBBLE,
+        id__in=PushRecord.objects.filter(provider="wetrakr", detail=SCROBBLED_DETAIL).values("watch_event_id"),
+    )
+    return min(near, key=lambda e: abs(e.watched_at - watched_at), default=None)
 
 
 def upsert_history_items(profile, items, labels_out=None):
@@ -826,6 +861,8 @@ def upsert_history_items(profile, items, labels_out=None):
             watched_at__gt=watched_at - _SAME_PLAY, watched_at__lt=watched_at + _SAME_PLAY,
         )
         existing = min(nearby, key=lambda e: abs(e.watched_at - watched_at), default=None)
+        if existing is None and play_id:
+            existing = _scrobbled_watch(profile, title, episode, watched_at)
         if existing is None:
             WatchEvent.objects.create(
                 profile=profile, title=title, episode=episode, watched_at=watched_at,

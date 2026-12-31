@@ -11,6 +11,7 @@ from celery import shared_task
 from celery.utils.log import get_task_logger
 from django.conf import settings as django_settings
 from django.core.management import call_command
+from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
@@ -669,6 +670,129 @@ def _sync_wetrakr_progress(account):
         account.wetrakr_sync_state = {**(account.wetrakr_sync_state or {}), "progress": {"stamps": current}}
         account.save(update_fields=["wetrakr_sync_state"])
     return moved
+
+
+def _wetrakr_live_budget_ok(account):
+    """Start and pause stop a little before the daily limit Spool keeps for
+    itself (wetrakr_live.LIVE_RESERVE), so stops and the sync still go out."""
+    from . import wetrakr_live
+
+    _roll_wetrakr_account_quota(account)
+    if not _wetrakr_account_budget_ok(account):
+        return False
+    if account.wetrakr_plan in ("vip", "patron"):
+        return True
+    return account.wetrakr_quota_count < django_settings.WETRAKR_FREE_QUOTA_PAUSE_AT - wetrakr_live.LIVE_RESERVE
+
+
+def _wetrakr_live_lease(account_pk, take):
+    """take=True: holds the live queue for one flush (False if another flush
+    holds it). take=False: lets it go - only when nothing is ready to send,
+    checked in the same step, so an event queued meanwhile is never left."""
+    from . import wetrakr_live
+
+    with transaction.atomic():
+        account = ExternalAccount.objects.select_for_update().get(pk=account_pk)
+        state = dict(account.wetrakr_live_state or {})
+        now = timezone.now().timestamp()
+        if take:
+            if state.get("lease", 0) > now:
+                return False
+            state["lease"] = now + wetrakr_live.LEASE
+        else:
+            step, _event = wetrakr_live.next_step(state.get("queue") or [], state.get("sent"), now)
+            if step in ("send", "skip"):
+                return False  # more to do: keep it
+            state.pop("lease", None)
+        ExternalAccount.objects.filter(pk=account_pk).update(wetrakr_live_state=state)
+        return True
+
+
+def _wetrakr_live_pop(account_pk):
+    """(step, event): takes the queue's next event off under the lock."""
+    from . import wetrakr_live
+
+    with transaction.atomic():
+        account = ExternalAccount.objects.select_for_update().get(pk=account_pk)
+        state = dict(account.wetrakr_live_state or {})
+        queue = list(state.get("queue") or [])
+        step, event = wetrakr_live.next_step(queue, state.get("sent"), timezone.now().timestamp())
+        if step in ("send", "skip"):
+            state["queue"] = queue[1:]
+            ExternalAccount.objects.filter(pk=account_pk).update(wetrakr_live_state=state)
+        return step, event
+
+
+def _wetrakr_live_sent(account_pk, event):
+    from . import wetrakr_live
+
+    with transaction.atomic():
+        account = ExternalAccount.objects.select_for_update().get(pk=account_pk)
+        state = wetrakr_live.after_send(dict(account.wetrakr_live_state or {}), event)
+        ExternalAccount.objects.filter(pk=account_pk).update(wetrakr_live_state=state)
+
+
+@shared_task
+def wetrakr_live_flush(profile_id):
+    """SPL-67: passes the queued player events on to WeTrakr, one after
+    another and in order (tracker/wetrakr_live.py). Returns how many went."""
+    from . import wetrakr_live
+
+    account = ExternalAccount.objects.select_related("profile").filter(
+        profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR,
+    ).first()
+    if account is None or not _wetrakr_live_lease(account.pk, take=True):
+        return 0
+    sent = 0
+    try:
+        for _round in range(wetrakr_live.QUEUE_MAX * 2):
+            account.refresh_from_db()
+            if not account.wetrakr_live or not sync_direction.allows_push(account):
+                # Switched off meanwhile: what is queued is dropped.
+                ExternalAccount.objects.filter(pk=account.pk).update(wetrakr_live_state={})
+                return sent
+            step, event = _wetrakr_live_pop(account.pk)
+            if step in ("wait", "done"):
+                if _wetrakr_live_lease(account.pk, take=False):
+                    return sent
+                continue
+            if step == "skip":
+                continue
+            title = Title.objects.filter(pk=event["title_id"]).first()
+            body = wetrakr_live.body_for(event, title) if title else None
+            if body is None:
+                continue
+            if event["action"] != "stop" and not _wetrakr_live_budget_ok(account):
+                account.save(update_fields=["wetrakr_quota_date", "wetrakr_quota_count"])
+                continue
+            client_id, client_secret = instance_config.get_wetrakr_credentials()
+            min_progress = wetrakr_live.MIN_PROGRESS if event["action"] in ("start", "stop") else None
+            try:
+                status, answer = _wetrakr_call(
+                    account, client_id, client_secret, wetrakr.post_scrobble, event["action"], body, min_progress,
+                )
+            except wetrakr.WeTrakrQuotaError:
+                # A stop that can't go out leaves its watch unsent: the
+                # history send takes it later. Nothing else is retried.
+                continue
+            except requests.RequestException as exc:
+                logger.info("wetrakr live: %s not passed on (%s)", event["action"], type(exc).__name__)
+                continue
+            _wetrakr_live_sent(account.pk, event)
+            sent += 1
+            finished = event["action"] == "stop" and (status == 201 or (answer or {}).get("action") == "scrobble")
+            if finished and event.get("event_id"):
+                wetrakr_live.mark_scrobbled(account.profile, event["event_id"])
+            elif not finished and event["action"] in ("pause", "stop"):
+                wetrakr_live.remember_position(account.profile, event)
+    finally:
+        with transaction.atomic():
+            locked = ExternalAccount.objects.select_for_update().filter(pk=account.pk).first()
+            if locked is not None and (locked.wetrakr_live_state or {}).get("lease"):
+                state = dict(locked.wetrakr_live_state)
+                state.pop("lease", None)
+                ExternalAccount.objects.filter(pk=account.pk).update(wetrakr_live_state=state)
+    return sent
 
 
 def _save_pull_state(account, pull_state):
