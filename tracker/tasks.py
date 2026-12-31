@@ -570,6 +570,10 @@ def wetrakr_pull_apply(profile_id):
     data = {k: v for k, v in (preview.get("data") or {}).items() if k in confirmed_options or k == "episode_ratings"}
     # "applying" is set by the Confirm view so the page polls until this ends.
     if preview.get("status") not in ("ready", "applying") or not confirmed_options:
+        if preview.get("status") == "applying":
+            # Nothing it can add: never leave the page waiting.
+            account.wetrakr_pull_preview = {**preview, "status": "error"}
+            account.save(update_fields=["wetrakr_pull_preview"])
         return 0
 
     def run():
@@ -602,6 +606,8 @@ def wetrakr_pull_apply(profile_id):
 # dedupes). The first mark after the update starts further back, to cover a
 # clock difference between this server and WeTrakr.
 _WETRAKR_JOURNAL_OVERLAP = timedelta(seconds=5)
+# wetrakr_sync_state keys the history sync doesn't own.
+_WETRAKR_STATE_KEPT = ("quota_low_on", "pull")
 _WETRAKR_FIRST_MARK_OVERLAP = timedelta(minutes=10)
 _WETRAKR_JOURNAL_MAX_PAGES = 100
 # Plays/entries remembered so the journal's overlap never re-applies them.
@@ -770,8 +776,12 @@ def _pull_wetrakr(account, profile_id):
         return 0
     account.last_synced_at = sync_start
     account.refresh_from_db(fields=["wetrakr_sync_state"])
-    quota_low_on = (account.wetrakr_sync_state or {}).get("quota_low_on")
-    account.wetrakr_sync_state = {**new_state, **({"quota_low_on": quota_low_on} if quota_low_on else {})}
+    fresh = account.wetrakr_sync_state or {}
+    # Keys other parts write while this sync runs (the daily-limit note, Get
+    # from WeTrakr's mark) are kept as they are now, not as they were at start.
+    kept = {key: fresh[key] for key in _WETRAKR_STATE_KEPT if key in fresh}
+    new_state = {key: value for key, value in new_state.items() if key not in _WETRAKR_STATE_KEPT}
+    account.wetrakr_sync_state = {**new_state, **kept}
     account.save(update_fields=["last_synced_at", "wetrakr_sync_state"])
     logger.info("sync_wetrakr_history: profile %s, %d new watch events", profile_id, created)
     return created

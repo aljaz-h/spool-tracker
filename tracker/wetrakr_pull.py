@@ -149,7 +149,8 @@ def fetch(get, options, since=None):
             permissions = remote.get("permissions") or {}
             if permissions and not permissions.get("is_owner", True):
                 continue
-            entry = {"remote_id": remote.get("id"), "name": (remote.get("name") or "")[:100], "locked": False, "items": []}
+            entry = {"remote_id": remote.get("id"), "name": (remote.get("name") or "")[:100], "locked": False, "items": [],
+                     "private": remote.get("privacy") == "private"}
             try:
                 for obj in _pages(get, f"/sync/lists/{remote.get('id')}/items"):
                     kind = obj.get("type")
@@ -216,6 +217,16 @@ def _ledger(profile, kind, key, value):
     )
 
 
+def _was_here(profile, kind, key, value=None):
+    """True when this already came in from WeTrakr (or was sent there) with
+    this value: if Spool doesn't have it now, it was removed in Spool, and is
+    not brought back."""
+    rows = PushedItem.objects.filter(profile=profile, provider=PROVIDER, kind=kind, key=key, status=PushRecord.Status.SENT)
+    if value is not None:
+        rows = rows.filter(value=str(value)[:60])
+    return rows.exists()
+
+
 # --- classify (read-only) and apply ---------------------------------------------
 
 
@@ -231,11 +242,16 @@ def _rating_state(profile, entry, match):
             return "not_found", None
         if SeasonRating.objects.filter(profile=profile, title=title, season=entry["season"]).exists():
             return "already", title
+        if _was_here(profile, PushedItem.Kind.RATING, f"season:{title.id}:{entry['season']}", rating):
+            return "removed", title
         return "new", title
     events = WatchEvent.objects.filter(profile=profile, title=title)
     if events.filter(user_rating__isnull=False).exists():
         return "already", title
     if events.exists():
+        kind = "movie" if title.media_type == MediaType.MOVIE else "show"
+        if _was_here(profile, PushedItem.Kind.RATING, f"{kind}:{title.id}", rating):
+            return "removed", title
         return "new", title
     return "not_watched", title
 
@@ -248,6 +264,8 @@ def _watchlist_state(profile, entry, match):
         return "watched", title
     if WatchListItem.objects.filter(watchlist__profile=profile, watchlist__is_watchlist=True, title=title).exists():
         return "already", title
+    if _was_here(profile, PushedItem.Kind.WATCHLIST, f"title:{title.id}"):
+        return "removed", title
     return "new", title
 
 
@@ -263,15 +281,18 @@ def _spool_list_for(profile, remote_id, name):
         found = WatchList.objects.filter(profile=profile, pk=list_id, is_watchlist=False).first() if list_id.isdigit() else None
         if found is not None:
             return found
-    return WatchList.objects.filter(profile=profile, name=name, is_watchlist=False).order_by("id").first()
+    # Never a list shared with the household: that would show this to others.
+    return WatchList.objects.filter(profile=profile, name=name, is_watchlist=False, is_shared=False).order_by("id").first()
 
 
-def _list_item_state(entry, match, spool_list):
+def _list_item_state(profile, entry, match, spool_list):
     title = match.existing_title
     if title is None:
         return ("new", None) if match.tmdb_id else ("not_found", None)
     if spool_list is not None and WatchListItem.objects.filter(watchlist=spool_list, title=title).exists():
         return "already", title
+    if spool_list is not None and _was_here(profile, PushedItem.Kind.LIST_ITEM, f"{spool_list.id}:{title.id}"):
+        return "removed", title
     return "new", title
 
 
@@ -281,7 +302,7 @@ def classify(profile, data):
     matcher = _Matcher()
     preview = {}
     if "ratings" in data:
-        counts = {"new": 0, "already": 0, "not_watched": 0, "zero": 0, "not_found": 0}
+        counts = {"new": 0, "already": 0, "removed": 0, "not_watched": 0, "zero": 0, "not_found": 0}
         not_found, not_watched, samples = [], [], []
         for entry in data["ratings"]:
             state, _title = _rating_state(profile, entry, matcher.find(entry))
@@ -296,7 +317,7 @@ def classify(profile, data):
                               "not_found_titles": not_found[:NOT_FOUND_SHOWN],
                               "not_watched_titles": not_watched[:NOT_FOUND_SHOWN]}
     if "watchlist" in data:
-        counts = {"new": 0, "already": 0, "watched": 0, "not_found": 0}
+        counts = {"new": 0, "already": 0, "removed": 0, "watched": 0, "not_found": 0}
         not_found, samples = [], []
         for entry in data["watchlist"]:
             state, _title = _watchlist_state(profile, entry, matcher.find(entry))
@@ -310,10 +331,10 @@ def classify(profile, data):
         rows, not_found = [], []
         for remote in data["lists"]:
             spool_list = _spool_list_for(profile, remote["remote_id"], remote["name"])
-            row = {"name": remote["name"], "locked": remote["locked"], "new": 0, "already": 0, "not_found": 0,
+            row = {"name": remote["name"], "locked": remote["locked"], "new": 0, "already": 0, "removed": 0, "not_found": 0,
                    "into": spool_list.name if spool_list else ""}
             for entry in remote["items"]:
-                state, _title = _list_item_state(entry, matcher.find(entry), spool_list)
+                state, _title = _list_item_state(profile, entry, matcher.find(entry), spool_list)
                 row[state] += 1
                 if state == "not_found":
                     not_found.append(f"{_label(entry)} ({remote['name']})")
@@ -385,7 +406,7 @@ def apply(profile, data, labels_out=None):
             continue
         spool_list = _spool_list_for(profile, remote["remote_id"], remote["name"])
         for entry in remote["items"]:
-            state, title = _list_item_state(entry, matcher.find(entry), spool_list)
+            state, title = _list_item_state(profile, entry, matcher.find(entry), spool_list)
             if state == "not_found":
                 not_found.append(f"{_label(entry)} ({remote['name']})")
             if state != "new":
@@ -393,7 +414,10 @@ def apply(profile, data, labels_out=None):
             if spool_list is None:
                 spool_list = WatchList.objects.create(profile=profile, name=remote["name"] or "WeTrakr list")
                 added["lists_made"] += 1
-            _ledger(profile, PushedItem.Kind.LIST, f"list:{spool_list.id}", remote["remote_id"])
+            if remote.get("private"):
+                # Only a private WeTrakr list becomes where Spool sends this
+                # list's items (Both ways); a public one is never written to.
+                _ledger(profile, PushedItem.Kind.LIST, f"list:{spool_list.id}", remote["remote_id"])
             title = title or matcher.create(entry)
             _item, created = WatchListItem.objects.get_or_create(
                 watchlist=spool_list, title=title, defaults={"position": spool_list.items.count()},

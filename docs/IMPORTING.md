@@ -195,7 +195,10 @@ found listed. Nothing is added until you press **Bring these in**. The rules:
 
 - Only adds. A title you already rated in Spool keeps its score, and so does
   a season rating or a list item. Removing something on WeTrakr removes
-  nothing here, and running it again adds nothing twice.
+  nothing here, and running it again adds nothing twice. Something you
+  removed in Spool after it came in (or after Spool sent it) stays removed:
+  the preview counts it as "removed in Spool (left out)". A new score given
+  on WeTrakr later does come in.
 - Spool keeps a rating on a watch, so a WeTrakr rating goes onto your latest
   watch of that title that has no rating. A title you haven't watched in
   Spool isn't given a made-up watch: it is listed as "not watched in Spool"
@@ -204,8 +207,10 @@ found listed. Nothing is added until you press **Bring these in**. The rules:
   are only counted, because Spool rates shows and seasons.
 - Titles you have already watched are left off the Watchlist.
 - A list goes into the Spool list Spool itself sent to WeTrakr, if any.
-  Otherwise it goes into your list with the same name, or a new private
-  list. A list that WeTrakr locked because the account is over the free
+  Otherwise it goes into your list with the same name (never one shared
+  with your household), or a new private list. Only a private WeTrakr list
+  is linked for *Both ways*: Spool never adds items to a public WeTrakr list
+  it brought in. A list that WeTrakr locked because the account is over the free
   plan's list limit can't be read; the preview names it.
 - With *Both ways*, nothing loops: what came from WeTrakr is marked as
   already sent, so the daily send never sends it back.

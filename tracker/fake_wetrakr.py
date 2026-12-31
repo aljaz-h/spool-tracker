@@ -195,10 +195,10 @@ class FakeWeTrakr:
         self._touch(user, "movies" if kind == "movie" else "shows", "last_tracking_planning_at", now)
         return obj
 
-    def add_list(self, user="tester", name="A List", items=(), locked=False):
+    def add_list(self, user="tester", name="A List", items=(), locked=False, privacy="private"):
         """items: [(kind, title_id, title, tmdb)]."""
         now = self.clock()
-        entry = {"id": self._new_id(), "name": name, "locked": locked, "changed_at": now,
+        entry = {"id": self._new_id(), "name": name, "locked": locked, "privacy": privacy, "changed_at": now,
                  "items": [self._media(kind, tid, title, tmdb) for kind, tid, title, tmdb in items]}
         self.lists.setdefault(user, []).append(entry)
         self._touch(user, "lists", "last_updated_at", now)
@@ -249,7 +249,7 @@ class FakeWeTrakr:
     def _lists(self, user, query, body):
         from_date = _seconds(query.get("from_date"))
         rows = [e for e in self.lists.get(user, []) if from_date is None or e["changed_at"] > from_date]
-        return 200, [{"id": e["id"], "name": e["name"], "privacy": "private", "locked": e["locked"],
+        return 200, [{"id": e["id"], "name": e["name"], "privacy": e.get("privacy", "private"), "locked": e["locked"],
                       "total_items": len(e["items"]), "items_count": len(e["items"]),
                       "permissions": {"is_owner": True, "is_collaborator": False}} for e in rows]
 

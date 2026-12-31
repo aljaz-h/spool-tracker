@@ -11251,8 +11251,17 @@ def _wetrakr_pull_connection(request):
     return profile, account, None
 
 
+# A check or an add still running after this long stopped somewhere (the
+# worker restarted, the task never ran): the page stops waiting for it.
+_WETRAKR_PULL_STALE = timedelta(minutes=10)
+
+
 def _wetrakr_pull_context(account):
     preview = account.wetrakr_pull_preview or {}
+    if preview.get("status") in ("checking", "applying"):
+        started = parse_datetime(preview.get("started") or "")
+        if started is None or timezone.now() - started > _WETRAKR_PULL_STALE:
+            preview = {**preview, "status": "error"}
     wanted = wetrakr_pull.wanted(account)
     confirmed = set(account.wetrakr_pull_confirmed or [])
     ready = preview.get("status") == "ready" and preview.get("options") == wanted
@@ -11311,7 +11320,9 @@ def wetrakr_pull_check(request):
     if not wetrakr_pull.wanted(account):
         messages.error(request, "Switch on at least one thing to get first.")
         return redirect("wetrakr_pull")
-    account.wetrakr_pull_preview = {"status": "checking", "options": wetrakr_pull.wanted(account)}
+    account.wetrakr_pull_preview = {
+        "status": "checking", "options": wetrakr_pull.wanted(account), "started": timezone.now().isoformat(),
+    }
     account.save(update_fields=["wetrakr_pull_preview"])
     _dispatch_sync_task_safely(tasks.wetrakr_pull_check, [profile.id])
     return redirect("wetrakr_pull")
@@ -11331,7 +11342,9 @@ def wetrakr_pull_confirm(request):
         return redirect("wetrakr_pull")
     account.wetrakr_pull_confirmed = context["wanted"]
     # The page polls while this is "applying", so a second click can't happen.
-    account.wetrakr_pull_preview = {**(account.wetrakr_pull_preview or {}), "status": "applying"}
+    account.wetrakr_pull_preview = {
+        **(account.wetrakr_pull_preview or {}), "status": "applying", "started": timezone.now().isoformat(),
+    }
     account.save(update_fields=["wetrakr_pull_confirmed", "wetrakr_pull_preview"])
     _dispatch_sync_task_safely(tasks.wetrakr_pull_apply, [profile.id])
     if account.wetrakr_pull_keep:

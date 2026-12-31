@@ -12,7 +12,7 @@
       {% if preview.ratings %}
         <div>
           <div class="font-semibold text-base-content">Ratings</div>
-          <div class="text-ink-dim">{{ preview.ratings.new }} new, {{ preview.ratings.already }} already rated in Spool (kept as they are){% if preview.ratings.not_watched %}, {{ preview.ratings.not_watched }} not watched in Spool{% endif %}{% if preview.ratings.not_found %}, {{ preview.ratings.not_found }} not found{% endif %}.</div>
+          <div class="text-ink-dim">{{ preview.ratings.new }} new, {{ preview.ratings.already }} already rated in Spool (kept as they are){% if preview.ratings.removed %}, {{ preview.ratings.removed }} removed in Spool (left out){% endif %}{% if preview.ratings.not_watched %}, {{ preview.ratings.not_watched }} not watched in Spool{% endif %}{% if preview.ratings.not_found %}, {{ preview.ratings.not_found }} not found{% endif %}.</div>
           {% if preview.ratings.samples %}<ul class="mt-1 text-ink-dim">{% for line in preview.ratings.samples %}<li class="truncate">{{ line }}</li>{% endfor %}</ul>{% endif %}
           {% if preview.ratings.zero %}<div class="text-ink-dim mt-1">{{ preview.ratings.zero }} rating{{ preview.ratings.zero|pluralize }} of 0 stay{{ preview.ratings.zero|pluralize:"s," }} on WeTrakr: Spool's scale starts at 1.</div>{% endif %}
           {% if preview.ratings.episodes %}<div class="text-ink-dim mt-1">{{ preview.ratings.episodes }} episode rating{{ preview.ratings.episodes|pluralize }} stay{{ preview.ratings.episodes|pluralize:"s," }} on WeTrakr: Spool rates shows and seasons, not single episodes.</div>{% endif %}
@@ -26,7 +26,7 @@
       {% if preview.watchlist %}
         <div>
           <div class="font-semibold text-base-content">Watchlist</div>
-          <div class="text-ink-dim">{{ preview.watchlist.new }} new, {{ preview.watchlist.already }} already on your Watchlist{% if preview.watchlist.watched %}, {{ preview.watchlist.watched }} already watched (left out){% endif %}{% if preview.watchlist.not_found %}, {{ preview.watchlist.not_found }} not found{% endif %}.</div>
+          <div class="text-ink-dim">{{ preview.watchlist.new }} new, {{ preview.watchlist.already }} already on your Watchlist{% if preview.watchlist.removed %}, {{ preview.watchlist.removed }} removed in Spool (left out){% endif %}{% if preview.watchlist.watched %}, {{ preview.watchlist.watched }} already watched (left out){% endif %}{% if preview.watchlist.not_found %}, {{ preview.watchlist.not_found }} not found{% endif %}.</div>
           {% if preview.watchlist.samples %}<ul class="mt-1 text-ink-dim">{% for line in preview.watchlist.samples %}<li class="truncate">{{ line }}</li>{% endfor %}</ul>{% endif %}
         </div>
       {% endif %}
@@ -36,7 +36,7 @@
           {% for row in preview.lists.lists %}
             <div class="text-ink-dim">
               {% if row.locked %}{{ row.name }}: locked on WeTrakr (over the free plan's list limit), so it can't be read.
-              {% else %}{{ row.name }}: {{ row.new }} new, {{ row.already }} already there{% if row.not_found %}, {{ row.not_found }} not found{% endif %}{% if row.into %} (into your list "{{ row.into }}"){% elif row.new %} (a new private list){% endif %}.{% endif %}
+              {% else %}{{ row.name }}: {{ row.new }} new, {{ row.already }} already there{% if row.removed %}, {{ row.removed }} removed in Spool (left out){% endif %}{% if row.not_found %}, {{ row.not_found }} not found{% endif %}{% if row.into %} (into your list "{{ row.into }}"){% elif row.new %} (a new private list){% endif %}.{% endif %}
             </div>
           {% empty %}
             <div class="text-ink-dim">No lists on WeTrakr.</div>

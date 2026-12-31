@@ -328,3 +328,93 @@ class KeepInSyncTests(PullBase):
             preview = self.check()
         self.assertEqual(preview["status"], "paused")
         self.assertContains(self.client.get(reverse("wetrakr_pull")), "daily request limit")
+
+
+class NothingComesBackTests(KeepInSyncTests):
+    """What was removed in Spool after it came in stays removed; a public or
+    shared list is never where the other side's items go."""
+
+    def test_a_list_item_removed_in_spool_stays_removed_when_the_list_changes_on_wetrakr(self):
+        remote = self.fake.add_list(name="Favourites", items=[("movie", 1, "Arrival", 329865)])
+        self.choose("lists", mode="keep")
+        self.check()
+        self.confirm()
+        WatchListItem.objects.filter(title=self.arrival).delete()  # removed in Spool
+        self.later(600)
+        self.fake.add_list_item("tester", remote["id"], "show", 2, "Dark", 70523)
+        self.later(60)
+        self.sync()
+        names = sorted(WatchListItem.objects.values_list("title__name", flat=True))
+        self.assertEqual(names, ["Dark"])
+
+    def test_check_again_leaves_out_a_rating_and_a_watchlist_title_removed_in_spool(self):
+        self.watch(self.arrival)
+        self.fake.add_rating(kind="movie", title_id=1, title="Arrival", tmdb=329865, rating=8)
+        self.fake.add_planning(kind="movie", title_id=3, title="Heat", tmdb=949)
+        self.choose("ratings", "watchlist")
+        self.check()
+        self.confirm()
+        WatchEvent.objects.filter(title=self.arrival).update(user_rating=None)
+        WatchListItem.objects.all().delete()
+        preview = self.check()["preview"]
+        self.assertEqual((preview["ratings"]["new"], preview["ratings"]["removed"]), (0, 1))
+        self.assertEqual((preview["watchlist"]["new"], preview["watchlist"]["removed"]), (0, 1))
+        self.assertContains(self.client.get(reverse("wetrakr_pull")), "removed in Spool (left out)")
+
+    def test_a_new_score_on_wetrakr_for_a_removed_rating_comes_in(self):
+        self.watch(self.arrival)
+        rating = self.fake.add_rating(kind="movie", title_id=1, title="Arrival", tmdb=329865, rating=8)
+        self.choose("ratings")
+        self.check()
+        self.confirm()
+        WatchEvent.objects.filter(title=self.arrival).update(user_rating=None)
+        self.fake.ratings["tester"] = [r for r in self.fake.ratings["tester"] if r["obj"] is not rating]
+        self.fake.add_rating(kind="movie", title_id=1, title="Arrival", tmdb=329865, rating=6)
+        self.assertEqual(self.check()["preview"]["ratings"]["new"], 1)
+
+    def test_a_public_wetrakr_list_never_becomes_where_spool_sends(self):
+        self.fake.add_list(name="Shared picks", items=[("movie", 1, "Arrival", 329865)], privacy="public")
+        self.choose("lists")
+        self.check()
+        self.confirm()
+        self.assertEqual(WatchListItem.objects.count(), 1)
+        self.assertFalse(PushedItem.objects.filter(kind=PushedItem.Kind.LIST).exists())
+
+    def test_a_shared_spool_list_with_the_same_name_is_not_used(self):
+        shared = WatchList.objects.create(profile=self.profile, name="Favourites", is_shared=True)
+        self.fake.add_list(name="Favourites", items=[("movie", 1, "Arrival", 329865)])
+        self.choose("lists")
+        self.check()
+        self.confirm()
+        self.assertEqual(shared.items.count(), 0)
+        made = WatchList.objects.get(profile=self.profile, name="Favourites", is_shared=False)
+        self.assertEqual(made.items.count(), 1)
+
+    def test_a_check_or_add_that_never_finished_stops_the_waiting(self):
+        self.choose("watchlist")
+        self.account.refresh_from_db()
+        self.account.wetrakr_pull_preview = {"status": "applying", "options": ["watchlist"],
+                                             "started": (timezone.now() - timezone.timedelta(minutes=11)).isoformat()}
+        self.account.save()
+        page = self.client.get(reverse("wetrakr_pull")).content.decode()
+        self.assertNotIn('hx-trigger="every 2s"', page)
+        self.assertIn("could not be read just now", page)
+        self.account.wetrakr_pull_preview = {**self.account.wetrakr_pull_preview, "started": timezone.now().isoformat()}
+        self.account.save()
+        self.assertIn('hx-trigger="every 2s"', self.client.get(reverse("wetrakr_pull")).content.decode())
+
+    def test_the_get_mark_survives_a_history_sync_that_was_already_running(self):
+        self.sync()  # the first (old) history read
+        real = tasks.wetrakr.upsert_history_items
+
+        def written_meanwhile(profile, items, **kwargs):
+            # Get from WeTrakr saves its mark while the history sync runs.
+            tasks._save_pull_state(ExternalAccount.objects.get(pk=self.account.pk), {"since": "meanwhile"})
+            return real(profile, items, **kwargs)
+
+        self.later(600)
+        with mock.patch.object(tasks.wetrakr, "upsert_history_items", side_effect=written_meanwhile):
+            self.sync()
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.wetrakr_sync_state.get("pull"), {"since": "meanwhile"})
+        self.assertTrue(self.account.wetrakr_sync_state.get("journal_mark"))
