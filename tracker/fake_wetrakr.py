@@ -239,13 +239,14 @@ class FakeWeTrakr:
         comes back in errored."""
         self.tracking_posts.append((user, body))
         now = self.clock()
-        added, existing, not_found, errored = {}, {}, [], []
+        added, existing, not_found, errored, plays = {}, {}, [], [], []
         for item in body.get("movies") or []:
             if item.get("status") == "watched":
                 ids = item.get("ids") or {}
-                self.add_movie_play(user, movie_id=item.get("id"), title=f"Movie {item.get('id') or ids.get('tmdb')}",
-                                    tmdb=ids.get("tmdb"), watched_at=item.get("tracked_at"))
+                play_id = self.add_movie_play(user, movie_id=item.get("id"), title=f"Movie {item.get('id') or ids.get('tmdb')}",
+                                              tmdb=ids.get("tmdb"), watched_at=item.get("tracked_at"))
                 added["movies"] = added.get("movies", 0) + 1
+                plays.append({"type": "movie", "play_id": play_id, "watched_at": item.get("tracked_at") or _iso(now)})
         for item in body.get("shows") or []:
             status = item.get("status")
             if status == "watched" and item.get("seasons"):
@@ -257,10 +258,12 @@ class FakeWeTrakr:
                 media = self.known_shows[show_id]
                 for season in item["seasons"]:
                     for episode in season.get("episodes") or []:
-                        self.add_episode_play(user, show_id=show_id, show_title=media["title"],
-                                              tmdb=media["ids"].get("tmdb"), season=season["number"],
-                                              number=episode["number"], watched_at=episode.get("tracked_at"))
+                        play_id = self.add_episode_play(user, show_id=show_id, show_title=media["title"],
+                                                        tmdb=media["ids"].get("tmdb"), season=season["number"],
+                                                        number=episode["number"], watched_at=episode.get("tracked_at"))
                         added["episodes"] = added.get("episodes", 0) + 1
+                        plays.append({"type": "episode", "play_id": play_id,
+                                      "watched_at": episode.get("tracked_at") or _iso(now)})
                 continue
             if status not in ("watching", "hold", "paused", "dropped", "planning") or item.get("seasons"):
                 errored.append({**item, "message": "not handled by the fake"})
@@ -274,6 +277,8 @@ class FakeWeTrakr:
                 added[key] = added.get(key, 0) + 1
             else:
                 existing[key] = existing.get(key, 0) + 1
+        if plays:
+            added["plays"] = plays
         answer = {"added": added, "existing": existing, "notFound": {"shows": not_found}}
         if errored:
             answer["errored"] = {"shows": errored}
@@ -382,7 +387,9 @@ class FakeWeTrakr:
             if play["play_id"] == play_id:
                 self.plays[user].remove(play)
                 target = "movies" if play["kind"] == "movie" else "episodes"
+                # WeTrakr's docs: a deleted play moves both stamps.
                 self._touch(user, target, "last_tracking_removed_at", now)
+                self._touch(user, target, "last_tracking_watched_at", now)
                 self._log(user, play, "removed", now)
                 return True
         return False

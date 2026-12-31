@@ -1,0 +1,42 @@
+{% extends "tracker/base.html" %}
+{% block title %}Removed on WeTrakr | Spool{% endblock %}
+{% block content %}
+  {# SPL-68. context: rows [(question, WatchEvent)] from wetrakr_removed.pending(), account. Nothing is removed without a click. #}
+  <div class="max-w-xl mx-auto py-6">
+    <div class="sch-eyebrow">WeTrakr</div>
+    <h1 class="text-2xl font-semibold mt-1">Removed on WeTrakr</h1>
+    {% if rows %}
+      <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">
+        {{ rows|length }} watch{{ rows|length|pluralize:"es" }} {{ rows|length|pluralize:"was,were" }} removed on WeTrakr. Spool keeps {{ rows|length|pluralize:"it,them" }} until you choose: Spool may be your backup.
+      </p>
+      <div class="surface p-5 mt-5 flex flex-col gap-4">
+        {% for question, event in rows %}
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div class="text-[13.5px] min-w-0">
+              <a href="{% url 'title_detail' event.title_id %}" class="font-semibold hover:underline break-words">{{ event.title.name }}{% if event.episode_id %} S{{ event.episode.season }}E{{ event.episode.episode }}{% endif %}</a>
+              <div class="text-ink-dim text-[12.5px]">{% if event.time_unknown %}Date not known{% else %}Watched {{ event.watched_at|date:"j M Y" }}{% endif %}</div>
+            </div>
+            <form method="post" action="{% url 'wetrakr_removed_decide' %}" class="flex gap-2 shrink-0">
+              {% csrf_token %}
+              <input type="hidden" name="event" value="{{ event.id }}">
+              <button type="submit" name="action" value="remove" class="btn btn-soft btn-sm">Remove here too</button>
+              <button type="submit" name="action" value="keep" class="btn btn-soft btn-sm">Keep in Spool</button>
+            </form>
+          </div>
+        {% endfor %}
+      </div>
+      {% if rows|length > 1 %}
+        <form method="post" action="{% url 'wetrakr_removed_decide' %}" class="flex flex-wrap gap-2 mt-4">
+          {% csrf_token %}
+          <input type="hidden" name="all" value="1">
+          <button type="submit" name="action" value="remove" class="btn btn-soft btn-sm">Remove all here too</button>
+          <button type="submit" name="action" value="keep" class="btn btn-primary btn-sm">Keep all in Spool</button>
+        </form>
+      {% endif %}
+      <p class="text-[12.5px] text-ink-dim mt-4">A kept watch stays in Spool and isn't sent back to WeTrakr by itself, and you won't be asked about it again.</p>
+    {% else %}
+      <p class="text-[14px] text-ink-dim mt-2">Nothing to review. When a watch is removed on WeTrakr, it shows up here first.</p>
+    {% endif %}
+    <div class="mt-5"><a href="{% url 'settings' %}?tab=connected_apps" class="text-[13px] text-ink-dim hover:text-base-content">Back to Connected apps</a></div>
+  </div>
+{% endblock %}

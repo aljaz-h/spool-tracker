@@ -47,6 +47,7 @@ confirming on first use with real credentials is an actual history page.
 """
 
 import base64
+import datetime
 import hashlib
 import logging
 import secrets
@@ -478,6 +479,20 @@ def first_compact_cursor():
 COMPACT_LOOKUP_LIMIT = 50
 
 
+def compact_rows(access_token, client_id, target, after=None, on_request=None, on_response=None):
+    """One raw compact page of the watch history (up to 5,000 plays: ids,
+    play_id and the date, no names): (rows, next `after` or None). For
+    matching play ids to Spool's watches (SPL-68), where names aren't needed."""
+    params = {"compact": "true", "limit": COMPACT_PAGE_SIZE}
+    if after:
+        params["after"] = after
+    resp = _request(
+        "GET", f"/sync/tracking/watched/history/{target}", access_token, client_id,
+        on_request=on_request, on_response=on_response, params=params,
+    )
+    return resp.json() or [], resp.headers.get("X-Pagination-Next") or None
+
+
 def _compact_page(access_token, client_id, cursor, on_request=None, on_response=None):
     """One compact page (GET .../watched/history/{target}?compact=true, up
     to 5,000 plays, walked with the `after` cursor that X-Pagination-Next
@@ -760,6 +775,9 @@ def _extract_play(item):
     return None, f"unrecognized item type {item.get('type')!r}"
 
 
+_SAME_PLAY = datetime.timedelta(seconds=1)
+
+
 def upsert_history_items(profile, items, labels_out=None):
     """items: a list accumulated from one or more fetch_history_page()
     calls - routine sync's own in-memory loop, or the accumulated pages
@@ -798,21 +816,35 @@ def upsert_history_items(profile, items, labels_out=None):
             )
             touched_shows.add(title.id)
 
-        existing = WatchEvent.objects.filter(
-            profile=profile, title=title, episode=episode, watched_at=watched_at
-        ).first()
+        play_id = str(item.get("id") or "")[:40]  # WeTrakr's play id (SPL-68)
+        # Within the same second, not exactly: WeTrakr keeps a time to the
+        # millisecond and Spool to the microsecond, so a watch Spool sent
+        # (Both ways) comes back a little different and must not become a
+        # second watch. The closest one wins.
+        nearby = WatchEvent.objects.filter(
+            profile=profile, title=title, episode=episode,
+            watched_at__gt=watched_at - _SAME_PLAY, watched_at__lt=watched_at + _SAME_PLAY,
+        )
+        existing = min(nearby, key=lambda e: abs(e.watched_at - watched_at), default=None)
         if existing is None:
             WatchEvent.objects.create(
                 profile=profile, title=title, episode=episode, watched_at=watched_at,
-                source=WatchEvent.Source.WETRAKR,
+                source=WatchEvent.Source.WETRAKR, wetrakr_play_id=play_id,
             )
             created += 1
             if labels_out is not None:
                 labels_out.append(title.name if episode is None else f"{title.name} S{episode.season}E{episode.episode}")
             touched_watch_keys.add((title.id, episode.id if episode else None))
-        elif not existing.source:
-            existing.source = WatchEvent.Source.WETRAKR
-            existing.save(update_fields=["source"])
+        else:
+            fields = []
+            if not existing.source:
+                existing.source = WatchEvent.Source.WETRAKR
+                fields.append("source")
+            if play_id and not existing.wetrakr_play_id:
+                existing.wetrakr_play_id = play_id
+                fields.append("wetrakr_play_id")
+            if fields:
+                existing.save(update_fields=fields)
 
     for title_id, episode_id in touched_watch_keys:
         rewatches.recompute_is_rewatch(

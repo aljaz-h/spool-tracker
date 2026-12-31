@@ -235,6 +235,22 @@ side shows up on the other after the next sync. The rules:
 - WeTrakr's two status lists are only read when they changed there or Spool
   has a change to send: on a quiet day this adds no request.
 
+**Watches removed on WeTrakr.** Spool never removes a watch by itself, since
+it may be your backup. On the WeTrakr card, **Ask about watches removed on
+WeTrakr** (off by default) makes a removal on WeTrakr a question instead: the
+card says how many watches were removed there, and **Review** lists them with
+**Remove here too** or **Keep in Spool** for each (or for all).
+
+- Only a watch that came from WeTrakr or was sent there is asked about, and
+  only the exact play that was removed: Spool keeps WeTrakr's id for each
+  play. Turning the switch on matches those ids to the watches synced before
+  (one read of WeTrakr's history, 5,000 plays a request); a watch it can't
+  match exactly is never asked about.
+- Keep in Spool is not asked again for that watch, and a kept watch is not
+  sent back to WeTrakr by itself.
+- It needs *Import into Spool* or *Both ways*, because it reads WeTrakr's
+  change journal.
+
 **How Spool keeps WeTrakr requests low.** A routine sync first asks WeTrakr
 what changed since the last one (one request). On a day with no new watches
 that is all it does. When something changed, it reads WeTrakr's change

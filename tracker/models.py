@@ -946,6 +946,10 @@ class WatchEvent(models.Model):
         Episode, null=True, blank=True, on_delete=models.SET_NULL, related_name="watch_events"
     )
     watched_at = models.DateTimeField()
+    # SPL-68: WeTrakr's id for this play (from an import, a send's answer, or
+    # the one-time match when "Ask about watches removed on WeTrakr" is
+    # switched on). How a removal on WeTrakr is tied to exactly this watch.
+    wetrakr_play_id = models.CharField(max_length=40, blank=True, default="", db_index=True)
     is_rewatch = models.BooleanField(default=False)
     user_rating = models.PositiveSmallIntegerField(
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(10)]
@@ -1528,6 +1532,8 @@ class ExternalAccount(models.Model):
     wetrakr_pull_keep = models.BooleanField(default=False)
     wetrakr_pull_preview = models.JSONField(default=dict, blank=True)
     wetrakr_pull_result = models.JSONField(default=dict, blank=True)
+    # SPL-68: ask what to do when a watch is removed on WeTrakr. Off by default.
+    wetrakr_ask_removed = models.BooleanField(default=False)
     # TMDB only - every /account/{account_id}/favorite|watchlist/* call
     # needs this numeric id, and TMDB gives no way to look it up except
     # GET /account?session_id=... (see tmdb_account.get_account_id) -
@@ -2632,6 +2638,9 @@ class PushedItem(models.Model):
         # SPL-66: a show's status (On hold, Dropped or neither) as both sides
         # last agreed on it; value "hold", "dropped" or "-".
         STATUS = "status", "Show status"
+        # SPL-68: a Spool watch whose play was removed on WeTrakr; key
+        # "event:<WatchEvent id>", value "ask" (waiting for a click) or "keep".
+        REMOVED = "removed", "Removed on WeTrakr"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="pushed_items")
     provider = models.CharField(max_length=10)

@@ -34,6 +34,7 @@ from . import (
     web_push,
     wetrakr_pull,
     wetrakr_push,
+    wetrakr_removed,
     wetrakr_statuses,
 )
 from .integrations import animelist, fanart, mdblist, myanimelist, nuvio, simkl, tmdb, tmdb_account, trakt, tvmaze, wetrakr
@@ -444,6 +445,7 @@ def sync_wetrakr_history(profile_id):
     created = 0
     if pulls:
         created = _pull_wetrakr(account, profile_id)
+        _note_wetrakr_removals(account)
         _pull_wetrakr_extras(account)
     if pushes:
         _push_wetrakr(account)
@@ -475,6 +477,50 @@ def _wetrakr_pull_stamps(activities):
         "watchlist": max(stamp("movies", "last_tracking_planning_at"), stamp("shows", "last_tracking_planning_at")),
         "lists": stamp("lists"),
     }
+
+
+def _note_wetrakr_removals(account):
+    """SPL-68: turns plays removed on WeTrakr into questions (never deletes).
+    Only with "Ask about watches removed on WeTrakr" on; the one-time play id
+    match runs first if it hasn't finished yet."""
+    if not account.wetrakr_ask_removed:
+        return 0
+    if not (account.wetrakr_sync_state or {}).get("play_ids_mapped"):
+        _map_wetrakr_play_ids(account)
+    return wetrakr_removed.note_removed(account.profile, getattr(account, "_wetrakr_journal_removed", None) or [])
+
+
+def _map_wetrakr_play_ids(account):
+    """The one-time match of WeTrakr play ids to the watches synced before
+    (compact history, 5,000 plays a request). A daily limit leaves it for
+    the next sync."""
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+
+    def fetch_rows(target, after):
+        return _wetrakr_call(account, client_id, client_secret, wetrakr.compact_rows, target, after)
+
+    try:
+        mapped = wetrakr_removed.map_play_ids(account.profile, fetch_rows)
+    except wetrakr.WeTrakrQuotaError:
+        return 0
+    account.refresh_from_db(fields=["wetrakr_sync_state"])
+    account.wetrakr_sync_state = {
+        **(account.wetrakr_sync_state or {}), "play_ids_mapped": timezone.now().isoformat(),
+    }
+    account.save(update_fields=["wetrakr_sync_state"])
+    logger.info("wetrakr play ids: profile %s, %d watches matched", account.profile_id, mapped)
+    return mapped
+
+
+@shared_task
+def wetrakr_map_play_ids(profile_id):
+    """Run when "Ask about watches removed on WeTrakr" is switched on."""
+    account = ExternalAccount.objects.select_related("profile").filter(
+        profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR,
+    ).first()
+    if account is None or not account.wetrakr_ask_removed or not instance_config.key_is_set("wetrakr"):
+        return 0
+    return _map_wetrakr_play_ids(account)
 
 
 def _wetrakr_status_directions(account):
@@ -684,7 +730,7 @@ def wetrakr_pull_apply(profile_id):
 # clock difference between this server and WeTrakr.
 _WETRAKR_JOURNAL_OVERLAP = timedelta(seconds=5)
 # wetrakr_sync_state keys the history sync doesn't own.
-_WETRAKR_STATE_KEPT = ("quota_low_on", "pull", "statuses")
+_WETRAKR_STATE_KEPT = ("quota_low_on", "pull", "statuses", "play_ids_mapped")
 _WETRAKR_FIRST_MARK_OVERLAP = timedelta(minutes=10)
 _WETRAKR_JOURNAL_MAX_PAGES = 100
 # Plays/entries remembered so the journal's overlap never re-applies them.
@@ -819,6 +865,11 @@ def _pull_wetrakr(account, profile_id):
                 unresolved.setdefault(target, []).append(entry)
             else:
                 items.append(item)
+        # SPL-68: plays removed on WeTrakr, for "Ask about watches removed".
+        account._wetrakr_journal_removed = [
+            e for e in entries
+            if e.get("category") == "watched" and e.get("status") == "removed" and not already_applied(e)
+        ]
         for target, pending in unresolved.items():
             # Titles Spool doesn't have yet: their full rows, read from just
             # before the first of them, and only those plays.

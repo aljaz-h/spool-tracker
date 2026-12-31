@@ -504,6 +504,29 @@ def _played(response):
     return plays
 
 
+def remember_play_ids(events, response):
+    """Stores WeTrakr's play id on each sent watch the answer names (added.plays,
+    by kind and moment to the second; SPL-68 ties a removal on WeTrakr to it)."""
+    added = response.get("added") if isinstance(response, dict) else None
+    by_moment = {}
+    for play in (added or {}).get("plays") or []:
+        if not isinstance(play, dict) or not play.get("play_id"):
+            continue
+        try:
+            when = datetime.fromisoformat(str(play.get("watched_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=dt_timezone.utc)
+        by_moment.setdefault((play.get("type"), _second(when)), []).append(str(play["play_id"])[:40])
+    for event in events:
+        if event.wetrakr_play_id:
+            continue
+        ids = by_moment.get(("movie" if _is_movie(event) else "episode", _second(event.watched_at)))
+        if ids:
+            WatchEvent.objects.filter(pk=event.pk).update(wetrakr_play_id=ids.pop(0))
+
+
 def apply_rewatch_response(profile, units, response):
     """units: [(event, ref)] - one per rewatch in a request that was sent with
     allow_rewatch=true. An event is SENT only when the answer names the play
@@ -838,6 +861,7 @@ def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(),
         if response is None:
             return totals
         add(apply_movie_response(profile, batch, response))
+        remember_play_ids([e for e, _r in batch], response)
         totals["labels"] += [label(e) for e, _r in batch][: PREVIEW_SAMPLE * 4]
 
     for groups in _show_requests(plan.shows):
@@ -845,6 +869,7 @@ def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(),
         if response is None:
             return totals
         add(apply_show_response(profile, groups, response))
+        remember_play_ids([e for _g, events in groups for e in events], response)
         totals["labels"] += [label(events[0]) for _g, events in groups]
         totals["show_titles"].update(e.title_id for _g, events in groups for e in events)
 
@@ -881,6 +906,7 @@ def _send_rewatches(profile, plan, send, add, totals):
             return None
         if not isinstance(response, dict):
             response = {}
+        remember_play_ids([e for e, _r in units], response)
         return apply_rewatch_response(profile, units, response)
 
     for batch in _chunks(plan.rewatch_movies, REWATCH_MOVIE_BATCH):

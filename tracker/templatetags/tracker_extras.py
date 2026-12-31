@@ -432,6 +432,16 @@ def push_status(connection):
 
 
 @register.filter
+def wetrakr_removed_count(connection):
+    """SPL-68: watches removed on WeTrakr waiting for Remove here too / Keep."""
+    from tracker import wetrakr_removed
+
+    if not getattr(connection, "wetrakr_ask_removed", False):
+        return 0
+    return wetrakr_removed.pending_count(connection.profile)
+
+
+@register.filter
 def pulls(connection):
     """True when a connection reads from its service into Spool."""
     from tracker import sync_direction

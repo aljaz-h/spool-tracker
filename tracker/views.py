@@ -11281,6 +11281,63 @@ def _wetrakr_pull_context(account):
 
 
 @login_required
+def wetrakr_removed_page(request):
+    """SPL-68: the watches removed on WeTrakr, each waiting for Remove here
+    too or Keep in Spool. Nothing is removed without that click."""
+    profile, account, refusal = _wetrakr_pull_connection(request)
+    if refusal:
+        return refusal
+    from . import wetrakr_removed
+
+    rows = wetrakr_removed.pending(profile) if account.wetrakr_ask_removed else []
+    return render(request, "tracker/wetrakr_removed.html", {"rows": rows, "account": account})
+
+
+@login_required
+@require_POST
+def wetrakr_removed_option(request):
+    """Turns "Ask about watches removed on WeTrakr" on or off. On starts the
+    one-time match of WeTrakr's play ids to the watches synced before."""
+    profile, account, refusal = _wetrakr_pull_connection(request)
+    if refusal:
+        return refusal
+    on = request.POST.get("on") == "1"
+    account.wetrakr_ask_removed = on
+    account.save(update_fields=["wetrakr_ask_removed"])
+    if on:
+        _dispatch_sync_task_safely(tasks.wetrakr_map_play_ids, [profile.id])
+        messages.success(request, "Spool now asks when a watch is removed on WeTrakr. Nothing is removed by itself.")
+    else:
+        messages.success(request, "Spool no longer asks about watches removed on WeTrakr.")
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
+@login_required
+@require_POST
+def wetrakr_removed_decide(request):
+    """Remove here too / Keep in Spool, for one watch (event=<id>) or for
+    every one asked about (all=1)."""
+    profile, account, refusal = _wetrakr_pull_connection(request)
+    if refusal:
+        return refusal
+    from . import wetrakr_removed
+
+    if request.POST.get("all") == "1":
+        ids = [event.id for _row, event in wetrakr_removed.pending(profile)]
+    else:
+        ids = [int(v) for v in request.POST.getlist("event") if v.isdigit()]
+    if request.POST.get("action") == "remove":
+        n = wetrakr_removed.remove(profile, ids)
+        messages.success(request, f"Removed {n} watch{'' if n == 1 else 'es'} from Spool.")
+    elif request.POST.get("action") == "keep":
+        n = wetrakr_removed.keep(profile, ids)
+        messages.success(request, f"Kept {n} watch{'' if n == 1 else 'es'} in Spool. You won't be asked about {'it' if n == 1 else 'them'} again.")
+    if wetrakr_removed.pending_count(profile):
+        return redirect("wetrakr_removed")
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
+@login_required
 def wetrakr_pull_page(request):
     """Get from WeTrakr (SPL-65): the switches, Once or Keep in sync, and the
     preview of what would come in. Nothing is added until it is confirmed."""

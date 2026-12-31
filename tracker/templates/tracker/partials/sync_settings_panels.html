@@ -147,6 +147,23 @@
       </div>
       <div class="s-row-control"><a href="{% url 'wetrakr_pull' %}" class="s-btn">{% if account.wetrakr_pull_options %}Open{% else %}Choose{% endif %}</a></div>
     </div>
+    {# SPL-68: off by default; a removal on WeTrakr only ever becomes a question. #}
+    {% with removed=account|wetrakr_removed_count %}
+      <div class="s-row">
+        <div class="s-row-text">
+          <div class="s-row-title">Ask about watches removed on WeTrakr</div>
+          <p class="s-row-help">{% if account.wetrakr_ask_removed %}{% if removed %}{{ removed }} watch{{ removed|pluralize:"es" }} {{ removed|pluralize:"was,were" }} removed on WeTrakr. Nothing is removed here until you choose.{% else %}On. When you remove a watch on WeTrakr, Spool asks whether to remove it here too.{% endif %}{% else %}Off. Spool keeps every watch; turn this on to be asked when one is removed on WeTrakr.{% endif %}</p>
+        </div>
+        <div class="s-row-control">
+          {% if account.wetrakr_ask_removed and removed %}<a href="{% url 'wetrakr_removed' %}" class="s-btn">Review</a>{% endif %}
+          <form method="post" action="{% url 'wetrakr_removed_option' %}">
+            {% csrf_token %}
+            <input type="hidden" name="on" value="{% if account.wetrakr_ask_removed %}0{% else %}1{% endif %}">
+            <button type="submit" class="s-btn">{% if account.wetrakr_ask_removed %}Turn off{% else %}Turn on{% endif %}</button>
+          </form>
+        </div>
+      </div>
+    {% endwith %}
   {% endif %}
 
   {% if provider|can_push and account|pushes and provider != "nuvio" %}
