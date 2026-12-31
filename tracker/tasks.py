@@ -454,6 +454,10 @@ def sync_wetrakr_history(profile_id):
 _WETRAKR_JOURNAL_OVERLAP = timedelta(seconds=5)
 _WETRAKR_FIRST_MARK_OVERLAP = timedelta(minutes=10)
 _WETRAKR_JOURNAL_MAX_PAGES = 100
+# Plays/entries remembered so the journal's overlap never re-applies them.
+_WETRAKR_REMEMBERED_MAX = 2000
+# A title Spool doesn't have yet is read from this long before its journal entry.
+_WETRAKR_UNRESOLVED_LEEWAY = timedelta(minutes=1)
 _WETRAKR_PLAY_TARGETS = ("movies", "episodes")
 
 
@@ -467,12 +471,15 @@ def _pull_wetrakr(account, profile_id):
       mark, so people already connected notice nothing.
     - Every later run reads GET /sync/last_activities first. When neither
       movies' nor episodes' last_tracking_watched_at moved, it stops there.
-    - Otherwise it reads the journal (watched only) from the mark. Plays of
-      titles Spool already has are applied straight from it. The journal
-      names no show and has no year, so a target with a play of a title
-      Spool doesn't have yet is read the old way instead, for that target
-      only and since last_synced_at - the result is always what the old read
-      gave. JOURNAL_EXPIRED (a mark older than 30 days) does the same.
+    - Otherwise it reads the journal (watched only) from a little before the
+      mark, skipping entries it already applied (seen_entries) and plays the
+      old read already brought (old_read_plays), so a play deleted in Spool
+      never comes back. Plays of titles Spool already has are applied straight
+      from it. The journal names no show and has no year, so plays of a title
+      Spool doesn't have yet are read as full rows instead: that target's
+      history from just before the first such entry, keeping only those
+      plays. JOURNAL_EXPIRED (a mark older than 30 days) reads the old way,
+      since last_synced_at.
     - Removed plays are left alone, as before.
 
     On a quota pause nothing is stored (marks, last_synced_at), so the next
@@ -483,12 +490,12 @@ def _pull_wetrakr(account, profile_id):
     since = account.last_synced_at
     new_state = {}
 
-    def read_history(cursor, stop_after_target=None):
+    def read_history(cursor, stop_after_target=None, start_at=None):
         items = []
         pages_fetched = 0
         while pages_fetched < _WETRAKR_SYNC_MAX_PAGES:
             page_items, cursor = _fetch_wetrakr_page_quota_checked(
-                account, client_id, client_secret, cursor, start_at=since,
+                account, client_id, client_secret, cursor, start_at=start_at or since,
             )
             items.extend(page_items)
             pages_fetched += 1
@@ -496,69 +503,107 @@ def _pull_wetrakr(account, profile_id):
                 break
         return items
 
-    def read_targets(targets):
+    def read_targets(targets, start_at=None):
         items = []
         for target in _WETRAKR_PLAY_TARGETS:
             if target in targets:
-                items.extend(read_history(f"{target}:1", stop_after_target=target))
+                items.extend(read_history(f"{target}:1", stop_after_target=target, start_at=start_at))
+        return items
+
+    def old_read(targets=None):
+        """The read every earlier version did. Its plays are remembered until
+        the journal has moved past it, so the journal's overlap with it never
+        brings back a play deleted in Spool meanwhile."""
+        items = read_history(None) if targets is None else read_targets(targets)
+        new_state["journal_mark"] = _wetrakr_iso(sync_start - _WETRAKR_FIRST_MARK_OVERLAP)
+        new_state["old_read_until"] = _wetrakr_iso(sync_start)
+        new_state["old_read_plays"] = [str(i["id"]) for i in items if i.get("id")][:_WETRAKR_REMEMBERED_MAX]
+        new_state["seen_entries"] = []
         return items
 
     def gather():
         if since is None or not state.get("journal_mark"):
-            items = read_history(None)
-            new_state.update(state, journal_mark=_wetrakr_iso(sync_start - _WETRAKR_FIRST_MARK_OVERLAP))
-            return items
+            new_state.update(state)
+            return old_read()
 
         activities = _wetrakr_call(account, client_id, client_secret, wetrakr.get_last_activities)
         visible = _wetrakr_parse(activities.get("journal_visible_until"))
         stamps = {t: (activities.get(t) or {}).get("last_tracking_watched_at") for t in _WETRAKR_PLAY_TARGETS}
         moved = {t for t, stamp in stamps.items() if stamp and stamp != state.get(t)}
         new_state.update(state)
-        for target, stamp in stamps.items():
-            parsed = _wetrakr_parse(stamp)
+
+        def keep_stamps(bound):
             # A stamp newer than what the journal shows yet is read again
             # next time, not stored as seen (WeTrakr's docs).
-            if parsed and (visible is None or parsed <= visible):
-                new_state[target] = stamp
+            for target, stamp in stamps.items():
+                parsed = _wetrakr_parse(stamp)
+                if parsed and (bound is None or parsed <= bound):
+                    new_state[target] = stamp
+
         if not moved:
+            keep_stamps(visible)
             return []
 
-        from_date = _wetrakr_parse(state["journal_mark"]) - _WETRAKR_JOURNAL_OVERLAP
+        mark = _wetrakr_parse(state["journal_mark"])
         entries, visible_until, page = [], None, 1
         try:
             while page <= _WETRAKR_JOURNAL_MAX_PAGES:
                 page_entries, visible_until, more = _wetrakr_call(
-                    account, client_id, client_secret, wetrakr.fetch_journal_page, _wetrakr_iso(from_date), page=page,
+                    account, client_id, client_secret, wetrakr.fetch_journal_page,
+                    _wetrakr_iso(mark - _WETRAKR_JOURNAL_OVERLAP), page=page,
                 )
                 entries.extend(page_entries)
                 if not more:
                     break
                 page += 1
         except wetrakr.WeTrakrJournalExpired:
-            new_state["journal_mark"] = _wetrakr_iso(sync_start - _WETRAKR_FIRST_MARK_OVERLAP)
-            return read_targets(moved)
+            keep_stamps(visible)
+            return old_read(moved)
+        journal_visible = _wetrakr_parse(visible_until)
+        keep_stamps(min(v for v in (visible, journal_visible) if v) if (visible or journal_visible) else None)
+
+        seen = set(state.get("seen_entries") or [])
+        old_plays = set(state.get("old_read_plays") or [])
+        old_until = _wetrakr_parse(state.get("old_read_until"))
+
+        def already_applied(entry):
+            if entry.get("entry_id") in seen:
+                return True
+            at = _wetrakr_parse(entry.get("action_at"))
+            return bool(old_until and at and at <= old_until and str(entry.get("play_id")) in old_plays)
 
         known = _wetrakr_known_titles(entries)
-        from_journal, read_again = [], set()
+        items, unresolved = [], {}
         for entry in entries:
             if entry.get("category") != "watched" or entry.get("status") not in ("added", "updated"):
                 continue
             target = {"movie": "movies", "episode": "episodes"}.get(entry.get("type"))
-            if target is None or not entry.get("play_id"):
+            if target is None or not entry.get("play_id") or already_applied(entry):
                 continue
             item = wetrakr.journal_entry_to_item(entry, known)
             if item is None:
-                read_again.add(target)
+                unresolved.setdefault(target, []).append(entry)
             else:
-                from_journal.append((target, item))
-        items = [item for target, item in from_journal if target not in read_again]
-        items.extend(read_targets(read_again))
+                items.append(item)
+        for target, pending in unresolved.items():
+            # Titles Spool doesn't have yet: their full rows, read from just
+            # before the first of them, and only those plays.
+            first = min(_wetrakr_parse(e["action_at"]) for e in pending)
+            wanted = {str(e["play_id"]) for e in pending}
+            rows = read_targets({target}, start_at=first - _WETRAKR_UNRESOLVED_LEEWAY)
+            items.extend(row for row in rows if str(row.get("id")) in wanted)
 
         marks = [m for m in (_wetrakr_parse(e.get("action_at")) for e in entries) if m]
-        if marks:
-            new_state["journal_mark"] = _wetrakr_iso(max(marks))
-        elif _wetrakr_parse(visible_until):
-            new_state["journal_mark"] = _wetrakr_iso(_wetrakr_parse(visible_until))
+        new_mark = max(marks) if marks else (journal_visible or mark)
+        new_state["journal_mark"] = _wetrakr_iso(new_mark)
+        window = new_mark - _WETRAKR_JOURNAL_OVERLAP
+        new_state["seen_entries"] = [
+            e["entry_id"] for e in entries
+            if e.get("entry_id") and (_wetrakr_parse(e.get("action_at")) or new_mark) >= window
+        ][-_WETRAKR_REMEMBERED_MAX:]
+        if old_until and new_mark - _WETRAKR_JOURNAL_OVERLAP > old_until:
+            new_state.pop("old_read_until", None)
+            new_state.pop("old_read_plays", None)
         return items
 
     def fetch_and_upsert():
@@ -946,6 +991,17 @@ def _scan_wetrakr_session(session):
             break
 
     session.source_metadata.pop("wetrakr_pause", None)
+    # A compact read that went back to normal pages part way (see
+    # wetrakr._compact_page) has some plays twice: keep each play once.
+    unique, seen_plays = [], set()
+    for item in raw_items:
+        key = (item.get("type"), str(item["id"])) if item.get("id") is not None else None
+        if key is not None and key in seen_plays:
+            continue
+        if key is not None:
+            seen_plays.add(key)
+        unique.append(item)
+    raw_items = unique
     normalized = [wetrakr.normalize_history_item(item, i) for i, item in enumerate(raw_items, start=1)]
     import_pipeline.scan_normalized_items(session, normalized)
 

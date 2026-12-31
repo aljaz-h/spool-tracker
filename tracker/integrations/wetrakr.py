@@ -486,9 +486,9 @@ def _compact_page(access_token, client_id, cursor, on_request=None, on_response=
     already has (by WeTrakr id, then TMDB id), else TMDB's own details for
     its TMDB id. A play whose title stays nameless is fetched in full by its
     own moment (watched_from = watched_to = its watched_at, one request),
-    at most COMPACT_LOOKUP_LIMIT a page; past that, a first page of a
-    target switches that target back to normal pages, so the result is
-    always what a normal read gives. Returns (items, next_cursor) like
+    at most COMPACT_LOOKUP_LIMIT a page; past that, the target is read again
+    in normal pages (tasks._scan_wetrakr_session drops plays it already
+    has), so the result is always what a normal read gives. Returns (items, next_cursor) like
     fetch_history_page."""
     target, _, after = cursor[len(COMPACT_CURSOR_PREFIX):].partition(":")
     params = {"compact": "true", "limit": COMPACT_PAGE_SIZE}
@@ -503,7 +503,9 @@ def _compact_page(access_token, client_id, cursor, on_request=None, on_response=
 
     names = _name_compact_titles(rows, target)
     nameless = [row for row in rows if _compact_title_id(row, target) not in names]
-    if len(nameless) > COMPACT_LOOKUP_LIMIT and not after:
+    if len(nameless) > COMPACT_LOOKUP_LIMIT:
+        # Too many to look up one by one: read this target again in normal
+        # pages (the scan drops the plays it already has from earlier pages).
         return [], f"{target}:1"
 
     items = []

@@ -3,6 +3,8 @@ stops when nothing moved, reads the journal for what changed, reads the first
 big import in compact pages (5,000 plays a request), and slows down on the
 limits WeTrakr sends back. Every call goes to the fake WeTrakr
 (tracker/fake_wetrakr.py), never the real one."""
+from datetime import datetime
+from datetime import timezone as dt_timezone
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -42,6 +44,11 @@ class WeTrakrSyncBase(TestCase):
             patcher = mock.patch(target, return_value=None)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Spool's clock follows the fake's, so "later" means later for both.
+        clock = mock.patch("django.utils.timezone.now",
+                           side_effect=lambda: datetime.fromtimestamp(self.now[0], tz=dt_timezone.utc))
+        clock.start()
+        self.addCleanup(clock.stop)
         sleeper = mock.patch("tracker.tasks.time.sleep")
         self.task_sleep = sleeper.start()
         self.addCleanup(sleeper.stop)
@@ -149,6 +156,39 @@ class AskFirstTests(WeTrakrSyncBase):
         self.assertIn("/sync/journal", calls)
         self.assertEqual(len(self.plays()), 2)
 
+    def test_a_play_deleted_in_spool_does_not_come_back(self):
+        self.fake.add_movie_play(movie_id=11, title="Arrival", watched_at="2026-10-01T20:00:00.000Z")
+        self.later()
+        self.sync()  # the old read
+        WatchEvent.objects.filter(profile=self.profile).delete()
+        self.later(5)
+        self.fake.add_movie_play(movie_id=11, title="Arrival", watched_at="2026-10-02T20:00:00.000Z")
+        self.later(60)
+        self.sync()  # journal overlaps the old read
+        self.assertEqual(self.plays(), [("Arrival", None, None, "2026-10-02T20:00:00+00:00")])
+
+        WatchEvent.objects.filter(profile=self.profile).delete()
+        self.later(2)
+        self.fake.add_movie_play(movie_id=11, title="Arrival", watched_at="2026-10-03T20:00:00.000Z")
+        self.later(60)
+        self.sync()  # journal overlaps the last applied entry
+        self.assertEqual(self.plays(), [("Arrival", None, None, "2026-10-03T20:00:00+00:00")])
+
+    def test_a_new_title_inside_the_hold_back_is_not_lost(self):
+        self.later()
+        self.sync()
+        self.later()
+        self.sync()
+        self.later(600)
+        self.fake.add_episode_play(show_id=9, show_title="Severance", season=1, number=1,
+                                   watched_at="2026-10-06T20:00:00.000Z")
+        self.later(1)  # inside the 5 s hold-back
+        self.sync()
+        self.assertEqual(self.plays(), [])
+        self.later(60)
+        self.sync()
+        self.assertEqual(self.plays(), [("Severance", 1, 1, "2026-10-06T20:00:00+00:00")])
+
     def test_an_expired_journal_mark_reads_the_old_way_once(self):
         self.fake.add_movie_play(movie_id=11, title="Arrival", watched_at="2026-10-01T20:00:00.000Z")
         self.later()
@@ -243,6 +283,18 @@ class FirstImportTests(WeTrakrSyncBase):
         self.assertEqual(session.candidates.count(), wetrakr.COMPACT_LOOKUP_LIMIT + 1)
         self.assertEqual(session.candidates.filter(title_name__startswith="Film ").count(),
                          wetrakr.COMPACT_LOOKUP_LIMIT + 1)
+
+    def test_too_many_nameless_titles_on_a_later_page_read_the_target_again_without_errors(self):
+        Title.objects.create(media_type="movie", name="Arrival", year=2016, external_ids={"wetrakr": "11"})
+        for n in range(3):  # page 1: named
+            self.fake.add_movie_play(movie_id=11, title="Arrival", watched_at=_iso(START + 9000 + n))
+        for n in range(3):  # page 2: nobody can name these
+            self.fake.add_movie_play(movie_id=200 + n, title=f"Film {n}", watched_at=_iso(START + n))
+        with mock.patch.object(wetrakr, "COMPACT_PAGE_SIZE", 3), mock.patch.object(wetrakr, "COMPACT_LOOKUP_LIMIT", 1):
+            session = self.scan()
+        self.assertEqual(session.status, ImportSession.Status.READY)
+        self.assertEqual(session.candidates.count(), 6)
+        self.assertFalse(session.candidates.filter(status="failed").exists())
 
     @override_settings(WETRAKR_QUOTA_HEADROOM=-1)  # test WeTrakr's own 429, not the early pause
     def test_a_paused_first_import_carries_on_where_it_stopped(self):
