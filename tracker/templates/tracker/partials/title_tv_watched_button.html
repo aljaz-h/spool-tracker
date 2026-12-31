@@ -53,7 +53,7 @@ once show_completed is actually true.
     aria-haspopup="true"
     class="atile tl-status {% if status == "dropped" %}is-dropped{% elif status == "completed" %}atile-green{% elif status == "watching" %}atile-primary{% else %}is-idle{% endif %}"
     :class="open && 'ring-2 ring-white/40'"
-  >{% if status == "dropped" %}{% icon "x" %}<span>Dropped</span>{% elif status == "not_started" or status == "planned" %}<span>Not started</span>{% elif status == "completed" %}{% icon "check" %}<span>{% if progress_state == "caught_up" %}Caught up{% else %}Finished{% if watch_count > 1 %}<span class="tl-times"> {{ watch_count }} times</span>{% endif %}{% endif %}</span>{% else %}{% icon "play-fill" %}<span>Watching</span>{% endif %}{% icon "chevron-down" "tl-chev" %}</button>
+  >{% if status == "dropped" %}{% icon "x" %}<span>Dropped</span>{% elif status == "on_hold" %}{% icon "pause" %}<span>On hold</span>{% elif status == "not_started" or status == "planned" %}<span>Not started</span>{% elif status == "completed" %}{% icon "check" %}<span>{% if progress_state == "caught_up" %}Caught up{% else %}Finished{% if watch_count > 1 %}<span class="tl-times"> {{ watch_count }} times</span>{% endif %}{% endif %}</span>{% else %}{% icon "play-fill" %}<span>Watching</span>{% endif %}{% icon "chevron-down" "tl-chev" %}</button>
   <div
     x-ref="panel"
     x-show="open" x-cloak x-transition.opacity.duration.180ms @click.outside="open = false" @scroll.window="open = false" @keydown.escape.window="open = false"

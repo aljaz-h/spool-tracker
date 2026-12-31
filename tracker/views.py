@@ -155,6 +155,8 @@ HISTORY_PERIODS = {"today", "yesterday", "7", "30", "365"}
 # "full rewatch" figure) exist for each title within the current filters -
 # see _history_context.
 HISTORY_SORTS = {"new", "old", "most_watched", "least_watched"}
+# History's "Show status" filter (SPL-60): shows set to one of these.
+HISTORY_SHOW_STATUSES = {"on_hold", "dropped"}
 DISCOVER_CATEGORIES = {"trending", "popular", "upcoming", "airing", "top_rated", "next_season"}
 # Tiles per Movies/TV/Anime page: 8 columns x 5 rows at desktop width
 # (0.213.0, was 7 x 5). Fewer columns just leave the last row short.
@@ -2027,7 +2029,8 @@ def _title_next_episode(profile, title):
     started = (
         WatchEvent.objects.filter(profile=profile, title=title).exists()
         or WatchProgress.objects.filter(
-            profile=profile, title=title, status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED]
+            profile=profile, title=title,
+            status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED, WatchProgress.Status.ON_HOLD],
         ).exists()
     )
     return None if started else _first_episode(title)
@@ -3875,6 +3878,33 @@ def title_drop(request, pk):
 
 
 @login_required
+@require_POST
+@live.changes("watch")
+def title_hold(request, pk):
+    """The status menu's "Put on hold" (SPL-60): pauses a show to continue
+    later. Only the status changes - current_episode, position and every
+    watch stay, so title_resume_watching (or watching its next episode)
+    carries on where it was."""
+    title = get_object_or_404(Title, pk=pk)
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None or title.media_type == MediaType.MOVIE:
+        raise Http404
+    WatchProgress.objects.update_or_create(
+        profile=profile, title=title, defaults={"status": WatchProgress.Status.ON_HOLD}
+    )
+    if request.headers.get("HX-Request"):
+        return HttpResponse(
+            render_to_string(
+                "tracker/partials/title_history_card.html",
+                selectors.title_watch_history_context(profile, title),
+                request=request,
+            )
+            + _hero_watched_button_oob(request, profile, title)
+        )
+    return redirect("title_detail", pk=pk)
+
+
+@login_required
 def title_activity_you(request, pk):
     """The Activity tab's "You" view (0.208.2, mockups 47/48). ?after=<time>~<id>
     (the last row shown; 0.212.0, was ?offset=N, which skipped a play after a
@@ -3926,16 +3956,18 @@ def title_household(request, pk):
 @live.changes("watch")
 def title_resume_watching(request, pk):
     """The "Your history" card's "Resume watching" action - the other
-    half of title_drop, only ever reachable from a Dropped title (see
-    title_history_card.html), so there's always an existing WatchProgress
-    row here to flip back to Watching rather than needing get_or_create."""
+    half of title_drop (and of title_hold, SPL-60), only ever reachable
+    from a Dropped or On hold title (see title_history_card.html), so
+    there's always an existing WatchProgress row here to flip back to
+    Watching rather than needing get_or_create. Its current_episode is
+    kept, so it continues at the right episode."""
     title = get_object_or_404(Title, pk=pk)
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None:
         raise Http404
-    WatchProgress.objects.filter(profile=profile, title=title, status=WatchProgress.Status.DROPPED).update(
-        status=WatchProgress.Status.WATCHING
-    )
+    WatchProgress.objects.filter(
+        profile=profile, title=title, status__in=[WatchProgress.Status.DROPPED, WatchProgress.Status.ON_HOLD]
+    ).update(status=WatchProgress.Status.WATCHING, last_activity_at=timezone.now())
     if request.headers.get("HX-Request"):
         # 0.208.2: Drop and Resume live in the hero's status button; its label and menu follow.
         return HttpResponse(
@@ -5508,6 +5540,9 @@ def _history_context(request, profile):
     # title instead of the profile's whole history. title_filter is the
     # actual Title (not just the id) so history.html can show what it's
     # filtered to and offer a way to clear it.
+    show_status = request.GET.get("show_status", "")
+    if show_status not in HISTORY_SHOW_STATUSES:
+        show_status = ""
     title_id = request.GET.get("title", "")
     title_filter = Title.objects.filter(pk=title_id).first() if title_id.isdigit() else None
     # ?month=YYYY-MM, from a month under the heatmap (History's or Stats'): that local month only.
@@ -5540,6 +5575,11 @@ def _history_context(request, profile):
             )
         if query:
             events = events.filter(title__name__icontains=query)
+        if show_status:
+            # SPL-60: "Show status" - the shows set On hold (or Dropped),
+            # so a paused show can be found again.
+            events = events.filter(title_id__in=WatchProgress.objects.filter(
+                profile=profile, status=show_status).values("title_id"))
 
         now = timezone.now()
         today_start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -5581,6 +5621,8 @@ def _history_context(request, profile):
         "query": query,
         "title_filter": title_filter,
         "month_filter": month_filter,
+        "show_status": show_status,
+        "history_filters_active": (period != "all") + (sort != "new") + bool(show_status),
         "base_query": query_without_page.urlencode(),
         "time_format_str": _time_format_str(profile),
     }

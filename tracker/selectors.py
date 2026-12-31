@@ -794,6 +794,9 @@ def up_next(profile, limit=3):
                 release_date__gte=timezone.now(),
             )
             .exclude(release_type=ReleaseSchedule.ReleaseType.DIGITAL_RELEASE)
+            # SPL-60: a show put On hold waits until it is resumed.
+            .exclude(title_id__in=WatchProgress.objects.filter(
+                profile=profile, status=WatchProgress.Status.ON_HOLD).values("title_id"))
             .select_related("title", "episode")
             .order_by("release_date", "id")[: limit * _FETCH_MULTIPLIER]
         )
@@ -1138,7 +1141,7 @@ def seen_tmdb_keys(profile):
             Q(id__in=WatchEvent.objects.filter(profile=profile).values("title_id"))
             | Q(id__in=WatchProgress.objects.filter(
                 profile=profile,
-                status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED],
+                status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED, WatchProgress.Status.ON_HOLD],
             ).values("title_id"))
         )
         .order_by()
@@ -3654,6 +3657,7 @@ _HISTORY_TONES = {
     WatchProgress.Status.WATCHING: "info",
     WatchProgress.Status.DROPPED: "error",
     WatchProgress.Status.PLANNED: "",
+    WatchProgress.Status.ON_HOLD: "warning",
 }
 
 

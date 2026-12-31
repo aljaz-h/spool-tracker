@@ -278,11 +278,16 @@ def _ensure_watching(profile, title, details=None):
     there without needing a player like Nuvio to have reported progress
     first. A player's real in-progress episode is kept; a stored guess
     that is wrong (ahead or behind) is corrected; a DROPPED row stays
-    dropped."""
+    dropped. An ON_HOLD one (SPL-60) is picked up again: watching an
+    episode of a paused show makes it Watching."""
     plays = episode_plays(profile, title)
     if not any(p[0] for p in plays):
         return
     progress = WatchProgress.objects.filter(profile=profile, title=title).select_related("current_episode").first()
+    if progress is not None and progress.status == WatchProgress.Status.ON_HOLD:
+        progress.status = WatchProgress.Status.WATCHING
+        progress.last_activity_at = timezone.now()
+        progress.save(update_fields=["status", "last_activity_at", "updated_at"])
     if progress is not None and progress.status != WatchProgress.Status.WATCHING:
         return
     episode, _changed = resolve_current_episode(profile, title, progress, plays, details)

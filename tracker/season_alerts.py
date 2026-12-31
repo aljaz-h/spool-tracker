@@ -47,7 +47,9 @@ def _air_date(details, season):
 
 
 def _recipients(title):
-    dropped = WatchProgress.objects.filter(title=title, status=WatchProgress.Status.DROPPED).values("profile_id")
+    dropped = WatchProgress.objects.filter(
+        title=title, status__in=[WatchProgress.Status.DROPPED, WatchProgress.Status.ON_HOLD]
+    ).values("profile_id")
     return Profile.objects.filter(
         id__in=WatchEvent.objects.filter(title=title, episode__isnull=False).values("profile_id")
     ).exclude(id__in=dropped)

@@ -95,7 +95,13 @@ def _profiles_watching(title):
     return Profile.objects.filter(
         Q(id__in=WatchProgress.objects.filter(title=title).values("profile_id"))
         | Q(id__in=WatchEvent.objects.filter(title=title).values("profile_id"))
-    )
+    ).exclude(id__in=_profiles_on_hold(title))
+
+
+def _profiles_on_hold(title):
+    """SPL-60: whoever put this show On hold gets no new-episode alerts for
+    it until they resume it."""
+    return WatchProgress.objects.filter(title=title, status=WatchProgress.Status.ON_HOLD).values("profile_id")
 
 
 def _profiles_tracking(title):
@@ -112,7 +118,7 @@ def _profiles_tracking(title):
     )
     if WatchListItem.objects.filter(title=title, watchlist__is_shared=True).exists():
         eligible_ids |= set(Profile.objects.values_list("id", flat=True))
-    return Profile.objects.filter(id__in=eligible_ids)
+    return Profile.objects.filter(id__in=eligible_ids).exclude(id__in=_profiles_on_hold(title))
 
 
 def _release_label(title, episodes, release_type):

@@ -20,8 +20,8 @@ from .sittings import _pct, ago_text, cluster_sittings, group_sittings, node_siz
 DEFAULT_WINDOW = timedelta(weeks=12)
 MAX_WINDOW = timedelta(weeks=26)
 
-_TONES = {"completed": "success", "watching": "info", "dropped": "error", "planned": ""}
-_LABELS = {"completed": "Completed", "watching": "Watching", "dropped": "Dropped", "planned": "Planned"}
+_TONES = {"completed": "success", "watching": "info", "dropped": "error", "planned": "", "on_hold": "warning"}
+_LABELS = {"completed": "Completed", "watching": "Watching", "dropped": "Dropped", "planned": "Planned", "on_hold": "On hold"}
 
 
 def _episode_count(plays):

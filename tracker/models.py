@@ -993,6 +993,11 @@ class WatchProgress(models.Model):
         # current_episode/position_seconds a later "actually, let's finish
         # it" (views.title_resume_watching) would want back.
         DROPPED = "dropped", "Dropped"
+        # SPL-60: paused, to continue later. Kept out of Continue watching,
+        # Up next and new-episode alerts; progress and history stay, and
+        # watching an episode makes it Watching again. Same meaning as
+        # Nuvio's On Hold.
+        ON_HOLD = "on_hold", "On hold"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="watch_progress")
     title = models.ForeignKey(Title, on_delete=models.CASCADE, related_name="watch_progress")

@@ -112,7 +112,7 @@ def suggest(viewer, profiles, now=None, free_minutes=None, limit=DEFAULT_LIMIT):
         WatchProgress.objects.filter(
             profile__in=history,
             title_id__in=title_ids,
-            status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED],
+            status__in=[WatchProgress.Status.COMPLETED, WatchProgress.Status.DROPPED, WatchProgress.Status.ON_HOLD],
         ).values_list("title_id", flat=True)
     )
     shared_genres = _shared_genres(viewer, profiles)

@@ -126,11 +126,12 @@ def show_status(stored, complete, played):
     stored: their WatchProgress status or None. complete: True/False when the
     released total is known (everything out has been watched or not), None
     when it isn't. played: they have plays of it.
-    Returns "dropped", "completed", "watching", "planned" or "not_started":
-    a status they set to Dropped always shows; with a known total the
-    episodes decide; without one, the status they set."""
-    if stored == "dropped":
-        return "dropped"
+    Returns "dropped", "on_hold", "completed", "watching", "planned" or
+    "not_started": a status they set to Dropped or On hold (SPL-60) always
+    shows; with a known total the episodes decide; without one, the status
+    they set."""
+    if stored in ("dropped", "on_hold"):
+        return stored
     if complete is None:
         if stored:
             return stored
