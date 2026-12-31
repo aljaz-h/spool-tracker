@@ -10627,6 +10627,10 @@ def _finish_nuvio_connect(request, profile, email, refresh_token, nuvio_profile)
             "email": email,
             "nuvio_profile_id": nuvio_profile_id,
             "nuvio_profile_name": nuvio_profile.get("name") or "",
+            # A reconnect may be another account or Nuvio profile: sending
+            # there (SPL-57) waits for a new review, never inherits the old
+            # go-ahead.
+            "push_confirmed_at": None,
         },
     )
     connection.set_refresh_token(refresh_token)
@@ -10648,6 +10652,8 @@ def _finish_nuvio_connect(request, profile, email, refresh_token, nuvio_profile)
         messages.success(request, "Reconnected to Nuvio. Syncing your history now.")
     else:
         messages.success(request, f"Reconnected to Nuvio. It is set to \"{connection.get_sync_direction_display()}\".")
+    if sync_direction.allows_push(connection):
+        return redirect("nuvio_send_preview")
     return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 

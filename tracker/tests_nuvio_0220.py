@@ -302,3 +302,22 @@ class KeepNuvioUpToDateTests(NuvioBase):
         self.watch(self.movie)
         self.sync()
         self.assertEqual(self.fake.writes("sync_push_watched_items"), [])
+
+    def test_reconnecting_asks_for_a_new_review_before_sending(self):
+        # Signing in again may be another account or Nuvio profile: the old
+        # go-ahead must not carry over to it.
+        self.connection.sync_direction = "push"
+        self.connection.push_confirmed_at = self.when
+        self.connection.save()
+        session = {"access_token": "at", "refresh_token": "rt-other"}
+        with mock.patch("tracker.integrations.nuvio.authenticate",
+                        return_value=(session, [{"profile_index": 2, "name": "Other"}])), \
+                mock.patch("tracker.views._dispatch_sync_task_safely"):
+            resp = self.client.post(reverse("nuvio_connect_submit"), {"email": "b@x.com", "password": "pw-for-tests-only"})
+        self.assertRedirects(resp, reverse("nuvio_send_preview"), fetch_redirect_response=False)
+        self.connection.refresh_from_db()
+        self.assertEqual(self.connection.nuvio_profile_id, 2)
+        self.assertIsNone(self.connection.push_confirmed_at)
+        self.watch(self.movie)
+        self.sync()
+        self.assertEqual(self.fake.writes("sync_push_watched_items"), [])
