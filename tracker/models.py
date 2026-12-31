@@ -1499,6 +1499,16 @@ class ExternalAccount(models.Model):
     # "quota_low_on" (the UTC day WeTrakr's own X-Quota-* headers said the
     # account was nearly out). Empty until the first sync after the update.
     wetrakr_sync_state = models.JSONField(default=dict, blank=True)
+    # SPL-65: ratings, Watchlist and lists from WeTrakr (tracker/wetrakr_pull.py).
+    # Off by default. pull_options: switched on; pull_confirmed: reviewed in
+    # the preview and confirmed; pull_keep: keep in sync on every sync instead
+    # of once. pull_preview: the last check (counts, titles not found, and the
+    # entries a confirm applies); pull_result: what the last run added.
+    wetrakr_pull_options = models.JSONField(default=list, blank=True)
+    wetrakr_pull_confirmed = models.JSONField(default=list, blank=True)
+    wetrakr_pull_keep = models.BooleanField(default=False)
+    wetrakr_pull_preview = models.JSONField(default=dict, blank=True)
+    wetrakr_pull_result = models.JSONField(default=dict, blank=True)
     # TMDB only - every /account/{account_id}/favorite|watchlist/* call
     # needs this numeric id, and TMDB gives no way to look it up except
     # GET /account?session_id=... (see tmdb_account.get_account_id) -

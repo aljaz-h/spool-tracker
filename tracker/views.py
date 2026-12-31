@@ -85,6 +85,7 @@ from . import (
     sync_direction,
     tasks,
     tmdb_copies,
+    wetrakr_pull,
     wetrakr_push,
     totp,
     tvtime_import,
@@ -11232,6 +11233,112 @@ def push_options(request, provider):
     account.push_options_confirmed = sorted(set(account.push_options_confirmed or []) & chosen)
     account.save(update_fields=["push_options", "push_options_confirmed"])
     return redirect("push_preview", provider=provider)
+
+
+def _wetrakr_pull_connection(request):
+    """(profile, WeTrakr account) for the Get-from-WeTrakr page, or a
+    redirect when it can't be used: not connected, or not set to import
+    (reading from WeTrakr is what Import into Spool / Both ways allow)."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    account = ExternalAccount.objects.filter(profile=profile, provider=ExternalAccount.Provider.WETRAKR).first()
+    if account is None:
+        raise Http404
+    if not sync_direction.allows_pull(account):
+        messages.error(request, "Set WeTrakr to Import into Spool or Both ways to get things from it.")
+        return profile, account, redirect(f"{reverse('settings')}?tab=connected_apps")
+    return profile, account, None
+
+
+def _wetrakr_pull_context(account):
+    preview = account.wetrakr_pull_preview or {}
+    wanted = wetrakr_pull.wanted(account)
+    confirmed = set(account.wetrakr_pull_confirmed or [])
+    ready = preview.get("status") == "ready" and preview.get("options") == wanted
+    return {
+        "options": [(key, label, help_text, key in wanted, key in confirmed) for key, label, help_text in wetrakr_pull.OPTIONS],
+        "wanted": wanted,
+        "keep": account.wetrakr_pull_keep,
+        "check": preview,
+        "checking": preview.get("status") in ("checking", "applying"),
+        "applying": preview.get("status") == "applying",
+        "ready": ready,
+        "preview": (preview.get("preview") or {}) if ready else {},
+        "anything": ready and wetrakr_pull.has_anything(preview.get("preview") or {}),
+        "needs_review": bool(set(wanted) - confirmed),
+        "result": account.wetrakr_pull_result or {},
+    }
+
+
+@login_required
+def wetrakr_pull_page(request):
+    """Get from WeTrakr (SPL-65): the switches, Once or Keep in sync, and the
+    preview of what would come in. Nothing is added until it is confirmed."""
+    _profile, account, refusal = _wetrakr_pull_connection(request)
+    if refusal:
+        return refusal
+    template = "tracker/partials/wetrakr_pull_check.html" if request.headers.get("HX-Request") else "tracker/wetrakr_pull.html"
+    return render(request, template, _wetrakr_pull_context(account))
+
+
+@login_required
+@require_POST
+def wetrakr_pull_options(request):
+    """Saves the switches and Once / Keep in sync. Switching one on clears its
+    review; switching one off stops it at once. An old preview no longer
+    matches, so it is dropped."""
+    _profile, account, refusal = _wetrakr_pull_connection(request)
+    if refusal:
+        return refusal
+    chosen = [key for key in wetrakr_pull.OPTION_KEYS if key in request.POST.getlist("option")]
+    account.wetrakr_pull_options = chosen
+    account.wetrakr_pull_confirmed = [key for key in (account.wetrakr_pull_confirmed or []) if key in chosen]
+    account.wetrakr_pull_keep = request.POST.get("mode") == "keep"
+    if (account.wetrakr_pull_preview or {}).get("options") != chosen:
+        account.wetrakr_pull_preview = {}
+    account.save(update_fields=["wetrakr_pull_options", "wetrakr_pull_confirmed", "wetrakr_pull_keep", "wetrakr_pull_preview"])
+    return redirect("wetrakr_pull")
+
+
+@login_required
+@require_POST
+def wetrakr_pull_check(request):
+    """Reads WeTrakr in the background and builds the preview."""
+    profile, account, refusal = _wetrakr_pull_connection(request)
+    if refusal:
+        return refusal
+    if not wetrakr_pull.wanted(account):
+        messages.error(request, "Switch on at least one thing to get first.")
+        return redirect("wetrakr_pull")
+    account.wetrakr_pull_preview = {"status": "checking", "options": wetrakr_pull.wanted(account)}
+    account.save(update_fields=["wetrakr_pull_preview"])
+    _dispatch_sync_task_safely(tasks.wetrakr_pull_check, [profile.id])
+    return redirect("wetrakr_pull")
+
+
+@login_required
+@require_POST
+def wetrakr_pull_confirm(request):
+    """Confirms the preview on screen: its options are used from now on, and
+    what it showed is added in the background."""
+    profile, account, refusal = _wetrakr_pull_connection(request)
+    if refusal:
+        return refusal
+    context = _wetrakr_pull_context(account)
+    if not context["ready"]:
+        messages.error(request, "Check WeTrakr again first: the preview does not match the switches.")
+        return redirect("wetrakr_pull")
+    account.wetrakr_pull_confirmed = context["wanted"]
+    # The page polls while this is "applying", so a second click can't happen.
+    account.wetrakr_pull_preview = {**(account.wetrakr_pull_preview or {}), "status": "applying"}
+    account.save(update_fields=["wetrakr_pull_confirmed", "wetrakr_pull_preview"])
+    _dispatch_sync_task_safely(tasks.wetrakr_pull_apply, [profile.id])
+    if account.wetrakr_pull_keep:
+        messages.success(request, "Getting it from WeTrakr now. New ratings, Watchlist titles and list items follow on every sync.")
+    else:
+        messages.success(request, "Getting it from WeTrakr now, once.")
+    return redirect("wetrakr_pull")
 
 
 @login_required

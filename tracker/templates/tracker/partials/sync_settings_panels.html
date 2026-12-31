@@ -138,6 +138,17 @@
     </form>
   {% endif %}
 
+  {% if provider == "wetrakr" and account|pulls %}
+    {# SPL-65: ratings, Watchlist and lists from WeTrakr; off by default, previewed before anything is added. #}
+    <div class="s-row">
+      <div class="s-row-text">
+        <div class="s-row-title">Get ratings, Watchlist and lists</div>
+        <p class="s-row-help">{% if account.wetrakr_pull_confirmed %}On{% if account.wetrakr_pull_keep %}, kept in sync{% else %}, once{% endif %}. Only adds; nothing set in Spool is changed.{% else %}Off. Bring more than watch history over from WeTrakr; you see what would come in first.{% endif %}</p>
+      </div>
+      <div class="s-row-control"><a href="{% url 'wetrakr_pull' %}" class="s-btn">{% if account.wetrakr_pull_options %}Open{% else %}Choose{% endif %}</a></div>
+    </div>
+  {% endif %}
+
   {% if provider|can_push and account|pushes and provider != "nuvio" %}
     {% push_status account as pstat %}
     <div class="s-row">

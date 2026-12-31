@@ -607,6 +607,30 @@ def _lookup_full_play(access_token, client_id, target, row, on_request=None, on_
     return None
 
 
+class WeTrakrListLocked(requests.HTTPError):
+    """GET /sync/lists/{id}/items answered 420: the list is locked because
+    the account is over its free plan's list quota. Nothing is lost on
+    WeTrakr; it can't be read until the account is under the limit again."""
+
+
+def get_page(access_token, client_id, path, params=None, on_request=None, on_response=None):
+    """One page of any paged GET: (data, page_count). page_count comes from
+    X-Pagination-Page-Count (1 when absent). A 420 raises WeTrakrListLocked."""
+    try:
+        resp = _request(
+            "GET", path, access_token, client_id, on_request=on_request, on_response=on_response, params=params or {},
+        )
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 420:
+            raise WeTrakrListLocked("LIST_LOCKED", response=e.response) from e
+        raise
+    try:
+        page_count = int(resp.headers.get("X-Pagination-Page-Count", 1))
+    except (TypeError, ValueError):
+        page_count = 1
+    return resp.json(), page_count
+
+
 def get_last_activities(access_token, client_id, on_request=None, on_response=None):
     """GET /sync/last_activities - when each part of the account last
     changed. One request; a sync stops here when nothing it reads moved."""

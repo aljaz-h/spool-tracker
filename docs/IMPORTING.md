@@ -182,6 +182,34 @@ free-tier history. A routine (already-connected, incremental) daily sync
 that hits the quota mid-run simply retries the same small delta on its next
 scheduled run, the same as if nothing had happened.
 
+**Getting ratings, Watchlist and lists from WeTrakr.** By default only watch
+history comes in. On the WeTrakr card (when it is set to *Import into Spool* or
+*Both ways*), **Get ratings, Watchlist and lists** opens a page with three
+switches, all off by default. **Get ratings** brings movie, show and season
+ratings. **Get watchlist** brings WeTrakr's planning list into your Watchlist.
+**Get lists** brings your WeTrakr lists in as private Spool lists. Each person
+chooses **Once** (for moving to Spool) or **Keep in sync** (new things come in
+on every sync). **Check what would come in** reads WeTrakr and shows how many
+items are new, already in Spool, or not found, with the titles that weren't
+found listed. Nothing is added until you press **Bring these in**. The rules:
+
+- Only adds. A title you already rated in Spool keeps its score, and so does
+  a season rating or a list item. Removing something on WeTrakr removes
+  nothing here, and running it again adds nothing twice.
+- Spool keeps a rating on a watch, so a WeTrakr rating goes onto your latest
+  watch of that title that has no rating. A title you haven't watched in
+  Spool isn't given a made-up watch: it is listed as "not watched in Spool"
+  instead. WeTrakr rates 0 to 10 with one decimal. Spool's 1 to 10 is rounded
+  half up from it (8.5 becomes 9), and a 0 stays on WeTrakr. Episode ratings
+  are only counted, because Spool rates shows and seasons.
+- Titles you have already watched are left off the Watchlist.
+- A list goes into the Spool list Spool itself sent to WeTrakr, if any.
+  Otherwise it goes into your list with the same name, or a new private
+  list. A list that WeTrakr locked because the account is over the free
+  plan's list limit can't be read; the preview names it.
+- With *Both ways*, nothing loops: what came from WeTrakr is marked as
+  already sent, so the daily send never sends it back.
+
 **How Spool keeps WeTrakr requests low.** A routine sync first asks WeTrakr
 what changed since the last one (one request). On a day with no new watches
 that is all it does. When something changed, it reads WeTrakr's change

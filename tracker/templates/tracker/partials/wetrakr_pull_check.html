@@ -1,0 +1,87 @@
+{# SPL-65: the Get-from-WeTrakr preview. Polls while WeTrakr is being read. context: views._wetrakr_pull_context. #}
+<div id="wetrakr-pull-check"{% if checking %} hx-get="{% url 'wetrakr_pull' %}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% if not wanted %}
+    <p class="text-[13px] text-ink-dim mt-5">Switch on something to get, then check what would come in.</p>
+  {% elif applying %}
+    <div class="surface p-5 mt-5 text-[13.5px]" role="status">Adding it to Spool&hellip; this page updates by itself.</div>
+  {% elif checking %}
+    <div class="surface p-5 mt-5 text-[13.5px]" role="status">Reading WeTrakr&hellip; this page updates by itself.</div>
+  {% elif ready %}
+    <div class="surface p-5 mt-5 text-[13px] leading-relaxed flex flex-col gap-3">
+      <div class="font-semibold text-[13.5px]">What would come in</div>
+      {% if preview.ratings %}
+        <div>
+          <div class="font-semibold text-base-content">Ratings</div>
+          <div class="text-ink-dim">{{ preview.ratings.new }} new, {{ preview.ratings.already }} already rated in Spool (kept as they are){% if preview.ratings.not_watched %}, {{ preview.ratings.not_watched }} not watched in Spool{% endif %}{% if preview.ratings.not_found %}, {{ preview.ratings.not_found }} not found{% endif %}.</div>
+          {% if preview.ratings.samples %}<ul class="mt-1 text-ink-dim">{% for line in preview.ratings.samples %}<li class="truncate">{{ line }}</li>{% endfor %}</ul>{% endif %}
+          {% if preview.ratings.zero %}<div class="text-ink-dim mt-1">{{ preview.ratings.zero }} rating{{ preview.ratings.zero|pluralize }} of 0 stay{{ preview.ratings.zero|pluralize:"s," }} on WeTrakr: Spool's scale starts at 1.</div>{% endif %}
+          {% if preview.ratings.episodes %}<div class="text-ink-dim mt-1">{{ preview.ratings.episodes }} episode rating{{ preview.ratings.episodes|pluralize }} stay{{ preview.ratings.episodes|pluralize:"s," }} on WeTrakr: Spool rates shows and seasons, not single episodes.</div>{% endif %}
+          {% if preview.ratings.not_watched_titles %}
+            <details class="mt-1"><summary class="cursor-pointer text-ink-dim">Not watched in Spool, so not rated</summary>
+              <ul class="mt-1 text-ink-dim">{% for name in preview.ratings.not_watched_titles %}<li class="truncate">{{ name }}</li>{% endfor %}</ul>
+            </details>
+          {% endif %}
+        </div>
+      {% endif %}
+      {% if preview.watchlist %}
+        <div>
+          <div class="font-semibold text-base-content">Watchlist</div>
+          <div class="text-ink-dim">{{ preview.watchlist.new }} new, {{ preview.watchlist.already }} already on your Watchlist{% if preview.watchlist.watched %}, {{ preview.watchlist.watched }} already watched (left out){% endif %}{% if preview.watchlist.not_found %}, {{ preview.watchlist.not_found }} not found{% endif %}.</div>
+          {% if preview.watchlist.samples %}<ul class="mt-1 text-ink-dim">{% for line in preview.watchlist.samples %}<li class="truncate">{{ line }}</li>{% endfor %}</ul>{% endif %}
+        </div>
+      {% endif %}
+      {% if preview.lists %}
+        <div>
+          <div class="font-semibold text-base-content">Lists</div>
+          {% for row in preview.lists.lists %}
+            <div class="text-ink-dim">
+              {% if row.locked %}{{ row.name }}: locked on WeTrakr (over the free plan's list limit), so it can't be read.
+              {% else %}{{ row.name }}: {{ row.new }} new, {{ row.already }} already there{% if row.not_found %}, {{ row.not_found }} not found{% endif %}{% if row.into %} (into your list "{{ row.into }}"){% elif row.new %} (a new private list){% endif %}.{% endif %}
+            </div>
+          {% empty %}
+            <div class="text-ink-dim">No lists on WeTrakr.</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+      {% with nf_r=preview.ratings.not_found_titles nf_w=preview.watchlist.not_found_titles nf_l=preview.lists.not_found_titles %}
+        {% if nf_r or nf_w or nf_l %}
+          <details>
+            <summary class="cursor-pointer font-semibold text-base-content">Titles that weren't found</summary>
+            <p class="text-ink-dim mt-1">Neither Spool nor TMDB knows these, so they are left out.</p>
+            <ul class="mt-1 text-ink-dim">
+              {% for name in nf_r %}<li class="truncate">{{ name }} (rating)</li>{% endfor %}
+              {% for name in nf_w %}<li class="truncate">{{ name }} (Watchlist)</li>{% endfor %}
+              {% for name in nf_l %}<li class="truncate">{{ name }}</li>{% endfor %}
+            </ul>
+          </details>
+        {% endif %}
+      {% endwith %}
+    </div>
+    <div class="flex flex-wrap items-center gap-3 mt-5">
+      {% if anything or needs_review %}
+        <form method="post" action="{% url 'wetrakr_pull_confirm' %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-primary btn-sm">{% if anything %}Bring these in{% else %}Confirm{% endif %}</button>
+        </form>
+      {% endif %}
+      <form method="post" action="{% url 'wetrakr_pull_check' %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-soft btn-sm">Check again</button>
+      </form>
+    </div>
+  {% else %}
+    {% if check.status == "paused" %}<p class="text-[13px] text-warning mt-5">WeTrakr's daily request limit was reached. Check again tomorrow.</p>
+    {% elif check.status == "error" %}<p class="text-[13px] text-warning mt-5">WeTrakr could not be read just now. Try again in a moment.</p>
+    {% elif check.status == "applied" %}<p class="text-[13px] text-ink-dim mt-5">Done{% if result.at %}: {{ result.ratings }} rating{{ result.ratings|pluralize }}, {{ result.watchlist }} Watchlist title{{ result.watchlist|pluralize }} and {{ result.list_items }} list item{{ result.list_items|pluralize }} added{% endif %}.{% if keep %} New ones follow on every sync.{% endif %}</p>
+      {% if result.not_found %}
+        <details class="mt-2 text-[13px]"><summary class="cursor-pointer text-ink-dim">Titles that weren't found</summary>
+          <ul class="mt-1 text-ink-dim">{% for name in result.not_found %}<li class="truncate">{{ name }}</li>{% endfor %}</ul>
+        </details>
+      {% endif %}
+    {% endif %}
+    <form method="post" action="{% url 'wetrakr_pull_check' %}" class="mt-5">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-primary btn-sm">Check what would come in</button>
+    </form>
+  {% endif %}
+</div>

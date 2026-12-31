@@ -442,9 +442,159 @@ def sync_wetrakr_history(profile_id):
     created = 0
     if pulls:
         created = _pull_wetrakr(account, profile_id)
+        _pull_wetrakr_extras(account)
     if pushes:
         _push_wetrakr(account)
     return created
+
+
+def _wetrakr_getter(account, client_id, client_secret):
+    """get(path, params) -> (data, page_count): a budget-checked, counted
+    WeTrakr GET, for tracker/wetrakr_pull.py."""
+    def get(path, params):
+        return _wetrakr_call(account, client_id, client_secret, wetrakr.get_page, path, params)
+
+    return get
+
+
+# SPL-65: keep-in-sync reads only what moved since the last run, from a little
+# before it (adds are "if not there yet", so the overlap adds nothing twice).
+_WETRAKR_PULL_OVERLAP = timedelta(minutes=10)
+
+
+def _wetrakr_pull_stamps(activities):
+    """The last_activities stamps each Get option watches."""
+    def stamp(section, field="all"):
+        return (activities.get(section) or {}).get(field) or ""
+
+    return {
+        "ratings": stamp("ratings"),
+        "watchlist": max(stamp("movies", "last_tracking_planning_at"), stamp("shows", "last_tracking_planning_at")),
+        "lists": stamp("lists"),
+    }
+
+
+def _save_pull_state(account, pull_state):
+    account.refresh_from_db(fields=["wetrakr_sync_state"])
+    account.wetrakr_sync_state = {**(account.wetrakr_sync_state or {}), "pull": pull_state}
+    account.save(update_fields=["wetrakr_sync_state"])
+
+
+def _pull_wetrakr_extras(account):
+    """Keep in sync (SPL-65): ratings, Watchlist and lists from WeTrakr on
+    every sync, once confirmed - only the options whose last_activities stamp
+    moved, and only what changed since the last run. Only adds (see
+    tracker/wetrakr_pull.py). A quota pause leaves everything for next time."""
+    from . import wetrakr_pull
+
+    options = wetrakr_pull.confirmed(account)
+    pull_state = dict((account.wetrakr_sync_state or {}).get("pull") or {})
+    if not options or not account.wetrakr_pull_keep or not pull_state.get("since"):
+        return 0
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    try:
+        activities = getattr(account, "_wetrakr_activities", None) or _wetrakr_call(
+            account, client_id, client_secret, wetrakr.get_last_activities,
+        )
+    except wetrakr.WeTrakrQuotaError:
+        return 0
+    stamps = _wetrakr_pull_stamps(activities)
+    moved = [o for o in options if stamps.get(o) and stamps[o] != pull_state.get(o)]
+    if not moved:
+        return 0
+    run_start = timezone.now()
+    since = _wetrakr_parse(pull_state["since"])
+
+    def fetch_and_apply():
+        data = wetrakr_pull.fetch(
+            _wetrakr_getter(account, client_id, client_secret), moved, since=_wetrakr_iso(since - _WETRAKR_PULL_OVERLAP),
+        )
+        labels = []
+        result = wetrakr_pull.apply(account.profile, data, labels_out=labels)
+        account.wetrakr_pull_result = result
+        account.save(update_fields=["wetrakr_pull_result"])
+        return result["ratings"] + result["watchlist"] + result["list_items"], labels
+
+    try:
+        added = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, fetch_and_apply)
+    except wetrakr.WeTrakrQuotaError:
+        return 0
+    pull_state.update({o: stamps[o] for o in moved}, since=_wetrakr_iso(run_start))
+    _save_pull_state(account, pull_state)
+    return added
+
+
+@shared_task
+def wetrakr_pull_check(profile_id):
+    """Builds the Get-from-WeTrakr preview (SPL-65): reads what the switched-on
+    options need and says what would be added, already is in Spool, or
+    wasn't found. Writes nothing but the preview itself."""
+    from . import wetrakr_pull
+
+    account = ExternalAccount.objects.select_related("profile").filter(
+        profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR,
+    ).first()
+    if account is None:
+        return
+    options = wetrakr_pull.wanted(account)
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    started = timezone.now()
+    try:
+        data = wetrakr_pull.fetch(_wetrakr_getter(account, client_id, client_secret), options)
+        preview = {
+            "status": "ready", "options": options, "built_at": _wetrakr_iso(started),
+            "preview": wetrakr_pull.classify(account.profile, data), "data": data,
+        }
+    except wetrakr.WeTrakrQuotaError:
+        preview = {"status": "paused", "options": options}
+    except Exception:
+        logger.exception("wetrakr_pull_check: profile %s", profile_id)
+        preview = {"status": "error", "options": options}
+    account.wetrakr_pull_preview = preview
+    account.save(update_fields=["wetrakr_pull_preview"])
+
+
+@shared_task
+def wetrakr_pull_apply(profile_id):
+    """Adds what the confirmed preview showed (SPL-65), checking each entry
+    again first. Keep in sync then carries on from the preview's moment."""
+    from . import wetrakr_pull
+
+    account = ExternalAccount.objects.select_related("profile").filter(
+        profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR,
+    ).first()
+    if account is None:
+        return 0
+    preview = dict(account.wetrakr_pull_preview or {})
+    confirmed_options = wetrakr_pull.confirmed(account)
+    data = {k: v for k, v in (preview.get("data") or {}).items() if k in confirmed_options or k == "episode_ratings"}
+    # "applying" is set by the Confirm view so the page polls until this ends.
+    if preview.get("status") not in ("ready", "applying") or not confirmed_options:
+        return 0
+
+    def run():
+        labels = []
+        result = wetrakr_pull.apply(account.profile, data, labels_out=labels)
+        account.wetrakr_pull_result = result
+        account.save(update_fields=["wetrakr_pull_result"])
+        return result["ratings"] + result["watchlist"] + result["list_items"], labels
+
+    try:
+        added = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, run)
+    except Exception:
+        # Never leave the page polling: a failed apply asks for a new check.
+        preview.pop("data", None)
+        preview["status"] = "error"
+        account.wetrakr_pull_preview = preview
+        account.save(update_fields=["wetrakr_pull_preview"])
+        raise
+    preview.pop("data", None)
+    preview["status"] = "applied"
+    account.wetrakr_pull_preview = preview
+    account.save(update_fields=["wetrakr_pull_preview"])
+    built = _wetrakr_parse(preview.get("built_at")) or timezone.now()
+    _save_pull_state(account, {"since": _wetrakr_iso(built)})
+    return added
 
 
 # The journal is re-read from a little before the stored mark (entries can
@@ -527,6 +677,7 @@ def _pull_wetrakr(account, profile_id):
             return old_read()
 
         activities = _wetrakr_call(account, client_id, client_secret, wetrakr.get_last_activities)
+        account._wetrakr_activities = activities  # reused by _pull_wetrakr_extras, no second request
         visible = _wetrakr_parse(activities.get("journal_visible_until"))
         stamps = {t: (activities.get(t) or {}).get("last_tracking_watched_at") for t in _WETRAKR_PLAY_TARGETS}
         moved = {t for t, stamp in stamps.items() if stamp and stamp != state.get(t)}

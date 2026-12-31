@@ -22,6 +22,10 @@ response shapes and the limits of WeTrakr's public docs (API 1.0.12):
   /sync/journal (5 s hold-back, 30-day window, JOURNAL_EXPIRED) and GET
   /sync/tracking/watched/history/{movies|episodes} (normal pages of 100,
   compact pages of 5,000 walked with `after`, from_date, watched_from/to).
+- Ratings, the planning list and lists (SPL-65): add_rating, add_planning,
+  add_list (locked=True answers 420 on its items, like a list over the free
+  plan's quota), served by GET /sync/ratings/{target}, /sync/ratings/counters,
+  /sync/tracking/planning/{target}, /sync/lists and /sync/lists/{id}/items.
 
 Written from the documented shapes only; nothing of WeTrakr's own code is in
 here. `now` can be moved by tests (fake.clock)."""
@@ -95,7 +99,15 @@ class FakeWeTrakr:
             ("GET", "/sync/journal"): FakeWeTrakr._journal_page,
             ("GET", "/sync/tracking/watched/history/{target}"): FakeWeTrakr._history,
             ("GET", "/plan-usage"): lambda fake, user, query, body: (200, {"plan": fake.plans.get(user, "free")}),
+            ("GET", "/sync/ratings/counters"): FakeWeTrakr._rating_counters,
+            ("GET", "/sync/ratings/{target}"): FakeWeTrakr._ratings_page,
+            ("GET", "/sync/tracking/planning/{target}"): FakeWeTrakr._planning_page,
+            ("GET", "/sync/lists"): FakeWeTrakr._lists,
+            ("GET", "/sync/lists/{id}/items"): FakeWeTrakr._list_items,
         }
+        self.ratings = {}  # user -> [rating]
+        self.planning = {}  # user -> [media]
+        self.lists = {}  # user -> [{"id", "name", "locked", "items", "changed_at"}]
         self.plans = {}  # user -> "free" | "vip"
 
     # ---- seeding ----------------------------------------------------------
@@ -153,6 +165,103 @@ class FakeWeTrakr:
         self._touch(user, "episodes", "last_tracking_watched_at", now)
         self._log(user, play, "added", now)
         return play["play_id"]
+
+    @staticmethod
+    def _media(kind, title_id, title, tmdb=None, date=None):
+        media = {"type": kind, "id": title_id, "title": title, "ids": {"tmdb": tmdb} if tmdb else {}}
+        media["release_date" if kind == "movie" else "first_air_date"] = date
+        return media
+
+    def add_rating(self, user="tester", kind="movie", title_id=None, title="A Title", tmdb=None, rating=8.0,
+                   season=None, date="2020-05-01"):
+        """A rating given on WeTrakr: a movie, a show, or (season=n) a season
+        of a show, or kind="episode" (only counted)."""
+        now = self.clock()
+        title_id = title_id or self._new_id()
+        if kind == "season":
+            obj = {"type": "season", "id": title_id * 100 + season, "number": season,
+                   "show": self._media("show", title_id, title, tmdb, date)}
+        else:
+            obj = self._media(kind, title_id, title, tmdb, date)
+        obj["interactions"] = {"user": {"rating": rating, "rated_at": _iso(now)}}
+        self.ratings.setdefault(user, []).append({"kind": kind, "obj": obj, "changed_at": now})
+        self._touch(user, "ratings", "last_updated_at", now)
+        return obj
+
+    def add_planning(self, user="tester", kind="movie", title_id=None, title="A Title", tmdb=None, date="2020-05-01"):
+        now = self.clock()
+        obj = self._media(kind, title_id or self._new_id(), title, tmdb, date)
+        self.planning.setdefault(user, []).append({"kind": kind, "obj": obj, "changed_at": now})
+        self._touch(user, "movies" if kind == "movie" else "shows", "last_tracking_planning_at", now)
+        return obj
+
+    def add_list(self, user="tester", name="A List", items=(), locked=False):
+        """items: [(kind, title_id, title, tmdb)]."""
+        now = self.clock()
+        entry = {"id": self._new_id(), "name": name, "locked": locked, "changed_at": now,
+                 "items": [self._media(kind, tid, title, tmdb) for kind, tid, title, tmdb in items]}
+        self.lists.setdefault(user, []).append(entry)
+        self._touch(user, "lists", "last_updated_at", now)
+        return entry
+
+    def add_list_item(self, user, list_id, kind, title_id, title, tmdb=None):
+        now = self.clock()
+        for entry in self.lists.get(user, []):
+            if entry["id"] == list_id:
+                entry["items"].append(self._media(kind, title_id, title, tmdb))
+                entry["changed_at"] = now
+                self._touch(user, "lists", "last_updated_at", now)
+
+    def _paged(self, rows, query):
+        from_date = _seconds(query.get("from_date"))
+        if from_date is not None:
+            rows = [r for r in rows if r["changed_at"] > from_date]
+        limit = min(int(query.get("limit", 20)), 100)
+        page = int(query.get("page", 1))
+        page_count = max(1, -(-len(rows) // limit))
+        chunk = rows[(page - 1) * limit:page * limit]
+        headers = {"X-Pagination-Page": str(page), "X-Pagination-Page-Count": str(page_count),
+                   "X-Pagination-Item-Count": str(len(rows))}
+        return chunk, headers
+
+    def _ratings_page(self, user, query, body):
+        kinds = {"movies": "movie", "shows": "show", "seasons": "season", "episodes": "episode"}
+        kind = kinds.get(query.get("target"))
+        if kind is None:
+            return 404, {"error": "NOT_FOUND"}
+        rows = [r for r in self.ratings.get(user, []) if r["kind"] == kind]
+        chunk, headers = self._paged(rows, query)
+        return 200, [r["obj"] for r in chunk], headers
+
+    def _rating_counters(self, user, query, body):
+        counts = {"movies": 0, "shows": 0, "seasons": 0, "episodes": 0}
+        for r in self.ratings.get(user, []):
+            counts[{"movie": "movies", "show": "shows", "season": "seasons", "episode": "episodes"}[r["kind"]]] += 1
+        return 200, {**counts, "all": sum(counts.values())}
+
+    def _planning_page(self, user, query, body):
+        kind = {"movies": "movie", "shows": "show"}.get(query.get("target"))
+        if kind is None:
+            return 400, {"error": "INVALID_TARGET"}
+        chunk, headers = self._paged([r for r in self.planning.get(user, []) if r["kind"] == kind], query)
+        return 200, [r["obj"] for r in chunk], headers
+
+    def _lists(self, user, query, body):
+        from_date = _seconds(query.get("from_date"))
+        rows = [e for e in self.lists.get(user, []) if from_date is None or e["changed_at"] > from_date]
+        return 200, [{"id": e["id"], "name": e["name"], "privacy": "private", "locked": e["locked"],
+                      "total_items": len(e["items"]), "items_count": len(e["items"]),
+                      "permissions": {"is_owner": True, "is_collaborator": False}} for e in rows]
+
+    def _list_items(self, user, query, body):
+        for entry in self.lists.get(user, []):
+            if str(entry["id"]) == str(query.get("id")):
+                if entry["locked"]:
+                    return 420, {"error": "LIST_LOCKED", "reason": "lists", "upgrade_url": "https://wetrakr.com/vip"}
+                chunk, headers = self._paged([{"changed_at": 0, **item} for item in entry["items"]],
+                                             {k: v for k, v in query.items() if k != "from_date"})
+                return 200, [{k: v for k, v in item.items() if k != "changed_at"} for item in chunk], headers
+        return 404, {"error": "NOT_FOUND"}
 
     def delete_play(self, user, play_id):
         now = self.clock()
