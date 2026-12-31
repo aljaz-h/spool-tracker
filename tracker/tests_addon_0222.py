@@ -251,3 +251,13 @@ class FakeNuvioCommandTests(TestCase):
         self.assertEqual(sorted(row["status"] for row in library.values()),
                          ["hold", "plantowatch", "plantowatch", "watching"])
         self.assertTrue(seen["fake"].watched(1))
+
+        # --untouched-for: only that person's history counts.
+        other = Profile.objects.create(user=User.objects.create_user("other", password="pw-for-tests-only"),
+                                       display_name="Other")
+        WatchEvent.objects.create(profile=other, title=titles["m3"], watched_at=timezone.now())
+        with mock.patch("tracker.fake_nuvio.serve", side_effect=lambda fake, **kw: seen.__setitem__("fake", fake)):
+            call_command("fake_nuvio", "--titles", "8", "--untouched-for", "other", stdout=mock.MagicMock())
+        keys = {key[0] for key in seen["fake"].library(1)}
+        # Film 3 is now played by "other"; Films 1 and 2 are the watched rows.
+        self.assertEqual(keys, {"tt0000004", "tmdb:103", "tmdb:104"})

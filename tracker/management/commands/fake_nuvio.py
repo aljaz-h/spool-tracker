@@ -22,6 +22,9 @@ class Command(BaseCommand):
         parser.add_argument("--email", default="tester@example.com")
         parser.add_argument("--password", default="test-only")
         parser.add_argument("--titles", type=int, default=8, help="How many titles to seed from this database (default 8).")
+        parser.add_argument("--untouched-for", default="", help=(
+            "Sign-in username whose history decides which titles count as untouched for the "
+            "library-only rows (default: nobody's history may touch them)."))
 
     def handle(self, *args, **options):
         fake = fake_nuvio.FakeNuvio(email=options["email"], password=options["password"], profiles=(1, 2))
@@ -33,8 +36,11 @@ class Command(BaseCommand):
         # rows use titles nobody here has played or tracked, so Get library
         # shows what it does on any profile.
         each = max(1, options["titles"] // 4)
-        untouched = Title.objects.exclude(pk__in=WatchEvent.objects.values("title")).exclude(
-            pk__in=WatchProgress.objects.values("title"))
+        events, progress = WatchEvent.objects.all(), WatchProgress.objects.all()
+        if options["untouched_for"]:
+            events = events.filter(profile__user__username=options["untouched_for"])
+            progress = progress.filter(profile__user__username=options["untouched_for"])
+        untouched = Title.objects.exclude(pk__in=events.values("title")).exclude(pk__in=progress.values("title"))
         used = set()
 
         def pick(queryset, kinds):
