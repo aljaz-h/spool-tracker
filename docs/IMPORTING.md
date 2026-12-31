@@ -216,6 +216,20 @@ again sends only what is still missing). A send that fails shows up in
 Settings → Logs and can simply be run again. Note that Nuvio may show
 newly sent shows in its own Continue Watching row.
 
+#### Keeping Nuvio up to date (Send from Spool / Both ways)
+
+The Nuvio card's direction setting also offers **Send from Spool** and
+**Both ways**, per person and off by default (existing connections keep
+"Import into Spool"). After choosing one you get the same preview as
+above, and nothing is sent until you confirm it there. From then on, new
+watches you log in Spool are added to Nuvio on the card's sync schedule
+(or right away with **Send now**), each once and with its own date. Both
+ways reads from Nuvio first, so a watch that came from Nuvio is never sent
+back, even if you later remove it in Nuvio. It only ever adds: removing a
+watch in Spool doesn't remove it in Nuvio. Switching back to importing
+only (or off) forgets the confirmation, so turning sending on again asks
+for a new review. Only watch history is sent this way.
+
 **Caveat:** Nuvio's sync API (`api.nuvio.tv`) is undocumented and
 reverse-engineered — this integration (`tracker/integrations/nuvio.py`) is
 built from a third-party open-source reference implementation

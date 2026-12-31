@@ -10898,6 +10898,14 @@ def _forget_push_confirmation(connection):
             connection.push_options_confirmed = []
 
 
+def _push_review(provider):
+    """Where a service's sending is reviewed before anything goes: Nuvio
+    has its own page (it sends watch history only), the rest push_preview."""
+    if provider == "nuvio":
+        return redirect("nuvio_send_preview")
+    return redirect("push_preview", provider=provider)
+
+
 @login_required
 def nuvio_send_preview(request):
     """"Send my history to Nuvio" (SPL-56): reads the Nuvio profile and
@@ -10911,6 +10919,11 @@ def nuvio_send_preview(request):
         raise Http404
     back = f"{reverse('settings')}?tab=connected_apps"
     if request.method == "POST":
+        if sync_direction.allows_push(connection) and connection.push_confirmed_at is None:
+            # SPL-57: with "Send from Spool"/"Both ways" chosen, this review
+            # is the go-ahead for the scheduled sends too.
+            connection.push_confirmed_at = timezone.now()
+            connection.save(update_fields=["push_confirmed_at"])
         _dispatch_sync_task_safely(tasks.send_nuvio_history, [profile.id])
         messages.success(request, "Sending to Nuvio started. Its result shows in Settings, Logs.")
         return redirect(back)
@@ -10922,7 +10935,11 @@ def nuvio_send_preview(request):
         return redirect(back)
     return render(
         request, "tracker/nuvio_send.html",
-        {"preview": preview, "connection": connection, "back": back},
+        {
+            "preview": preview, "connection": connection, "back": back,
+            "pushes": sync_direction.allows_push(connection),
+            "needs_confirm": sync_direction.allows_push(connection) and connection.push_confirmed_at is None,
+        },
     )
 
 
@@ -11065,7 +11082,7 @@ def sync_direction_setup(request, provider):
             return redirect("import_review", session_id=session.id)
         if sync_direction.allows_push(connection):
             messages.success(request, f"{_provider_name(provider)} is connected - review what Spool will send before anything goes.")
-            return redirect("push_preview", provider=provider)
+            return _push_review(provider)
         messages.success(request, f"{_provider_name(provider)} is connected and set to \"{connection.get_sync_direction_display()}\".")
         return redirect(f"{reverse('settings')}?tab=connected_apps")
     return render(
@@ -11110,7 +11127,7 @@ def save_sync_direction(request, provider):
             import_pipeline.discard_session(session)
     messages.success(request, f"{_provider_name(provider)} is now set to \"{connection.get_sync_direction_display()}\".")
     if sync_direction.allows_push(connection) and connection.push_confirmed_at is None:
-        return redirect("push_preview", provider=provider)
+        return _push_review(provider)
     return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 

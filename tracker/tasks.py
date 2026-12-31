@@ -274,10 +274,31 @@ def sync_nuvio_history(profile_id):
         logger.info("sync_nuvio_history: profile %s has no Nuvio connection", profile_id)
         return 0
 
-    if not sync_direction.allows_pull(connection):
-        logger.info("sync_nuvio_history: profile %s has Nuvio set to %s - not reading from it", profile_id, connection.sync_direction)
+    pulls = sync_direction.allows_pull(connection)
+    # SPL-57: "Send from Spool"/"Both ways", once the person reviewed it.
+    pushes = sync_direction.allows_push(connection) and connection.push_confirmed_at is not None
+    if not pulls and not pushes:
+        logger.info("sync_nuvio_history: profile %s has Nuvio set to %s - nothing to do", profile_id, connection.sync_direction)
         return 0
+    created = _pull_nuvio(connection, profile_id) if pulls else 0
+    if pushes:
+        # After the read, so what just came from Nuvio is known to be from
+        # Nuvio and is never sent back.
+        _push_nuvio(connection)
+    return created
 
+
+def _push_nuvio(connection):
+    from . import nuvio_push
+
+    sent = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, lambda: nuvio_push.send(connection), direction="push")
+    connection.last_pushed_at = timezone.now()
+    connection.save(update_fields=["last_pushed_at"])
+    logger.info("send_nuvio_history: profile %s, %d watches sent", connection.profile_id, sent)
+    return sent
+
+
+def _pull_nuvio(connection, profile_id):
     def fetch_and_upsert():
         from . import nuvio_push
 
@@ -445,17 +466,14 @@ def _push_wetrakr(account):
 @shared_task
 def send_nuvio_history(profile_id):
     """"Send my history to Nuvio" (SPL-56), after the person confirmed the
-    preview: sends the movies and episodes Nuvio is missing. Only ever
-    dispatched by that confirmation."""
-    from . import nuvio_push
-
+    preview: sends the movies and episodes Nuvio is missing. Dispatched by
+    that confirmation (and "Send now"); the scheduled sends of "Send from
+    Spool"/"Both ways" (SPL-57) go through sync_nuvio_history."""
     try:
         connection = NuvioConnection.objects.select_related("profile").get(profile_id=profile_id)
     except NuvioConnection.DoesNotExist:
         return 0
-    sent = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, lambda: nuvio_push.send(connection), direction="push")
-    logger.info("send_nuvio_history: profile %s, %d watches sent", profile_id, sent)
-    return sent
+    return _push_nuvio(connection)
 
 
 @shared_task

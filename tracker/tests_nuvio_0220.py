@@ -177,3 +177,128 @@ class SendHistoryTests(NuvioBase):
 
         with self.assertRaises(ValueError):
             nuvio._rpc("sync_delete_watched_items", "token", {})
+
+
+@override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+class KeepNuvioUpToDateTests(NuvioBase):
+    """SPL-57: "Send from Spool" and "Both ways" on the Nuvio card."""
+
+    def sync(self):
+        from . import tasks
+
+        # Pulled ids resolve to the titles made here (title matching itself is
+        # covered by the Nuvio import tests).
+        def same(media_type, content_id, *a):
+            return self.movie if media_type == MediaType.MOVIE else self.show
+
+        with self.fake.patched(), mock.patch("tracker.integrations.nuvio._get_or_create_title", side_effect=same):
+            return tasks.sync_nuvio_history(self.profile.id)
+
+    def choose(self, direction):
+        return self.client.post(reverse("save_sync_direction", args=["nuvio"]), {"sync_direction": direction})
+
+    def test_the_card_offers_send_and_both_ways(self):
+        from . import sync_direction
+
+        values = [v for v, _l, _h in sync_direction.choices_for("nuvio")]
+        self.assertEqual(values, ["pull", "push", "both", "off"])
+
+    def test_people_who_do_not_turn_it_on_notice_no_change(self):
+        self.assertEqual(self.connection.sync_direction, "pull")  # existing connections
+        self.watch(self.movie)
+        self.sync()
+        self.assertEqual(self.fake.writes("sync_push_watched_items"), [])
+        self.assertFalse(SyncLog.objects.filter(direction="push").exists())
+        resp = self.client.get(reverse("settings") + "?tab=connected_apps")
+        self.assertNotContains(resp, "Sending to Nuvio")
+
+    def test_choosing_it_asks_for_a_review_and_sends_nothing_until_then(self):
+        self.watch(self.movie)
+        resp = self.choose("both")
+        self.assertRedirects(resp, reverse("nuvio_send_preview"), fetch_redirect_response=False)
+        self.sync()  # the scheduled run before the review: reads only
+        self.assertEqual(self.fake.writes("sync_push_watched_items"), [])
+        resp = self.client.get(reverse("settings") + "?tab=connected_apps")
+        self.assertContains(resp, "Nothing is sent until you have reviewed it.")
+
+    def test_confirming_turns_on_the_scheduled_send(self):
+        self.choose("push")
+        with self.fake.patched():
+            resp = self.client.get(reverse("nuvio_send_preview"))
+        self.assertTrue(resp.context["needs_confirm"])
+        self.assertContains(resp, "Start sending to Nuvio")  # nothing missing yet, still confirmable
+        with mock.patch("tracker.views._dispatch_sync_task_safely"):
+            self.client.post(reverse("nuvio_send_preview"))
+        self.connection.refresh_from_db()
+        self.assertIsNotNone(self.connection.push_confirmed_at)
+        # A new watch in Spool reaches Nuvio on the next scheduled run, once,
+        # with its own date.
+        self.watch(self.movie)
+        self.sync()
+        self.sync()
+        self.assertEqual(len(self.fake.writes("sync_push_watched_items")), 1)
+        self.assertEqual(self.fake.watched(1)[("tt0137523", None, None)]["watched_at"], ms(self.when))
+        self.connection.refresh_from_db()
+        self.assertIsNotNone(self.connection.last_pushed_at)
+
+    def test_send_only_does_not_read_from_nuvio(self):
+        self.connection.sync_direction = "push"
+        self.connection.push_confirmed_at = self.when
+        self.connection.save()
+        self.fake.add_watched(1, "tt0137523", "movie", ms(self.when))
+        self.sync()
+        self.assertFalse(WatchEvent.objects.exists())
+        self.assertFalse(SyncLog.objects.filter(direction="pull").exists())
+
+    def test_both_ways_never_sends_back_what_came_from_nuvio(self):
+        self.connection.sync_direction = "both"
+        self.connection.push_confirmed_at = self.when
+        self.connection.save()
+        self.fake.add_watched(1, "tt0137523", "movie", ms(self.when))
+        self.watch(self.show, self.episode())
+        self.sync()
+        self.assertEqual(WatchEvent.objects.filter(source=WatchEvent.Source.NUVIO).count(), 1)
+        sent = [item for push in self.fake.writes("sync_push_watched_items") for item in push["p_items"]]
+        self.assertEqual([i["content_id"] for i in sent], ["tmdb:1399"])
+        # Removed in Nuvio afterwards: Spool still doesn't put it back.
+        self.fake.remove_watched(1, "tt0137523")
+        self.sync()
+        self.assertNotIn(("tt0137523", None, None), self.fake.watched(1))
+        # And the episode Spool sent comes back on the read without a copy.
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 2)
+
+    def test_removing_a_watch_in_spool_leaves_nuvio_alone(self):
+        self.connection.sync_direction = "push"
+        self.connection.push_confirmed_at = self.when
+        self.connection.save()
+        event = self.watch(self.movie)
+        self.sync()
+        event.delete()
+        self.sync()
+        self.assertIn(("tt0137523", None, None), self.fake.watched(1))
+        self.assertFalse(any("delete" in name for name, _p in self.fake.calls))
+
+    def test_a_failed_scheduled_send_is_logged_and_tried_again(self):
+        self.connection.sync_direction = "push"
+        self.connection.push_confirmed_at = self.when
+        self.connection.save()
+        self.watch(self.movie)
+        self.fake.fail_next["sync_push_watched_items"] = 503
+        with self.assertRaises(Exception):
+            self.sync()
+        self.assertEqual(SyncLog.objects.get(direction="push").status, SyncLog.Status.FAILED)
+        self.sync()
+        self.assertEqual(len(self.fake.watched(1)), 1)
+        self.assertEqual(SyncLog.objects.filter(direction="push", status=SyncLog.Status.SUCCESS).count(), 1)
+
+    def test_turning_it_off_forgets_the_go_ahead(self):
+        self.connection.sync_direction = "both"
+        self.connection.push_confirmed_at = self.when
+        self.connection.save()
+        self.choose("pull")
+        self.connection.refresh_from_db()
+        self.assertIsNone(self.connection.push_confirmed_at)
+        self.choose("both")
+        self.watch(self.movie)
+        self.sync()
+        self.assertEqual(self.fake.writes("sync_push_watched_items"), [])

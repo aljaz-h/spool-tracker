@@ -41,7 +41,30 @@
     </form>
   {% endif %}
 
-  {% if provider == "nuvio" %}
+  {% if provider == "nuvio" and account|pushes %}
+    {# SPL-57: "Send from Spool"/"Both ways". Reviewed once on the send page; after that new watches go on the schedule above. #}
+    <div class="s-row">
+      {% if account.push_confirmed_at %}
+        <div class="s-row-text">
+          <div class="s-row-title">Sending to Nuvio</div>
+          <p class="s-row-help">New watches are added to Nuvio on the schedule above. Last sent {% if account.last_pushed_at %}{{ account.last_pushed_at|timesince }} ago{% else %}not yet{% endif %}</p>
+        </div>
+        <div class="s-row-control flex-wrap">
+          <a href="{% url 'nuvio_send_preview' %}" class="s-btn">What is pending</a>
+          <form method="post" action="{% url 'nuvio_send_preview' %}">
+            {% csrf_token %}
+            <button type="submit" class="s-btn">Send now</button>
+          </form>
+        </div>
+      {% else %}
+        <div class="s-row-text">
+          <div class="s-row-title">Sending to Nuvio</div>
+          <p class="s-row-help text-warning">Nothing is sent until you have reviewed it.</p>
+        </div>
+        <div class="s-row-control"><a href="{% url 'nuvio_send_preview' %}" class="s-btn">Review what will be sent</a></div>
+      {% endif %}
+    </div>
+  {% elif provider == "nuvio" %}
     {# SPL-56: a one-time fill-in of what Nuvio is missing; the next page previews it, nothing is sent from here. #}
     <div class="s-row">
       <div class="s-row-text">
@@ -52,7 +75,7 @@
     </div>
   {% endif %}
 
-  {% if provider|can_push and account|pushes %}
+  {% if provider|can_push and account|pushes and provider != "nuvio" %}
     {% push_status account as pstat %}
     <div class="s-row">
       {% if account.push_confirmed_at %}

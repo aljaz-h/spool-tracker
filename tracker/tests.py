@@ -36613,7 +36613,8 @@ from django_celery_beat.models import PeriodicTask as _PeriodicTask  # noqa: E40
 class SyncDirectionModuleTests(TestCase):
     def test_a_service_that_cannot_be_written_to_offers_pull_and_off(self):
         self.assertEqual([v for v, _l, _h in _sd.choices_for("trakt")], ["pull", "off"])
-        self.assertEqual([v for v, _l, _h in _sd.choices_for("nuvio")], ["pull", "off"])
+        # (Nuvio can be sent to since SPL-57 - tests_nuvio_0220.)
+        self.assertEqual([v for v, _l, _h in _sd.choices_for("simkl")], ["pull", "off"])
 
     def test_push_options_appear_only_for_services_that_can_push(self):
         with patch.object(_sd, "PUSH_PROVIDERS", frozenset({"wetrakr"})):

@@ -1,12 +1,12 @@
 {% extends "tracker/base.html" %}
 {% block title %}Send to Nuvio | Spool{% endblock %}
 {% block content %}
-  {# context: preview (nuvio_push.Plan.preview()), connection, back. SPL-56: what "Send my history to Nuvio" would add, before anything is sent. Same look as push_preview.html. #}
+  {# context: preview (nuvio_push.Plan.preview()), connection, back, pushes, needs_confirm. SPL-56: what "Send my history to Nuvio" would add, before anything is sent. Same look as push_preview.html. #}
   <div class="max-w-xl mx-auto py-6">
     <div class="sch-eyebrow">Nuvio{% if connection.nuvio_profile_name %}, {{ connection.nuvio_profile_name }}{% endif %}</div>
-    <h1 class="text-2xl font-semibold mt-1">Send my history to Nuvio</h1>
+    <h1 class="text-2xl font-semibold mt-1">{% if pushes %}Sending to Nuvio{% else %}Send my history to Nuvio{% endif %}</h1>
     <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">
-      Nothing has been sent yet. Spool compared your history with your Nuvio profile; this is what Nuvio is missing.
+      {% if needs_confirm %}Nothing is sent until you confirm. Spool compared your history with your Nuvio profile; this is what Nuvio is missing. After you confirm, new watches are added to Nuvio on your sync schedule.{% elif pushes %}New watches are added to Nuvio on your sync schedule. This is what Nuvio is missing right now.{% else %}Nothing has been sent yet. Spool compared your history with your Nuvio profile; this is what Nuvio is missing.{% endif %}
     </p>
 
     <div class="surface p-5 mt-5" data-nuvio-preview>
@@ -49,10 +49,10 @@
       </div>
     {% endif %}
 
-    {% if preview.to_send %}
+    {% if preview.to_send or needs_confirm %}
       <form method="post" action="{% url 'nuvio_send_preview' %}" class="flex items-center gap-3 mt-5">
         {% csrf_token %}
-        <button type="submit" class="btn btn-primary btn-sm">Send {{ preview.to_send }} to Nuvio</button>
+        <button type="submit" class="btn btn-primary btn-sm">{% if preview.to_send %}Send {{ preview.to_send }} to Nuvio{% else %}Start sending to Nuvio{% endif %}</button>
         <a href="{{ back }}" class="text-[13px] text-ink-dim hover:text-base-content">Not now</a>
       </form>
     {% else %}
