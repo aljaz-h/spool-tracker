@@ -1,0 +1,71 @@
+<!doctype html>
+{# The share picture (0.219.3, mockup 64), 1080 wide and 1350 / 1080 / 1920 tall. A Jinja2 template (tracker/wrapped/render.py); context: tracker/wrapped/picture.py. Nothing is smaller than 28px; names get two lines instead of being cut. No purple or turquoise: amber, white and greys only. #}
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+{{ font_css | safe }}
+{% include "_fonts.html" %}
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #101113; }
+  body { width: 1080px; height: {{ height }}px; overflow: hidden; color: #f4f4f5; -webkit-font-smoothing: antialiased;
+         font-family: "Figtree", "Public Sans", -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .pic { position: relative; width: 1080px; height: {{ height }}px; display: flex; flex-direction: column; padding: var(--pad) 72px; }
+  .bg { position: absolute; inset: 0; z-index: 0; }
+  .bg img { width: 100%; height: 72%; object-fit: cover; object-position: center 30%; display: block; }
+  .bg::after { content: ""; position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(16,17,19,0.45) 0%, rgba(16,17,19,0.72) 30%, rgba(16,17,19,0.94) 58%, #101113 72%); }
+  .pic > :not(.bg) { position: relative; z-index: 1; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 32px; }
+  .brand { font-family: "Bebas Neue", sans-serif; font-size: var(--brand); line-height: 1; letter-spacing: 0.02em; color: #e8a63c; }
+  .who { font-size: 32px; font-weight: 600; color: #f4f4f5; max-width: 60%; text-align: right; overflow-wrap: anywhere; }
+  .middle { margin: auto 0; display: flex; flex-direction: column; gap: var(--gap); }
+  .sub { font-size: 34px; font-weight: 600; color: #e8a63c; margin-bottom: -0.2em; }
+  .word { font-weight: 800; letter-spacing: -0.045em; line-height: 0.9; font-size: var(--word); }
+  .word.long { font-size: var(--word-long); letter-spacing: -0.035em; }
+  .stats { display: flex; gap: 56px; }
+  .stat b { display: block; font-size: var(--num); font-weight: 700; letter-spacing: -0.02em; line-height: 1.05; }
+  .stat span { display: block; font-size: 30px; color: #b4b6bc; margin-top: 6px; }
+  .posters { display: flex; gap: 22px; }
+  .posters img { width: var(--poster-w); aspect-ratio: 2 / 3; object-fit: cover; border-radius: 18px; display: block; background: #26282d; }
+  .top b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+           font-size: var(--top); font-weight: 800; letter-spacing: -0.02em; line-height: 1.08; }
+  .top b.long { font-size: var(--top-long); }
+  .top span { display: block; font-size: 32px; color: #b4b6bc; margin-top: 10px; }
+  .foot { display: flex; justify-content: space-between; gap: 40px; font-size: 34px; font-weight: 700; color: #e8a63c; }
+  .foot span:last-child { text-align: right; }
+
+  .portrait { --pad: 72px; --brand: 64px; --gap: 44px; --word: 250px; --word-long: 176px; --num: 68px; --poster-w: 196px; --top: 56px; --top-long: 44px; }
+  .square { --pad: 56px; --brand: 52px; --gap: 26px; --word: 176px; --word-long: 136px; --num: 56px; --poster-w: 128px; --top: 44px; --top-long: 36px; }
+  .story { --pad: 104px; --brand: 72px; --gap: 60px; --word: 300px; --word-long: 196px; --num: 80px; --poster-w: 286px; --top: 66px; --top-long: 50px; }
+</style>
+</head>
+<body>
+<main class="pic {{ fmt }}">
+  {% if backdrop %}<div class="bg"><img src="{{ backdrop }}" alt=""></div>{% endif %}
+  <div class="head"><span class="brand">SPOOL</span>{% if name %}<span class="who">{{ name }}</span>{% endif %}</div>
+  <div class="middle">
+    <div>
+      {% if sub %}<p class="sub">{{ sub }}</p>{% endif %}
+      <h1 class="word {{ word_size }}">{{ word }}</h1>
+    </div>
+    {% if fmt != "story" and stats %}
+      <div class="stats">{% for value, label in stats %}<div class="stat"><b>{{ value }}</b><span>{{ label }}</span></div>{% endfor %}</div>
+    {% endif %}
+    {% if posters %}
+      <div class="posters">{% for p in posters %}<img src="{{ p.src }}" alt="{{ p.name }}">{% endfor %}</div>
+    {% endif %}
+    {% if top %}
+      <div class="top"><b class="{% if top.name|length > 22 %}long{% endif %}">{{ top.name }}</b><span>{{ top.detail }}</span></div>
+    {% endif %}
+    {% if fmt == "story" and stats %}
+      <div class="stats">{% for value, label in stats %}<div class="stat"><b>{{ value }}</b><span>{{ label }}</span></div>{% endfor %}</div>
+    {% endif %}
+  </div>
+  {% if personality or streak %}
+    <div class="foot"><span>{{ personality or "" }}</span><span>{{ streak or "" }}</span></div>
+  {% endif %}
+</main>
+</body>
+</html>

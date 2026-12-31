@@ -5,7 +5,7 @@
   one page. context: profile, period (wrapped.page.Period), closed, data
   (wrapped.page.build - a section that's None or empty isn't drawn),
   household, choices [(value, label)], current, tab_urls, share, open_share,
-  saved. The story ("Play your year") comes in 0.219.1.
+  saved, story (wrapped.story.cards, 0.219.3), play (?play=1 opens it).
 {% endcomment %}
 {% block title %}{{ period.label }} Wrapped | Spool{% endblock %}
 {% block content %}
@@ -42,6 +42,7 @@
         <h1 class="wpg-big{% if period.kind != 'year' %} wpg-big-word{% endif %}">{{ period.name }}</h1>
         {% if data.since_year %}<p class="wpg-since">Watching since {{ data.since_year }}</p>{% endif %}
         <p class="wpg-lede">{{ data.watch_time|capfirst }} of watching. Here's what you did with them.</p>
+        {% if story %}<button type="button" class="btn btn-primary wpg-play" data-story-open>{% icon "play-fill" "w-4 h-4" %}Play your {% if period.kind == 'all' %}story{% else %}{{ period.kind }}{% endif %}</button>{% endif %}
       </div>
       {% if data.hero.posters %}
         <div class="wpg-fan" aria-hidden="true">
@@ -229,35 +230,50 @@
       <button type="button" class="btn btn-primary wpg-share-btn" data-wpg-share>{% icon "share" "w-4 h-4" %}Share your {% if period.kind == 'all' %}recap{% else %}{{ period.kind }}{% endif %}</button>
     </section>
 
-    {# Share: today's pictures until the new ones (0.219.1). #}
-    <dialog class="wpg-sheet" id="wpg-share" aria-label="Share {{ period.label }}"{% if open_share %} data-open{% endif %}>
-      <div class="wpg-sheet-head"><h2>Share {{ period.label }}</h2><button type="button" class="wpg-x" data-wpg-close aria-label="Close">{% icon "x" "w-5 h-5" %}</button></div>
-      {% if share.card %}
-        {% with c=share.card %}
-          <div class="wpg-share-card">
-            <div class="wrapped-card-box" style="--w: 300px; --ch: {{ c.card_height }}; --s: {{ c.preview_scale }}">
-              <iframe src="{{ c.frame_url }}" title="{{ period.label }} picture" class="wrapped-card-frame" style="height: {{ c.card_height }}px" loading="lazy"></iframe>
-            </div>
-            <div>
-              {% include "tracker/partials/wrapped_options.html" with fmt=c.fmt formats=c.formats options=c.options hide_name=c.hide_name %}
-              <div class="wpg-share-actions">{% include "tracker/partials/wrapped_download.html" with report=c.report filename=c.filename create_fields=c.create_fields %}</div>
-            </div>
+    {# Share (0.219.3, mockup 64): size, what to show, a live preview, Copy, Download, and the phone's own share menu where the browser has one. Nothing is made, posted or shared until a button is pressed. #}
+    {% with c=share %}
+    <dialog class="wpg-sheet" id="wpg-share" aria-labelledby="wpg-share-title"{% if open_share %} data-open{% endif %}>
+      <div class="wpg-sheet-head"><h2 id="wpg-share-title">{{ c.title }}</h2><button type="button" class="wpg-x" data-wpg-close aria-label="Close">{% icon "x" "w-5 h-5" %}</button></div>
+      <div class="wpg-share-card" data-wpg-picture data-frame="{{ c.frame_url }}">
+        <div class="wpg-share-preview">
+          <div class="wrapped-card-box" style="--w: 300px; --ch: {{ c.card_height }}; --s: {{ c.preview_scale }}">
+            <iframe src="{{ c.frame_url }}?fmt={{ c.fmt }}&amp;hide={{ c.hide }}" title="Preview of the picture" class="wrapped-card-frame" style="height: {{ c.card_height }}px" loading="lazy" tabindex="-1"></iframe>
           </div>
-        {% endwith %}
-      {% endif %}
-      {% if share.review %}
-        <div class="wpg-share-row">
-          <span><b>Year in Review picture</b><small>The long picture of the whole year.</small></span>
-          <div class="wpg-share-actions">{% include "tracker/partials/wrapped_download.html" with report=share.review.report filename=share.review.filename create_fields=share.review.create_fields %}</div>
         </div>
-      {% endif %}
-      {% if share.all_time %}
-        <div class="wpg-share-row">
-          <span><b>All time picture</b><small>Everything you've watched, as one picture.</small></span>
-          <div class="wpg-share-actions">{% include "tracker/partials/wrapped_download.html" with report=share.all_time.report filename=share.all_time.filename create_fields=share.all_time.create_fields %}</div>
+        <div class="wpg-share-opts">
+          <fieldset class="wpg-share-group">
+            <legend>Size</legend>
+            <div class="seg wpg-seg-pick">
+              {% for key, label, h in c.sizes %}
+                <label class="seg-item"><input type="radio" class="sr-only" name="wpg-fmt" value="{{ key }}" data-h="{{ h }}"{% if key == c.fmt %} checked{% endif %}><span>{{ label }}</span></label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <fieldset class="wpg-share-group">
+            <legend>Show on it</legend>
+            <div class="wpg-checks">
+              {% for key, label, on in c.options %}
+                <label class="wpg-check"><input type="checkbox" name="wpg-show" value="{{ key }}"{% if on %} checked{% endif %}><span>{{ label }}</span></label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <div class="wpg-share-buttons" data-wrapped-actions {% if c.report and c.report.token %}data-url="{% url 'wrapped_image' c.report.token %}" data-name="{{ c.filename }}"{% endif %}>
+            <form method="post" action="{% url 'wrapped_create' %}" data-create hidden>
+              {% csrf_token %}
+              <input type="hidden" name="kind" value="{{ c.create_fields.kind }}">
+              <input type="hidden" name="year" value="{{ c.create_fields.year }}">
+              <input type="hidden" name="month" value="{{ c.create_fields.month }}">
+              <input type="hidden" name="fmt" value="{{ c.create_fields.fmt }}">
+              <input type="hidden" name="hide" value="{{ c.create_fields.hide }}">
+            </form>
+            <button type="button" class="btn wpg-share-btn2" data-act="share" hidden>{% icon "share" "w-4 h-4" %}<span>Share</span></button>
+            <button type="button" class="btn wpg-share-btn2" data-act="copy">{% icon "copy" "w-4 h-4" %}<span>Copy</span></button>
+            <button type="button" class="btn btn-primary wpg-share-btn2" data-act="download">{% icon "download" "w-4 h-4" %}<span>Download</span></button>
+          </div>
         </div>
-      {% endif %}
+      </div>
     </dialog>
+    {% endwith %}
   {% endif %}
 
   {% if saved %}
@@ -291,7 +307,9 @@
     <p class="wpg-fine">Recaps are off. <a href="{% url 'settings' %}?tab=wrapped">Turn them on in Settings, Wrapped</a> to get one on the 1st of every month.</p>
   {% endif %}
 </div>
+{% if story %}{% include "tracker/partials/wrapped_story.html" %}{% endif %}
 <script src="{% static 'js/wrapped-actions.js' %}" defer></script>
+{% if story %}<script src="{% static 'js/wrapped-story.js' %}" defer></script>{% endif %}
 <script>
   (function () {
     const sheet = document.getElementById('wpg-share');

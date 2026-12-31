@@ -38379,7 +38379,7 @@ class WrappedTests(TestCase):
         for url in (reverse("wrapped_year", args=[self.year]), reverse("wrapped_month", args=[self.year, 3])):
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 200, url)
-            self.assertContains(resp, "Download PNG")
+            self.assertContains(resp, 'data-act="download"')  # 0.219.3: the popup's button says Download
 
     def test_year_in_review_is_a_native_page_with_chart_data_and_an_image_button(self):
         # 0.219.0: the Year in Review lives on as the picture (until 0.219.1).
@@ -38392,7 +38392,7 @@ class WrappedTests(TestCase):
         js = (Path(django_settings.BASE_DIR) / "static/js/wrapped-review.js").read_text(encoding="utf-8")
         self.assertIn(next(line for line in js.splitlines() if len(line.strip()) > 40 and "</" not in line).strip(), doc)
         self.assertIn("Wrapped Show", doc)
-        self.assertContains(self.client.get(reverse("wrapped_year", args=[self.year])), "Download PNG")
+        self.assertContains(self.client.get(reverse("wrapped_year", args=[self.year])), 'data-act="download"')
         data = service.year_in_review_page_context(self.profile, self.year)["chart_data"]
         self.assertEqual(list(data), ["shows", "extras"])  # the page sections plus the heatmap grid
         self.assertEqual(len(data["shows"]["monthly"]), 12)
@@ -38419,9 +38419,12 @@ class WrappedTests(TestCase):
         report = WrappedReport.objects.get(profile=self.profile)
         self.assertRegex(data["name"], r"^spool-wrapped-yearly-2025-\d{8}-\d{4}\.png$")
         self.assertEqual(data["url"], reverse("wrapped_image", args=[report.token]))
-        # Once it exists the page hands the URL to the buttons.
-        page = self.client.get(reverse("wrapped_year", args=[self.year]))
+        # Once it exists the page hands the URL to the buttons - 0.219.3: when
+        # the popup asks for the same size and options it was made with.
+        page = self.client.get(reverse("wrapped_year", args=[self.year]) + "?fmt=square&hide=")
         self.assertContains(page, f'data-url="{data["url"]}"')
+        self.assertNotContains(self.client.get(reverse("wrapped_year", args=[self.year]) + "?fmt=story&hide="), "data-url=")
+        self.assertNotContains(self.client.get(reverse("wrapped_year", args=[self.year]) + "?fmt=square&hide=name"), "data-url=")
 
     def test_the_json_request_says_why_when_there_is_nothing_to_make(self):
         resp = self.client.post(
@@ -38467,15 +38470,15 @@ class WrappedTests(TestCase):
         fname, stamp = name("all_time", date(1970, 1, 1))
         self.assertEqual(fname, f"spool-wrapped-all-time-{stamp}.png")
 
-    @patch("tracker.wrapped.export.render_review_png")
+    @patch("tracker.wrapped.render.render_png")
     def test_all_time_can_be_made_into_an_image_too(self, mock_export):
-        mock_export.side_effect = lambda context, body=None: self._fake_png("all_time", context)
+        mock_export.side_effect = self._fake_png
         resp = self.client.post(reverse("wrapped_create"), {"kind": "all_time"}, HTTP_ACCEPT="application/json")
         self.assertEqual(resp.status_code, 200)
         self.assertRegex(resp.json()["name"], r"^spool-wrapped-all-time-\d{8}-\d{4}\.png$")
         report = WrappedReport.objects.get(profile=self.profile, kind="all_time")
         self.assertTrue(report.token)
-        self.assertEqual(mock_export.call_args.args[1], "tracker/partials/wrapped_all_time_body.html")
+        self.assertEqual(mock_export.call_args.args[0], "share")  # 0.219.3: the new picture
         # Only the latest copy is kept.
         self.client.post(reverse("wrapped_create"), {"kind": "all_time"}, HTTP_ACCEPT="application/json")
         self.assertEqual(WrappedReport.objects.filter(profile=self.profile, kind="all_time", status="success").count(), 1)
@@ -38508,9 +38511,10 @@ class WrappedTests(TestCase):
         self.assertRedirects(resp, reverse("wrapped_year", args=[self.year]), fetch_redirect_response=False)
         report = WrappedReport.objects.get(profile=self.profile, kind="year_in_review")
         self.assertTrue(report.token)
-        page = self.client.get(reverse("wrapped_year", args=[self.year]))  # 0.219.0: in the year's Share sheet
-        self.assertContains(page, "Year in Review picture")
-        self.assertContains(page, "Download PNG")
+        page = self.client.get(reverse("wrapped_year", args=[self.year]))  # 0.219.3: in the Saved recaps row
+        self.assertContains(page, reverse("wrapped_image", args=[report.token]))
+        self.assertContains(page, "Year in Review")
+        self.assertContains(page, "Make it again")
 
     def test_review_document_is_self_contained(self):
         from tracker.wrapped import export, service
@@ -38527,7 +38531,7 @@ class WrappedTests(TestCase):
         resp = self.client.post(reverse("wrapped_create"), {"kind": "year_in_review", "year": self.year}, follow=True)
         report = WrappedReport.objects.get(profile=self.profile, kind="year_in_review")
         self.assertIsNone(report.token)
-        self.assertContains(resp, "Download PNG")
+        self.assertContains(resp, 'data-act="download"')
 
     @patch("tracker.wrapped.export.render_review_png")
     def test_generating_a_year_in_review_notifies_and_links_to_the_page(self, mock_export):
@@ -38543,24 +38547,29 @@ class WrappedTests(TestCase):
 
     def test_the_image_formats_and_options_come_from_the_url(self):
         # 0.219.0: the picture's options are in the page's Share sheet.
+        # 0.219.3: the popup of mockup 64 (Size, Show on it).
         resp = self.client.get(reverse("wrapped_year", args=[self.year]) + "?fmt=square&hide=name,split")
-        card = resp.context["share"]["card"]
+        card = resp.context["share"]
         self.assertEqual(card["fmt"], "square")
         self.assertEqual(card["card_height"], 1080)
-        self.assertTrue(card["hide_name"])
-        self.assertIn("fmt=square", card["frame_url"])
+        self.assertEqual(card["hide"], "name")  # an old key (split) is dropped
+        self.assertIn(("name", "My name", False), card["options"])
+        self.assertIn(("top", "Number one", True), card["options"])
+        self.assertIn("wrapped/frame/", card["frame_url"])
         self.assertTrue(resp.context["open_share"])  # a changed option reopens the sheet
-        self.assertContains(resp, "Story 9:16")
-        self.assertContains(resp, "Hide my name")
+        self.assertContains(resp, "Story")
+        self.assertContains(resp, "My name")
         bad = self.client.get(reverse("wrapped_year", args=[self.year]) + "?fmt=nope")
-        self.assertEqual(bad.context["share"]["card"]["fmt"], "portrait")
+        self.assertEqual(bad.context["share"]["fmt"], "portrait")
 
     def test_frame_honours_format_and_hidden_options(self):
-        resp = self.client.get(reverse("wrapped_year_frame", args=[self.year]) + "?fmt=story&hide=first_last,name")
+        url = reverse("wrapped_year_frame", args=[self.year])
+        shown = self.client.get(url + "?fmt=story&hide=").content.decode()
+        self.assertIn(self.profile.display_name, shown)
+        resp = self.client.get(url + "?fmt=story&hide=first_last,name")
         html = resp.content.decode()
-        self.assertIn("height: 1920px", html)
-        self.assertNotIn("First play of", html)
-        self.assertNotIn('class="owner"', html)
+        self.assertIn("1920", html)
+        self.assertNotIn(f">{self.profile.display_name}<", html)  # 0.219.3: "My name" off
 
     @patch("tracker.wrapped.render.render_png")
     def test_create_passes_the_chosen_format_and_options_on(self, mock_render):
@@ -38570,9 +38579,9 @@ class WrappedTests(TestCase):
             {"kind": "yearly", "year": self.year, "fmt": "square", "hide": "name"},
         )
         report = WrappedReport.objects.get(profile=self.profile)
-        self.assertEqual(report.template_name, "square")
+        self.assertEqual(report.template_name, "square-1")  # 0.219.3: the size and what was left off
         self.assertEqual(mock_render.call_args.kwargs["fmt"], "square")
-        self.assertFalse(mock_render.call_args.args[1]["show_name"])
+        self.assertEqual(mock_render.call_args.args[1]["name"], "")  # "My name" off
 
     def test_images_are_only_fetched_from_the_known_image_hosts(self):
         from tracker.wrapped import service
@@ -38719,7 +38728,7 @@ class WrappedTests(TestCase):
             reverse("save_appearance"),
             {
                 "wrapped_settings_submitted": "1", "wrapped_recaps_enabled": "on", "wrapped_yearly": "on",
-                "wrapped_show_first_last": "on",
+                "wrapped_show_name": "on",
                 "wrapped_webhook_url": "https://discord.com/api/webhooks/9/y",
             },
         )
@@ -38728,8 +38737,9 @@ class WrappedTests(TestCase):
         self.assertFalse(self.profile.wrapped_discord_enabled)  # a saved webhook alone posts nothing
         self.assertTrue(self.profile.wrapped_yearly)
         self.assertFalse(self.profile.wrapped_monthly)
-        self.assertNotIn("first_last", self.profile.wrapped_hidden_stats)
-        self.assertIn("split", self.profile.wrapped_hidden_stats)
+        # 0.219.3: the picture's own options (picture.SHOW).
+        self.assertNotIn("name", self.profile.wrapped_hidden_stats)
+        self.assertIn("streak", self.profile.wrapped_hidden_stats)
 
     def test_only_discord_webhook_addresses_are_accepted(self):
         from tracker.wrapped.service import is_discord_webhook
@@ -42600,12 +42610,13 @@ class WrappedInsightsDbTests(TestCase):
 
     def test_settings_lists_and_saves_every_card_row(self):
         resp = self.client.get(reverse("settings") + "?tab=wrapped")
-        for label in ("Rewatches", "Biggest binge", "Compared to the last period", "Badges earned", "Watch personality", "Top genre", "Longest streak"):
+        # 0.219.3: the rows are the new picture's (picture.SHOW).
+        for label in ("My name", "Hours and titles", "Number one", "Other favourites", "Personality", "Longest streak"):
             self.assertContains(resp, label)
-        self.client.post(reverse("save_appearance"), {"wrapped_settings_submitted": "1", "wrapped_show_rewatches": "on"})
+        self.client.post(reverse("save_appearance"), {"wrapped_settings_submitted": "1", "wrapped_show_personality": "on"})
         self.profile.refresh_from_db()
-        self.assertNotIn("rewatches", self.profile.wrapped_hidden_stats)
-        self.assertIn("binge", self.profile.wrapped_hidden_stats)
+        self.assertNotIn("personality", self.profile.wrapped_hidden_stats)
+        self.assertIn("favourites", self.profile.wrapped_hidden_stats)
 
     def test_saved_recaps_from_before_still_open(self):
         WrappedReport.objects.create(

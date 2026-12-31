@@ -17222,3 +17222,88 @@ html.sq-lock {
     .wpg-share-card .wrapped-card-box { margin-inline: auto; }
   }
 }
+
+/* 0.219.3 - Wrapped Share popup (mockup 64). */
+@layer components {
+  .wpg-share-opts { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; }
+  .wpg-share-group { border: 0; padding: 0; margin: 0; min-width: 0; }
+  .wpg-share-group legend { margin-bottom: 0.625rem; font-size: 0.875rem; color: var(--color-ink-dim); }
+  .wpg-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.25rem 1rem; }
+  .wpg-check { display: flex; align-items: center; gap: 0.625rem; min-height: 2.75rem; cursor: pointer; font-size: 0.9375rem; }
+  .wpg-check input { width: 1.25rem; height: 1.25rem; flex: none; accent-color: var(--color-primary); cursor: pointer; }
+  .wpg-check input:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .wpg-seg-pick .seg-item { cursor: pointer; }
+  .wpg-seg-pick .seg-item:has(:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .wpg-share-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 0.75rem; margin-top: auto; }
+  .wpg-share-buttons .btn { border-radius: 9999px; gap: 0.5rem; min-height: 2.75rem; white-space: nowrap; }
+  /* With the phone's share menu there are three: Download takes its own row below. */
+  .wpg-share-buttons:has([data-act="share"]:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wpg-share-buttons:has([data-act="share"]:not([hidden])) .btn-primary { grid-column: 1 / -1; }
+  .wpg-share-buttons .btn:not(.btn-primary) { background: var(--color-base-300); border-color: transparent; }
+  .wpg-share-preview { display: flex; justify-content: center; }
+  @media (max-width: 1023px) {
+    .wpg-share-preview .wrapped-card-box { --w: 168px !important; --s: 0.15556 !important; }
+  }
+}
+
+/* 0.219.3: the Wrapped story (wrapped-prompt.md Part 3, mockup 64). Full
+   screen on phones; on a computer an upright card in the middle with the
+   page dark behind it. Sizes follow the card's width (container units). */
+@layer components {
+  .wpg-play { margin-top: 1.25rem; gap: 0.5rem; }
+  dialog.wst { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: var(--color-ink); overflow: hidden; }
+  dialog.wst::backdrop { background: rgb(8 8 10 / 0.92); }
+  .wst-frame { position: absolute; inset: 0; overflow: hidden; background: var(--color-base-200); container-type: inline-size; touch-action: none; user-select: none; -webkit-user-select: none; }
+  @media (min-width: 64rem) {
+    .wst-frame { inset: 50% auto auto 50%; transform: translate(-50%, -50%); height: min(92dvh, 52rem); aspect-ratio: 9 / 16; border-radius: 1.5rem; }
+  }
+  .wst-bars { position: absolute; z-index: 3; top: calc(0.75rem + env(safe-area-inset-top)); left: 1rem; right: 1rem; display: flex; gap: 0.25rem; }
+  .wst-bars span { flex: 1; height: 3px; border-radius: 3px; background: rgb(255 255 255 / 0.25); overflow: hidden; }
+  .wst-bars i { display: block; height: 100%; width: 100%; background: #fff; transform: scaleX(0); transform-origin: left; }
+  .wst-bars .done i { transform: none; }
+  .wst-bars .now i { animation: wst-fill 6s linear forwards; }
+  .wst.is-paused .wst-bars .now i { animation-play-state: paused; }
+  .wst.is-still .wst-bars .now i { animation: none; transform: none; }
+  @keyframes wst-fill { to { transform: none; } }
+  .wst-top { position: absolute; z-index: 3; top: calc(1.375rem + env(safe-area-inset-top)); right: 0.5rem; display: flex; }
+  .wst-btn { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 999px; color: #fff; background: transparent; }
+  .wst-btn:hover { background: rgb(255 255 255 / 0.12); }
+  .wst-btn:focus-visible { outline: 2px solid var(--color-amber); outline-offset: 2px; }
+  .wst-i-play, .wst.is-paused .wst-i-pause { display: none; }
+  .wst.is-paused .wst-i-play { display: inline; }
+  .wst.is-still [data-story-pause] { display: none; }
+  .wst-cards { position: absolute; inset: 0; }
+  .wst-card { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: calc(4.5rem + env(safe-area-inset-top)) 1.75rem calc(2.5rem + env(safe-area-inset-bottom)); isolation: isolate; }
+  .wst-card[hidden] { display: none; }
+  .wst-has-bg::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgb(12 12 14 / 0.2) 0%, rgb(12 12 14 / 0.35) 45%, rgb(12 12 14 / 0.94) 100%); }
+  .wst-bg { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; }
+  /* A hold pauses: no image menu or drag on a long press. */
+  .wst img { pointer-events: none; -webkit-touch-callout: none; -webkit-user-drag: none; }
+  .wst-body, .wst-vis { display: flex; flex-direction: column; min-width: 0; }
+  .wst-card:not([hidden]) .wst-vis { animation: wst-in 260ms ease-out both; }
+  .wst.is-still .wst-vis { animation: none !important; }
+  @keyframes wst-in { from { opacity: 0; transform: translateY(0.5rem); } }
+  @media (prefers-reduced-motion: reduce) { .wst-card .wst-vis { animation: none !important; } }
+  .wst-label { margin: 0; font-weight: 600; font-size: clamp(1.0625rem, 5cqi, 1.3125rem); color: var(--color-amber); }
+  .wst-big { margin: 0.25rem 0 0; font-size: 30cqi; line-height: 0.92; font-weight: 800; letter-spacing: -0.04em; color: #fff; overflow-wrap: break-word; min-width: 0; }
+  .wst-big-word { font-size: 17cqi; line-height: 1; }
+  .wst-name { margin: 0.375rem 0 0; font-size: 10cqi; line-height: 1.05; font-weight: 800; letter-spacing: -0.02em; color: #fff; overflow-wrap: break-word; min-width: 0; }
+  .wst-text { margin: 0.75rem 0 0; font-size: clamp(1.0625rem, 5cqi, 1.3125rem); line-height: 1.45; color: var(--color-ink); }
+  .wst-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 0.4rem; margin-top: 1.75rem; }
+  .wst-grid i { aspect-ratio: 1; border-radius: 0.2rem; background: var(--color-base-300); }
+  .wst-grid i.on { background: var(--color-amber); }
+  .wst-poster { align-self: flex-start; width: 56%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 1rem; margin-bottom: 2rem; box-shadow: 0 1.25rem 2.5rem rgb(0 0 0 / 0.5); }
+  .wst-rows { list-style: none; margin: 1.25rem 0 0; padding: 0; display: grid; gap: 1rem; }
+  .wst-rows li { display: grid; grid-template-columns: 3.75rem minmax(0, 1fr) auto; align-items: center; gap: 1rem; }
+  .wst-rows img, .wst-noposter { width: 3.75rem; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 0.5rem; background: var(--color-base-300); }
+  .wst-rows b { font-size: clamp(1.0625rem, 5.2cqi, 1.375rem); font-weight: 600; color: #fff; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .wst-rows span { font-size: 1rem; color: var(--color-ink-dim); }
+  .wst-who li { grid-template-columns: 2.5rem minmax(0, 1fr) auto; }
+  .wst-flame { display: block; width: 7rem; height: 7rem; margin: 1.5rem 0 2rem; color: var(--color-amber); }
+  .wst-flame .bdg { width: 100%; }
+  .wst-medal { margin: 1rem 0 0.5rem; }
+  .wst-icons { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
+  .wst-share { align-self: flex-start; margin-top: 1.5rem; gap: 0.5rem; position: relative; z-index: 2; }
+  .wst-icons .bdg-md { width: min(4.5rem, 17cqi); }
+  html:has(dialog.wst[open]) { overflow: hidden; }
+}
