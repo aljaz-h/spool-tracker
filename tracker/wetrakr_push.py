@@ -378,6 +378,10 @@ def status(profile):
 
 # Bounds the history read: 200 compact pages are a million plays.
 CHECK_MAX_PAGES = 200
+# A record written more recently than this is never called "not there": a
+# play just written may not show in the history yet (the automatic check
+# runs tasks.REWATCH_CHECK_DELAY after a send).
+MIN_AGE_FOR_NOT_THERE = 5 * 60
 CONFIRMED_DETAIL = "found in WeTrakr's history"
 NOT_THERE_DETAIL = "not in WeTrakr's history, sent again next time"
 
@@ -430,6 +434,19 @@ def _row_play(row, target):
     return ("movie" if target == "movies" else "episode", frozenset(keys), season, episode, _second(when))
 
 
+def _row_second(row):
+    """The time of a row Spool can't otherwise read, if it has one."""
+    if not isinstance(row, dict):
+        return None
+    try:
+        when = datetime.fromisoformat(str(row.get("watched_at") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt_timezone.utc)
+    return _second(when)
+
+
 def _event_play(event):
     episode = event.episode
     return (
@@ -438,21 +455,30 @@ def _event_play(event):
     )
 
 
-def check_uncertain(profile, read_page):
+def check_uncertain(profile, read_page, page_size=None, now=None):
     """Settles this profile's unconfirmed rewatches from WeTrakr's history.
     read_page(target, after) -> (rows, next after or None) reads one compact
     page ("movies" / "episodes"); it may raise (a daily quota) - then, like
     any failure here, nothing is changed. The whole history is read before
     anything is decided.
 
-    Each unconfirmed rewatch is matched on title, season, episode and time
-    to the second; one play in WeTrakr confirms one watch only, and plays
-    Spool already knows about (sent or confirmed watches, watches that came
-    from WeTrakr) are taken first. Found: SENT. Not found, while the same
-    movie or episode is there at other times (so the ids do match): back to
-    pending, sent on the next run. Otherwise (the ids match nothing, or a
-    play is a second or two off): still UNCERTAIN - never guessed.
+    Each unconfirmed rewatch is matched on title (any id WeTrakr and Spool
+    share), season, episode and time to the second. A play there: SENT.
+    "Not there" - back to pending, sent on the next run - only when all of
+    this holds, so a play is never written twice:
+    - the same movie or episode is there at other times (the ids do match);
+    - no play of it is within a couple of seconds;
+    - the history was read to its end (the last page was not full), and the
+      watch is not older than the oldest play read;
+    - no unreadable row is near it in time;
+    - its record was last written over MIN_AGE_FOR_NOT_THERE ago (a play
+      just written may not show in the history yet).
+    Anything else stays UNCERTAIN - never guessed.
     Returns {"checked", "confirmed", "pending", "unsure"}."""
+    from django.utils import timezone
+
+    page_size = page_size or wetrakr.COMPACT_PAGE_SIZE
+    now = now or timezone.now()
     records = list(
         PushRecord.objects.filter(profile=profile, provider=PROVIDER, status=PushRecord.Status.UNCERTAIN)
         .select_related("watch_event__title", "watch_event__episode")
@@ -460,13 +486,17 @@ def check_uncertain(profile, read_page):
     result = {"checked": len(records), "confirmed": 0, "pending": 0, "unsure": 0}
     if not records:
         return result
+    loaded = {r.watch_event_id: r.updated_at for r in records}
     events = [r.watch_event for r in records]
     targets = [t for t, wanted in (("movies", any(_is_movie(e) for e in events)),
                                    ("episodes", any(e.episode_id for e in events))) if wanted]
 
     plays = []  # (kind, keys, season, episode, second)
+    complete, oldest = {}, {}  # per kind: read to the end; the oldest play's second
+    unreadable_near = []  # (kind, second or None) of rows Spool can't read
     for target in targets:
-        after, pages = None, 0
+        kind = "movie" if target == "movies" else "episode"
+        after, pages, rows_read, bad_fields = None, 0, 0, None
         while True:
             if pages >= CHECK_MAX_PAGES:
                 raise CheckIncomplete(f"WeTrakr's {target} history has more than {CHECK_MAX_PAGES} pages")
@@ -476,67 +506,63 @@ def check_uncertain(profile, read_page):
                 logger.warning("check_uncertain: unexpected %s history answer, fields: %s", target, _fields(rows))
                 raise CheckIncomplete(f"WeTrakr's {target} history came back in an unexpected shape ({_fields(rows)})")
             for row in rows:
+                rows_read += 1
                 play = _row_play(row, target)
                 if play is None:
-                    logger.warning("check_uncertain: a %s history row Spool can't read, fields: %s", target, _fields(row))
-                    raise CheckIncomplete(f"a WeTrakr {target} history row Spool can't read (fields: {_fields(row)})")
+                    if bad_fields is None:
+                        bad_fields = _fields(row)
+                        logger.warning("check_uncertain: a %s history row Spool can't read, fields: %s", target, bad_fields)
+                    unreadable_near.append((kind, _row_second(row)))
+                    continue
                 plays.append(play)
+                oldest[kind] = min(oldest.get(kind, play[4]), play[4])
             if not rows or not after:
+                # A full page with no next one may have been cut short.
+                complete[kind] = len(rows) < page_size
                 break
+        if rows_read and not any(p[0] == kind for p in plays):
+            raise CheckIncomplete(f"no row of WeTrakr's {target} history could be read (fields: {bad_fields})")
 
-    by_moment = {}  # (kind, season, episode, second) -> [index]
-    by_item = {}  # (kind, season, episode) -> [index]
-    for index, (kind, keys, season, episode, second) in enumerate(plays):
-        by_moment.setdefault((kind, season, episode, second), []).append(index)
-        by_item.setdefault((kind, season, episode), []).append(index)
-    used = set()
+    by_moment = {}  # (kind, season, episode, second) -> [keys]
+    by_item = {}  # (kind, season, episode) -> [keys]
+    for kind, keys, season, episode, second in plays:
+        by_moment.setdefault((kind, season, episode, second), []).append(keys)
+        by_item.setdefault((kind, season, episode), []).append(keys)
 
-    def take(play, window=0):
-        kind, keys, season, episode, second = play
-        for offset in range(-window, window + 1):
-            for index in by_moment.get((kind, season, episode, second + offset), ()):
-                if index not in used and plays[index][1] & keys:
-                    return index
-        return None
-
-    # Plays Spool already accounts for are taken first.
-    uncertain_ids = {e.id for e in events}
-    known = (
-        WatchEvent.objects.filter(profile=profile, title_id__in={e.title_id for e in events})
-        .exclude(id__in=uncertain_ids)
-        .filter(Q(source=WatchEvent.Source.WETRAKR) | Q(
-            id__in=PushRecord.objects.filter(
-                provider=PROVIDER, status__in=(PushRecord.Status.SENT, PushRecord.Status.ALREADY)
-            ).values("watch_event_id")))
-        .select_related("title", "episode")
-    )
-    for event in known:
-        index = take(_event_play(event))
-        if index is not None:
-            used.add(index)
+    def there(kind, keys, season, episode, second, window=0):
+        return any(
+            found & keys
+            for offset in range(-window, window + 1)
+            for found in by_moment.get((kind, season, episode, second + offset), ())
+        )
 
     outcome = {}
-    for event in sorted(events, key=lambda e: (e.watched_at, e.id)):
-        play = _event_play(event)
-        index = take(play)
-        if index is not None:
-            used.add(index)
+    for event in events:
+        kind, keys, season, episode, second = _event_play(event)
+        if there(kind, keys, season, episode, second):
             outcome[event.id] = PushRecord.Status.SENT
             continue
-        kind, keys, season, episode, _second_ = play
-        item_there = any(plays[i][1] & keys for i in by_item.get((kind, season, episode), ()))
-        if item_there and take(play, window=2) is None:
-            outcome[event.id] = PushRecord.Status.ERROR
-        else:
-            outcome[event.id] = None  # can't tell
+        not_there = (
+            any(found & keys for found in by_item.get((kind, season, episode), ()))
+            and not there(kind, keys, season, episode, second, window=2)
+            and complete.get(kind, False)
+            and second >= oldest.get(kind, second)
+            and not any(k == kind and (s is None or abs(s - second) <= 2) for k, s in unreadable_near)
+            and (now - loaded[event.id]).total_seconds() >= MIN_AGE_FOR_NOT_THERE
+        )
+        outcome[event.id] = PushRecord.Status.ERROR if not_there else None
 
     for event in events:
         status = outcome[event.id]
         if status is None:
             result["unsure"] += 1
             continue
-        # Only if it is still unconfirmed now (a send may have run meanwhile).
-        if not PushRecord.objects.filter(provider=PROVIDER, watch_event=event, status=PushRecord.Status.UNCERTAIN).exists():
+        # Only if it is still the same unconfirmed record (a send may have
+        # run meanwhile).
+        still = PushRecord.objects.filter(
+            provider=PROVIDER, watch_event=event, status=PushRecord.Status.UNCERTAIN, updated_at=loaded[event.id]
+        ).exists()
+        if not still:
             continue
         if status == PushRecord.Status.SENT:
             _record(profile, event, PushRecord.Status.SENT, CONFIRMED_DETAIL)

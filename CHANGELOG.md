@@ -31,7 +31,9 @@ Fixes for sending to Nuvio and WeTrakr, found with real accounts.
   say "Nuvio asked for a break, Spool carries on later" instead of showing an
   error. A send that was put off is dropped if its go-ahead changed
   meanwhile. Opening a preview twice in a row reads Nuvio only once (for a
-  few minutes; a send always reads it afresh).
+  few minutes; a send always reads it afresh), and a preview waits its turn
+  while another Nuvio job for the account runs. The first import from Nuvio
+  takes a break the same way instead of failing.
 - Nuvio: sending only goes ahead for the Nuvio account and profile you
   reviewed. If you sign in again (another account or profile) while a
   preview is open or a send is on its way, or turn the send off meanwhile,
@@ -41,7 +43,11 @@ Fixes for sending to Nuvio and WeTrakr, found with real accounts.
   0.220.0, as the answer names only a play id) are now looked up in
   WeTrakr's own history a little after a send, by title, season, episode and
   time to the second. Found there: sent. Not there: sent on the next run.
-  Spool can't tell: still not confirmed, never sent again as it is. The
+  Spool can't tell: still not confirmed, never sent again as it is. "Not
+  there" needs the same movie or episode to be in the history at other
+  times (so its ids match), the whole history to be read, and the send to
+  be a few minutes old; a rewatch whose title can't be matched in the
+  history stays not confirmed rather than being sent again. The
   rewatches 0.220.0 left unconfirmed are settled this way without being
   sent again first. The check reads compact history pages (5,000 plays a
   request) and counts them against the daily limit; if it can't read the

@@ -24,6 +24,19 @@ JOB_SECONDS = 30 * 60
 # A job that finds the account busy tries again this much later, a few times.
 BUSY_RETRY_SECONDS = 120
 BUSY_RETRIES = 15
+# A carry-on is never queued further ahead than this: the Redis broker hands
+# a task out again after an hour (visibility timeout), so a longer break is
+# waited out in hops - each one only checks that the break is still on.
+MAX_COUNTDOWN = 50 * 60
+
+
+class NuvioBusy(Exception):
+    """Another Spool job is using this Nuvio account right now."""
+
+
+def hop(seconds):
+    """How far ahead to queue a carry-on for a wait of `seconds`."""
+    return int(max(1, min(seconds, MAX_COUNTDOWN)))
 
 
 def account_key(connection):
@@ -53,11 +66,12 @@ def start_break(connection, seconds):
         logger.warning("Nuvio break could not be kept in the cache", exc_info=True)
 
 
-def carry_on_once(connection, name, seconds):
-    """True for the first caller that may schedule the carry-on after a
-    break (per job kind and connection), so carry-ons never stack up."""
+def carry_on_once(connection, name, seconds, go_ahead=""):
+    """True for the first caller that may queue the carry-on `seconds` ahead
+    (per job kind, connection and go-ahead), so carry-ons never stack up. The
+    mark lapses just before the carry-on runs, so a hop can queue the next."""
     try:
-        return bool(_cache().add(f"nuvio:resume:{name}:{connection.pk}", 1, int(seconds)))
+        return bool(_cache().add(f"nuvio:resume:{name}:{connection.pk}:{go_ahead or ''}", 1, max(1, int(seconds) - 30)))
     except Exception:
         return True
 

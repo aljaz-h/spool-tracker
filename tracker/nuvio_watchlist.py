@@ -131,7 +131,9 @@ def build_plan(profile, library_items, now=None):
 def preview(connection):
     """Reads the Nuvio library (or uses what the last preview read, for a few
     minutes), sends nothing."""
-    library = cached_read(connection, "library", lambda token: nuvio.fetch_library(token, connection.nuvio_profile_id))
+    library = cached_read(
+        connection, "library", lambda token: nuvio.fetch_library(token, connection.nuvio_profile_id, gentle=False)
+    )
     return build_plan(connection.profile, library).preview()
 
 

@@ -52,7 +52,13 @@ def cached_read(connection, kind, fetch):
         kept = None
     if kept is not None:
         return kept
-    items = fetch(open_session(connection))
+    from . import nuvio_jobs
+
+    # A preview read takes its turn like any Nuvio job (0.220.1).
+    with nuvio_jobs.job(connection) as free:
+        if not free:
+            raise nuvio_jobs.NuvioBusy()
+        items = fetch(open_session(connection))
     try:
         cache.set(key, items, READ_KEPT_SECONDS)
     except Exception:
@@ -279,7 +285,11 @@ def build_plan(profile, remote_items):
 def preview(connection):
     """The preview: reads Nuvio (or uses what the last preview read, for a
     few minutes), sends nothing."""
-    remote = cached_read(connection, "watched", lambda token: nuvio.fetch_watched_items(token, connection.nuvio_profile_id))
+    # No pause between pages here: a preview runs while someone waits, and
+    # is read once for a few minutes.
+    remote = cached_read(
+        connection, "watched", lambda token: nuvio.fetch_watched_items(token, connection.nuvio_profile_id, gentle=False)
+    )
     return build_plan(connection.profile, remote).preview()
 
 

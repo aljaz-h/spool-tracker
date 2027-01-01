@@ -294,8 +294,8 @@ def _gentle_nuvio_job(task, connection, args, tries, run, go_ahead=None):
     if until:
         # No request during a break; the job runs once after it (a send
         # confirmed meanwhile isn't lost), never once per skipped run.
-        wait = int(until - time.time()) + 5
-        if nuvio_jobs.carry_on_once(connection, task.name, wait):
+        wait = nuvio_jobs.hop(int(until - time.time()) + 5)
+        if nuvio_jobs.carry_on_once(connection, task.name, wait, go_ahead):
             task.apply_async(args=args, kwargs=later, countdown=wait)
         logger.info("%s: profile %s - Nuvio asked for a break, carrying on later", task.name, connection.profile_id)
         return 0
@@ -310,8 +310,9 @@ def _gentle_nuvio_job(task, connection, args, tries, run, go_ahead=None):
             return run()
         except nuvio.NuvioRateLimited as e:
             nuvio_jobs.start_break(connection, e.retry_after)
-            if nuvio_jobs.carry_on_once(connection, task.name, e.retry_after):
-                task.apply_async(args=args, kwargs=later, countdown=e.retry_after + 5)
+            wait = nuvio_jobs.hop(e.retry_after + 5)
+            if nuvio_jobs.carry_on_once(connection, task.name, wait, go_ahead):
+                task.apply_async(args=args, kwargs=later, countdown=wait)
             logger.info("%s: profile %s - Nuvio asked for a break of %ss", task.name, connection.profile_id, e.retry_after)
             return 0
 
@@ -856,14 +857,41 @@ def _scan_nuvio_session(session):
     (account.import_lists) hasn't been wired into review yet either; it
     starts showing up via the normal daily sync the day after a first
     reviewed history import, not gated behind this scan at all."""
-    connection = NuvioConnection.objects.select_related("profile").get(profile=session.profile)
-    auth = nuvio.refresh_access_token(connection.get_refresh_token())
-    connection.set_refresh_token(auth["refresh_token"])
-    connection.save(update_fields=["encrypted_refresh_token"])
+    import time
 
-    items = nuvio.fetch_watched_items(auth["access_token"], connection.nuvio_profile_id)
+    from . import nuvio_jobs
+
+    connection = NuvioConnection.objects.select_related("profile").get(profile=session.profile)
+    # 0.220.1: one Nuvio job per account, and no request during a break.
+    until = nuvio_jobs.break_until(connection)
+    if until:
+        raise _ScanLater(until - time.time(), nuvio.BREAK_MESSAGE)
+    with nuvio_jobs.job(connection) as free:
+        if not free:
+            raise _ScanLater(nuvio_jobs.BUSY_RETRY_SECONDS, "Waiting for another Nuvio job to finish.")
+        try:
+            auth = nuvio.refresh_access_token(connection.get_refresh_token())
+            connection.set_refresh_token(auth["refresh_token"])
+            connection.save(update_fields=["encrypted_refresh_token"])
+            items = nuvio.fetch_watched_items(auth["access_token"], connection.nuvio_profile_id)
+        except nuvio.NuvioRateLimited as e:
+            nuvio_jobs.start_break(connection, e.retry_after)
+            raise _ScanLater(e.retry_after, nuvio.BREAK_MESSAGE) from e
     normalized = [nuvio.normalize_history_item(item, i) for i, item in enumerate(items, start=1)]
     import_pipeline.scan_normalized_items(session, normalized)
+
+
+class _ScanLater(Exception):
+    """A scan that can't run now (Nuvio's break, or the account is busy):
+    the session stays scanning and the scan runs again `seconds` later."""
+
+    def __init__(self, seconds, reason):
+        super().__init__(reason)
+        self.seconds = seconds
+
+
+# How many times a scan is put off before it is given up on.
+_SCAN_LATER_TRIES = 48
 
 
 def _scan_wetrakr_session(session):
@@ -1125,7 +1153,7 @@ SCAN_HANDLERS = {
 
 
 @shared_task
-def scan_import_session(session_id):
+def scan_import_session(session_id, tries=0):
     """Import Review's scan step - see import_pipeline.py's own
     docstring for why this never writes to canonical Spool state, and
     for why file sources (scan_file_import) and provider sources (this
@@ -1146,6 +1174,22 @@ def scan_import_session(session_id):
             SCAN_HANDLERS[session.source](session)
         else:
             raise NotImplementedError(f"Import scan not yet implemented for source={session.source!r}")
+    except _ScanLater as later:
+        if tries >= _SCAN_LATER_TRIES:
+            session.status = ImportSession.Status.FAILED
+            session.error_message = str(later)[:500]
+            session.save(update_fields=["status", "error_message"])
+            return
+        from . import nuvio_jobs
+
+        # Still scanning: it carries on by itself.
+        session.error_message = str(later)[:500]
+        session.save(update_fields=["error_message"])
+        scan_import_session.apply_async(
+            args=[session_id], kwargs={"tries": tries + 1}, countdown=nuvio_jobs.hop(later.seconds + 5)
+        )
+        logger.info("scan_import_session: session %s put off (%s)", session_id, later)
+        return
     except Exception as e:
         logger.exception("scan_import_session: session %s failed", session_id)
         session.status = ImportSession.Status.FAILED

@@ -42794,7 +42794,8 @@ class WetrakrPushOptionsPlanTests(WetrakrPushBase):
         self.assertEqual(_wp.status(self.profile)["uncertain"], 1)
         other_time = _wp._iso(self.when - timedelta(days=30))  # the movie is there, this play isn't
         history = [{"type": "movie", "id": 5, "ids": {"tmdb": 99}, "play_id": "p1", "watched_at": other_time}]
-        result = _wp.check_uncertain(self.profile, lambda target, after: (history, None))
+        later = timezone.now() + timedelta(hours=1)  # the record isn't just written any more
+        result = _wp.check_uncertain(self.profile, lambda target, after: (history, None), now=later)
         self.assertEqual(result["pending"], 1)
         totals, bodies = self.run_push(post=lambda body: _plays(again), options={"rewatches"})
         self.assertEqual(len(bodies), 1)

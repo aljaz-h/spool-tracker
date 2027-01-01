@@ -11096,6 +11096,8 @@ def _nuvio_preview_or_break(request, connection, read, failed_text):
         return None
     try:
         return read(connection)
+    except nuvio_jobs.NuvioBusy:
+        messages.info(request, "Nuvio is busy with another Spool job for this account. Try again in a minute.")
     except nuvio.NuvioRateLimited as e:
         nuvio_jobs.start_break(connection, e.retry_after)
         messages.info(request, nuvio.BREAK_MESSAGE)

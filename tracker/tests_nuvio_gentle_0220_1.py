@@ -145,10 +145,24 @@ class BreakTests(NuvioBase):
         self.assertEqual(len(self.fake.watched(1)), 2)
         self.assertEqual(PushRecord.objects.filter(provider="nuvio", status=PushRecord.Status.SENT).count(), 2)
 
-    def test_a_longer_retry_after_is_kept(self):
+    def test_a_longer_retry_after_is_kept_and_waited_out_in_hops(self):
+        import time
+
         self.two_watches()
-        _result, later = self.send_with_a_429_on_the_second_batch(retry_after=3600)
-        self.assertEqual(later.call_args.kwargs["countdown"], 3605)
+        _result, later = self.send_with_a_429_on_the_second_batch(retry_after=7200)
+        self.assertGreater(nuvio_jobs.break_until(self.connection), time.time() + 7000)
+        # Never queued further than the broker's hour: the hop only checks.
+        self.assertEqual(later.call_args.kwargs["countdown"], nuvio_jobs.MAX_COUNTDOWN)
+        kwargs = later.call_args.kwargs["kwargs"]
+        # The hop's mark lapses just before it runs (as its time passes).
+        cache.delete(f"nuvio:resume:{tasks.send_nuvio_history.name}:{self.connection.pk}:{kwargs['go_ahead']}")
+        writes = len(self.fake.writes("sync_push_watched_items"))
+        with self.fake.patched(), mock.patch.object(tasks.send_nuvio_history, "apply_async") as hop:
+            tasks.send_nuvio_history(*later.call_args.kwargs["args"], **kwargs)
+        hop.assert_called_once()  # the next hop, no request
+        self.assertLessEqual(hop.call_args.kwargs["countdown"], nuvio_jobs.MAX_COUNTDOWN)
+        self.assertEqual(len(self.fake.writes("sync_push_watched_items")), writes)
+        self.assertEqual(len(self.fake.watched(1)), 1)
 
     def test_a_shorter_retry_after_still_waits_15_minutes(self):
         self.two_watches()
@@ -314,6 +328,64 @@ class GentlePreviewTests(NuvioBase):
         cache.clear()
         resp = self.client.get(reverse("settings") + "?tab=connected_apps")
         self.assertNotContains(resp, "Nuvio asked for a break")
+
+
+@override_settings(CACHES=LOCMEM)
+class BusyAndScanTests(NuvioBase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    def test_a_preview_waits_while_a_job_uses_the_account(self):
+        with nuvio_jobs.job(self.connection):
+            with self.fake.patched():
+                resp = self.client.get(reverse("nuvio_send_preview"), follow=True)
+        self.assertEqual(self.fake.calls, [])
+        self.assertIn("Nuvio is busy with another Spool job", " ".join(str(m) for m in resp.context["messages"]))
+
+    def scan_session(self):
+        from .models import ImportSession
+
+        return ImportSession.objects.create(profile=self.profile, source="nuvio", status=ImportSession.Status.SCANNING)
+
+    def test_a_429_during_the_import_scan_waits_and_carries_on(self):
+        from .models import ImportSession
+
+        session = self.scan_session()
+        self.fake.add_watched(1, "tt0137523", "movie", 1000, title="Glass Harbour")
+        self.fake.limit_next["sync_pull_watched_items"] = None
+        with self.fake.patched(), mock.patch.object(tasks.scan_import_session, "apply_async") as later:
+            tasks.scan_import_session(session.id)
+        session.refresh_from_db()
+        self.assertEqual(session.status, ImportSession.Status.SCANNING)  # not failed
+        self.assertEqual(session.error_message, "Nuvio asked for a break, Spool carries on later.")
+        self.assertGreaterEqual(later.call_args.kwargs["countdown"], 15 * 60)
+        self.assertTrue(nuvio_jobs.break_until(self.connection))
+        cache.clear()  # the break is over
+        with self.fake.patched(), mock.patch("tracker.integrations.nuvio._get_or_create_title", return_value=self.movie):
+            tasks.scan_import_session(session.id, **later.call_args.kwargs["kwargs"])
+        session.refresh_from_db()
+        self.assertEqual(session.status, ImportSession.Status.READY)
+
+    def test_the_scan_waits_for_another_job_on_the_account(self):
+        session = self.scan_session()
+        with nuvio_jobs.job(self.connection), self.fake.patched(), \
+                mock.patch.object(tasks.scan_import_session, "apply_async") as later:
+            tasks.scan_import_session(session.id)
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(later.call_args.kwargs["countdown"], nuvio_jobs.BUSY_RETRY_SECONDS + 5)
+
+    def test_a_scan_put_off_too_often_is_given_up(self):
+        from .models import ImportSession
+
+        session = self.scan_session()
+        nuvio_jobs.start_break(self.connection, 900)
+        with mock.patch.object(tasks.scan_import_session, "apply_async") as later:
+            tasks.scan_import_session(session.id, tries=tasks._SCAN_LATER_TRIES)
+        later.assert_not_called()
+        session.refresh_from_db()
+        self.assertEqual(session.status, ImportSession.Status.FAILED)
 
 
 class PauseBetweenBatchesTests(NuvioBase):

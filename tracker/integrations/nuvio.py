@@ -208,15 +208,14 @@ def _rpc(function_name, access_token, params=None):
         raise ValueError(f"Spool does not call {function_name} on Nuvio")
     # A sync_pull_* read that timed out can be asked again; a write is not
     # retried after it reached Nuvio (it may have been applied).
-    reads = function_name.startswith("sync_pull_")
     resp = _post(
         f"{_base()}/rest/v1/rpc/{function_name}",
-        read_only=reads,
+        read_only=function_name.startswith("sync_pull_"),
         headers=_auth_headers(access_token),
         json=params or {},
     )
     _check(resp)
-    if not reads:
+    if function_name in WRITE_FUNCTIONS:
         # Nuvio's write functions answer 2xx with an empty body (0.220.1):
         # the status is the answer. Whatever body there is isn't needed.
         return []
@@ -242,7 +241,7 @@ def authenticate(email, password):
     return session, profiles
 
 
-def fetch_watched_items(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200):
+def fetch_watched_items(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200, gentle=True):
     """Pages sync_pull_watched_items until a short/empty page. max_pages
     is a hard safety bound (200 * 500 = 100k items) so an unexpected
     pagination signal can't turn this into a truly unbounded loop inside
@@ -251,7 +250,7 @@ def fetch_watched_items(access_token, profile_id, page_size=_PAGE_SIZE, max_page
     items = []
     page = 1
     while page <= max_pages:
-        if page > 1:
+        if page > 1 and gentle:
             pause()
         batch = _rpc(
             "sync_pull_watched_items", access_token,
@@ -279,12 +278,12 @@ def push_watched_items(access_token, profile_id, items, origin_client_id):
     )
 
 
-def fetch_library(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200):
+def fetch_library(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200, gentle=True):
     """The Nuvio profile's library (sync_pull_library, p_limit/p_offset),
     paged until a short page; max_pages bounds it like fetch_watched_items."""
     items = []
     for page in range(max_pages):
-        if page:
+        if page and gentle:
             pause()
         batch = _rpc(
             "sync_pull_library", access_token,

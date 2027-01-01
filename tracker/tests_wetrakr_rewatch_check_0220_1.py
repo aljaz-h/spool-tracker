@@ -68,11 +68,13 @@ class RewatchCheckBase(TestCase):
 
     # ---- Spool's side ----------------------------------------------------
 
-    def rewatch(self, when, title=None, episode=None, status=PushRecord.Status.UNCERTAIN):
+    def rewatch(self, when, title=None, episode=None, status=PushRecord.Status.UNCERTAIN, old=True):
         event = WatchEvent.objects.create(profile=self.profile, title=title or self.movie, episode=episode,
                                           watched_at=when, is_rewatch=True)
-        PushRecord.objects.create(profile=self.profile, provider="wetrakr", watch_event=event, status=status,
-                                  detail="WeTrakr's answer did not name this play")
+        record = PushRecord.objects.create(profile=self.profile, provider="wetrakr", watch_event=event, status=status,
+                                           detail="WeTrakr's answer did not name this play")
+        if old:  # written a while ago (a play just written may not show yet)
+            PushRecord.objects.filter(pk=record.pk).update(updated_at=timezone.now() - timedelta(days=1))
         return event
 
     def first_watch(self, when, title=None, episode=None):
@@ -123,19 +125,35 @@ class SettledFromTheHistoryTests(RewatchCheckBase):
         self.assertEqual(self.status_of(right), PushRecord.Status.SENT)
         self.assertEqual(self.status_of(wrong_episode), PushRecord.Status.ERROR)
 
-    def test_one_play_confirms_one_watch(self):
+    def test_a_play_at_that_second_confirms_every_watch_there(self):
+        # Never sent again when WeTrakr has a play at that moment: sending
+        # would put two plays at one second.
         self.history["movies"].append(self.movie_row(self.when))
         a = self.rewatch(self.when)
         b = self.rewatch(self.when)
         self.check()
-        self.assertEqual(sorted([self.status_of(a), self.status_of(b)]), [PushRecord.Status.ERROR, PushRecord.Status.SENT])
+        self.assertEqual([self.status_of(a), self.status_of(b)], [PushRecord.Status.SENT, PushRecord.Status.SENT])
 
-    def test_plays_spool_already_accounts_for_are_taken_first(self):
+    def test_an_echo_of_a_wetrakr_watch_at_the_same_second_is_not_sent_again(self):
         self.history["movies"].append(self.movie_row(self.when))
         WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=self.when, source="wetrakr")
         rewatch = self.rewatch(self.when)
         self.check()
-        self.assertEqual(self.status_of(rewatch), PushRecord.Status.ERROR)
+        self.assertEqual(self.status_of(rewatch), PushRecord.Status.SENT)
+        self.send()
+        self.assertEqual(self.tracking, [])
+
+    def test_a_just_written_record_is_never_called_not_there(self):
+        self.history["movies"].append(self.movie_row(self.when - timedelta(days=9)))
+        fresh = self.rewatch(self.when, old=False)
+        self.check()
+        self.assertEqual(self.status_of(fresh), PushRecord.Status.UNCERTAIN)
+
+    def test_a_watch_older_than_the_oldest_play_read_stays_unconfirmed(self):
+        self.history["movies"].append(self.movie_row(self.when))
+        older = self.rewatch(self.when - timedelta(days=9))
+        self.check()
+        self.assertEqual(self.status_of(older), PushRecord.Status.UNCERTAIN)
 
     def test_ids_that_match_nothing_stay_unconfirmed(self):
         self.history["movies"].append(self.movie_row(self.when - timedelta(days=3), tmdb="12345", wetrakr_id=77))
@@ -170,6 +188,30 @@ class SettledFromTheHistoryTests(RewatchCheckBase):
 
 
 class NothingChangesWhenUnsureTests(RewatchCheckBase):
+    def test_a_full_last_page_without_a_next_one_calls_nothing_not_there(self):
+        base = self.when - timedelta(days=400)
+        self.history["movies"] += [self.movie_row(base + timedelta(minutes=n)) for n in range(5000)]
+        found = self.rewatch(base + timedelta(minutes=10))
+        missing = self.rewatch(base + timedelta(minutes=20, seconds=30))
+        self.check()  # exactly 5,000 rows and no next page: maybe cut short
+        self.assertEqual(self.status_of(found), PushRecord.Status.SENT)
+        self.assertEqual(self.status_of(missing), PushRecord.Status.UNCERTAIN)
+
+    def test_one_unreadable_row_among_good_ones_still_settles_the_rest(self):
+        self.history["movies"] += [self.movie_row(self.when - timedelta(days=9)), self.movie_row(self.when)]
+        bad = self.movie_row(self.when + timedelta(hours=5))
+        del bad["id"], bad["ids"]
+        self.history["movies"].append(bad)
+        found = self.rewatch(self.when)
+        missing = self.rewatch(self.when + timedelta(hours=1))
+        near_bad = self.rewatch(self.when + timedelta(hours=5, seconds=1))
+        with self.assertLogs("tracker.wetrakr_push", level="WARNING"):
+            self.check()
+        self.assertEqual(self.status_of(found), PushRecord.Status.SENT)
+        self.assertEqual(self.status_of(missing), PushRecord.Status.ERROR)
+        self.assertEqual(self.status_of(near_bad), PushRecord.Status.UNCERTAIN)  # might be that row
+
+
     def test_an_answer_in_an_unknown_shape_changes_nothing_and_names_fields_only(self):
         rewatch = self.rewatch(self.when)
         self.fake.routes[("GET", "/sync/tracking/watched/history/{target}")] = (
