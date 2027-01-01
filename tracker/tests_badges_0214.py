@@ -317,7 +317,9 @@ class DirectorsAndRemovedTitlesTests(TestCase):
         from .wrapped.entries import HistoryEntry
         from .wrapped.year_stats import compute_year_in_review
 
-        at = timezone.now() - datetime.timedelta(hours=2)
+        # Now, not a few hours ago: just after midnight on Jan 1 that would be
+        # last year, which the stats page rightly leaves out.
+        at = timezone.now()
         entry = HistoryEntry("Fargo", "movie", [], None, at.isoformat(), 98, directors=["Joel Coen", "Ethan Coen"])
         stats = compute_year_in_review([entry], at.year)
         self.assertIn("Joel Coen", str(stats.most_watched_directors))

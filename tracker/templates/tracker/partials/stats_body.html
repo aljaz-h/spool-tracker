@@ -214,7 +214,7 @@
         <ol class="st-bars st-bars-hour">
           {% for h in sx.by_hour %}
             <li title="{{ h.hour|stringformat:'02d' }}:00: {{ h.plays|thousands }} play{{ h.plays|pluralize }}">
-              <span class="st-bar-track"><span class="st-bar{% if h.peak %} is-peak bg-primary{% endif %}" style="height: {{ h.pct }}%"></span></span>
+              <span class="st-bar-track"><span class="st-bar{% if h.peak %} is-peak bg-primary{% endif %}{% if not h.plays %} is-zero{% endif %}" style="height: {{ h.pct }}%"></span></span>
               <span class="st-bar-label">{{ h.label }}</span>
               <span class="sr-only">{{ h.hour }}:00, {{ h.plays|thousands }} play{{ h.plays|pluralize }}</span>
             </li>
@@ -234,7 +234,7 @@
           {% for d in sx.by_weekday %}
             <li>
               <span class="st-bar-value{% if d.peak %} is-peak text-primary font-semibold{% endif %}">{{ d.display }}</span>
-              <span class="st-bar-track"><span class="st-bar{% if d.peak %} is-peak bg-primary{% endif %}" style="height: {{ d.pct }}%"></span></span>
+              <span class="st-bar-track"><span class="st-bar{% if d.peak %} is-peak bg-primary{% endif %}{% if not d.minutes %} is-zero{% endif %}" style="height: {{ d.pct }}%"></span></span>
               <span class="st-bar-label">{{ d.label }}</span>
             </li>
           {% endfor %}
@@ -246,7 +246,7 @@
             {% with peak=daily_breakdown.peak_minutes %}
               <li>
                 <span class="st-bar-value{% if peak and d.minutes == peak %} is-peak text-primary font-semibold{% endif %}">{% if d.minutes %}{{ d.hm }}{% endif %}</span>
-                <span class="st-bar-track"><span role="img" tabindex="0" aria-label="{{ d.label }}, {{ d.hm }}" class="st-bar{% if peak and d.minutes == peak %} is-peak bg-primary{% endif %}" style="height:{{ d.height_pct }}%"></span></span>
+                <span class="st-bar-track"><span role="img" tabindex="0" aria-label="{{ d.label }}, {{ d.hm }}" class="st-bar{% if peak and d.minutes == peak %} is-peak bg-primary{% endif %}{% if not d.minutes %} is-zero{% endif %}" style="height:{{ d.height_pct }}%"></span></span>
                 <span class="st-bar-label">{{ d.label }}</span>
               </li>
             {% endwith %}
@@ -307,7 +307,7 @@
             {% for b in sx.ratings %}
               <li>
                 <span class="st-bar-value{% if b.peak %} is-peak text-primary font-semibold{% endif %}">{{ b.count|thousands }}</span>
-                <span class="st-bar-track"><span class="st-bar{% if b.peak %} is-peak bg-primary{% endif %}" style="height: {{ b.pct }}%"></span></span>
+                <span class="st-bar-track"><span class="st-bar{% if b.peak %} is-peak bg-primary{% endif %}{% if not b.count %} is-zero{% endif %}" style="height: {{ b.pct }}%"></span></span>
                 <span class="st-bar-label">{{ b.score }}</span>
               </li>
             {% endfor %}
@@ -355,7 +355,7 @@
               {% for d in sx.release_years.decades %}
                 <li>
                   <span class="st-bar-value{% if d.pct == 100 %} is-peak text-primary font-semibold{% endif %}">{{ d.count|thousands }}</span>
-                  <span class="st-bar-track"><span role="img" tabindex="0" aria-label="{{ d.label }}, {{ d.count|thousands }} title{{ d.count|pluralize }}" class="st-bar{% if d.pct == 100 %} is-peak bg-primary{% endif %}" style="height:{{ d.pct }}%"></span></span>
+                  <span class="st-bar-track"><span role="img" tabindex="0" aria-label="{{ d.label }}, {{ d.count|thousands }} title{{ d.count|pluralize }}" class="st-bar{% if d.pct == 100 %} is-peak bg-primary{% endif %}{% if not d.count %} is-zero{% endif %}" style="height:{{ d.pct }}%"></span></span>
                   <span class="st-bar-label">{{ d.label }}</span>
                 </li>
               {% endfor %}

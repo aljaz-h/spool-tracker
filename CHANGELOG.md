@@ -12,7 +12,7 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
-## [0.219.4] - 2026-12-31
+## [0.219.4] - 2027-01-01
 
 **What was wrong in 0.219.3:** the new share picture read only its own
 options. Someone who had turned off "Top 3 shows and movies" or the
@@ -29,6 +29,18 @@ for the older choices.
 - With "Number one" off the picture has no backdrop.
 - A picture made for older choices is never kept or shared after the
   choices change; press the button again.
+- Stats: a bar for 0 (an hour, a day, a rating or a decade with
+  nothing in it) no longer shows a small stub. It is still there for
+  screen readers, and a small value above 0 keeps its 3px.
+- History: removing a play on the last day at the bottom of the page no
+  longer moves the page under you (the browser's scroll anchoring could
+  shift it when that day was redrawn).
+
+### Tests
+- Some tests assumed it wasn't early January or between 01:00 and 02:00:
+  they now set up their plays for any date and hour and check the same
+  things as before. Home's live-update check now waits for a tile that
+  loads when it comes into view, as a person scrolling would.
 
 ## [0.219.3] - 2026-12-31
 
