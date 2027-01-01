@@ -41,6 +41,8 @@ for the older choices.
   they now set up their plays for any date and hour and check the same
   things as before. Home's live-update check now waits for a tile that
   loads when it comes into view, as a person scrolling would.
+- The Wrapped recap task test gives the task its date directly; it had
+  made a real recap on the 1st of a month.
 
 ## [0.219.3] - 2026-12-31
 
