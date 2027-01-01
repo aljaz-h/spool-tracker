@@ -8107,15 +8107,15 @@ class WetrakrPkceOAuthFlowTests(TestCase):
         self.assertContains(self.client.get(url), reverse("wetrakr_paste_code"))
         InstanceConfig.objects.filter(pk=1).update(wetrakr_redirect_uri="")
         self.assertNotContains(self.client.get(url), reverse("wetrakr_paste_code"))
+        # The box doesn't come back by itself: that approval can't finish any more.
         self._use_oob()
-        self.assertContains(self.client.get(url), "awaiting: true")
+        self.assertNotContains(self.client.get(url), reverse("wetrakr_paste_code"))
+        self.client.get(reverse("wetrakr_connect"))
+        self.assertContains(self.client.get(url), reverse("wetrakr_paste_code"))
         self.client.post(reverse("wetrakr_paste_code"), {"cancel": "1"})
-        # SPL-63: with an out-of-band Redirect URI the box stays in the page,
-        # hidden, so it can appear the moment the backup link is pressed
-        # (before, it only appeared after a reload).
-        resp = self.client.get(url)
-        self.assertContains(resp, "awaiting: false")
-        self.assertContains(resp, 'x-show="awaiting" x-cloak')
+        # Cancel goes back to the plain row: no box, nothing waiting.
+        self.assertNotContains(self.client.get(url), reverse("wetrakr_paste_code"))
+        self.assertNotIn("wetrakr_awaiting_code", self.client.session)
 
     @patch("tracker.views._dispatch_sync_task_safely")
     @patch("tracker.integrations.wetrakr.exchange_code")
@@ -40831,14 +40831,19 @@ class WetrakrConnectNewTabTests(TestCase):
 
         html = self.client.get(reverse("settings") + "?tab=connected").content.decode()
         tags = re.findall(r"<a [^>]*href=\"[^\"]*/connect/\"[^>]*>", html)
-        wetrakr_tags = [t for t in tags if reverse("wetrakr_connect") in t]
-        self.assertEqual(len(wetrakr_tags), 1)
-        self.assertIn('target="_blank"', wetrakr_tags[0])
-        self.assertIn('rel="noopener"', wetrakr_tags[0])
-        self.assertIn("(opens in a new tab)", html)
+        # The plain WeTrakr row has Connect only, like the other services;
+        # its approval page is offered inside the sign-in panel ("Use the
+        # other way") and opens in a new tab from there.
+        self.assertEqual([t for t in tags if reverse("wetrakr_connect") in t], [])
         for tag in tags:
-            if tag not in wetrakr_tags:
-                self.assertNotIn("_blank", tag)
+            self.assertNotIn("_blank", tag)
+        self.client.post(reverse("wetrakr_other_way"))
+        html = self.client.get(reverse("settings") + "?tab=connected").content.decode()
+        approval = re.findall(r"<a [^>]*href=\"https://wetrakr\.com/oauth/authorize\?[^\"]*\"[^>]*>", html)
+        self.assertEqual(len(approval), 1)
+        self.assertIn('target="_blank"', approval[0])
+        self.assertIn('rel="noopener"', approval[0])
+        self.assertIn("(opens in a new tab)", html)
 
 
 class LevelMedalTests(TestCase):

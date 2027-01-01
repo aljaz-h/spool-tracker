@@ -111,7 +111,7 @@ class FakeWeTrakr:
         if path == "/oauth/token/refresh":
             return self._refresh(body)
         if path == "/oauth/token":
-            return 400, {"error": "invalid_grant"}, {}
+            return 400, {"error": "invalid_grant", "message": "The authorization code is invalid, expired or was already used."}, {}
         token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
         user = self.access_tokens.get(token)
         if user is None:
