@@ -38088,8 +38088,8 @@ class DashboardHeroCarousel0213Tests(TestCase):
         self.assertEqual(self.slides(body), 5)
         self.assertEqual(body.count('class="discover-hero-dash"'), 5)
         self.assertIn('aria-label="Show Show 6"', body)
-        # The row still has everything but the first slide's item.
-        self.assertEqual([i["title"].name for i in response.context["row_items"]], [f"Show {n}" for n in range(2, 9)])
+        # 0.221.0: the row has every item, newest first, the hero's too.
+        self.assertEqual([i["title"].name for i in response.context["row_items"]], [f"Show {n}" for n in range(1, 9)])
 
     def test_first_item_without_art_no_longer_hides_the_hero(self):
         body = self.top([self.show("Bare", art=False), self.show("Pictured")]).content.decode()
