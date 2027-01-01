@@ -262,44 +262,57 @@ class BrowserLayoutTests(_BrowserCase):
 
     def test_stats_empty_bars_show_nothing_and_small_ones_keep_their_stub(self):
         # 0.219.4: a bar for 0 had a 3px stub, so an empty hour or day looked like a little watching.
-        # Yesterday only (the last 30 days, so it counts on Jan 1 too): 100 plays at 10:00, 1 at 20:00.
+        # Yesterday only (the last 30 days, so it counts on Jan 1 too): 100 plays at 10:00 and one
+        # rated play of an older film at 20:00.
         movie = Title.objects.create(media_type=MediaType.MOVIE, name="Harbor Lights", year=2021, runtime_minutes=30)
+        old = Title.objects.create(media_type=MediaType.MOVIE, name="Old Reel", year=1985, runtime_minutes=30)
         day = timezone.localtime() - timedelta(days=1)
         WatchEvent.objects.bulk_create([WatchEvent(profile=self.profile, title=movie, watched_at=day.replace(hour=10, minute=n % 60, second=n // 60))
                                         for n in range(100)])
-        WatchEvent.objects.create(profile=self.profile, title=movie, watched_at=day.replace(hour=20, minute=0))
+        WatchEvent.objects.create(profile=self.profile, title=old, watched_at=day.replace(hour=20, minute=0), user_rating=8)
+        measure = """() => [...document.querySelectorAll('.st-bars')].filter(o => o.offsetParent).flatMap(o =>
+            [...o.children].map(li => { const bar = li.querySelector('.st-bar');
+                return {chart: o.className, zero: bar.classList.contains('is-zero'), pct: parseFloat(bar.style.height) || 0,
+                        h: bar.getBoundingClientRect().height, track: li.querySelector('.st-bar-track').getBoundingClientRect().height,
+                        label: (li.querySelector('.st-bar-label')?.textContent || '').trim(),
+                        sr: (li.querySelector('.sr-only')?.textContent || bar.getAttribute('aria-label') || '').trim()}; }))"""
         for width in (1440, 390):
             with self.subTest(width=width):
                 page = self._page(width=width)
-                paths = ["/stats/?period=30d"] if width > 1023 else ["/stats/?section=when&period=30d", "/stats/?section=overview&period=30d"]
+                paths = ["/stats/?period=30d"] if width > 1023 else [
+                    "/stats/?section=when&period=30d", "/stats/?section=titles&period=30d", "/stats/?section=taste&period=30d"]
                 bars = []
                 for path in paths:
                     self._css.clear()
                     page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
                     self._assert_css_loaded(page)
-                    bars += page.evaluate("""() => [...document.querySelectorAll('.st-bars')].filter(o => o.offsetParent).flatMap(o =>
-                        [...o.children].map(li => { const bar = li.querySelector('.st-bar');
-                            return {chart: o.className, zero: bar.classList.contains('is-zero'), pct: parseFloat(bar.style.height) || 0,
-                                    h: bar.getBoundingClientRect().height, track: li.querySelector('.st-bar-track').getBoundingClientRect().height, label: (li.querySelector('.st-bar-label')?.textContent || '').trim(),
-                                    sr: (li.querySelector('.sr-only')?.textContent || bar.getAttribute('aria-label') || '').trim()}; }))""")
-                zero = [b for b in bars if b["zero"]]
-                shown = [b for b in bars if not b["zero"]]
-                self.assertTrue(zero, bars)
-                self.assertTrue(shown, bars)
-                for b in zero:
-                    # Nothing drawn, but the bar stays with its label and what a screen reader says.
-                    self.assertEqual(b["pct"], 0, b)
-                    self.assertLess(b["h"], 0.5, b)
-                    self.assertTrue(b["label"] or b["sr"], b)
-                for b in shown:
-                    self.assertGreaterEqual(b["h"], 2.5, b)  # a value above 0 keeps at least its 3px
+                    bars += page.evaluate(measure)
+                    last7 = page.get_by_role("button", name="Last 7 days", exact=True)
+                    if last7.count() and last7.first.is_visible():
+                        last7.first.click()
+                        page.wait_for_function("() => [...document.querySelectorAll('.st-bars-week')].some(o => o.offsetParent && o.querySelector('[role=img]'))")
+                        bars += [dict(b, chart=b["chart"] + " last-7") for b in page.evaluate(measure) if "st-bars-week" in b["chart"]]
+                charts = {b["chart"] for b in bars}
+                # Every bar chart on Stats was measured: hours, weekday average, last 7 days, ratings, decades.
+                for name in ("st-bars-hour", "st-bars-week", "last-7", "st-bars-rating", "st-bars-decades"):
+                    self.assertTrue(any(name in c for c in charts), (name, charts))
+                # Decades only lists decades with titles; the others all have empty bars here.
+                for name in ("st-bars-hour", "st-bars-week", "last-7", "st-bars-rating"):
+                    self.assertTrue(any(b["zero"] and name in b["chart"] for b in bars), (name, width))
+                for b in bars:
+                    if b["zero"]:
+                        # Nothing drawn, but the bar stays with its label and what a screen reader says.
+                        self.assertEqual(b["pct"], 0, b)
+                        self.assertLess(b["h"], 0.5, b)
+                        self.assertTrue(b["label"] or b["sr"], b)
+                    else:
+                        self.assertGreaterEqual(b["h"], 2.5, b)  # a value above 0 keeps at least its 3px
                 # The one play at 20:00 is tiny next to the hundred at 10:00: under 3px by its value,
                 # and it still shows its 3px stub.
-                tiny = [b for b in shown if b["track"] * b["pct"] / 100 < 3]
-                self.assertTrue(tiny, shown)
+                tiny = [b for b in bars if not b["zero"] and b["track"] * b["pct"] / 100 < 3]
+                self.assertTrue(tiny, bars)
                 for b in tiny:
                     self.assertLess(abs(b["h"] - 3), 0.6, b)
-                page.screenshot(path=f"c:/Users/Administrator/Desktop/projects/spool/.screenshots/02194-empty-bars-{width}.png", full_page=True)
                 page.context.close()
 
     def _home(self, page):
