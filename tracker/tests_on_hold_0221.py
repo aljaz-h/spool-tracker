@@ -465,6 +465,47 @@ class NuvioChangesOnlyTests(TestCase):
         self.connection.refresh_from_db()
         self.assertLess(self.connection.watched_cursor, 1000)
 
+    def test_an_empty_answer_while_the_feed_moved_is_read_in_full(self):
+        from .integrations import nuvio
+
+        self.watched(1)
+        self.sync()
+        self.connection.refresh_from_db()
+        before = self.connection.watched_cursor
+        self.watched(2)
+        with mock.patch.object(nuvio, "fetch_changes", side_effect=lambda t, p, kind, since: ([], since)):
+            self.sync()
+        self.assertEqual(self.reads("sync_pull_watched_items"), 2)
+        self.assertEqual(len(self.plays()), 2)
+        self.connection.refresh_from_db()
+        self.assertGreater(self.connection.watched_cursor, before)
+
+    def test_an_answer_in_the_wrong_shape_is_read_in_full(self):
+        from .integrations import nuvio
+
+        self.watched(1)
+        self.sync()
+        self.watched(2)
+        real = nuvio._rpc
+
+        def odd(function, *a, **k):
+            return {"unexpected": True} if function == "sync_pull_watched_items_delta" else real(function, *a, **k)
+
+        with mock.patch.object(nuvio, "_rpc", side_effect=odd):
+            self.sync()
+        self.assertEqual(self.reads("sync_pull_watched_items"), 2)
+        self.assertEqual(len(self.plays()), 2)
+
+    def test_a_429_on_the_changes_pauses_instead_of_reading_everything(self):
+        self.watched(1)
+        self.sync()
+        self.watched(2)
+        self.fake.limit_next["sync_pull_watched_items_delta"] = None
+        self.sync()
+        self.assertEqual(self.reads("429:sync_pull_watched_items_delta"), 1)
+        self.assertEqual(self.reads("sync_pull_watched_items"), 1)  # no full read after the 429
+        self.assertEqual(len(self.plays()), 2)  # the carry-on after the break read the change
+
     def test_out_of_order_changes_are_not_trusted(self):
         from .integrations import nuvio
 
