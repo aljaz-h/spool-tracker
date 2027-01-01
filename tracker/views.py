@@ -11169,7 +11169,7 @@ def nuvio_watchlist_toggle(request):
 def nuvio_watchlist_preview(request):
     """What "Send Watchlist" would add to the Nuvio library, before anything
     is: the POST is the go-ahead, and starts the first send."""
-    from . import nuvio_watchlist
+    from . import nuvio_push, nuvio_watchlist
 
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None:
@@ -11180,10 +11180,13 @@ def nuvio_watchlist_preview(request):
         messages.error(request, "Turn on Send Watchlist first.")
         return redirect(back)
     if request.method == "POST":
+        if request.POST.get("seen") != nuvio_push.identity(connection):
+            messages.error(request, "Your Nuvio sign-in changed since that preview. Check what would be added, then confirm again.")
+            return redirect("nuvio_watchlist_preview")
         if connection.watchlist_confirmed_at is None:
             connection.watchlist_confirmed_at = timezone.now()
             connection.save(update_fields=["watchlist_confirmed_at"])
-        _dispatch_sync_task_safely(tasks.send_nuvio_watchlist, [profile.id])
+        _dispatch_sync_task_safely(tasks.send_nuvio_watchlist, [profile.id, nuvio_push.identity(connection)])
         messages.success(request, "Sending your Watchlist to Nuvio started. Its result shows in Settings, Logs.")
         return redirect(back)
     try:
@@ -11195,7 +11198,7 @@ def nuvio_watchlist_preview(request):
     return render(
         request, "tracker/nuvio_watchlist.html",
         {"preview": preview, "connection": connection, "back": back,
-         "needs_confirm": connection.watchlist_confirmed_at is None},
+         "needs_confirm": connection.watchlist_confirmed_at is None, "seen": nuvio_push.identity(connection)},
     )
 
 
@@ -11220,12 +11223,18 @@ def nuvio_send_preview(request):
         raise Http404
     back = f"{reverse('settings')}?tab=connected_apps"
     if request.method == "POST":
+        seen = request.POST.get("seen")
+        if seen != nuvio_push.identity(connection) and not (seen is None and connection.push_confirmed_at):
+            # The preview was for another Nuvio account or profile (signed in
+            # again meanwhile), or there was no preview and no go-ahead yet.
+            messages.error(request, "Your Nuvio sign-in changed since that preview. Check what would be sent, then confirm again.")
+            return redirect("nuvio_send_preview")
         if sync_direction.allows_push(connection) and connection.push_confirmed_at is None:
             # SPL-57: with "Send from Spool"/"Both ways" chosen, this review
             # is the go-ahead for the scheduled sends too.
             connection.push_confirmed_at = timezone.now()
             connection.save(update_fields=["push_confirmed_at"])
-        _dispatch_sync_task_safely(tasks.send_nuvio_history, [profile.id])
+        _dispatch_sync_task_safely(tasks.send_nuvio_history, [profile.id, nuvio_push.identity(connection)])
         messages.success(request, "Sending to Nuvio started. Its result shows in Settings, Logs.")
         return redirect(back)
     try:
@@ -11237,7 +11246,7 @@ def nuvio_send_preview(request):
     return render(
         request, "tracker/nuvio_send.html",
         {
-            "preview": preview, "connection": connection, "back": back,
+            "preview": preview, "connection": connection, "back": back, "seen": nuvio_push.identity(connection),
             "pushes": sync_direction.allows_push(connection),
             "needs_confirm": sync_direction.allows_push(connection) and connection.push_confirmed_at is None,
         },
