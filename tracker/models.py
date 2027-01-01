@@ -2009,7 +2009,8 @@ class SyncLog(models.Model):
     imported_titles = models.JSONField(default=list, blank=True)
     error_message = models.TextField(blank=True)
     # "pull" for every import, "push" for a send out of Spool - the same
-    # fields then describe what was sent (item_count, imported_titles).
+    # fields then describe what was sent (item_count, imported_titles) -
+    # and "list" for Nuvio's Send Watchlist (0.221.0).
     direction = models.CharField(max_length=4, default="pull")
     started_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)

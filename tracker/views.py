@@ -553,8 +553,9 @@ def _dashboard_top_context(profile):
     0.213.0: the hero turns through the first DASHBOARD_HERO_SLIDES items
     that have wide artwork (heroes), newest first; an item without art is
     skipped, not shown bare. Only the newest few are tried, so one show
-    with no artwork can't make Home read the whole list. The row leaves out
-    the first slide's item, as it did with a single hero."""
+    with no artwork can't make Home read the whole list. 0.221.0: the row
+    has every item, newest first, the ones in the hero too: the hero turns,
+    so an item left out of the row could not be seen once it moved on."""
     items = selectors.continue_watching(profile, limit=None)
     candidates = items[: DASHBOARD_HERO_SLIDES * 2]
     # Each slide reads its title's Fanart row, genres and ratings: one query
@@ -573,7 +574,7 @@ def _dashboard_top_context(profile):
         "continue_watching": items,
         "hero": hero,
         "heroes": heroes,
-        "row_items": [i for i in items if i is not hero["item"]] if hero else items,
+        "row_items": items,
     }
 
 
@@ -7656,7 +7657,8 @@ def _connected_app_rows(external_accounts, nuvio_connection, configured):
          "description": "Sync watch history and continue-watching progress",
          "account": nuvio_connection,
          "account_label": (
-             f"{nuvio_connection.email}" + (f", profile {nuvio_connection.nuvio_profile_name}" if nuvio_connection.nuvio_profile_name else "")
+             f"{nuvio_connection.email}, "
+             + (nuvio_connection.nuvio_profile_name or f"Profile {nuvio_connection.nuvio_profile_id}")
          ) if nuvio_connection else ""},
         {"key": "trakt", "name": "Trakt", "kind": "oauth", "icon": "trakt", "icon_class": "text-trakt",
          "description": "Sync watched history, ratings and lists", "connect_url": reverse("trakt_connect")},

@@ -1736,13 +1736,13 @@ def _log_entries(
         sync_logs = sync_logs.filter(started_at__date__lte=date_to)
         data_logs = data_logs.filter(created_at__date__lte=date_to)
 
-    entries = [
+    entries = _one_line_per_sync([
         {
             "profile": log.profile,
-            "action": f"{'Send' if log.direction == 'push' else 'Sync'}, {log.get_provider_display()}",
+            "action": f"{_SYNC_PART_VERB.get(log.direction, 'Sync')}, {log.get_provider_display()}",
             "status": log.status,
             "item_count": log.item_count,
-            "detail": "",
+            "detail": _sync_log_detail(log),
             "imported_titles": log.imported_titles,
             "imported_titles_more": max(0, (log.item_count or 0) - len(log.imported_titles)),
             "error_message": redact_secrets(log.error_message),
@@ -1752,9 +1752,10 @@ def _log_entries(
             "provider": log.provider,
             "direction": log.direction,
             "action_key": "",
+            "finished_at": log.finished_at,
         }
         for log in sync_logs[:cap]
-    ] + [
+    ]) + [
         {
             "profile": log.profile,
             "action": log.get_action_display(),
@@ -1775,6 +1776,97 @@ def _log_entries(
     ]
     entries.sort(key=lambda e: e["timestamp"], reverse=not oldest_first)
     return entries
+
+
+_SYNC_PART_VERB = {"pull": "Sync", "push": "Send", "list": "Watchlist"}
+# The parts of one sync run back to back in one task, in this order: read,
+# send history, send the Watchlist. A part that starts within this long of
+# the one before it finished belongs to the same sync.
+_SYNC_PART_ORDER = {"pull": 0, "push": 1, "list": 2}
+SYNC_PARTS_GAP = timedelta(seconds=5)
+
+
+def _one_line_per_sync(entries):
+    """0.221.0: one Logs line per sync, not one per part. The parts of one
+    run (same person and service, back to back: read, send history, send
+    the Watchlist) become one line, "4 in, 85 sent, Watchlist up to date",
+    or "Nothing new" when no part changed anything, with every part's
+    titles under More. A part that failed (or paused, or is still running)
+    keeps its own line with its reason, in the same group. A run of one
+    part is left as it was."""
+    by_pair = {}
+    for entry in entries:
+        by_pair.setdefault((entry["profile"].pk if entry["profile"] else None, entry["provider"]), []).append(entry)
+    out = []
+    for rows in by_pair.values():
+        rows.sort(key=lambda e: e["timestamp"])
+        runs, run = [], []
+        for entry in rows:
+            prev = run[-1] if run else None
+            same = (
+                prev is not None and prev["finished_at"] is not None
+                and entry["timestamp"] - prev["finished_at"] <= SYNC_PARTS_GAP
+                and _SYNC_PART_ORDER.get(entry["direction"], 0) > _SYNC_PART_ORDER.get(prev["direction"], 0)
+            )
+            if not same and run:
+                runs.append(run)
+                run = []
+            run.append(entry)
+        if run:
+            runs.append(run)
+        for run in runs:
+            out.extend(run if len(run) == 1 else _joined_sync(run))
+    return out
+
+
+def _joined_sync(run):
+    done = [e for e in run if e["status"] == "success"]
+    others = [e for e in run if e["status"] != "success"]
+    for e in others:
+        e["direction"] = "sync"  # same group as the joined line
+    if not done:
+        return others
+    counts = {e["direction"]: e["item_count"] or 0 for e in done}
+    pieces = []
+    if counts.get("pull"):
+        pieces.append(f"{counts['pull']} in")
+    if counts.get("push"):
+        pieces.append(f"{counts['push']} sent")
+    if "list" in counts:
+        n = counts["list"]
+        pieces.append(f"{n} added to Watchlist" if n else "Watchlist up to date")
+    changed = any(counts.values())
+    prefix = {"pull": "", "push": "Sent: ", "list": "Watchlist: "}
+    titles = [prefix.get(e["direction"], "") + label for e in done for label in e["imported_titles"]]
+    notes = [e["error_message"] for e in done if e["error_message"]]
+    last = max((e["finished_at"] for e in done if e["finished_at"]), default=None)
+    first = done[0]
+    joined = {
+        **first,
+        "action": f"Sync, {first['action'].split(', ', 1)[-1]}",
+        "item_count": sum(counts.values()),
+        "detail": ", ".join(pieces) if changed else "Nothing new",
+        "imported_titles": titles,
+        "imported_titles_more": sum(e["imported_titles_more"] for e in done),
+        "error_message": "\n".join(notes),
+        "duration_seconds": (last - first["timestamp"]).total_seconds() if last else None,
+        "direction": "sync",
+        "finished_at": last,
+    }
+    return [joined] + others
+
+
+def _sync_log_detail(log):
+    """What a finished sync or send run did, in words, for a Logs row that
+    would otherwise say only "Done": "Sent 3 items", "Nothing new to send",
+    "Nothing new to import". Empty for anything else (a failure shows its
+    error, a running row its status; an import keeps "N items")."""
+    if log.status != "success":
+        return ""
+    count = log.item_count or 0
+    if log.direction == "push":
+        return f"Sent {count} item{'' if count == 1 else 's'}" if count else "Nothing new to send"
+    return "" if count else "Nothing new to import"
 
 
 def _data_log_category(action):
@@ -1830,7 +1922,7 @@ def _group_title(category, entries, day):
     if category == "hourly":
         return "Hourly jobs, MDBList refresh"
     if category == "syncs":
-        verb = "send" if first["direction"] == "push" else "sync"
+        verb = "send" if first["direction"] in ("push", "list") else "sync"
         label = first["action"].split(", ", 1)[-1]
         return f"{label} {verb}, {first['profile'].display_name}"
     return first["action"]

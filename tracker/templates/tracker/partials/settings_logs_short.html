@@ -9,7 +9,7 @@
         {% if entry.status == "failed" %}<span class="sr-only">Failed: </span>{% elif entry.status == "not_run" %}<span class="sr-only">Not run: </span>{% endif %}
         {% if entry.status == "running" %}<span class="text-info">running</span> {% elif entry.status == "paused" %}<span class="text-warning">paused</span> {% elif entry.status == "waiting" %}<span class="text-info">awaiting review</span> {% elif entry.status == "cancelled" %}<span>cancelled</span> {% endif %}
         {% if entry.status == "failed" and entry.duration_seconds and entry.duration_seconds < 1 %}<span tabindex="0" class="text-warning/90 cursor-help spool-tooltip" aria-label="Failed in under a second - likely rejected before reaching Trakt/Simkl at all (an expired or invalid token), not a network timeout or slow response." data-tooltip="Failed in under a second - likely rejected before reaching Trakt/Simkl at all (an expired or invalid token), not a network timeout or slow response.">fast fail</span> {% endif %}
-        {% if entry.error_message %}{{ entry.error_message|truncatechars:120 }}{% elif entry.detail %}{{ entry.detail }}{% elif entry.item_count %}{{ entry.item_count }} item{{ entry.item_count|pluralize }}{% elif entry.status == "success" %}Done{% endif %}
+        {% if entry.status == "success" and entry.detail %}{{ entry.detail }}{% elif entry.error_message %}{{ entry.error_message|truncatechars:120 }}{% elif entry.detail %}{{ entry.detail }}{% elif entry.item_count %}{{ entry.item_count }} item{{ entry.item_count|pluralize }}{% elif entry.status == "success" %}Done{% endif %}
       </span>
       {% if entry.status == "not_run" and entry.action_key %}
         <form method="post" action="{% url 'run_nightly_job' entry.action_key %}" class="set-lrow-time">

@@ -60,6 +60,8 @@ class HomeTests(PhoneBase):
         self.assertEqual(self.client.get(reverse("dashboard_featured_lists")).content.decode().strip(), "")
 
     def test_continue_watching_has_the_hero_show_only_for_phones(self):
+        # 0.221.0: no longer only for phones - the row has every item, the
+        # hero's too, on computers and phones, and nothing hides one.
         shows = [Title.objects.create(media_type=MediaType.TV, name=f"Show {i}", year=2024) for i in range(3)]
         for t in shows:
             WatchProgress.objects.create(profile=self.me, title=t, status=WatchProgress.Status.WATCHING)
@@ -68,16 +70,16 @@ class HomeTests(PhoneBase):
         request = RequestFactory().get("/")
         request.user = self.me.user
         html = render_to_string("tracker/partials/dashboard_top.html", {
-            "heroes": [hero], "hero": hero, "continue_watching": items, "row_items": items[1:], "profile": self.me,
+            "heroes": [hero], "hero": hero, "continue_watching": items, "row_items": items, "profile": self.me,
         }, request=request)
-        first = items[0]["title"].pk
-        card = html[html.index(f'id="watch-progress-card-{first}"') - 300:html.index(f'id="watch-progress-card-{first}"')]
-        self.assertIn("cw-hero-first cw-in-hero", card)
-        self.assertIn(f'data-title="{first}"', html)
-        self.assertIn('x-effect="i; mark()"', html)
+        for item in items:
+            self.assertEqual(html.count(f'id="watch-progress-card-{item["title"].pk}"'), 1)
+        self.assertNotIn("cw-in-hero", html)
+        self.assertNotIn("cw-hero-first", html)
+        self.assertNotIn("mark()", html)
         css = read("src/app.css")
-        self.assertIn(".dash-continue > .cw-hero-first { display: none; }", css)  # computers: as before
-        self.assertIn(".dash-continue > .cw-in-hero { display: none; }", css)
+        self.assertNotIn(".cw-hero-first", css)
+        self.assertNotIn(".cw-in-hero", css)
 
 
 class ShowPageTests(TestCase):

@@ -1,0 +1,6 @@
+{# context: the caller's (sync_settings_panels.html): provider, account, sched. The time and how-often controls of the schedule row. #}
+        <span class="s-saved" x-show="saved" x-cloak role="status">Saved</span>
+        <input type="text" data-picker="time" name="sync_time" value="{{ account.sync_hour|stringformat:'02d' }}:{{ account.sync_minute|stringformat:'02d' }}" class="s-input set-time" aria-label="Time of day to sync" x-show="choice.startsWith('d')" x-cloak>
+        <select data-dd class="s-select" x-model="choice" aria-label="How often to sync {{ provider|title }}">
+          {% for value, label in sched.1 %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+        </select>
