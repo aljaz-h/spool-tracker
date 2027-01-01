@@ -65,6 +65,10 @@ DEVICE_TOKEN_PATH = "/oauth/device/token"
 ACTIVATE_URL = "https://wetrakr.com/activate"
 # Plays per page: the documented maximum for the regular (non-compact) history.
 HISTORY_PAGE_SIZE = 100
+# compact=true pages: a few ids and a date per row, up to 5,000 rows a page,
+# walked with the `after` cursor (X-Pagination-Next). Used to check which
+# rewatches WeTrakr logged (0.220.1).
+COMPACT_PAGE_SIZE = 5000
 USER_AGENT = f"Spool/{version.APP_VERSION} (+https://github.com/aljaz-h/spool-tracker)"
 
 # Resumable fetch_history_page walks these two target resources in order -
@@ -453,6 +457,20 @@ def fetch_history_page(
         return items, f"{_HISTORY_TARGETS[next_target_index]}:1"
 
     return items, None
+
+
+def compact_rows(access_token, client_id, target, after=None, on_request=None):
+    """One raw compact page of the watch history (GET
+    .../watched/history/{target}?compact=true, up to 5,000 plays: ids,
+    play_id and the date, no names): (rows, next `after` or None)."""
+    params = {"compact": "true", "limit": COMPACT_PAGE_SIZE}
+    if after:
+        params["after"] = after
+    resp = _request(
+        "GET", f"/sync/tracking/watched/history/{target}", access_token, client_id,
+        on_request=on_request, params=params,
+    )
+    return resp.json(), resp.headers.get("X-Pagination-Next") or None
 
 
 def _get_or_create_title(media_type, name, year, wetrakr_id, tmdb_id=None, imdb_id=None):

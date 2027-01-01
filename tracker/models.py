@@ -1614,7 +1614,9 @@ class NuvioConnection(models.Model):
         self.encrypted_refresh_token = crypto.keep_or_encrypt(self.encrypted_refresh_token, plaintext)
 
     def __str__(self):
-        return f"{self.profile} · Nuvio ({self.email})"
+        # 0.221.0: no email - a repr lands in tracebacks and Sentry's local
+        # variables.
+        return f"{self.profile} · Nuvio"
 
 
 class NuvioAddonLink(models.Model):
@@ -2563,7 +2565,8 @@ class PushRecord(models.Model):
         # A rewatch whose outcome WeTrakr's answer did not settle (a timeout, a
         # 5xx, or a response that does not name the play). It may or may not be
         # there, and sending it again could count it twice, so it is never
-        # retried automatically - only by hand ("Retry anyway").
+        # sent again as it is: wetrakr_push.check_uncertain settles it from
+        # WeTrakr's history (0.220.1, also "Check again").
         UNCERTAIN = "uncertain", "Not confirmed"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="push_records")

@@ -80,12 +80,34 @@ migration/env step or breaking an existing workflow.
   hold from any import resumes it.
 - A show whose Continue Watching entry comes in during the same sync
   gets the library's status and keeps its episode and position.
-- Sending to Nuvio only goes ahead for the Nuvio account and profile you
-  reviewed. If you sign in again (another account or profile) while a
-  preview is open or a send is on its way, or turn the send off
-  meanwhile, nothing is sent with the old go-ahead: the confirm asks you
-  to review again, and a send already running stops with the reason in
-  Logs. 0.220.0 had this gap.
+- WeTrakr: a rewatch Spool never sent is now looked up in WeTrakr's
+  history before it goes, with the same one-to-one pairing as "Check
+  again" (the same time, within the hour, the same day). Already there,
+  for example from an imported Spool export with other times: marked as
+  already on WeTrakr and not sent. Unconfirmed watches take part in the
+  pairing too. New watches (after the last send) still go out by
+  themselves. An older one WeTrakr's history can't settle - no play of
+  that movie or episode though Spool sent it, or older than anything in
+  the history - is not sent and is listed as unclear on the rewatch page.
+  The history is read once a run at most, and only when there are
+  rewatches to send. If it can't be read in full, the rewatches wait for
+  the next run; a daily limit pauses the run as before, and a refused
+  WeTrakr sign-in fails it.
+- WeTrakr: the automatic check after a send only looks at rewatches no
+  check has seen yet, so missing and unclear ones no longer cause a
+  history read after every send (0.220.1 did).
+- WeTrakr rewatch page: the send button also sits above a long list of
+  missing rewatches, the page says how many go with the next send after
+  your go-ahead, and long titles stay on one line on phones.
+- Nuvio: a scheduled run signs in to Nuvio once for all its parts
+  (reading, sending history, sending the Watchlist) instead of once per
+  part. Each part still checks that the sign-in and the go-ahead are the
+  ones you reviewed.
+- Sentry: reports no longer contain email addresses. The Nuvio
+  connection's name no longer includes its email, and Spool hides
+  anything that looks like an email (and values stored under email
+  names) before a report leaves the server. The secret tokens in calendar
+  feed and Wrapped image links are hidden in logs and reports too.
 
 ### Tests
 - New: `tests_home_0221` (the row has every item, Mark watched in either
@@ -95,17 +117,93 @@ migration/env step or breaking an existing workflow.
   `test_continue_watching_has_the_hero_show_only_for_phones` now checks
   that no tile is hidden. The Watchlist send failure test looks its log
   row up as "list" (the Watchlist part's own kind) instead of "push".
-- New: `tests_nuvio_consent_0221` (a send stops for another sign-in or a
-  withdrawn go-ahead; a stale preview or queued send is refused).
-- Changed: the Nuvio confirm tests post the preview's new hidden `seen`
-  field, as the page does, and the confirm test expects it in the
-  dispatched send. `tests_home_0221` sets each show's last activity so
-  shows made in the same instant can't tie.
+- Changed: `tests_home_0221` sets each show's last activity so shows made
+  in the same instant can't tie. The 0.220.1 Nuvio test of a Watchlist
+  break looks its log row up as "list".
+- New: `tests_wetrakr_before_send_0221` (the history check before a
+  rewatch is sent, including Logan: three watches never sent and three
+  imported plays at other times stay three; the review page's new lines)
+  and `tests_nuvio_session_0221` (one sign-in per run, and the checks that
+  still run for each part). Sentry tests for emails in any form and
+  for path tokens.
+- Changed: `WetrakrPushOptionTaskTests` gives the history read a WeTrakr
+  history holding the first watch's play (so its rewatches go as before),
+  since the read now happens before rewatches are sent; its interrupted
+  rewatch is a day after that play (at the same second it would count as
+  already there).
 
 ### Migrations
 - Add-only: 0112 (the On hold choice for a show's status) and 0113
   (`NuvioConnection.get_library`, `library_seen`). Existing data isn't
   changed.
+
+## [0.220.1] - 2027-01-01
+
+Fixes for sending to Nuvio and WeTrakr, found with real accounts.
+
+### Fixed
+- Nuvio: **Send Watchlist** (and sending history) no longer fails with
+  "Expecting value: line 1 column 1 (char 0)". Nuvio answers a send with an
+  empty body, which now counts as a success. A read with an empty answer is
+  still an error. What an earlier send delivered while it was logged as
+  failed (the Watchlist titles did arrive) is found in Nuvio on the next run
+  and remembered as sent, so nothing is sent twice.
+- Nuvio: Spool is gentler with Nuvio, which publishes no limits. It leaves a
+  short pause between pages and batches, and runs one Nuvio job at a time
+  per Nuvio account. When Nuvio answers "too many requests", Spool stops,
+  waits as long as Nuvio asks (at least 15 minutes) and then carries on once
+  from where it stopped, without retrying in a loop. Logs and the Nuvio card
+  say "Nuvio asked for a break, Spool carries on later" instead of showing an
+  error. A send that was put off is dropped if its go-ahead changed
+  meanwhile. Opening a preview twice in a row reads Nuvio only once (for a
+  few minutes; a send always reads it afresh), and a preview waits its turn
+  while another Nuvio job for the account runs. The first import from Nuvio
+  takes a break the same way instead of failing.
+- Nuvio: sending only goes ahead for the Nuvio account and profile you
+  reviewed. If you sign in again (another account or profile) while a
+  preview is open or a send is on its way, or turn the send off meanwhile,
+  nothing is sent with the old go-ahead: the confirm asks you to review
+  again, and a send already running stops with the reason in Logs.
+- WeTrakr: a send's answer now settles rewatches by its counts too: all
+  added counts as sent; all "existing", or an "Already added!" error, counts
+  as already there. A mix stays not confirmed.
+- WeTrakr: rewatches WeTrakr's answer didn't confirm (all of them in
+  0.220.0, as the answer names only a play id) are now looked up in
+  WeTrakr's own history a little after a send. Spool's watches of a title
+  are paired one to one with WeTrakr's plays of it (three watches need three
+  plays): the same second first, then the closest within the hour, then the
+  closest on the same day. Each of these counts as already there and is
+  never sent again, so plays imported into WeTrakr from a Spool export with
+  other times are not added a second time. A missing one (the movie or
+  episode is on WeTrakr, not on that day; the whole history read; the send a
+  few minutes old) is never sent by itself, also not by the scheduled run:
+  **See them** on the card shows how many are already there, missing and
+  unclear, with the titles, and **Send the N missing** sends exactly the
+  missing ones that page showed. Anything Spool can't tell is listed as
+  unclear and never sent by itself. The rewatches 0.220.0 left unconfirmed
+  are settled this way without being sent again first. The check reads
+  compact history pages (5,000 plays a request) and counts them against the
+  daily limit; if it can't read the whole history, nothing changes. "Retry
+  anyway", which could count a rewatch twice, is replaced by **Check
+  again**. Spool logs only the field names of WeTrakr's answer, never its
+  values.
+
+### Tests
+- New: `tests_nuvio_gentle_0220_1` (empty answers, breaks, one job per
+  account, pauses, kept previews), `tests_nuvio_consent_0221` (the reviewed
+  sign-in) and `tests_wetrakr_rewatch_check_0220_1` (the history check).
+- The fake Nuvio answers sends with an empty body and can answer "too many
+  requests".
+- Changed: the Nuvio confirm tests post the preview's new hidden `seen`
+  field, as the page does, and expect it in the dispatched send. Three
+  "Retry anyway" tests now test "Check again": a rewatch that isn't in
+  WeTrakr's history is sent only after the go-ahead, the card and the
+  preview show Check again, and Check again starts the check without
+  sending anything.
+- `tests_wetrakr_rewatch_check_0220_1` includes the Logan case (three watches
+  in Spool, three plays imported on the same days at other times: still
+  three after a check and a send), the hour and day steps, one-to-one
+  pairing, the answer's counts, and the review page with its go-ahead.
 
 ## [0.220.0] - 2027-01-01
 

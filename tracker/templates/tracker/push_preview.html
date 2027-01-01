@@ -6,7 +6,7 @@
     <div class="sch-eyebrow">{{ provider_name }}</div>
     <h1 class="text-2xl font-semibold mt-1">What will be sent</h1>
     <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">
-      Nothing has left Spool yet. This is exactly what the first send would do, worked out from your watch history{% if confirmed %}; sending is already on, so this is what is still waiting{% endif %}.
+      Nothing has left Spool yet. This is exactly what the first send would do, worked out from your watch history{% if confirmed %}; sending is already on, so this is what is still waiting{% endif %}.{% if provider == "wetrakr" and preview.rewatches_to_send %} Before rewatches go, Spool looks them up in {{ provider_name }}'s history; ones already there are not sent.{% endif %}
     </p>
 
     {% if options %}
@@ -67,11 +67,14 @@
     {% if status.uncertain %}
       <div class="surface p-5 mt-4 text-[13px] leading-relaxed border border-warning/40">
         <div class="font-semibold text-warning text-[13.5px]">{{ status.uncertain }} rewatch{{ status.uncertain|pluralize:",es" }} not confirmed</div>
-        <p class="text-ink-dim mt-1">{{ provider_name }} did not give an answer that settles whether {{ status.uncertain|pluralize:"it was,they were" }} logged. {{ status.uncertain|pluralize:"It is,They are" }} not retried by themselves. If you retry and {{ provider_name }} did log {{ status.uncertain|pluralize:"it,them" }}, the play{{ status.uncertain|pluralize }} will be counted twice.</p>
-        <form method="post" action="{% url 'push_retry_uncertain' provider %}" class="mt-3" data-confirm="Retry the rewatches that were not confirmed? Any that WeTrakr did log will be counted twice." data-confirm-label="Retry rewatches" data-confirm-tone="neutral">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-warning btn-soft btn-sm">Retry anyway</button>
-        </form>
+        <p class="text-ink-dim mt-1">{{ provider_name }} did not give an answer that settles whether {{ status.uncertain|pluralize:"it was,they were" }} logged. Spool looks {{ status.uncertain|pluralize:"it,them" }} up in {{ provider_name }}'s history: a play there the same day counts as already there. {% if status.missing %}{{ status.missing }} missing, waiting for your go-ahead. {% endif %}{% if status.unclear %}{{ status.unclear }} unclear. {% endif %}None is sent again by itself.</p>
+        <div class="mt-3 flex gap-2">
+          <a href="{% url 'push_rewatch_review' provider %}" class="btn btn-soft btn-sm">See them</a>
+          <form method="post" action="{% url 'push_check_uncertain' provider %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-warning btn-soft btn-sm">Check again</button>
+          </form>
+        </div>
       </div>
     {% endif %}
 
