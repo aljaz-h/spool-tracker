@@ -138,7 +138,7 @@ def send(connection):
     """Adds the Watchlist titles the library is missing. Returns (sent, labels)."""
     from .models import PushedItem, PushRecord
 
-    token = open_session(connection)
+    token = open_session(connection, sending="watchlist")
     plan = build_plan(connection.profile, nuvio.fetch_library(token, connection.nuvio_profile_id))
     origin = client_id(connection)
     sent, labels = 0, []

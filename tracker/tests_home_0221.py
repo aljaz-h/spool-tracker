@@ -25,8 +25,11 @@ class ContinueWatchingRowTests(TestCase):
                                         fetch_attempted=True)
         eps = [Episode.objects.create(title=title, season=1, episode=n, runtime_minutes=40) for n in (1, 2, 3)]
         WatchProgress.objects.create(profile=self.profile, title=title, status=WatchProgress.Status.WATCHING)
-        WatchEvent.objects.create(profile=self.profile, title=title, episode=eps[0],
-                                  watched_at=timezone.now() - timedelta(hours=hours_ago))
+        when = timezone.now() - timedelta(hours=hours_ago)
+        WatchEvent.objects.create(profile=self.profile, title=title, episode=eps[0], watched_at=when)
+        # The row and hero follow the last activity; set it, so shows made
+        # within the same instant don't tie.
+        WatchProgress.objects.filter(profile=self.profile, title=title).update(last_activity_at=when)
         return title
 
     def top(self):

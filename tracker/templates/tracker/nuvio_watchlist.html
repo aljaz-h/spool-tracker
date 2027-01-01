@@ -50,6 +50,8 @@
     {% if preview.to_send or needs_confirm %}
       <form method="post" action="{% url 'nuvio_watchlist_preview' %}" class="flex items-center gap-3 mt-5">
         {% csrf_token %}
+        {# Which Nuvio account and profile this preview was for: confirming only goes ahead for the same one. #}
+        <input type="hidden" name="seen" value="{{ seen }}">
         <button type="submit" class="btn btn-primary btn-sm">{% if preview.to_send %}Add {{ preview.to_send }} to Nuvio{% else %}Start sending my Watchlist{% endif %}</button>
         <a href="{{ back }}" class="text-[13px] text-ink-dim hover:text-base-content">Not now</a>
       </form>

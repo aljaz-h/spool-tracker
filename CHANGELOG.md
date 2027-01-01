@@ -48,6 +48,12 @@ migration/env step or breaking an existing workflow.
   hold from any import resumes it.
 - A show whose Continue Watching entry comes in during the same sync
   gets the library's status and keeps its episode and position.
+- Sending to Nuvio only goes ahead for the Nuvio account and profile you
+  reviewed. If you sign in again (another account or profile) while a
+  preview is open or a send is on its way, or turn the send off
+  meanwhile, nothing is sent with the old go-ahead: the confirm asks you
+  to review again, and a send already running stops with the reason in
+  Logs. 0.220.0 had this gap.
 
 ### Tests
 - New: `tests_home_0221` (the row has every item, Mark watched in either
@@ -57,6 +63,12 @@ migration/env step or breaking an existing workflow.
   `test_continue_watching_has_the_hero_show_only_for_phones` now checks
   that no tile is hidden. The Watchlist send failure test looks its log
   row up as "list" (the Watchlist part's own kind) instead of "push".
+- New: `tests_nuvio_consent_0221` (a send stops for another sign-in or a
+  withdrawn go-ahead; a stale preview or queued send is refused).
+- Changed: the Nuvio confirm tests post the preview's new hidden `seen`
+  field, as the page does, and the confirm test expects it in the
+  dispatched send. `tests_home_0221` sets each show's last activity so
+  shows made in the same instant can't tie.
 
 ### Migrations
 - Add-only: 0112 (the On hold choice for a show's status) and 0113
