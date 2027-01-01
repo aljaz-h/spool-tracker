@@ -115,11 +115,14 @@
     </div>
     {% if pstat.uncertain %}
       <div class="s-row">
-        <p class="s-row-text s-row-help text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed. Spool looks {{ pstat.uncertain|pluralize:"it,them" }} up in WeTrakr's history after each send and never sends {{ pstat.uncertain|pluralize:"it,them" }} again before that.</p>
-        <form method="post" action="{% url 'push_check_uncertain' provider %}" class="s-row-control">
-          {% csrf_token %}
-          <button type="submit" class="s-btn">Check again</button>
-        </form>
+        <p class="s-row-text s-row-help text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed{% if pstat.missing %}: {{ pstat.missing }} missing on WeTrakr, waiting for your go-ahead{% endif %}{% if pstat.unclear %}{% if pstat.missing %},{% else %}:{% endif %} {{ pstat.unclear }} unclear{% endif %}. None is sent again by itself.</p>
+        <div class="s-row-control flex gap-2">
+          <a href="{% url 'push_rewatch_review' provider %}" class="s-btn">See them</a>
+          <form method="post" action="{% url 'push_check_uncertain' provider %}">
+            {% csrf_token %}
+            <button type="submit" class="s-btn">Check again</button>
+          </form>
+        </div>
       </div>
     {% endif %}
     {% if pstat.unreviewed and account.push_confirmed_at %}

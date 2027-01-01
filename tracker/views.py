@@ -11241,15 +11241,55 @@ def push_options(request, provider):
 @require_POST
 def push_check_uncertain(request, provider):
     """"Check again" (0.220.1, in place of "Retry anyway"): looks the
-    unconfirmed rewatches up in WeTrakr's own history. Found there: sent.
-    Not there: sent on the next run. Nothing is sent from here, so nothing
-    can count twice."""
+    unconfirmed rewatches up in WeTrakr's own history, then shows the review
+    page. Found there (same time, within the hour or the same day): already
+    there. Missing: listed, and sent only after the go-ahead on the review
+    page. Nothing is sent from here."""
     profile, account = _push_connection(request, provider)
     if provider != "wetrakr":
         raise Http404
     _dispatch_sync_task_safely(tasks.check_wetrakr_rewatches, [profile.id])
-    messages.success(request, "Checking WeTrakr's history for the rewatches that were not confirmed. The result shows in Settings, Logs.")
-    return redirect(f"{reverse('settings')}?tab=connected_apps")
+    messages.success(
+        request,
+        "Checking WeTrakr's history for the rewatches that were not confirmed. Reload this page in a moment for the result; nothing is sent.",
+    )
+    return redirect("push_rewatch_review", provider=provider)
+
+
+@login_required
+def push_rewatch_review(request, provider):
+    """What the last check found: how many rewatches are already on WeTrakr,
+    which are missing and which are unclear, with their titles (0.220.1)."""
+    profile, account = _push_connection(request, provider)
+    if provider != "wetrakr":
+        raise Http404
+    return render(
+        request,
+        "tracker/push_rewatch_review.html",
+        {"provider": provider, "provider_name": _provider_name(provider), "review": wetrakr_push.rewatch_review(profile)},
+    )
+
+
+@login_required
+@require_POST
+def push_rewatch_send(request, provider):
+    """The go-ahead for the missing rewatches the review page showed: only
+    exactly those (the page's key), and only while sending is on. They are
+    sent by the send this starts."""
+    profile, account = _push_connection(request, provider)
+    if provider != "wetrakr":
+        raise Http404
+    if not sync_direction.allows_push(account) or account.push_confirmed_at is None:
+        messages.error(request, "Review what will be sent to WeTrakr first.")
+        return redirect("push_preview", provider=provider)
+    released = wetrakr_push.release_missing(profile, request.POST.get("key", ""))
+    if released is None:
+        messages.error(request, "The missing rewatches changed since this page was opened. Look them over again.")
+        return redirect("push_rewatch_review", provider=provider)
+    if released:
+        _dispatch_sync_task_safely(PUSH_TASKS[provider], [profile.id])
+        messages.success(request, f"Sending the {released} missing rewatch{'' if released == 1 else 'es'} to WeTrakr.")
+    return redirect("push_rewatch_review", provider=provider)
 
 
 @login_required

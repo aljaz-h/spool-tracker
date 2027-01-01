@@ -1,6 +1,9 @@
 """0.220.1: unconfirmed WeTrakr rewatches are settled from WeTrakr's own
-history (compact pages), not sent again blind. Every call goes to the fake
-WeTrakr, never the real one."""
+history (compact pages), not sent again blind. Spool's watches are paired one
+to one with WeTrakr's plays: the same second, then within the hour, then the
+same day (a play imported with another time) all count as already there.
+Missing ones are only listed, and sent after the go-ahead on the review
+page. Every call goes to the fake WeTrakr, never the real one."""
 from datetime import timedelta
 from unittest import mock
 
@@ -85,6 +88,20 @@ class RewatchCheckBase(TestCase):
     def status_of(self, event):
         return PushRecord.objects.get(provider="wetrakr", watch_event=event).status
 
+    def detail_of(self, event):
+        return PushRecord.objects.get(provider="wetrakr", watch_event=event).detail
+
+    def assertMissing(self, event):
+        self.assertEqual((self.status_of(event), self.detail_of(event)),
+                         (PushRecord.Status.UNCERTAIN, wetrakr_push.MISSING_DETAIL))
+
+    def assertUnclear(self, event):
+        self.assertEqual((self.status_of(event), self.detail_of(event)),
+                         (PushRecord.Status.UNCERTAIN, wetrakr_push.UNCLEAR_DETAIL))
+
+    def movie_plays(self):
+        return len(self.history["movies"]) + sum(len(body.get("movies", [])) for body in self.tracking)
+
     def check(self):
         with self.fake.patched():
             return tasks.check_wetrakr_rewatches(self.profile.id)
@@ -96,7 +113,9 @@ class RewatchCheckBase(TestCase):
 
 
 class SettledFromTheHistoryTests(RewatchCheckBase):
-    def test_found_is_sent_missing_goes_again_next_run(self):
+    def test_found_is_sent_missing_waits_for_the_go_ahead(self):
+        # Changed with the user's 0.220.1 follow-up: a missing one used to go
+        # back to pending by itself; now it waits for the go-ahead.
         self.first_watch(self.when - timedelta(days=100))
         self.history["movies"].append(self.movie_row(self.when - timedelta(days=100)))
         found = self.rewatch(self.when)
@@ -104,14 +123,15 @@ class SettledFromTheHistoryTests(RewatchCheckBase):
         self.history["movies"].append(self.movie_row(self.when))
         self.check()
         self.assertEqual(self.status_of(found), PushRecord.Status.SENT)
-        self.assertEqual(self.status_of(missing), PushRecord.Status.ERROR)  # pending again
+        self.assertMissing(missing)
         log = SyncLog.objects.get(provider="wetrakr")
         self.assertEqual(log.status, SyncLog.Status.SUCCESS)
-        self.assertEqual(log.error_message, "Checked 2 unconfirmed rewatches: 1 found on WeTrakr, 1 not there, sent next time")
-        # The next run sends only the missing one.
+        self.assertEqual(log.error_message,
+                         "Checked 2 unconfirmed rewatches: 1 already on WeTrakr, 1 missing, waiting for your go-ahead")
+        # The next scheduled run sends nothing.
         self.send()
-        sent = [m["tracked_at"] for body in self.tracking for m in body.get("movies", [])]
-        self.assertEqual(sent, [wetrakr_push._iso(missing.watched_at)])
+        self.assertEqual(self.tracking, [])
+        self.assertMissing(missing)
 
     def test_episodes_match_on_season_episode_and_second(self):
         s1e1 = Episode.objects.create(title=self.show, season=1, episode=1)
@@ -120,19 +140,22 @@ class SettledFromTheHistoryTests(RewatchCheckBase):
                                      self.episode_row(self.when, 1, 1),
                                      self.episode_row(self.when - timedelta(days=9), 1, 2)]
         right = self.rewatch(self.when, self.show, s1e1)
-        wrong_episode = self.rewatch(self.when, self.show, s1e2)  # S1E2 is there, not at this time
+        wrong_episode = self.rewatch(self.when, self.show, s1e2)  # S1E2 is there, not on this day
         self.check()
         self.assertEqual(self.status_of(right), PushRecord.Status.SENT)
-        self.assertEqual(self.status_of(wrong_episode), PushRecord.Status.ERROR)
+        self.assertMissing(wrong_episode)  # was ERROR (pending) before the go-ahead rule
 
-    def test_a_play_at_that_second_confirms_every_watch_there(self):
-        # Never sent again when WeTrakr has a play at that moment: sending
-        # would put two plays at one second.
+    def test_one_play_at_that_second_confirms_one_watch_only(self):
+        # Changed with the one-to-one rule (was: one play confirmed every
+        # watch at that second). The other is listed, and not sent by itself.
         self.history["movies"].append(self.movie_row(self.when))
         a = self.rewatch(self.when)
         b = self.rewatch(self.when)
         self.check()
-        self.assertEqual([self.status_of(a), self.status_of(b)], [PushRecord.Status.SENT, PushRecord.Status.SENT])
+        self.assertEqual(self.status_of(a), PushRecord.Status.SENT)
+        self.assertMissing(b)
+        self.send()
+        self.assertEqual(self.tracking, [])
 
     def test_an_echo_of_a_wetrakr_watch_at_the_same_second_is_not_sent_again(self):
         self.history["movies"].append(self.movie_row(self.when))
@@ -161,11 +184,13 @@ class SettledFromTheHistoryTests(RewatchCheckBase):
         self.check()
         self.assertEqual(self.status_of(rewatch), PushRecord.Status.UNCERTAIN)  # never guessed
 
-    def test_a_play_a_second_off_stays_unconfirmed(self):
+    def test_a_play_a_second_off_counts_as_already_there(self):
+        # Changed with the within-the-hour rule (was: stays unconfirmed).
         self.history["movies"].append(self.movie_row(self.when + timedelta(seconds=1)))
         rewatch = self.rewatch(self.when)
         self.check()
-        self.assertEqual(self.status_of(rewatch), PushRecord.Status.UNCERTAIN)
+        self.assertEqual(self.status_of(rewatch), PushRecord.Status.ALREADY)
+        self.assertEqual(self.detail_of(rewatch), wetrakr_push.WITHIN_HOUR_DETAIL)
 
     def test_a_wetrakr_id_alone_matches_too(self):
         s1e1 = Episode.objects.create(title=self.show, season=1, episode=1)
@@ -192,24 +217,28 @@ class NothingChangesWhenUnsureTests(RewatchCheckBase):
         base = self.when - timedelta(days=400)
         self.history["movies"] += [self.movie_row(base + timedelta(minutes=n)) for n in range(5000)]
         found = self.rewatch(base + timedelta(minutes=10))
-        missing = self.rewatch(base + timedelta(minutes=20, seconds=30))
+        # Days after the last play read (the one within the hour of a play
+        # would count as already there now).
+        missing = self.rewatch(base + timedelta(days=10))
         self.check()  # exactly 5,000 rows and no next page: maybe cut short
         self.assertEqual(self.status_of(found), PushRecord.Status.SENT)
-        self.assertEqual(self.status_of(missing), PushRecord.Status.UNCERTAIN)
+        self.assertUnclear(missing)
 
     def test_one_unreadable_row_among_good_ones_still_settles_the_rest(self):
         self.history["movies"] += [self.movie_row(self.when - timedelta(days=9)), self.movie_row(self.when)]
-        bad = self.movie_row(self.when + timedelta(hours=5))
+        # The unreadable row is on another day than the missing one now (a
+        # same-day row could be it, with the same-day rule).
+        bad = self.movie_row(self.when + timedelta(days=1, hours=5))
         del bad["id"], bad["ids"]
         self.history["movies"].append(bad)
         found = self.rewatch(self.when)
         missing = self.rewatch(self.when + timedelta(hours=1))
-        near_bad = self.rewatch(self.when + timedelta(hours=5, seconds=1))
+        near_bad = self.rewatch(self.when + timedelta(days=1, hours=5, seconds=1))
         with self.assertLogs("tracker.wetrakr_push", level="WARNING"):
             self.check()
         self.assertEqual(self.status_of(found), PushRecord.Status.SENT)
-        self.assertEqual(self.status_of(missing), PushRecord.Status.ERROR)
-        self.assertEqual(self.status_of(near_bad), PushRecord.Status.UNCERTAIN)  # might be that row
+        self.assertMissing(missing)  # was ERROR (pending) before the go-ahead rule
+        self.assertUnclear(near_bad)  # might be that row
 
 
     def test_an_answer_in_an_unknown_shape_changes_nothing_and_names_fields_only(self):
@@ -275,14 +304,27 @@ class TheUnconfirmedFrom0220Tests(RewatchCheckBase):
         self.check()
         self.assertEqual({self.status_of(e) for e in old}, {PushRecord.Status.SENT})
 
-    def test_a_send_that_leaves_new_ones_queues_the_check_and_logs_field_names_only(self):
+    def test_a_send_whose_counts_explain_it_is_settled_and_logs_field_names_only(self):
+        # Changed: WeTrakr's counts (1 added for 1 sent) now settle it, so
+        # no check is needed (was: unconfirmed, check queued).
         WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=self.when, is_rewatch=True)
         with self.assertLogs("tracker.wetrakr_push", level="INFO") as logs:
             queued = self.send()
-        self.assertEqual(PushRecord.objects.get(provider="wetrakr").status, PushRecord.Status.UNCERTAIN)
-        queued.assert_called_once()
+        self.assertEqual(PushRecord.objects.get(provider="wetrakr").status, PushRecord.Status.SENT)
+        self.assertFalse(queued.called)
         self.assertIn("WeTrakr added.plays entry fields: play_id", " ".join(logs.output))
         self.assertNotIn("p-new", " ".join(logs.output))
+
+    def test_a_send_the_counts_cant_settle_queues_the_check(self):
+        for n in range(2):
+            WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=self.when + timedelta(days=n),
+                                      is_rewatch=True)
+        self.fake.routes[("POST", "/sync/tracking")] = lambda fake, user, q, b: (
+            200, {"added": {"movies": 1, "plays": [{"play_id": "p-new"}]}, "existing": {"movies": 1}}
+        )
+        queued = self.send()
+        self.assertEqual({r.status for r in PushRecord.objects.filter(provider="wetrakr")}, {PushRecord.Status.UNCERTAIN})
+        queued.assert_called_once()
         note = SyncLog.objects.get(provider="wetrakr", direction="push").error_message
         self.assertIn("Spool checks WeTrakr's history for them shortly", note)
 
@@ -302,12 +344,13 @@ class CheckAgainTests(RewatchCheckBase):
         self.assertNotContains(resp, "Retry anyway")
         self.assertNotContains(resp, "counted twice")
 
-    def test_check_again_runs_the_check(self):
+    def test_check_again_runs_the_check_and_opens_the_review(self):
         rewatch = self.rewatch(self.when)
         self.history["movies"].append(self.movie_row(self.when))
         run_now = lambda task, args, **kw: task(*args)
         with self.fake.patched(), mock.patch("tracker.views._dispatch_sync_task_safely", side_effect=run_now):
-            self.client.post(reverse("push_check_uncertain", args=["wetrakr"]))
+            resp = self.client.post(reverse("push_check_uncertain", args=["wetrakr"]))
+        self.assertRedirects(resp, reverse("push_rewatch_review", args=["wetrakr"]))
         self.assertEqual(self.status_of(rewatch), PushRecord.Status.SENT)
         self.assertEqual(self.tracking, [])  # nothing sent from there
 
@@ -316,3 +359,171 @@ class CheckAgainTests(RewatchCheckBase):
 
         with self.assertRaises(NoReverseMatch):
             reverse("push_retry_uncertain", args=["wetrakr"])
+
+
+class LoganStaysThreeTests(RewatchCheckBase):
+    """The user's case: a Spool export imported into WeTrakr, so the plays
+    are there already, on the same days but at other times."""
+
+    def setUp(self):
+        super().setUp()
+        self.logan = Title.objects.create(media_type=MediaType.MOVIE, name="Logan", year=2017,
+                                          external_ids={"tmdb": "263115"})
+        self.days = [self.when - timedelta(days=300), self.when - timedelta(days=120), self.when - timedelta(days=10)]
+
+    def logan_row(self, when):
+        return self.movie_row(when, tmdb="263115", wetrakr_id=42)
+
+    def test_three_watches_and_three_imported_plays_at_other_times_stay_three(self):
+        first = self.first_watch(self.days[0], self.logan)
+        again = [self.rewatch(self.days[1], self.logan), self.rewatch(self.days[2], self.logan)]
+        # Imported the same days, at other times (the import's own times).
+        self.history["movies"] += [self.logan_row(d.replace(hour=(d.hour + 5) % 24) if d.hour < 19
+                                                  else d.replace(hour=d.hour - 5)) for d in self.days]
+        self.check()
+        self.assertEqual({self.status_of(e) for e in again}, {PushRecord.Status.ALREADY})
+        self.assertEqual(self.status_of(first), PushRecord.Status.SENT)
+        self.send()
+        self.check()
+        self.assertEqual(self.tracking, [])
+        self.assertEqual(self.movie_plays(), 3)
+
+    def test_three_watches_need_three_plays(self):
+        self.first_watch(self.days[0], self.logan)
+        again = [self.rewatch(self.days[1], self.logan), self.rewatch(self.days[2], self.logan)]
+        # Only two plays, both on the last day: one pairs with the last
+        # rewatch, the other is left for nobody; the first watch's day has
+        # none, and the middle rewatch is missing.
+        self.history["movies"] += [self.logan_row(self.days[2] - timedelta(minutes=30)),
+                                   self.logan_row(self.days[0] - timedelta(days=1))]
+        self.check()
+        self.assertEqual(self.status_of(again[1]), PushRecord.Status.ALREADY)
+        self.assertMissing(again[0])
+        self.send()
+        self.assertEqual(self.tracking, [])  # missing waits for the go-ahead
+
+    def test_the_closest_play_wins_within_the_hour_then_the_day(self):
+        early = self.rewatch(self.days[1].replace(hour=9, minute=0), self.logan)
+        late = self.rewatch(self.days[1].replace(hour=9, minute=40), self.logan)
+        self.history["movies"] += [self.logan_row(self.days[1].replace(hour=9, minute=45)),
+                                   self.logan_row(self.days[1].replace(hour=22, minute=0))]
+        self.check()
+        self.assertEqual(self.detail_of(late), wetrakr_push.WITHIN_HOUR_DETAIL)
+        self.assertEqual(self.detail_of(early), wetrakr_push.SAME_DAY_DETAIL)
+        self.assertEqual({self.status_of(early), self.status_of(late)}, {PushRecord.Status.ALREADY})
+
+    def test_another_day_is_not_the_same_watch(self):
+        rewatch = self.rewatch(self.days[1].replace(hour=12), self.logan)
+        self.history["movies"] += [self.logan_row(self.days[1].replace(hour=12) + timedelta(days=1)),
+                                   self.logan_row(self.days[0])]  # read back past this watch
+        self.check()
+        self.assertMissing(rewatch)
+
+
+class WeTrakrsAnswerCountsTests(RewatchCheckBase):
+    """A send's answer settles rewatches by its counts: "existing", and
+    "errored" with "Already added!", count as already there."""
+
+    def sent_rewatches(self, n):
+        return [WatchEvent.objects.create(profile=self.profile, title=self.movie,
+                                          watched_at=self.when + timedelta(days=i), is_rewatch=True) for i in range(n)]
+
+    def answer(self, body):
+        self.fake.routes[("POST", "/sync/tracking")] = lambda fake, user, q, b: (200, body)
+
+    def test_existing_counts_as_already_there(self):
+        events = self.sent_rewatches(2)
+        self.answer({"added": {"movies": 0}, "existing": {"movies": 2}})
+        self.send()
+        self.assertEqual({self.status_of(e) for e in events}, {PushRecord.Status.ALREADY})
+
+    def test_errored_already_added_counts_as_already_there(self):
+        [event] = self.sent_rewatches(1)
+        self.answer({"added": {"movies": 0}, "errored": {"movies": [
+            {"ids": {"tmdb": 99}, "tracked_at": wetrakr_push._iso(event.watched_at), "error": "Already added!"}]}})
+        self.send()
+        self.assertEqual(self.status_of(event), PushRecord.Status.ALREADY)
+
+    def test_all_added_counts_as_sent(self):
+        events = self.sent_rewatches(3)
+        self.answer({"added": {"movies": 3, "plays": [{"play_id": f"p{i}"} for i in range(3)]}})
+        self.send()
+        self.assertEqual({self.status_of(e) for e in events}, {PushRecord.Status.SENT})
+
+    def test_a_mix_stays_unconfirmed(self):
+        events = self.sent_rewatches(3)
+        self.answer({"added": {"movies": 2}, "existing": {"movies": 1}})
+        self.send()
+        self.assertEqual({self.status_of(e) for e in events}, {PushRecord.Status.UNCERTAIN})
+
+
+class ReviewAndGoAheadTests(RewatchCheckBase):
+    def setUp(self):
+        super().setUp()
+        self.first_watch(self.when - timedelta(days=100))
+        self.history["movies"].append(self.movie_row(self.when - timedelta(days=100)))
+        self.there = self.rewatch(self.when)
+        self.history["movies"].append(self.movie_row(self.when + timedelta(minutes=20)))
+        self.missing = self.rewatch(self.when + timedelta(days=1))
+        self.other = Title.objects.create(media_type=MediaType.MOVIE, name="Unheard", year=2011,
+                                          external_ids={"tmdb": "31"})
+        self.unclear = self.rewatch(self.when, self.other)  # WeTrakr has no play of it at all
+        self.check()
+
+    def review(self):
+        return self.client.get(reverse("push_rewatch_review", args=["wetrakr"]))
+
+    def test_the_review_shows_the_numbers_and_the_titles(self):
+        self.assertMissing(self.missing)
+        self.assertUnclear(self.unclear)
+        page = self.review()
+        self.assertContains(page, "1 already on WeTrakr")
+        self.assertContains(page, "1 missing on WeTrakr")
+        self.assertContains(page, "1 unclear")
+        self.assertContains(page, "Fathom")
+        self.assertContains(page, "Unheard")
+        self.assertContains(page, "Send the 1 missing")
+        self.assertEqual(self.tracking, [])
+
+    def test_the_card_links_the_review_with_the_counts(self):
+        card = self.client.get(reverse("settings") + "?tab=connected_apps")
+        self.assertContains(card, "1 missing on WeTrakr, waiting for your go-ahead")
+        self.assertContains(card, "1 unclear")
+        self.assertContains(card, reverse("push_rewatch_review", args=["wetrakr"]))
+
+    def test_the_go_ahead_sends_only_the_missing_ones(self):
+        key = self.review().context["review"]["missing_key"]
+        run_now = lambda task, args, **kw: task(*args)
+        with self.fake.patched(), mock.patch("tracker.views._dispatch_sync_task_safely", side_effect=run_now), \
+                mock.patch.object(tasks.check_wetrakr_rewatches, "apply_async"):
+            self.client.post(reverse("push_rewatch_send", args=["wetrakr"]), {"key": key})
+        sent = [m["tracked_at"] for body in self.tracking for m in body.get("movies", [])]
+        self.assertEqual(sent, [wetrakr_push._iso(self.missing.watched_at)])
+        self.assertEqual(self.status_of(self.missing), PushRecord.Status.SENT)
+        self.assertUnclear(self.unclear)  # never sent by itself
+
+    def test_a_changed_list_sends_nothing(self):
+        key = self.review().context["review"]["missing_key"]
+        later = self.rewatch(self.when + timedelta(days=1, hours=3))  # one more since the page was opened
+        PushRecord.objects.filter(watch_event=later).update(detail=wetrakr_push.MISSING_DETAIL)
+        with mock.patch("tracker.views._dispatch_sync_task_safely") as dispatch:
+            resp = self.client.post(reverse("push_rewatch_send", args=["wetrakr"]), {"key": key})
+        self.assertFalse(dispatch.called)
+        self.assertMissing(self.missing)
+        self.assertIn("changed", " ".join(str(m) for m in resp.wsgi_request._messages))
+
+    def test_the_go_ahead_needs_a_post_and_sending_on(self):
+        url = reverse("push_rewatch_send", args=["wetrakr"])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        ExternalAccount.objects.filter(pk=self.account.pk).update(push_confirmed_at=None)
+        key = self.review().context["review"]["missing_key"]
+        with mock.patch("tracker.views._dispatch_sync_task_safely") as dispatch:
+            self.client.post(url, {"key": key})
+        self.assertFalse(dispatch.called)
+        self.assertMissing(self.missing)
+
+    def test_the_scheduled_run_sends_no_missing_one(self):
+        self.send()
+        self.send()
+        self.assertEqual(self.tracking, [])
+        self.assertMissing(self.missing)

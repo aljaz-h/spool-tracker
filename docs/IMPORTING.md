@@ -107,17 +107,23 @@ and what was already sent stays on WeTrakr.
 - **Include rewatches.** Each rewatch is sent as an extra play (WeTrakr's
   `allow_rewatch=true`), in requests of their own after all first watches.
   Sending a play twice would count it twice, so a rewatch counts as sent only
-  when WeTrakr's answer names the play it created. If the answer cannot say - a
-  timeout, a server error, or a reply without the play - the rewatch is marked
-  **not confirmed**, and the Logs entry and the card say "N rewatches not
-  confirmed". A little after the send, Spool looks them up in WeTrakr's own
-  history (compact pages of 5,000 plays, within the daily limit), matching
-  title, season, episode and time to the second. One found there counts as
-  sent; one that isn't there (while that movie or episode is, at other times)
-  is sent on the next run; one Spool can't tell stays not confirmed and is
-  never sent again as it is. **Check again** on the card runs the same check
-  by hand. A play WeTrakr
-  already holds within the hour comes back as "already there". Turning this on
+  when WeTrakr's answer settles it: it names the play, or its counts cover
+  every rewatch sent (all added, or all "existing"; an "Already added!" error
+  counts as already there). If the answer cannot say - a timeout, a server
+  error, or a mix of added and existing - the rewatch is marked **not
+  confirmed**. A little after the send, Spool looks them up in WeTrakr's own
+  history (compact pages of 5,000 plays, within the daily limit). Spool's
+  watches of a title are paired one to one with WeTrakr's plays of it, so
+  three watches need three plays: the same second first, then the closest
+  within the hour, then the closest on the same day (UTC). A play found any of
+  these ways counts as already there - for example one imported into WeTrakr
+  from a Spool export with another time - and is never sent again. One that is
+  missing (the movie or episode is on WeTrakr, but not on that day) is only
+  listed; one Spool can't tell is listed as unclear. Neither is sent by
+  itself, also not by the scheduled run. **See them** on the card shows how
+  many are already there, missing and unclear, with the titles; **Send the N
+  missing** there sends the missing ones, and only those the page showed.
+  **Check again** runs the check by hand. Turning this on
   for an account that already sent its history re-reads the rewatches Spool
   skipped before and previews how many would go.
 - **Send whole-show watches.** A show marked watched as a whole (no episodes

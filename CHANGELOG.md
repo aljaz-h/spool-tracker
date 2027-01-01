@@ -39,21 +39,29 @@ Fixes for sending to Nuvio and WeTrakr, found with real accounts.
   preview is open or a send is on its way, or turn the send off meanwhile,
   nothing is sent with the old go-ahead: the confirm asks you to review
   again, and a send already running stops with the reason in Logs.
+- WeTrakr: a send's answer now settles rewatches by its counts too: all
+  added counts as sent; all "existing", or an "Already added!" error, counts
+  as already there. A mix stays not confirmed.
 - WeTrakr: rewatches WeTrakr's answer didn't confirm (all of them in
   0.220.0, as the answer names only a play id) are now looked up in
-  WeTrakr's own history a little after a send, by title, season, episode and
-  time to the second. Found there: sent. Not there: sent on the next run.
-  Spool can't tell: still not confirmed, never sent again as it is. "Not
-  there" needs the same movie or episode to be in the history at other
-  times (so its ids match), the whole history to be read, and the send to
-  be a few minutes old; a rewatch whose title can't be matched in the
-  history stays not confirmed rather than being sent again. The
-  rewatches 0.220.0 left unconfirmed are settled this way without being
-  sent again first. The check reads compact history pages (5,000 plays a
-  request) and counts them against the daily limit; if it can't read the
-  whole history, nothing changes. "Retry anyway", which could count a
-  rewatch twice, is replaced by **Check again**. Spool logs only the field
-  names of WeTrakr's answer, never its values.
+  WeTrakr's own history a little after a send. Spool's watches of a title
+  are paired one to one with WeTrakr's plays of it (three watches need three
+  plays): the same second first, then the closest within the hour, then the
+  closest on the same day. Each of these counts as already there and is
+  never sent again, so plays imported into WeTrakr from a Spool export with
+  other times are not added a second time. A missing one (the movie or
+  episode is on WeTrakr, not on that day; the whole history read; the send a
+  few minutes old) is never sent by itself, also not by the scheduled run:
+  **See them** on the card shows how many are already there, missing and
+  unclear, with the titles, and **Send the N missing** sends exactly the
+  missing ones that page showed. Anything Spool can't tell is listed as
+  unclear and never sent by itself. The rewatches 0.220.0 left unconfirmed
+  are settled this way without being sent again first. The check reads
+  compact history pages (5,000 plays a request) and counts them against the
+  daily limit; if it can't read the whole history, nothing changes. "Retry
+  anyway", which could count a rewatch twice, is replaced by **Check
+  again**. Spool logs only the field names of WeTrakr's answer, never its
+  values.
 
 ### Tests
 - New: `tests_nuvio_gentle_0220_1` (empty answers, breaks, one job per
@@ -64,8 +72,13 @@ Fixes for sending to Nuvio and WeTrakr, found with real accounts.
 - Changed: the Nuvio confirm tests post the preview's new hidden `seen`
   field, as the page does, and expect it in the dispatched send. Three
   "Retry anyway" tests now test "Check again": a rewatch that isn't in
-  WeTrakr's history is sent on the next run, the card and the preview show
-  Check again, and Check again starts the check without sending anything.
+  WeTrakr's history is sent only after the go-ahead, the card and the
+  preview show Check again, and Check again starts the check without
+  sending anything.
+- `tests_wetrakr_rewatch_check_0220_1` includes the Logan case (three watches
+  in Spool, three plays imported on the same days at other times: still
+  three after a check and a send), the hour and day steps, one-to-one
+  pairing, the answer's counts, and the review page with its go-ahead.
 
 ## [0.220.0] - 2027-01-01
 

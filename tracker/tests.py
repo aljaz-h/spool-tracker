@@ -42786,8 +42786,9 @@ class WetrakrPushOptionsPlanTests(WetrakrPushBase):
         self.run_push(post=lambda body: _plays(a), options={"rewatches"})
         self.assertEqual(sorted([self.status_of(a), self.status_of(b)]), ["sent", "uncertain"])
 
-    def test_one_not_in_wetrakrs_history_is_sent_again_on_the_next_run(self):
-        # 0.220.1: in place of "Retry anyway", the history check decides.
+    def test_one_not_in_wetrakrs_history_is_sent_again_only_after_the_go_ahead(self):
+        # 0.220.1: in place of "Retry anyway", the history check decides; a
+        # missing one waits for the go-ahead (was: sent on the next run).
         again = self.watch_movie(rewatch=True)
         self.run_push(options={"rewatches"})
         self.assertEqual(self.status_of(again), "uncertain")
@@ -42796,7 +42797,10 @@ class WetrakrPushOptionsPlanTests(WetrakrPushBase):
         history = [{"type": "movie", "id": 5, "ids": {"tmdb": 99}, "play_id": "p1", "watched_at": other_time}]
         later = timezone.now() + timedelta(hours=1)  # the record isn't just written any more
         result = _wp.check_uncertain(self.profile, lambda target, after: (history, None), now=later)
-        self.assertEqual(result["pending"], 1)
+        self.assertEqual(result["missing"], 1)
+        totals, bodies = self.run_push(post=lambda body: _plays(again), options={"rewatches"})
+        self.assertEqual(bodies, [])  # not by itself
+        self.assertEqual(_wp.release_missing(self.profile, _wp.rewatch_review(self.profile)["missing_key"]), 1)
         totals, bodies = self.run_push(post=lambda body: _plays(again), options={"rewatches"})
         self.assertEqual(len(bodies), 1)
         self.assertEqual(self.status_of(again), "sent")
@@ -43212,7 +43216,7 @@ class WetrakrPushOptionViewTests(WetrakrPushBase):
         page = self.client.get(reverse("push_preview", args=["wetrakr"]))
         self.assertContains(page, "1 rewatch not confirmed")
         self.assertContains(page, "Check again")  # 0.220.1: was "Retry anyway"
-        self.assertContains(page, "Nothing is sent twice.")
+        self.assertContains(page, "None is sent again by itself.")  # was "Nothing is sent twice."
         self.assertNotContains(page, "Retry anyway")
         card = self.client.get(reverse("settings") + "?tab=connected_apps")
         self.assertContains(card, "1 rewatch not confirmed")
