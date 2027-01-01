@@ -1,6 +1,6 @@
-{# SPL-69: WeTrakr's community rating (ratings.wetrakr) beside the other scores, for people who turned it on. WeTrakr's terms ask for its name and a link wherever its community data is shown. While the first fetch runs the slot asks again every 3s, for at most a short while (wetrakr_score.WAIT); with no votes, or WeTrakr slow or down, it shows nothing. #}
+{# SPL-69: WeTrakr's community rating (ratings.wetrakr) beside the other scores, for people who turned it on. WeTrakr's terms ask for its name and a link wherever its community data is shown. While the first fetch runs the slot asks for the whole scores block again every 3s (so "No scores yet." goes when the score comes), for at most a short while (wetrakr_score.WAIT); with no votes, or WeTrakr slow or down, it shows nothing. #}
 {% if wetrakr_score %}
   <a id="wetrakr-score-{{ title.pk }}" class="ext-score hover:underline" href="https://wetrakr.com" target="_blank" rel="noopener" title="WeTrakr community rating" aria-label="WeTrakr community rating {{ wetrakr_score.rating|floatformat:1 }} out of 10 from {{ wetrakr_score.votes }} vote{{ wetrakr_score.votes|pluralize }}, opens WeTrakr"><span class="ext-score-value">{{ wetrakr_score.rating|floatformat:1 }}</span><span class="ext-score-source">WeTrakr, {{ wetrakr_score.votes }} vote{{ wetrakr_score.votes|pluralize }}</span></a>
 {% elif wetrakr_score_pending %}
-  <span id="wetrakr-score-{{ title.pk }}" hx-get="{% url 'title_wetrakr_score_partial' title.pk %}" hx-trigger="every 3s" hx-swap="outerHTML"></span>
+  <span id="wetrakr-score-{{ title.pk }}" hx-get="{% url 'title_rating_pills_partial' title.pk %}" hx-trigger="every 3s" hx-target="#rating-pills-{{ title.pk }}" hx-swap="outerHTML"></span>
 {% endif %}

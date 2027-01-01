@@ -53,7 +53,6 @@ urlpatterns = [
         views.title_rating_pills_partial,
         name="title_rating_pills_partial",
     ),
-    path("titles/<int:pk>/wetrakr-score/", views.title_wetrakr_score_partial, name="title_wetrakr_score_partial"),
     path(
         "titles/<int:pk>/episodes/<int:season>/<int:episode_number>/mark-watched/",
         views.episode_mark_watched,

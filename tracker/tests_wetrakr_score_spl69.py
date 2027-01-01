@@ -43,7 +43,8 @@ class ScoreBase(PullBase):
         return [path for path, _query, _headers in self.fake.catalog_calls]
 
     def slot(self, title=None):
-        return self.client.get(reverse("title_wetrakr_score_partial", args=[(title or self.arrival).pk]))
+        """What the waiting slot asks for: the whole scores block again."""
+        return self.client.get(reverse("title_rating_pills_partial", args=[(title or self.arrival).pk]))
 
 
 class OffByDefaultTests(ScoreBase):
@@ -130,7 +131,7 @@ class ScoreTests(ScoreBase):
         self.open()
         page = self.open()
         self.assertNotContains(page, "WeTrakr community rating")
-        self.assertNotContains(page, "title_wetrakr_score_partial")
+        self.assertNotContains(page, "hx-target=\"#rating-pills-")
 
     def test_ratings_without_a_community_score_show_nothing(self):
         del self.fake.catalog[("movie", self.arrival_id)]["ratings"]["wetrakr"]
@@ -196,7 +197,7 @@ class SlowOrDownTests(ScoreBase):
             slot = self.slot()
         self.assertEqual(self.started, [self.arrival.pk])
         # The slot asks again while the fetch runs.
-        self.assertContains(page, reverse("title_wetrakr_score_partial", args=[self.arrival.pk]))
+        self.assertContains(page, f'hx-target="#rating-pills-{self.arrival.pk}"')
         self.assertContains(slot, 'hx-trigger="every 3s"')
 
     def test_a_timeout_ends_the_waiting_and_is_not_retried_at_once(self):
@@ -205,7 +206,7 @@ class SlowOrDownTests(ScoreBase):
         with mock.patch("tracker.integrations.wetrakr.requests.get", side_effect=requests.Timeout("slow")):
             tasks.fetch_wetrakr_score(self.arrival.pk)
         slot = self.slot()
-        self.assertNotContains(slot, "hx-get")
+        self.assertNotContains(slot, 'hx-target="#rating-pills-')
         self.assertNotContains(slot, "WeTrakr community rating")
         self.open()
         self.assertEqual(self.started, [self.arrival.pk])  # not again for a while
@@ -213,11 +214,25 @@ class SlowOrDownTests(ScoreBase):
         self.open()
         self.assertEqual(len(self.started), 2)
 
+    def test_the_score_replaces_no_scores_yet_when_it_comes_in(self):
+        self.run_fetch = False
+        page = self.open()
+        self.assertContains(page, "No scores yet")
+        self._fetch()
+        slot = self.slot()
+        self.assertContains(slot, "WeTrakr, 120 votes")
+        self.assertNotContains(slot, "No scores yet")
+        self.assertContains(slot, f'id="rating-pills-{self.arrival.pk}"')
+
+    def _fetch(self):
+        with self.fake.patched():
+            tasks.fetch_wetrakr_score(self.arrival.pk)
+
     def test_the_waiting_also_ends_after_a_short_while(self):
         self.run_fetch = False
         self.open()
         self.later(60)  # the worker never answered
-        self.assertNotContains(self.slot(), "hx-get")
+        self.assertNotContains(self.slot(), 'hx-target="#rating-pills-')
 
     def test_down_keeps_the_last_score(self):
         self.open()

@@ -2766,16 +2766,6 @@ def title_rating_pills_partial(request, pk):
     return render(request, "tracker/partials/title_rating_pills.html", context)
 
 
-@login_required
-def title_wetrakr_score_partial(request, pk):
-    """SPL-69: the WeTrakr score slot asking again while the first fetch
-    runs. Reads what is kept; never asks WeTrakr itself."""
-    title = get_object_or_404(Title, pk=pk)
-    profile = Profile.objects.filter(user=request.user).first()
-    context = {"title": title, **wetrakr_score.slot_context(title, profile)}
-    return render(request, "tracker/partials/title_wetrakr_score.html", context)
-
-
 def _start_wetrakr_score(title_pk):
     _dispatch_sync_task_safely(tasks.fetch_wetrakr_score, [title_pk])
 
