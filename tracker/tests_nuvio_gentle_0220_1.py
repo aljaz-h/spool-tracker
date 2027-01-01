@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from . import nuvio_jobs, nuvio_push, nuvio_watchlist, tasks
 from .integrations import nuvio
-from .models import NuvioConnection, PushedItem, PushRecord, SyncLog, WatchList, WatchListItem
+from .models import NuvioConnection, PushedItem, PushRecord, SyncLog, WatchEvent, WatchList, WatchListItem
 from .tests_nuvio_0220 import NuvioBase
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "nuvio-gentle-0220-1"}}
@@ -104,6 +104,31 @@ class BreakTests(NuvioBase):
     def two_watches(self):
         self.watch(self.movie)
         self.watch(self.show, self.episode())
+
+    def test_a_429_on_the_watchlist_after_the_history_read_pauses_only_the_watchlist(self):
+        # As seen with 0.220.0 on a real server: the scheduled run read the
+        # history, then sync_pull_library (the Watchlist part) got a 429,
+        # which went to Sentry as an unhandled HTTPError.
+        NuvioConnection.objects.filter(pk=self.connection.pk).update(
+            sync_direction="pull", send_watchlist=True, watchlist_confirmed_at=timezone.now())
+        watchlist = WatchList.objects.create(profile=self.profile, name="Watchlist", is_watchlist=True)
+        WatchListItem.objects.create(watchlist=watchlist, title=self.show)
+        self.fake.add_watched(1, "tt0137523", "movie", 1_700_000_000_000)
+        self.fake.limit_next["sync_pull_library"] = None
+        with self.fake.patched(), mock.patch.object(tasks.sync_nuvio_history, "apply_async") as later, \
+                self.assertNoLogs(level="ERROR"):
+            self.assertEqual(tasks.sync_nuvio_history(self.profile.id), 0)  # no exception
+        # The history stays saved.
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile, source="nuvio").count(), 1)
+        self.assertEqual(SyncLog.objects.get(direction="pull").status, SyncLog.Status.SUCCESS)
+        # The Watchlist send is paused, and carries on once, later.
+        push = SyncLog.objects.get(direction="push")
+        self.assertEqual(push.status, SyncLog.Status.PAUSED)
+        self.assertEqual(push.error_message, nuvio.BREAK_MESSAGE)
+        self.assertTrue(nuvio_jobs.break_until(self.connection))
+        later.assert_called_once()
+        self.assertGreaterEqual(later.call_args.kwargs["countdown"], nuvio.MIN_BREAK_SECONDS)
+        self.assertEqual(self.fake.writes("sync_push_library_items"), [])
 
     def send_with_a_429_on_the_second_batch(self, retry_after=None):
         real_push = nuvio.push_watched_items
