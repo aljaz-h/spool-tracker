@@ -1,4 +1,5 @@
 {% extends "tracker/base.html" %}
+{% load ui %}
 {% block title %}Removed on WeTrakr | Spool{% endblock %}
 {% block content %}
   {# SPL-68. context: rows [(question, WatchEvent)] from wetrakr_removed.pending(), account. Nothing is removed without a click. #}
@@ -13,7 +14,7 @@
         {% for question, event in rows %}
           <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div class="text-[13.5px] min-w-0">
-              <a href="{% url 'title_detail' event.title_id %}" class="font-semibold hover:underline break-words">{{ event.title.name }}{% if event.episode_id %} S{{ event.episode.season }}E{{ event.episode.episode }}{% endif %}</a>
+              <a href="{% url 'title_detail' event.title_id %}" class="font-semibold hover:underline break-words">{{ event.title.name }}{% if event.episode_id %} {% epcode event.episode.season event.episode.episode %}{% endif %}</a>
               <div class="text-ink-dim text-[12.5px]">{% if event.time_unknown %}Date not known{% else %}Watched {{ event.watched_at|date:"j M Y" }}{% endif %}</div>
             </div>
             <form method="post" action="{% url 'wetrakr_removed_decide' %}" class="flex gap-2 shrink-0">
