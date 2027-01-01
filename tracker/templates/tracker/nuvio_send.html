@@ -13,10 +13,9 @@
       {% if preview.to_send %}
         <p class="text-[15px] font-semibold">{{ preview.to_send }} item{{ preview.to_send|pluralize }} {{ preview.to_send|pluralize:"is,are" }} missing in Nuvio</p>
       {% endif %}
-      <div class="grid grid-cols-3 gap-3 text-center mt-3">
+      <div class="grid grid-cols-2 gap-3 text-center mt-3">
         <div><div class="sch-big">{{ preview.movies }}</div><div class="text-[12px] text-ink-dim mt-1">movie{{ preview.movies|pluralize }}</div></div>
-        <div><div class="sch-big">{{ preview.episodes }}</div><div class="text-[12px] text-ink-dim mt-1">episode{{ preview.episodes|pluralize }}</div></div>
-        <div><div class="sch-big">{{ preview.shows }}</div><div class="text-[12px] text-ink-dim mt-1">show{{ preview.shows|pluralize }}</div></div>
+        <div><div class="sch-big">{{ preview.episodes }}</div><div class="text-[12px] text-ink-dim mt-1">episode{{ preview.episodes|pluralize }}{% if preview.shows %} from {{ preview.shows }} show{{ preview.shows|pluralize }}{% endif %}</div></div>
       </div>
       {% if preview.samples %}
         <div class="sch-eyebrow mt-5 mb-1.5">For example</div>

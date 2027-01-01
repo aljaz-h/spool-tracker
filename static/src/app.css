@@ -16859,15 +16859,9 @@ html.sq-lock {
    inside a phone-only media query, or hides a phone-only piece on
    computers.
    --------------------------------------------------------------------- */
-/* Home: the first hero slide's show is in Continue watching only for phones. */
-@media (min-width: 64rem) {
-  .dash-continue > .cw-hero-first { display: none; }
-}
 @media (max-width: 63.99rem) {
   /* Because you finished, On this day, Featured lists: left out, and never loaded. */
   .dash-desk-only { display: none !important; }
-  /* Continue watching leaves out the show the hero is on now. */
-  .dash-continue > .cw-in-hero { display: none; }
 }
 /* Show page: the season dropdown replaces the row of season tiles on phones. */
 @media (min-width: 64rem) {

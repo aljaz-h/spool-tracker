@@ -62,12 +62,33 @@ migration/env step or breaking an existing workflow.
   never creates watch history, and a title you removed from the
   Watchlist isn't added back.
 
+### Changed
+- Home: Continue watching shows every item, newest first, also the ones
+  in the hero, on computers and phones. Before, the row left out the
+  hero's item, which then couldn't be seen once the hero moved on. Mark
+  watched in the hero updates that show's tile in the row, and the other
+  way round. A single item shows in both places.
+- Logs: one line per sync. Reading, sending history and sending the
+  Watchlist come together, like "4 in, 85 sent, Watchlist up to date",
+  with the titles under More, or "Nothing new" when nothing changed. A
+  part that failed keeps its own line with the reason. The same for
+  WeTrakr (read and send).
+
 ### Fixed
 - A show put On hold stays On hold through Nuvio's Continue Watching
   sync, until Nuvio reports a play newer than the hold. A play after the
   hold from any import resumes it.
 - A show whose Continue Watching entry comes in during the same sync
   gets the library's status and keeps its episode and position.
+
+### Tests
+- New: `tests_home_0221` (the row has every item, Mark watched in either
+  place) and `tests_logs_0221` (one line per sync).
+- Changed for the new behaviour: `DashboardHeroCarousel0213Tests` now
+  expects the row to include the first slide's item, and the phone test
+  `test_continue_watching_has_the_hero_show_only_for_phones` now checks
+  that no tile is hidden. The Watchlist send failure test looks its log
+  row up as "list" (the Watchlist part's own kind) instead of "push".
 
 ### Migrations
 - Add-only: 0112 (the On hold choice for a show's status) and 0113
@@ -108,12 +129,25 @@ apps.
   shown, and Cancel goes back to the plain row. The same goes for
   Connect again on a signed-out card.
 
+- Clearer words around sending: the send preview shows two numbers
+  ("15 movies" and "70 episodes from 1 show"); the Nuvio card shows the
+  account as "email, Profile 1"; and a Nuvio or WeTrakr connection that
+  only sends says "Send new watches" instead of "Check for new activity".
+- Logs says what a send or sync did ("Sent 3 items", "Nothing new to
+  send", "Nothing new to import") instead of "Done".
+
 ### Fixed
+- A connection that only sends showed "Never synced" even after a send.
+  It now says "Last sent ..." (or "Nothing sent yet").
+- Under a minute ago now reads "just now", not "0 minutes ago", on the
+  Connected apps cards.
 - When WeTrakr refuses a sign-in code, Logs now shows WeTrakr's own error
   name and message instead of only "400 Bad Request". The code, tokens
   and the app secret are never written there.
 
 ### Tests
+- New tests for the send wording (`SendTextFixesTests`). No existing test
+  was changed for it.
 - Two tests were changed because the redirect link left the plain row:
   `WetrakrConnectNewTabTests` now checks that WeTrakr's approval link
   opens in a new tab from the sign-in panel, and

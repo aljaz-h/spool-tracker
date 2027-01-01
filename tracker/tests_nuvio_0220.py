@@ -447,7 +447,8 @@ class SendWatchlistTests(NuvioBase):
         self.fake.fail_next["sync_push_library_items"] = 503
         with self.assertRaises(requests.HTTPError):
             self.confirm()
-        self.assertEqual(SyncLog.objects.get(direction="push").status, SyncLog.Status.FAILED)
+        # 0.221.0: the Watchlist send is logged as "list", not "push".
+        self.assertEqual(SyncLog.objects.get(direction="list").status, SyncLog.Status.FAILED)
         self.sync()
         self.assertIn(("tt0137523", "movie"), self.fake.library(1))
 
@@ -561,3 +562,105 @@ class SendWatchlistReviewFixTests(NuvioBase):
         self.fake.add_library(1, "tmdb:1399", "movie", "A film with the same number")
         self.assertEqual(self.send(), 1)
         self.assertIn(("tmdb:1399", "series"), self.fake.library(1))
+
+
+class SendTextFixesTests(NuvioBase):
+    """0.220.0 text fixes from testing: the preview's two numbers, the card's
+    "Last sent", "just now", the account label, "Send new watches" and the
+    Log's words for a send."""
+
+    def page(self):
+        return self.client.get(reverse("settings") + "?tab=connected_apps").content.decode()
+
+    def only_send(self, connection):
+        connection.sync_direction = "push"
+        connection.push_confirmed_at = datetime(2026, 3, 2, tzinfo=dt_timezone.utc)
+        connection.save()
+
+    def test_the_preview_has_two_numbers(self):
+        self.watch(self.movie)
+        for _ in range(3):
+            self.watch(self.show, self.episode())
+        with self.fake.patched():
+            html = self.client.get(reverse("nuvio_send_preview")).content.decode()
+        self.assertIn("grid-cols-2", html)
+        self.assertIn("movie</div>", html)
+        self.assertIn("episodes from 1 show</div>", html)
+        self.assertNotIn(">show</div>", html)
+
+    def test_only_sending_shows_last_sent_never_never_synced(self):
+        self.only_send(self.connection)
+        html = self.page()
+        self.assertIn("Nothing sent yet", html)
+        self.assertNotIn("Never synced", html)
+        from django.utils import timezone
+
+        self.connection.last_pushed_at = timezone.now()
+        self.connection.save()
+        html = self.page()
+        self.assertIn("Last sent just now", html)
+        self.assertNotIn("Never synced", html)
+        self.assertNotIn("0 minutes ago", html)
+        self.connection.last_pushed_at = timezone.now() - timedelta(hours=2)
+        self.connection.save()
+        self.assertIn("Last sent 2 hours ago", self.page())
+
+    def test_both_ways_after_only_a_send_says_last_sent(self):
+        from django.utils import timezone
+
+        self.connection.sync_direction = "both"
+        self.connection.last_pushed_at = timezone.now()
+        self.connection.save()
+        html = self.page()
+        self.assertIn("Last sent just now", html)
+        self.assertNotIn("Never synced", html)
+
+    def test_a_sync_under_a_minute_ago_is_just_now(self):
+        from django.utils import timezone
+
+        self.connection.last_synced_at = timezone.now()
+        self.connection.save()
+        html = self.page()
+        self.assertIn("Synced just now", html)
+        self.assertNotIn("0 minutes ago", html)
+
+    def test_the_account_is_email_and_profile(self):
+        self.connection.email = "tester@example.com"
+        self.connection.nuvio_profile_name = "Profile 1"
+        self.connection.save()
+        self.assertIn("tester@example.com, Profile 1", self.page())
+        self.connection.nuvio_profile_name = ""
+        self.connection.save()
+        self.assertIn("tester@example.com, Profile 1", self.page())  # no name: the profile's number
+
+    def test_send_new_watches_when_it_only_sends(self):
+        self.assertIn("Check for new activity", self.page())
+        self.only_send(self.connection)
+        html = self.page()
+        self.assertIn("Send new watches", html)
+        self.assertNotIn("Check for new activity", html)
+
+    def test_send_new_watches_for_wetrakr_too(self):
+        from .models import ExternalAccount
+
+        self.connection.delete()
+        account = ExternalAccount.objects.create(profile=self.profile, provider="wetrakr", sync_direction="pull")
+        account.set_access_token("at-test")
+        account.save()
+        self.assertIn("Check for new activity", self.page())
+        self.only_send(account)
+        html = self.page()
+        self.assertIn("Send new watches", html)
+        self.assertNotIn("Check for new activity", html)
+        self.assertIn("Nothing sent yet", html)
+
+    def test_the_log_says_what_a_send_did(self):
+        from . import selectors
+
+        SyncLog.objects.create(profile=self.profile, provider="nuvio", direction="push", status="success", item_count=0)
+        SyncLog.objects.create(profile=self.profile, provider="nuvio", direction="push", status="success", item_count=3)
+        SyncLog.objects.create(profile=self.profile, provider="nuvio", direction="push", status="success", item_count=1)
+        SyncLog.objects.create(profile=self.profile, provider="nuvio", direction="pull", status="success", item_count=0)
+        SyncLog.objects.create(profile=self.profile, provider="nuvio", direction="pull", status="success", item_count=4)
+        details = sorted(e["detail"] for e in selectors._log_entries(profile_id=self.profile.id) if e["provider"] == "nuvio")
+        self.assertEqual(details, ["", "Nothing new to import", "Nothing new to send", "Sent 1 item", "Sent 3 items"])
