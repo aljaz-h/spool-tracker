@@ -278,11 +278,16 @@ def _ensure_watching(profile, title, details=None):
     there without needing a player like Nuvio to have reported progress
     first. A player's real in-progress episode is kept; a stored guess
     that is wrong (ahead or behind) is corrected; a DROPPED row stays
-    dropped."""
+    dropped. An ON_HOLD one (SPL-60) is picked up again: watching an
+    episode of a paused show makes it Watching."""
     plays = episode_plays(profile, title)
     if not any(p[0] for p in plays):
         return
     progress = WatchProgress.objects.filter(profile=profile, title=title).select_related("current_episode").first()
+    if progress is not None and progress.status == WatchProgress.Status.ON_HOLD:
+        progress.status = WatchProgress.Status.WATCHING
+        progress.last_activity_at = timezone.now()
+        progress.save(update_fields=["status", "last_activity_at", "updated_at"])
     if progress is not None and progress.status != WatchProgress.Status.WATCHING:
         return
     episode, _changed = resolve_current_episode(profile, title, progress, plays, details)
@@ -444,6 +449,25 @@ def mark_canon_complete(profile, title, details, watched_keys=None, known_watchi
     return False
 
 
+def resume_if_played_since_hold(profile, title):
+    """SPL-60: a show put On hold is Watching again once an episode of it is
+    played after the hold - however the play arrives (in Spool, or from
+    Nuvio, Trakt, Simkl and the other imports, which all come through
+    sync_show_completion). A play from before the hold, read late, doesn't
+    count."""
+    row = WatchProgress.objects.filter(profile=profile, title=title, status=WatchProgress.Status.ON_HOLD).first()
+    if row is None:
+        return False
+    if not WatchEvent.objects.filter(
+        profile=profile, title=title, episode__isnull=False, watched_at__gt=row.updated_at
+    ).exists():
+        return False
+    row.status = WatchProgress.Status.WATCHING
+    row.last_activity_at = timezone.now()
+    row.save(update_fields=["status", "last_activity_at", "updated_at"])
+    return True
+
+
 def sync_show_completion(profile, title, ensure_watching=False):
     """Marks WatchProgress COMPLETED once a profile has logged at least as
     many distinct episodes of a show as TMDB reports it has in total - or,
@@ -464,6 +488,7 @@ def sync_show_completion(profile, title, ensure_watching=False):
         .distinct()
         .count()
     )
+    resume_if_played_since_hold(profile, title)
     if watched_episode_count == 0:
         # Nothing left watched (every episode was unmarked/deleted): drop
         # the COMPLETED row that no longer qualifies, and any WATCHING row

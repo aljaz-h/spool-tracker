@@ -45,6 +45,7 @@ from .models import (
     SyncLog,
     Title,
     WatchEvent,
+    WatchProgress,
     PreviewFanartCache,
     PreviewRatingsCache,
     TitleFanartCache,
@@ -361,7 +362,9 @@ def sync_nuvio_history(profile_id, tries=0):
 def _push_nuvio_watchlist(connection):
     from . import nuvio_watchlist
 
-    sent = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, lambda: nuvio_watchlist.send(connection), direction="push")
+    # 0.221.0: "list", so Logs can tell the Watchlist part of a sync from the
+    # history part ("Watchlist up to date").
+    sent = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, lambda: nuvio_watchlist.send(connection), direction="list")
     logger.info("send_nuvio_watchlist: profile %s, %d titles added to the library", connection.profile_id, sent)
     return sent
 
@@ -389,7 +392,19 @@ def _pull_nuvio(connection, profile_id):
         progress = nuvio.fetch_watch_progress(access_token, connection.nuvio_profile_id)
         labels = []
         created = nuvio.upsert_history_items(connection.profile, watched, labels_out=labels)
+        had_status = set(WatchProgress.objects.filter(profile=connection.profile).values_list("title_id", flat=True))
         nuvio.upsert_progress_items(connection.profile, progress)
+        if connection.get_library:
+            # SPL-59: after the history, so a title already watched isn't
+            # put on the Watchlist.
+            from . import nuvio_library
+
+            library = nuvio.fetch_library(access_token, connection.nuvio_profile_id)
+            new_progress = set(
+                WatchProgress.objects.filter(profile=connection.profile).exclude(title_id__in=had_status)
+                .values_list("title_id", flat=True)
+            )
+            created += nuvio_library.import_library(connection, library, labels_out=labels, new_progress=new_progress)
         return created, labels
 
     created = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, fetch_and_upsert)
@@ -510,6 +525,11 @@ def _push_wetrakr(account):
     def post(body):
         return request(wetrakr.post_tracking, body)
 
+    def read_page(target, after):
+        # 0.221.0: rewatches are looked up in WeTrakr's history before they
+        # go; each page is budget-checked and counted.
+        return request(wetrakr.compact_rows, target, after)
+
     api = SimpleNamespace(
         post_ratings=lambda body: request(wetrakr.post_ratings, body),
         get_lists=lambda: request(wetrakr.get_lists),
@@ -519,16 +539,29 @@ def _push_wetrakr(account):
     options = wetrakr_push.active_options(account)
 
     def send():
-        totals = wetrakr_push.run(account.profile, post, options=options, api=api)
+        totals = wetrakr_push.run(account.profile, post, options=options, api=api, read_page=read_page,
+                                  new_since=account.last_pushed_at)
         extra = sum(totals["extras"].values())
         note = ""
+        if totals.get("rewatch_already"):
+            n = totals["rewatch_already"]
+            note += f"{n} rewatch{'' if n == 1 else 'es'} already on WeTrakr, not sent again. "
+        if totals.get("rewatch_held"):
+            n = totals["rewatch_held"]
+            note += (f"{n} rewatch{'' if n == 1 else 'es'} not sent: WeTrakr's history could not be read in full; "
+                     "tried again next time. ")
+        if totals.get("rewatch_unclear"):
+            n = totals["rewatch_unclear"]
+            note += (f"{n} rewatch{'' if n == 1 else 'es'} not sent: WeTrakr's history can't tell whether "
+                     f"{'it is' if n == 1 else 'they are'} there; listed as unclear, never sent by "
+                     f"{'itself' if n == 1 else 'themselves'}. ")
         if totals["uncertain"]:
             n = totals["uncertain"]
-            note = (
+            note += (
                 f"{n} rewatch{'' if n == 1 else 'es'} not confirmed - WeTrakr may or may not have logged "
                 "them. Spool checks WeTrakr's history for them shortly; none is sent again before that."
             )
-        return totals["sent"] + extra, totals["labels"], note
+        return totals["sent"] + extra, totals["labels"], note.strip()
 
     try:
         sent = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, send, direction="push")
@@ -556,9 +589,11 @@ def _queue_rewatch_check(account):
     little later, once."""
     from django.core.cache import cache
 
+    # 0.221.0: only for ones no check has looked at yet - missing and
+    # unclear ones wait for "Check again" or the go-ahead, not a daily read.
     if not PushRecord.objects.filter(
         profile=account.profile, provider=wetrakr_push.PROVIDER, status=PushRecord.Status.UNCERTAIN
-    ).exists():
+    ).exclude(detail__in=wetrakr_push.CHECKED_DETAILS).exists():
         return
     try:
         if not cache.add(f"wetrakr:rewatch-check:{account.pk}", 1, REWATCH_CHECK_DELAY):

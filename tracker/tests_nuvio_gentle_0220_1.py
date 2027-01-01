@@ -42,7 +42,7 @@ class EmptyAnswerTests(NuvioBase):
         WatchListItem.objects.create(watchlist=watchlist, title=self.movie)
         with self.fake.patched():
             self.assertEqual(tasks.send_nuvio_watchlist(self.profile.id), 1)
-        log = SyncLog.objects.get(direction="push")
+        log = SyncLog.objects.get(direction="list")  # 0.221.0: the Watchlist part's own kind
         self.assertEqual(log.status, SyncLog.Status.SUCCESS)
         self.assertNotIn("Expecting value", log.error_message)
         self.assertIn(("tt0137523", "movie"), self.fake.library(1))
@@ -122,7 +122,7 @@ class BreakTests(NuvioBase):
         self.assertEqual(WatchEvent.objects.filter(profile=self.profile, source="nuvio").count(), 1)
         self.assertEqual(SyncLog.objects.get(direction="pull").status, SyncLog.Status.SUCCESS)
         # The Watchlist send is paused, and carries on once, later.
-        push = SyncLog.objects.get(direction="push")
+        push = SyncLog.objects.get(direction="list")  # 0.221.0: the Watchlist part's own kind
         self.assertEqual(push.status, SyncLog.Status.PAUSED)
         self.assertEqual(push.error_message, nuvio.BREAK_MESSAGE)
         self.assertTrue(nuvio_jobs.break_until(self.connection))

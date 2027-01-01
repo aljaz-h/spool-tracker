@@ -12,6 +12,99 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.221.0] - 2027-01-02
+
+### Added
+- **On hold** for shows (SPL-60): "Put on hold" in a show's status menu
+  pauses it. It leaves Continue watching and Up next and gets no new
+  episode or season alerts; its progress and history stay. Resume, or
+  watch an episode, and it is Watching again at the same episode.
+  Offered for every show shown as Watching, also imported ones. Works
+  without Nuvio and matches Nuvio's On Hold.
+- History's Filters can show On hold or Dropped shows, also shows with no
+  plays yet.
+- **Get library** from Nuvio (SPL-59), a switch on the Nuvio card, per
+  person and off by default. Plan to Watch titles go to the Watchlist;
+  Watching, Completed, Dropped and On Hold set a show's status where
+  Spool has none. A status set in Spool is never overwritten, a status
+  never creates watch history, and a title you removed from the
+  Watchlist isn't added back.
+
+### Changed
+- Home: Continue watching shows every item, newest first, also the ones
+  in the hero, on computers and phones. Before, the row left out the
+  hero's item, which then couldn't be seen once the hero moved on. Mark
+  watched in the hero updates that show's tile in the row, and the other
+  way round. A single item shows in both places.
+- Logs: one line per sync. Reading, sending history and sending the
+  Watchlist come together, like "4 in, 85 sent, Watchlist up to date",
+  with the titles under More, or "Nothing new" when nothing changed. A
+  part that failed keeps its own line with the reason. The same for
+  WeTrakr (read and send).
+
+### Fixed
+- A show put On hold stays On hold through Nuvio's Continue Watching
+  sync, until Nuvio reports a play newer than the hold. A play after the
+  hold from any import resumes it.
+- A show whose Continue Watching entry comes in during the same sync
+  gets the library's status and keeps its episode and position.
+- WeTrakr: a rewatch Spool never sent is now looked up in WeTrakr's
+  history before it goes, with the same one-to-one pairing as "Check
+  again" (the same time, within the hour, the same day). Already there,
+  for example from an imported Spool export with other times: marked as
+  already on WeTrakr and not sent. Unconfirmed watches take part in the
+  pairing too. New watches (after the last send) still go out by
+  themselves. An older one WeTrakr's history can't settle - no play of
+  that movie or episode though Spool sent it, or older than anything in
+  the history - is not sent and is listed as unclear on the rewatch page.
+  The history is read once a run at most, and only when there are
+  rewatches to send. If it can't be read in full, the rewatches wait for
+  the next run; a daily limit pauses the run as before, and a refused
+  WeTrakr sign-in fails it.
+- WeTrakr: the automatic check after a send only looks at rewatches no
+  check has seen yet, so missing and unclear ones no longer cause a
+  history read after every send (0.220.1 did).
+- WeTrakr rewatch page: the send button also sits above a long list of
+  missing rewatches, the page says how many go with the next send after
+  your go-ahead, and long titles stay on one line on phones.
+- Nuvio: a scheduled run signs in to Nuvio once for all its parts
+  (reading, sending history, sending the Watchlist) instead of once per
+  part. Each part still checks that the sign-in and the go-ahead are the
+  ones you reviewed.
+- Sentry: reports no longer contain email addresses. The Nuvio
+  connection's name no longer includes its email, and Spool hides
+  anything that looks like an email (and values stored under email
+  names) before a report leaves the server. The secret tokens in calendar
+  feed and Wrapped image links are hidden in logs and reports too.
+
+### Tests
+- New: `tests_home_0221` (the row has every item, Mark watched in either
+  place) and `tests_logs_0221` (one line per sync).
+- Changed for the new behaviour: `DashboardHeroCarousel0213Tests` now
+  expects the row to include the first slide's item, and the phone test
+  `test_continue_watching_has_the_hero_show_only_for_phones` now checks
+  that no tile is hidden. The Watchlist send failure test looks its log
+  row up as "list" (the Watchlist part's own kind) instead of "push".
+- Changed: `tests_home_0221` sets each show's last activity so shows made
+  in the same instant can't tie. The 0.220.1 Nuvio test of a Watchlist
+  break looks its log row up as "list".
+- New: `tests_wetrakr_before_send_0221` (the history check before a
+  rewatch is sent, including Logan: three watches never sent and three
+  imported plays at other times stay three; the review page's new lines)
+  and `tests_nuvio_session_0221` (one sign-in per run, and the checks that
+  still run for each part). Sentry tests for emails in any form and
+  for path tokens.
+- Changed: `WetrakrPushOptionTaskTests` gives the history read a WeTrakr
+  history holding the first watch's play (so its rewatches go as before),
+  since the read now happens before rewatches are sent; its interrupted
+  rewatch is a day after that play (at the same second it would count as
+  already there).
+
+### Migrations
+- Add-only: 0112 (the On hold choice for a show's status) and 0113
+  (`NuvioConnection.get_library`, `library_seen`). Existing data isn't
+  changed.
+
 ## [0.220.1] - 2027-01-01
 
 Fixes for sending to Nuvio and WeTrakr, found with real accounts.

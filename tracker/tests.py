@@ -38088,8 +38088,8 @@ class DashboardHeroCarousel0213Tests(TestCase):
         self.assertEqual(self.slides(body), 5)
         self.assertEqual(body.count('class="discover-hero-dash"'), 5)
         self.assertIn('aria-label="Show Show 6"', body)
-        # The row still has everything but the first slide's item.
-        self.assertEqual([i["title"].name for i in response.context["row_items"]], [f"Show {n}" for n in range(2, 9)])
+        # 0.221.0: the row has every item, newest first, the hero's too.
+        self.assertEqual([i["title"].name for i in response.context["row_items"]], [f"Show {n}" for n in range(1, 9)])
 
     def test_first_item_without_art_no_longer_hides_the_hero(self):
         body = self.top([self.show("Bare", art=False), self.show("Pictured")]).content.decode()
@@ -43270,6 +43270,14 @@ class WetrakrPushOptionTaskTests(WetrakrPushBase):
         pause = patch("tracker.wetrakr_push.SECONDS_BETWEEN_WRITES", 0)
         pause.start()
         self.addCleanup(pause.stop)
+        # 0.221.0: rewatches are looked up in WeTrakr's history first. This
+        # history (read to its end) holds the first watch's play, as WeTrakr
+        # would after the send, so a rewatch on another day goes as before.
+        history = patch("tracker.integrations.wetrakr.compact_rows", side_effect=lambda token, client_id, target, after=None, **kw: (
+            [{"type": "movie", "id": 5, "ids": {"tmdb": 99}, "play_id": "p1", "watched_at": _wp._iso(self.when)}]
+            if target == "movies" else [], None))
+        history.start()
+        self.addCleanup(history.stop)
         self.account = ExternalAccount.objects.create(
             profile=self.profile, provider="wetrakr", sync_direction="push", push_confirmed_at=timezone.now(),
             push_options=["rewatches"], push_options_confirmed=["rewatches"],
@@ -43289,7 +43297,9 @@ class WetrakrPushOptionTaskTests(WetrakrPushBase):
 
     @patch("tracker.integrations.wetrakr.post_tracking")
     def test_an_interrupted_rewatch_request_fails_the_log_with_the_count(self, mock_post):
-        self.watch_movie(rewatch=True)
+        # A day after the play WeTrakr holds (0.221.0: the one at that very
+        # time would count as already there and not be sent).
+        self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
         mock_post.side_effect = requests.Timeout("slow")
         with self.assertRaises(_wp.PushInterrupted):
             tasks.push_wetrakr_history(self.profile.id)
@@ -48785,6 +48795,64 @@ class SecretsHiddenEverywhereTests(TestCase):
         self.assertEqual(out["extra"]["nested"], [{"client_secret": HIDDEN}])
         self.assertEqual(out["level"], "error")
         self.assertEqual(out["exception"]["values"][0]["type"], "HTTPError")
+
+    def test_sentry_never_gets_an_email(self):
+        # 0.221.0: a Sentry report of a Nuvio 429 held the sign-in's email
+        # (the connection's repr in a frame's local variables).
+        from tracker.redact import EMAIL_HIDDEN, scrub_event
+
+        event = {
+            "exception": {"values": [{"type": "HTTPError", "value": "429 for ana.b+tv@mail.example.org",
+                                      "stacktrace": {"frames": [{"vars": {
+                                          "connection": "<NuvioConnection: Ana · Nuvio (ana.b+tv@mail.example.org)>",
+                                          "email": "'ana.b+tv@mail.example.org'", "user": "'someone@x.io'",
+                                          "title": "'Dune'", "url": "'https://api.example.org/rpc'"}}]}}]},
+            "breadcrumbs": {"values": [{"message": "signed in as someone@x.io"}]},
+            "logentry": {"message": "Nuvio for %s", "params": ["ana.b+tv@mail.example.org"]},
+        }
+        out = repr(scrub_event(event))
+        self.assertNotIn("@mail.example.org", out)
+        self.assertNotIn("someone@x.io", out)
+        self.assertIn(EMAIL_HIDDEN, out)
+        self.assertIn("'Dune'", out)
+        self.assertIn("https://api.example.org/rpc", out)
+
+    def test_sentry_hides_emails_in_any_form_and_under_email_names(self):
+        from tracker.redact import EMAIL_HIDDEN, scrub_event
+
+        event = {"vars": {
+            "a": "'žana.čeh@pošta.si'", "b": "o'brien@example.ie", "c": "/login?next=ana%40example.org",
+            "nuvio_email": "not-an-address-form", "email_address": "ana", "title": "'Dune'",
+        }}
+        out = scrub_event(event)["vars"]
+        self.assertNotIn("pošta", out["a"])
+        self.assertNotIn("brien@", out["b"])
+        self.assertNotIn("example.org", out["c"])
+        self.assertEqual(out["nuvio_email"], EMAIL_HIDDEN)
+        self.assertEqual(out["email_address"], EMAIL_HIDDEN)
+        self.assertEqual(out["title"], "'Dune'")
+
+    def test_tokens_in_spool_paths_are_hidden(self):
+        from tracker.redact import redact, sentry_before_send
+
+        self.assertEqual(redact("GET /calendar/feed/abcDEF123-_x.ics 200"), "GET /calendar/feed/[hidden].ics 200")
+        self.assertEqual(redact("https://s.example/wrapped/img/tok_9Z.png?x=1"), "https://s.example/wrapped/img/[hidden].png?x=1")
+        transaction = {"type": "transaction", "request": {"url": "https://s.example/calendar/feed/sekret-token.ics"},
+                       "transaction": "/calendar/feed/sekret-token.ics"}
+        out = repr(sentry_before_send(transaction, {}))
+        self.assertNotIn("sekret-token", out)
+
+    def test_a_nuvio_connection_repr_has_no_email(self):
+        from tracker.models import NuvioConnection
+
+        user = User.objects.create_user("repr-user", password="pw-for-tests-only")
+        profile = Profile.objects.create(user=user, display_name="Ana")
+        connection = NuvioConnection.objects.create(profile=profile, email="ana@example.org", nuvio_profile_id=1)
+        self.assertNotIn("ana@example.org", str(connection))
+        self.assertNotIn("ana@example.org", repr(connection))
+        for model in (ExternalAccount,):
+            account = model.objects.create(profile=profile, provider="wetrakr", redirect_uri="")
+            self.assertNotIn("@", str(account))
 
 
 # --- Content warnings (DoesTheDogDie) ------------------------------------------

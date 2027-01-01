@@ -73,6 +73,19 @@
     </div>
   {% endif %}
 
+  {% if provider == "nuvio" and account|pulls %}
+    {# SPL-59: titles saved in the Nuvio library come into Spool on each sync; only adds, never overwrites a status set in Spool. #}
+    <form method="post" action="{% url 'nuvio_library_toggle' %}" x-data @change="$el.requestSubmit()">
+      {% csrf_token %}
+      {% settings_row title="Get library" help="Titles saved in Nuvio come into Spool: Plan to Watch to your Watchlist, other statuses where Spool has none. Nothing set in Spool is changed." %}
+        <label class="flex flex-none min-h-11 min-w-11 items-center justify-end cursor-pointer">
+          <input type="checkbox" role="switch" name="get_library" class="toggle toggle-primary" aria-label="Get my Nuvio library" {% if account.get_library %}checked{% endif %}>
+        </label>
+      {% endsettings_row %}
+      <noscript><button type="submit" class="s-btn">Save</button></noscript>
+    </form>
+  {% endif %}
+
   {% if provider == "nuvio" and account.sync_direction != "off" %}
     {# SPL-58: Watchlist titles to the Nuvio library as Plan to Watch. Switching on opens the preview; nothing is sent until it is confirmed. #}
     <form method="post" action="{% url 'nuvio_watchlist_toggle' %}" x-data @change="$el.requestSubmit()">

@@ -58,6 +58,17 @@ class FakeNuvio:
         row = self.profiles[profile]["watched"].pop((content_id, season, episode))
         self.events["watched"].append((next(self._ids), profile, "delete", dict(row)))
 
+    def add_progress(self, profile, content_id, content_type, position, duration, last_watched, season=None, episode=None):
+        """A Continue Watching entry (position/duration in ms, last_watched
+        epoch ms), keyed like Nuvio's progress_key."""
+        key = f"{content_id}_s{season}e{episode}" if season is not None else content_id
+        row = {"progress_key": key, "content_id": content_id, "content_type": content_type, "video_id": content_id,
+               "season": season, "episode": episode, "position": position, "duration": duration,
+               "last_watched": last_watched, "profile_id": profile}
+        self.profiles[profile]["progress"][key] = row
+        self.events["progress"].append((next(self._ids), profile, "upsert", dict(row)))
+        return row
+
     def add_library(self, profile, content_id, content_type, name, status=None, added_at=0, poster=None):
         row = {"content_id": content_id, "content_type": content_type, "name": name, "poster": poster,
                "added_at": added_at, "status": status, "status_updated_at": added_at if status else None,
@@ -153,7 +164,6 @@ class FakeNuvio:
         for item in body.get("p_items", []):
             self.add_watched(profile, item["content_id"], item["content_type"], item["watched_at"],
                              title=item.get("title", ""), season=item.get("season"), episode=item.get("episode"))
-        return None
 
     def _sync_pull_library(self, body):
         rows = sorted(self._profile(body)["library"].values(), key=lambda r: (r["added_at"], r["content_id"]))
@@ -165,7 +175,6 @@ class FakeNuvio:
         for item in body.get("p_items", []):
             self.add_library(profile, item["content_id"], item["content_type"], item.get("name", ""),
                              status=item.get("status"), added_at=item.get("added_at", 0), poster=item.get("poster"))
-        return None
 
     def _cursor(self, kind, body):
         profile = int(body["p_profile_id"])
@@ -183,6 +192,12 @@ class FakeNuvio:
 
     def _sync_pull_watched_items_delta(self, body):
         return self._delta("watched", body)
+
+    def _sync_get_watch_progress_delta_cursor(self, body):
+        return self._cursor("progress", body)
+
+    def _sync_pull_watch_progress_delta(self, body):
+        return self._delta("progress", body)
 
     def _sync_get_library_delta_cursor(self, body):
         return self._cursor("library", body)
@@ -221,7 +236,7 @@ def serve(fake, host="0.0.0.0", port=8299):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}") if length else {}
             status, data, extra = fake.respond(self.path, body=body, headers={"Authorization": self.headers.get("Authorization", "")})

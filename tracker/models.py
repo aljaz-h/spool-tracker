@@ -993,6 +993,11 @@ class WatchProgress(models.Model):
         # current_episode/position_seconds a later "actually, let's finish
         # it" (views.title_resume_watching) would want back.
         DROPPED = "dropped", "Dropped"
+        # SPL-60: paused, to continue later. Kept out of Continue watching,
+        # Up next and new-episode alerts; progress and history stay, and
+        # watching an episode makes it Watching again. Same meaning as
+        # Nuvio's On Hold.
+        ON_HOLD = "on_hold", "On hold"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="watch_progress")
     title = models.ForeignKey(Title, on_delete=models.CASCADE, related_name="watch_progress")
@@ -1580,6 +1585,12 @@ class NuvioConnection(models.Model):
     # preview is confirmed (watchlist_confirmed_at); switching off clears it.
     send_watchlist = models.BooleanField(default=False)
     watchlist_confirmed_at = models.DateTimeField(null=True, blank=True)
+    # "Get library" (SPL-59): titles saved in the Nuvio library come into
+    # Spool (nuvio_library). Off until switched on. library_seen is
+    # {content_id: status} already handled, so nothing removed in Spool is
+    # put back.
+    get_library = models.BooleanField(default=False)
+    library_seen = models.JSONField(default=dict, blank=True)
 
     # Duck-typed to match ExternalAccount's shape so scheduling.py's
     # ensure_periodic_task/remove_periodic_task and the provider-keyed
@@ -1598,7 +1609,9 @@ class NuvioConnection(models.Model):
         self.encrypted_refresh_token = crypto.keep_or_encrypt(self.encrypted_refresh_token, plaintext)
 
     def __str__(self):
-        return f"{self.profile} · Nuvio ({self.email})"
+        # 0.221.0: no email - a repr lands in tracebacks and Sentry's local
+        # variables.
+        return f"{self.profile} · Nuvio"
 
 
 class InstanceConfig(models.Model):
@@ -1901,7 +1914,8 @@ class SyncLog(models.Model):
     imported_titles = models.JSONField(default=list, blank=True)
     error_message = models.TextField(blank=True)
     # "pull" for every import, "push" for a send out of Spool - the same
-    # fields then describe what was sent (item_count, imported_titles).
+    # fields then describe what was sent (item_count, imported_titles) -
+    # and "list" for Nuvio's Send Watchlist (0.221.0).
     direction = models.CharField(max_length=4, default="pull")
     started_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)

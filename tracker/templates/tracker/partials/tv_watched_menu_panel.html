@@ -12,6 +12,15 @@
 </a>
 
 {% comment %} 0.208.2: the show's status and Drop / Resume, moved here from the Activity tab. {% endcomment %}
+{% if status == "watching" %}
+  {# SPL-60: offered by the status shown (status, from title_tv_watched_button.html), so an imported show with plays but no progress row has it too. #}
+  <button type="button"
+    hx-post="{% url 'title_hold' title.pk %}"
+    hx-target="#history-card" hx-swap="outerHTML"
+    class="menu-opt"
+  ><span class="menu-opt-text">Put on hold</span>
+  </button>
+{% endif %}
 {% if progress.status == "watching" %}
   <button type="button"
     hx-post="{% url 'title_drop' title.pk %}"
@@ -20,13 +29,22 @@
     class="menu-opt"
   ><span class="menu-opt-text">Drop this show<span class="menu-opt-sub">Your history stays</span></span>
   </button>
-{% elif progress.status == "dropped" %}
+{% elif progress.status == "dropped" or progress.status == "on_hold" %}
   <button type="button"
     hx-post="{% url 'title_resume_watching' title.pk %}"
     hx-target="#history-card" hx-swap="outerHTML"
     class="menu-opt"
   ><span class="menu-opt-text">Resume watching</span>
   </button>
+  {% if progress.status == "on_hold" %}
+    <button type="button"
+      hx-post="{% url 'title_drop' title.pk %}"
+      hx-target="#history-card" hx-swap="outerHTML"
+      hx-confirm="Mark &quot;{{ title.name }}&quot; as dropped? Your watch history stays intact - you can resume any time." data-confirm-label="Drop this show"
+      class="menu-opt"
+    ><span class="menu-opt-text">Drop this show<span class="menu-opt-sub">Your history stays</span></span>
+    </button>
+  {% endif %}
 {% endif %}
 
 {% if show_completed %}

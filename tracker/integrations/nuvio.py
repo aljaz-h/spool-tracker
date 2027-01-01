@@ -697,9 +697,16 @@ def upsert_progress_items(profile, items):
             # resync-dedup lookup for why.
             existing_title = Title.objects.filter(external_ids_q({"nuvio": content_id})).first()
             if existing_title:
-                WatchProgress.objects.filter(profile=profile, title=existing_title).update(
-                    status=WatchProgress.Status.COMPLETED
-                )
+                # A show put On hold (SPL-60) keeps that status unless this
+                # is a play from after the hold: Nuvio's Continue Watching
+                # keeps re-reporting old entries.
+                rows = WatchProgress.objects.filter(profile=profile, title=existing_title)
+                item_time = _item_activity_time(item)
+                if item_time is None:
+                    rows = rows.exclude(status=WatchProgress.Status.ON_HOLD)
+                else:
+                    rows = rows.exclude(status=WatchProgress.Status.ON_HOLD, updated_at__gte=item_time)
+                rows.update(status=WatchProgress.Status.COMPLETED)
             continue
 
         parsed = _parse_content_id(content_id)
@@ -730,6 +737,12 @@ def upsert_progress_items(profile, items):
                 "last_activity_at": activity_time,
             },
         )
+        if not created and row.status == WatchProgress.Status.ON_HOLD and (
+            item_time is None or item_time <= row.updated_at
+        ):
+            # SPL-60: On hold until a play newer than the hold itself (Nuvio
+            # re-reports its Continue Watching entries on every sync).
+            continue
         if not created:
             # Only a real change counts as activity (and moves the card up
             # Continue Watching) - re-syncing an unchanged row must not.

@@ -6,7 +6,7 @@
     <div class="sch-eyebrow">{{ provider_name }}</div>
     <h1 class="text-2xl font-semibold mt-1">What will be sent</h1>
     <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">
-      Nothing has left Spool yet. This is exactly what the first send would do, worked out from your watch history{% if confirmed %}; sending is already on, so this is what is still waiting{% endif %}.
+      Nothing has left Spool yet. This is exactly what the first send would do, worked out from your watch history{% if confirmed %}; sending is already on, so this is what is still waiting{% endif %}.{% if provider == "wetrakr" and preview.rewatches_to_send %} Before rewatches go, Spool looks them up in {{ provider_name }}'s history; ones already there are not sent.{% endif %}
     </p>
 
     {% if options %}

@@ -1,14 +1,26 @@
 """SPL-56/57/58 (0.220.0): sending to Nuvio, tested against a fake Nuvio
 (tracker/fake_nuvio.py) - never the real one."""
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 from unittest import mock
 
+import requests
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from .fake_nuvio import FakeNuvio
-from .models import Episode, MediaType, NuvioConnection, Profile, PushRecord, SyncLog, Title, WatchEvent, WatchProgress
+from .models import (
+    Episode,
+    MediaType,
+    NuvioConnection,
+    Profile,
+    PushRecord,
+    SyncLog,
+    Title,
+    WatchEvent,
+    WatchProgress,
+)
 
 
 def ms(moment):
@@ -148,7 +160,7 @@ class SendHistoryTests(NuvioBase):
         self.send()
         # Title matching (a TMDB lookup) is covered by the Nuvio import tests;
         # here the pulled ids resolve to the same titles.
-        same_title = lambda media_type, content_id, *a: self.movie if media_type == MediaType.MOVIE else self.show  # noqa: E731
+        same_title = lambda media_type, content_id, *a: self.movie if media_type == MediaType.MOVIE else self.show
         with self.fake.patched(), mock.patch("tracker.integrations.nuvio._get_or_create_title", side_effect=same_title):
             tasks.sync_nuvio_history(self.profile.id)
         self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 2)
@@ -157,7 +169,7 @@ class SendHistoryTests(NuvioBase):
     def test_a_failed_send_is_logged_and_sends_the_rest_next_time(self):
         self.watch(self.movie)
         self.fake.fail_next["sync_push_watched_items"] = 503
-        with self.assertRaises(Exception):
+        with self.assertRaises(requests.HTTPError):
             self.send()
         self.assertEqual(SyncLog.objects.get(direction="push").status, SyncLog.Status.FAILED)
         self.assertFalse(PushRecord.objects.exists())
@@ -290,7 +302,7 @@ class KeepNuvioUpToDateTests(NuvioBase):
         self.connection.save()
         self.watch(self.movie)
         self.fake.fail_next["sync_push_watched_items"] = 503
-        with self.assertRaises(Exception):
+        with self.assertRaises(requests.HTTPError):
             self.sync()
         self.assertEqual(SyncLog.objects.get(direction="push").status, SyncLog.Status.FAILED)
         self.sync()
@@ -350,7 +362,7 @@ class SendWatchlistTests(NuvioBase):
 
     def confirm(self):
         # The view dispatches on a thread; here the task runs in line.
-        run_now = lambda task, args, **kw: task(*args)  # noqa: E731
+        run_now = lambda task, args, **kw: task(*args)
         with self.fake.patched(), mock.patch("tracker.views._dispatch_sync_task_safely", side_effect=run_now):
             # 0.221.0: the form carries which sign-in the preview was for.
             return self.client.post(reverse("nuvio_watchlist_preview"), {"seen": self.seen()})
@@ -440,9 +452,10 @@ class SendWatchlistTests(NuvioBase):
         self.add(self.movie)
         self.switch(True)
         self.fake.fail_next["sync_push_library_items"] = 503
-        with self.assertRaises(Exception):
+        with self.assertRaises(requests.HTTPError):
             self.confirm()
-        self.assertEqual(SyncLog.objects.get(direction="push").status, SyncLog.Status.FAILED)
+        # 0.221.0: the Watchlist send is logged as "list", not "push".
+        self.assertEqual(SyncLog.objects.get(direction="list").status, SyncLog.Status.FAILED)
         self.sync()
         self.assertIn(("tt0137523", "movie"), self.fake.library(1))
 

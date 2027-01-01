@@ -117,7 +117,7 @@
       <button type="button" @click="togglePanel($el)" :aria-expanded="open.toString()" aria-haspopup="true" class="pf-pill hist-pill">
         {% icon "sliders" "w-4 h-4" %}
         Filters
-        {% if period != "all" and sort != "new" %}<span class="count-badge" aria-label="2 active">2</span>{% elif period != "all" or sort != "new" %}<span class="count-badge" aria-label="1 active">1</span>{% endif %}
+        {% if history_filters_active %}<span class="count-badge" aria-label="{{ history_filters_active }} active">{{ history_filters_active }}</span>{% endif %}
       </button>
       <div x-ref="panel" x-show="open" x-cloak class="fixed w-64 menu-surface z-40 flex flex-col">
         <div class="flex items-center justify-between px-4 pt-4 pb-2">
@@ -136,6 +136,14 @@
               <option value="7" {% if period == "7" %}selected{% endif %}>Last 7 days</option>
               <option value="30" {% if period == "30" %}selected{% endif %}>Last 30 days</option>
               <option value="365" {% if period == "365" %}selected{% endif %}>Last year</option>
+            </select>
+          </label>
+          <label class="block">
+            <span class="block text-sm text-ink-dim mb-1.5">Show status</span>
+            <select data-dd name="show_status" aria-label="Show status" class="select w-full rounded-full">
+              <option value="" {% if not show_status %}selected{% endif %}>Any</option>
+              <option value="on_hold" {% if show_status == "on_hold" %}selected{% endif %}>On hold</option>
+              <option value="dropped" {% if show_status == "dropped" %}selected{% endif %}>Dropped</option>
             </select>
           </label>
           <label class="block">

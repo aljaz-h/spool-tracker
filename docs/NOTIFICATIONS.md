@@ -125,6 +125,12 @@ inactive.
   when you are away from the app.
 - A type that is push-only leaves no entry in the bell and does not count
   towards its unread badge.
+- A show you put **On hold** (the status menu on its page) gets no new
+  episode or season alerts until you resume it or watch an episode of it.
+  It is also left out of Continue watching and Up next in the meantime;
+  its progress and history stay, and resuming continues at the same
+  episode. History's Filters has a **Show status** choice to find your On
+  hold (or Dropped) shows again.
 
 ## Testing a URL
 

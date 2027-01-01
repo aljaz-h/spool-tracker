@@ -124,7 +124,11 @@ and what was already sent stays on WeTrakr.
   itself, also not by the scheduled run. **See them** on the card shows how
   many are already there, missing and unclear, with the titles; **Send the N
   missing** there sends the missing ones, and only those the page showed.
-  **Check again** runs the check by hand. Turning this on
+  **Check again** runs the check by hand. A rewatch Spool never sent is
+  looked up the same way just before it goes (the history is read once a
+  send at most, only when there are rewatches to send): already there, it
+  is marked and not sent; not there, it goes as usual. If the history
+  can't be read in full, the rewatches wait for the next send. Turning this on
   for an account that already sent its history re-reads the rewatches Spool
   skipped before and previews how many would go.
 - **Send whole-show watches.** A show marked watched as a whole (no episodes
@@ -242,6 +246,21 @@ back, even if you later remove it in Nuvio. It only ever adds: removing a
 watch in Spool doesn't remove it in Nuvio. Switching back to importing
 only (or off) forgets the confirmation, so turning sending on again asks
 for a new review. Only watch history is sent this way.
+
+#### Get library
+
+The **Get library** switch on the Nuvio card (per person, off by default,
+shown while the card imports from Nuvio) brings the titles saved in your
+Nuvio library into Spool on each sync: *Plan to Watch* titles go to your
+Watchlist, and *Watching*, *Completed*, *Dropped* and *On Hold* set the
+show's status in Spool. Spool's own data wins: a show that already has a
+status in Spool keeps it, a title you have already started or watched in
+Spool isn't put on the Watchlist, and a title you remove from the
+Watchlist in Spool isn't added back by a later sync. A status alone never
+creates watch history (a *Completed* show gets no plays; those come from
+Nuvio's watch history). For movies only *Plan to Watch* is used, since a
+movie's watched state already comes from its watch history. Nothing is
+ever removed in Spool, and nothing is sent to Nuvio by this switch.
 
 #### Send Watchlist
 

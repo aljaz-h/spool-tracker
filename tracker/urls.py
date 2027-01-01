@@ -39,6 +39,7 @@ urlpatterns = [
     path("titles/<int:pk>/unmark-last-watched/", views.title_unmark_last_watched, name="title_unmark_last_watched"),
     path("titles/<int:pk>/drop/", views.title_drop, name="title_drop"),
     path("titles/<int:pk>/resume-watching/", views.title_resume_watching, name="title_resume_watching"),
+    path("titles/<int:pk>/hold/", views.title_hold, name="title_hold"),
     path("titles/<int:pk>/household/", views.title_household, name="title_household"),
     path("titles/<int:pk>/activity/", views.title_activity_you, name="title_activity_you"),
     path(
@@ -329,6 +330,7 @@ urlpatterns = [
     path("settings/nuvio/send/", views.nuvio_send_preview, name="nuvio_send_preview"),
     path("settings/nuvio/watchlist/", views.nuvio_watchlist_preview, name="nuvio_watchlist_preview"),
     path("settings/nuvio/watchlist/switch/", views.nuvio_watchlist_toggle, name="nuvio_watchlist_toggle"),
+    path("settings/nuvio/library/switch/", views.nuvio_library_toggle, name="nuvio_library_toggle"),
     path("settings/sync-schedule/<str:provider>/", views.save_sync_schedule, name="save_sync_schedule"),
     path("settings/sync-direction/<str:provider>/", views.save_sync_direction, name="save_sync_direction"),
     path("settings/sync-direction/<str:provider>/setup/", views.sync_direction_setup, name="sync_direction_setup"),
