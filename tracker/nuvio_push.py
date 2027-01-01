@@ -18,6 +18,7 @@ only what is missing (integrations/nuvio.py refuses any other write).
 import hashlib
 import hmac
 import logging
+import time
 from datetime import timezone as dt_timezone
 
 from django.conf import settings
@@ -105,9 +106,16 @@ def identity(connection):
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
+# 0.221.0: one sign-in per run. The parts of one scheduled run (read, send
+# history, send Watchlist) share the connection object, and with it the
+# access token the first part got, while it is this young. Nuvio's tokens
+# last an hour (expires_in); a run that takes longer signs in again.
+SESSION_REUSE_SECONDS = 20 * 60
+
+
 def open_session(connection, sending=None):
-    """A fresh access token. Nuvio replaces the refresh token on every use,
-    so the new one is saved at once - under a row lock, so a send and a sync
+    """An access token. Nuvio replaces the refresh token on every use, so
+    the new one is saved at once - under a row lock, so a send and a sync
     running together can't both spend the same token and strand the
     connection.
 
@@ -115,7 +123,12 @@ def open_session(connection, sending=None):
     Nuvio account and profile the caller loaded (a new sign-in meanwhile
     would otherwise lend its token to the old run), and for a send
     (sending="history" or "watchlist") that its go-ahead is unchanged.
-    Raises NuvioConnectionChanged otherwise, before anything is sent."""
+    Raises NuvioConnectionChanged otherwise, before anything is sent.
+
+    Those checks run every time; only the refresh itself is skipped when
+    this same connection object (one run, never shared between jobs or
+    requests) got a token for the same sign-in less than
+    SESSION_REUSE_SECONDS ago (0.221.0: fewer requests to Nuvio)."""
     from .models import NuvioConnection
 
     with transaction.atomic():
@@ -127,10 +140,24 @@ def open_session(connection, sending=None):
             changed = changed or not locked.send_watchlist or locked.watchlist_confirmed_at != connection.watchlist_confirmed_at
         if changed:
             raise NuvioConnectionChanged()
+        kept = getattr(connection, "_nuvio_session", None)
+        if (kept and kept["identity"] == identity(locked)
+                and kept["refresh"] == locked.encrypted_refresh_token
+                and time.monotonic() < kept["until"]):
+            return kept["access_token"]
         session = nuvio.refresh_access_token(locked.get_refresh_token())
         locked.set_refresh_token(session["refresh_token"])
         locked.save(update_fields=["encrypted_refresh_token"])
     connection.encrypted_refresh_token = locked.encrypted_refresh_token
+    lasts = session.get("expires_in") if isinstance(session.get("expires_in"), (int, float)) else 0
+    connection._nuvio_session = {
+        "access_token": session["access_token"],
+        "identity": identity(locked),
+        # Another job that refreshed meanwhile rotated the token: sign in
+        # again rather than trust one that may be revoked.
+        "refresh": locked.encrypted_refresh_token,
+        "until": time.monotonic() + min(SESSION_REUSE_SECONDS, max(0, lasts - 10 * 60)),
+    }
     return session["access_token"]
 
 

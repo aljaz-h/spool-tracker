@@ -36,6 +36,10 @@ _NAMES = (
 )
 
 _PATTERNS = [
+    # tokens in Spool's own paths: the calendar feed and Wrapped images
+    # (0.221.0; they reach logs and Sentry with the request URL)
+    (re.compile(r"(/calendar/feed/)[^/\s\"'<>?#]+(?=\.ics)"), rf"\1{HIDDEN}"),
+    (re.compile(r"(/wrapped/img/)[^/\s\"'<>?#]+(?=\.png)"), rf"\1{HIDDEN}"),
     # name=value in a query string, form body or plain text
     (re.compile(rf"(?i)(?<![\w-])({_NAMES})=([^&\s\"'<>#,;)]+)"), rf"\1={HIDDEN}"),
     # "name": "value" / 'name': 'value' (JSON, dict reprs, headers)
@@ -218,7 +222,12 @@ def is_secret_name(name):
 # An email address anywhere in a string (0.221.0): never sent to Sentry - a
 # Nuvio sign-in's email, a username that is an email, a model's repr in a
 # frame's local variables. Only Sentry events; logs on the server keep them.
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+# Any letters (not only ASCII), an apostrophe in the name, and "%40" for
+# the @ as a URL writes it.
+_EMAIL = re.compile(r"[^\s@\"<>(),:;=&/?\[\]]+(?:@|%40)[^\s@\"'<>(),:;=&/?\[\]%]+\.[^\W\d_]{2,}", re.IGNORECASE)
+# Values stored under an email-looking name are hidden whole, whatever
+# their form.
+_EMAIL_NAME = re.compile(r"(?i)e[-_]?mail")
 EMAIL_HIDDEN = "[email hidden]"
 
 
@@ -233,7 +242,11 @@ def scrub_event(value):
     if isinstance(value, str):
         return hide_emails(redact(value))
     if isinstance(value, dict):
-        value = {hide_emails(k) if isinstance(k, str) else k: v for k, v in value.items()}
+        value = {
+            (hide_emails(k) if isinstance(k, str) else k):
+            (EMAIL_HIDDEN if isinstance(k, str) and _EMAIL_NAME.search(k) and v not in (None, "") else v)
+            for k, v in value.items()
+        }
     if isinstance(value, dict):
         return {k: (HIDDEN if is_secret_name(k) and v not in (None, "") else scrub_event(v)) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

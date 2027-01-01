@@ -48807,6 +48807,31 @@ class SecretsHiddenEverywhereTests(TestCase):
         self.assertIn("'Dune'", out)
         self.assertIn("https://api.example.org/rpc", out)
 
+    def test_sentry_hides_emails_in_any_form_and_under_email_names(self):
+        from tracker.redact import EMAIL_HIDDEN, scrub_event
+
+        event = {"vars": {
+            "a": "'žana.čeh@pošta.si'", "b": "o'brien@example.ie", "c": "/login?next=ana%40example.org",
+            "nuvio_email": "not-an-address-form", "email_address": "ana", "title": "'Dune'",
+        }}
+        out = scrub_event(event)["vars"]
+        self.assertNotIn("pošta", out["a"])
+        self.assertNotIn("brien@", out["b"])
+        self.assertNotIn("example.org", out["c"])
+        self.assertEqual(out["nuvio_email"], EMAIL_HIDDEN)
+        self.assertEqual(out["email_address"], EMAIL_HIDDEN)
+        self.assertEqual(out["title"], "'Dune'")
+
+    def test_tokens_in_spool_paths_are_hidden(self):
+        from tracker.redact import redact, sentry_before_send
+
+        self.assertEqual(redact("GET /calendar/feed/abcDEF123-_x.ics 200"), "GET /calendar/feed/[hidden].ics 200")
+        self.assertEqual(redact("https://s.example/wrapped/img/tok_9Z.png?x=1"), "https://s.example/wrapped/img/[hidden].png?x=1")
+        transaction = {"type": "transaction", "request": {"url": "https://s.example/calendar/feed/sekret-token.ics"},
+                       "transaction": "/calendar/feed/sekret-token.ics"}
+        out = repr(sentry_before_send(transaction, {}))
+        self.assertNotIn("sekret-token", out)
+
     def test_a_nuvio_connection_repr_has_no_email(self):
         from tracker.models import NuvioConnection
 
