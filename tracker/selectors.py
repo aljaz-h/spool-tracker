@@ -1742,7 +1742,7 @@ def _log_entries(
             "action": f"{'Send' if log.direction == 'push' else 'Sync'}, {log.get_provider_display()}",
             "status": log.status,
             "item_count": log.item_count,
-            "detail": "",
+            "detail": _sync_log_detail(log),
             "imported_titles": log.imported_titles,
             "imported_titles_more": max(0, (log.item_count or 0) - len(log.imported_titles)),
             "error_message": redact_secrets(log.error_message),
@@ -1775,6 +1775,19 @@ def _log_entries(
     ]
     entries.sort(key=lambda e: e["timestamp"], reverse=not oldest_first)
     return entries
+
+
+def _sync_log_detail(log):
+    """What a finished sync or send run did, in words, for a Logs row that
+    would otherwise say only "Done": "Sent 3 items", "Nothing new to send",
+    "Nothing new to import". Empty for anything else (a failure shows its
+    error, a running row its status; an import keeps "N items")."""
+    if log.status != "success":
+        return ""
+    count = log.item_count or 0
+    if log.direction == "push":
+        return f"Sent {count} item{'' if count == 1 else 's'}" if count else "Nothing new to send"
+    return "" if count else "Nothing new to import"
 
 
 def _data_log_category(action):
