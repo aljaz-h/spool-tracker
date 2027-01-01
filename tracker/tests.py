@@ -43270,6 +43270,11 @@ class WetrakrPushOptionTaskTests(WetrakrPushBase):
         pause = patch("tracker.wetrakr_push.SECONDS_BETWEEN_WRITES", 0)
         pause.start()
         self.addCleanup(pause.stop)
+        # 0.221.0: rewatches are looked up in WeTrakr's history first; an
+        # empty history (read to its end) lets them go as before.
+        history = patch("tracker.integrations.wetrakr.compact_rows", return_value=([], None))
+        history.start()
+        self.addCleanup(history.stop)
         self.account = ExternalAccount.objects.create(
             profile=self.profile, provider="wetrakr", sync_direction="push", push_confirmed_at=timezone.now(),
             push_options=["rewatches"], push_options_confirmed=["rewatches"],

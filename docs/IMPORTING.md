@@ -124,7 +124,11 @@ and what was already sent stays on WeTrakr.
   itself, also not by the scheduled run. **See them** on the card shows how
   many are already there, missing and unclear, with the titles; **Send the N
   missing** there sends the missing ones, and only those the page showed.
-  **Check again** runs the check by hand. Turning this on
+  **Check again** runs the check by hand. A rewatch Spool never sent is
+  looked up the same way just before it goes (the history is read once a
+  send at most, only when there are rewatches to send): already there, it
+  is marked and not sent; not there, it goes as usual. If the history
+  can't be read in full, the rewatches wait for the next send. Turning this on
   for an account that already sent its history re-reads the rewatches Spool
   skipped before and previews how many would go.
 - **Send whole-show watches.** A show marked watched as a whole (no episodes

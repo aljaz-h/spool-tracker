@@ -48,6 +48,26 @@ migration/env step or breaking an existing workflow.
   hold from any import resumes it.
 - A show whose Continue Watching entry comes in during the same sync
   gets the library's status and keeps its episode and position.
+- WeTrakr: a rewatch Spool never sent is now looked up in WeTrakr's
+  history before it goes, with the same one-to-one pairing as "Check
+  again" (the same time, within the hour, the same day). Already there,
+  for example from an imported Spool export with other times: marked as
+  already on WeTrakr and not sent. New watches still go out by themselves.
+  The history is read once a run at most, and only when there are
+  rewatches to send. If it can't be read in full, the rewatches wait for
+  the next run; a daily limit pauses the run as before.
+- WeTrakr rewatch page: the send button also sits above a long list of
+  missing rewatches, the page says how many go with the next send after
+  your go-ahead, and long titles stay on one line on phones.
+- Nuvio: a scheduled run signs in to Nuvio once for all its parts
+  (reading, sending history, sending the Watchlist) instead of once per
+  part. Each part still checks that the sign-in and the go-ahead are the
+  ones you reviewed.
+- Sentry: reports no longer contain email addresses. The Nuvio
+  connection's name no longer includes its email, and Spool hides
+  anything that looks like an email (and values stored under email
+  names) before a report leaves the server. The secret tokens in calendar
+  feed and Wrapped image links are hidden in logs and reports too.
 
 ### Tests
 - New: `tests_home_0221` (the row has every item, Mark watched in either
@@ -60,6 +80,15 @@ migration/env step or breaking an existing workflow.
 - Changed: `tests_home_0221` sets each show's last activity so shows made
   in the same instant can't tie. The 0.220.1 Nuvio test of a Watchlist
   break looks its log row up as "list".
+- New: `tests_wetrakr_before_send_0221` (the history check before a
+  rewatch is sent, including Logan: three watches never sent and three
+  imported plays at other times stay three; the review page's new lines)
+  and `tests_nuvio_session_0221` (one sign-in per run, and the checks that
+  still run for each part). Sentry tests for emails in any form and
+  for path tokens.
+- Changed: `WetrakrPushOptionTaskTests` gives the history read an empty
+  WeTrakr history (so its rewatches go as before), since the read now
+  happens before rewatches are sent.
 
 ### Migrations
 - Add-only: 0112 (the On hold choice for a show's status) and 0113

@@ -657,6 +657,88 @@ def check_note(result):
     return f"Checked {n:,} unconfirmed rewatch{'' if n == 1 else 'es'}: " + ", ".join(parts)
 
 
+def settle_before_send(profile, plan, read_page, page_size=None):
+    """Rewatches never sent before, looked up in WeTrakr's history before
+    they go (0.221.0), with check_uncertain's one-to-one pairing: the same
+    second, then within the hour, then the same day. One already there is
+    recorded ALREADY and not sent - a play imported into WeTrakr from a
+    Spool export, with another time, is never added a second time. The
+    watches Spool sent or got from WeTrakr take their plays first; an
+    unconfirmed one does not (it may be that play - sending less beats
+    counting twice).
+
+    Not there: sent as before, when the history was read to its end and no
+    row of that day was unreadable. Otherwise, and when the history can't
+    be read at all, the rewatches wait (left pending, tried next run). A
+    daily limit propagates (the run pauses; nothing was written).
+    Takes the settled and the held ones out of the plan; returns (already,
+    held)."""
+    from .selectors import profile_zoneinfo
+
+    page_size = page_size or wetrakr.COMPACT_PAGE_SIZE
+    units = [(e, r) for e, r in plan.rewatch_movies] + [
+        (e, g["ref"]) for g in plan.rewatch_shows.values() for e in g["events"]
+    ]
+    events = [e for e, _r in units]
+    if not events:
+        return 0, 0
+    targets = [t for t, wanted in (("movies", any(_is_movie(e) for e in events)),
+                                   ("episodes", any(e.episode_id for e in events))) if wanted]
+    try:
+        plays, complete, _oldest, unreadable = _read_history(targets, read_page, page_size)
+    except wetrakr.WeTrakrQuotaError:
+        raise
+    except Exception as exc:  # unreadable, cut short, refused: nothing sent
+        logger.warning("settle_before_send: history not read (%s) - %d rewatches wait", type(exc).__name__, len(events))
+        _drop_rewatches(plan, {e.id for e in events})
+        return 0, len(events)
+
+    pending_ids = {e.id for e in events}
+    known = list(
+        WatchEvent.objects.filter(profile=profile, title_id__in={e.title_id for e in events})
+        .exclude(id__in=pending_ids)
+        .filter(Q(source=WatchEvent.Source.WETRAKR) | Q(
+            id__in=PushRecord.objects.filter(
+                provider=PROVIDER, status__in=(PushRecord.Status.SENT, PushRecord.Status.ALREADY)
+            ).values("watch_event_id")))
+        .select_related("title", "episode")
+    )
+    tz = profile_zoneinfo(profile)
+    watches = [(e, _event_play(e)) for e in sorted(known + events, key=lambda e: (e.watched_at, e.id))]
+    matched = _match_one_to_one(watches, plays, tz)
+    echoes = {
+        (e.title_id, e.episode_id, _second(e.watched_at))
+        for e in known if e.source == WatchEvent.Source.WETRAKR and matched.get(e.id) == 1
+    }
+    done, held = set(), set()
+    for event in events:
+        tier = matched.get(event.id)
+        if tier is None and (event.title_id, event.episode_id, _second(event.watched_at)) in echoes:
+            tier = 1
+        if tier:
+            detail = {1: CONFIRMED_DETAIL, 2: WITHIN_HOUR_DETAIL, 3: SAME_DAY_DETAIL}[tier]
+            _record(profile, event, PushRecord.Status.ALREADY, detail)
+            done.add(event.id)
+            continue
+        kind, _keys, _season, _episode, second = _event_play(event)
+        if not complete.get(kind, False) or any(
+            k == kind and (at is None or _same_day(at, second, tz)) for k, at in unreadable
+        ):
+            held.add(event.id)
+    _drop_rewatches(plan, done | held)
+    return len(done), len(held)
+
+
+def _drop_rewatches(plan, ids):
+    plan.rewatch_movies = [(e, r) for e, r in plan.rewatch_movies if e.id not in ids]
+    for key in list(plan.rewatch_shows):
+        group = plan.rewatch_shows[key]
+        group["events"] = [e for e in group["events"] if e.id not in ids]
+        group["entries"] = [(e, ep) for e, ep in group["entries"] if e.id not in ids]
+        if not group["events"]:
+            del plan.rewatch_shows[key]
+
+
 def _rewatch_records(profile):
     # Every unconfirmed record, as status() and check_uncertain count them.
     return PushRecord.objects.filter(profile=profile, provider=PROVIDER)
@@ -679,6 +761,8 @@ def rewatch_review(profile):
     missing_ids = sorted(missing.values_list("id", flat=True))
     return {
         "already": already.count(),
+        # Released on this page, waiting for the next send (0.221.0).
+        "released": records.filter(status=PushRecord.Status.ERROR, detail=GO_AHEAD_DETAIL).count(),
         "missing": len(missing_ids),
         "unclear": unclear.count(),
         "missing_titles": _titled(missing),
@@ -1146,20 +1230,25 @@ def _http_status(exc):
     return getattr(response, "status_code", None)
 
 
-def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(), api=None):
+def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(), api=None, read_page=None):
     """Sends everything pending. post(body) -> the Tracking Update dict; it
     may raise (a daily quota, a network failure) - what was already saved
     stays saved and the rest is simply still pending next time.
     `options`: the extras in use (OPTIONS keys). `api`: an object with
     post_ratings(body), get_lists(), create_list(body) and add_list_items(
     list_id, body), needed for ratings and lists (the Watchlist uses `post`).
+    `read_page(target, after)`: reads WeTrakr's compact history (see
+    check_uncertain); given, rewatches never sent before are first looked up
+    there (see settle_before_send) - the history is read at most once a run,
+    and only when there are rewatches to send.
     Returns {"sent", "already", "not_found", "errors", "skipped", "uncertain",
-    "requests", "labels", "extras"}."""
+    "requests", "labels", "extras", "rewatch_already", "rewatch_held"}."""
     options = frozenset(options or ())
     plan = build_plan(profile, options)
     totals = {
         "sent": 0, "already": 0, "not_found": 0, "errors": 0, "skipped": 0, "uncertain": 0,
         "requests": 0, "labels": [], "extras": {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0},
+        "rewatch_already": 0, "rewatch_held": 0,
     }
 
     if plan.unresolved:
@@ -1206,7 +1295,13 @@ def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(),
         add(apply_show_response(profile, groups, response))
         totals["labels"] += [label(events[0]) for _g, events in groups]
 
-    # Rewatches: after every first watch, in requests of their own.
+    # Rewatches: after every first watch, in requests of their own. First
+    # looked up in WeTrakr's history (after the first watches, so a first
+    # watch WeTrakr already had takes its own play).
+    if (plan.rewatch_movies or plan.rewatch_shows) and read_page is not None:
+        already, held = settle_before_send(profile, plan, read_page)
+        totals["rewatch_already"], totals["rewatch_held"] = already, held
+        totals["already"] += already
     if plan.rewatch_movies or plan.rewatch_shows:
         if not _send_rewatches(profile, plan, send, add, totals):
             return totals

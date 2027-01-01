@@ -525,6 +525,11 @@ def _push_wetrakr(account):
     def post(body):
         return request(wetrakr.post_tracking, body)
 
+    def read_page(target, after):
+        # 0.221.0: rewatches are looked up in WeTrakr's history before they
+        # go; each page is budget-checked and counted.
+        return request(wetrakr.compact_rows, target, after)
+
     api = SimpleNamespace(
         post_ratings=lambda body: request(wetrakr.post_ratings, body),
         get_lists=lambda: request(wetrakr.get_lists),
@@ -534,16 +539,23 @@ def _push_wetrakr(account):
     options = wetrakr_push.active_options(account)
 
     def send():
-        totals = wetrakr_push.run(account.profile, post, options=options, api=api)
+        totals = wetrakr_push.run(account.profile, post, options=options, api=api, read_page=read_page)
         extra = sum(totals["extras"].values())
         note = ""
+        if totals.get("rewatch_already"):
+            n = totals["rewatch_already"]
+            note += f"{n} rewatch{'' if n == 1 else 'es'} already on WeTrakr, not sent again. "
+        if totals.get("rewatch_held"):
+            n = totals["rewatch_held"]
+            note += (f"{n} rewatch{'' if n == 1 else 'es'} not sent: WeTrakr's history could not be read in full; "
+                     "tried again next time. ")
         if totals["uncertain"]:
             n = totals["uncertain"]
-            note = (
+            note += (
                 f"{n} rewatch{'' if n == 1 else 'es'} not confirmed - WeTrakr may or may not have logged "
                 "them. Spool checks WeTrakr's history for them shortly; none is sent again before that."
             )
-        return totals["sent"] + extra, totals["labels"], note
+        return totals["sent"] + extra, totals["labels"], note.strip()
 
     try:
         sent = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, send, direction="push")
