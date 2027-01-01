@@ -54,12 +54,14 @@ class PutOnHoldTests(OnHoldBase):
         from django.template.loader import render_to_string
 
         html = render_to_string("tracker/partials/tv_watched_menu_panel.html",
-                                {"title": self.show, "progress": self.progress, "season_cards": [], "active_profile": self.profile})
+                                {"title": self.show, "progress": self.progress, "status": self.progress.status, "season_cards": [],
+                                 "active_profile": self.profile})
         self.assertIn(reverse("title_hold", args=[self.show.pk]), html)
         self.hold()
         self.progress.refresh_from_db()
         html = render_to_string("tracker/partials/tv_watched_menu_panel.html",
-                                {"title": self.show, "progress": self.progress, "season_cards": [], "active_profile": self.profile})
+                                {"title": self.show, "progress": self.progress, "status": self.progress.status, "season_cards": [],
+                                 "active_profile": self.profile})
         self.assertIn("Resume watching", html)
         self.assertNotIn(reverse("title_hold", args=[self.show.pk]), html)
 
@@ -338,3 +340,50 @@ class OnHoldWithNuvioProgressTests(OnHoldBase):
         self.sync()
         self.assertEqual(self.progress.status, "watching")
         self.assertEqual(self.progress.position_seconds, 900)
+
+
+class ReviewFixesOnHoldTests(OnHoldBase):
+    def test_a_show_with_plays_but_no_progress_row_can_be_put_on_hold(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string("tracker/partials/tv_watched_menu_panel.html",
+                                {"title": self.show, "progress": None, "status": "watching", "season_cards": [],
+                                 "active_profile": self.profile})
+        self.assertIn(reverse("title_hold", args=[self.show.pk]), html)
+
+    def test_a_play_from_an_import_after_the_hold_resumes_it(self):
+        self.hold()
+        WatchEvent.objects.create(profile=self.profile, title=self.show, episode=self.e2,
+                                  watched_at=timezone.now() + timedelta(seconds=5))
+        completion.sync_show_completion(self.profile, self.show)  # as every importer calls it
+        self.progress.refresh_from_db()
+        self.assertEqual(self.progress.status, "watching")
+
+    def test_an_older_play_read_late_does_not(self):
+        self.hold()
+        WatchEvent.objects.create(profile=self.profile, title=self.show, episode=self.e2,
+                                  watched_at=timezone.now() - timedelta(days=1))
+        completion.sync_show_completion(self.profile, self.show)
+        self.progress.refresh_from_db()
+        self.assertEqual(self.progress.status, "on_hold")
+
+    def test_the_filter_names_on_hold_shows_without_plays(self):
+        quiet = Title.objects.create(media_type=MediaType.TV, name="Quiet Bay", year=2021, external_ids={})
+        WatchProgress.objects.create(profile=self.profile, title=quiet, status="on_hold")
+        resp = self.client.get(reverse("history") + "?show_status=on_hold")
+        self.assertContains(resp, "No plays yet")
+        self.assertContains(resp, "Quiet Bay")
+
+
+@override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+class GetLibraryWithProgressTests(GetNuvioLibraryTests):
+    def test_a_paused_show_with_a_continue_watching_entry_comes_in_on_hold(self):
+        played = int((timezone.now() - timedelta(days=1)).timestamp() * 1000)
+        self.fake.add_progress(1, "tmdb:1399", "series", 600_000, 2_400_000, played, season=1, episode=2)
+        self.fake.add_library(1, "tmdb:1399", "series", "Kestrel Point", status="hold", added_at=5)
+        self.turn_on()
+        with mock.patch("tracker.episode_matching.resolve_episode_season", side_effect=lambda t, i, s, e: (s, e)):
+            self.sync()
+        row = WatchProgress.objects.get(profile=self.profile, title=self.titles["tmdb:1399"])
+        self.assertEqual(row.status, "on_hold")
+        self.assertEqual((row.current_episode.episode, row.position_seconds), (2, 600))

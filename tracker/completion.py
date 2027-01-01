@@ -449,6 +449,25 @@ def mark_canon_complete(profile, title, details, watched_keys=None, known_watchi
     return False
 
 
+def resume_if_played_since_hold(profile, title):
+    """SPL-60: a show put On hold is Watching again once an episode of it is
+    played after the hold - however the play arrives (in Spool, or from
+    Nuvio, Trakt, Simkl and the other imports, which all come through
+    sync_show_completion). A play from before the hold, read late, doesn't
+    count."""
+    row = WatchProgress.objects.filter(profile=profile, title=title, status=WatchProgress.Status.ON_HOLD).first()
+    if row is None:
+        return False
+    if not WatchEvent.objects.filter(
+        profile=profile, title=title, episode__isnull=False, watched_at__gt=row.updated_at
+    ).exists():
+        return False
+    row.status = WatchProgress.Status.WATCHING
+    row.last_activity_at = timezone.now()
+    row.save(update_fields=["status", "last_activity_at", "updated_at"])
+    return True
+
+
 def sync_show_completion(profile, title, ensure_watching=False):
     """Marks WatchProgress COMPLETED once a profile has logged at least as
     many distinct episodes of a show as TMDB reports it has in total - or,
@@ -469,6 +488,7 @@ def sync_show_completion(profile, title, ensure_watching=False):
         .distinct()
         .count()
     )
+    resume_if_played_since_hold(profile, title)
     if watched_episode_count == 0:
         # Nothing left watched (every episode was unmarked/deleted): drop
         # the COMPLETED row that no longer qualifies, and any WATCHING row

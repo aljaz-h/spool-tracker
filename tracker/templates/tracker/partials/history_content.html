@@ -11,10 +11,20 @@
        class="filter-chip cursor-pointer" aria-label="Clear title filter">Filtered to <b class="font-semibold">{{ title_filter.name }}</b> &times;</a>
   </div>
 {% endif %}
+{% if show_status %}
+  {# SPL-60: History's "Show status" filter. Shows set to it with no plays yet can't appear below, so they are named here. #}
+  <div class="mb-6 flex flex-col gap-2">
+    <div><a href="?type={{ type_filter }}&period={{ period }}&sort={{ sort }}&q={{ query|urlencode }}" hx-get="?type={{ type_filter }}&period={{ period }}&sort={{ sort }}&q={{ query|urlencode }}" hx-target="#history-page" hx-push-url="true"
+       class="filter-chip cursor-pointer" aria-label="Clear show status filter">{% if show_status == "on_hold" %}On hold{% else %}Dropped{% endif %} shows &times;</a></div>
+    {% if status_titles_without_plays %}
+      <p class="text-sm text-ink-dim">No plays yet: {% for t in status_titles_without_plays %}<a class="link link-hover text-base-content" href="{% url 'title_detail' t.pk %}">{{ t.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+  </div>
+{% endif %}
 {% if not profile %}
   <p class="text-ink-faint text-sm">Your account isn't linked to a household profile yet.</p>
 {% elif not day_groups and not title_rows %}
-  {% if type_filter == "all" and period == "all" and not query and not title_filter and not month_filter %}
+  {% if type_filter == "all" and period == "all" and not query and not title_filter and not month_filter and not show_status %}
     {# Mockup 27 "No plays yet": nothing logged at all. #}
     {% if is_own_history %}
       {% url 'settings' as settings_url %}

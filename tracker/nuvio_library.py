@@ -12,6 +12,10 @@ Each title saved in the Nuvio profile's library comes into Spool once:
 - Movies only come in as Plan to Watch; a movie's other statuses say no
   more than its watch history, which comes from Nuvio's watched items.
 
+A show whose Continue Watching entry came in during the same sync (so it
+had no status in Spool before) takes the library's status, keeping its
+episode and position; an older Watching row in Spool is left as it is.
+
 NuvioConnection.library_seen remembers which (item, status) Spool has
 already handled, so a title removed from the Watchlist in Spool isn't put
 back by the next sync; a status changed later in Nuvio is looked at again
@@ -41,9 +45,12 @@ def _moment(item):
     return timezone.now()
 
 
-def import_library(connection, items, labels_out=None):
+def import_library(connection, items, labels_out=None, new_progress=frozenset()):
     """Adds what the library has that Spool doesn't. Returns how many
-    titles were added to the Watchlist or given a status."""
+    titles were added to the Watchlist or given a status. new_progress: the
+    titles whose WatchProgress row this same sync just made from Nuvio's
+    Continue Watching - the library's status applies to those (their
+    episode and position stay), since Spool had no status for them."""
     from .integrations.nuvio import _get_or_create_title
     from .models import MediaType, WatchEvent, WatchListItem, WatchProgress
     from .watchlists import ensure_watchlist
@@ -56,7 +63,9 @@ def import_library(connection, items, labels_out=None):
         content_id = str(item.get("content_id") or "").strip()
         content_type = item.get("content_type")
         status = (item.get("status") or PLAN_TO_WATCH).strip().lower()
-        if not content_id or seen.get(content_id) == status:
+        # Keyed with the type: a TMDB id like tmdb:550 can be a movie and a show.
+        seen_key = f"{'movie' if content_type == 'movie' else 'series'}:{content_id}"
+        if not content_id or seen.get(seen_key) == status:
             continue
         if content_type == "movie":
             media_type = MediaType.MOVIE
@@ -67,7 +76,7 @@ def import_library(connection, items, labels_out=None):
         if status != PLAN_TO_WATCH and status not in STATUSES:
             continue  # not one Spool knows; left for a later version to handle
         if media_type == MediaType.MOVIE and status != PLAN_TO_WATCH:
-            seen[content_id] = status
+            seen[seen_key] = status
             continue
         title = _get_or_create_title(media_type, content_id, item.get("name") or "", _year(item))
         has_status = WatchProgress.objects.filter(profile=profile, title=title).exists()
@@ -80,6 +89,13 @@ def import_library(connection, items, labels_out=None):
                     added += 1
                     if labels_out is not None:
                         labels_out.append(f"{title.name} (Watchlist)")
+        elif has_status and title.id in new_progress:
+            if WatchProgress.objects.filter(profile=profile, title=title).exclude(status=STATUSES[status]).update(
+                status=STATUSES[status]
+            ):
+                added += 1
+                if labels_out is not None:
+                    labels_out.append(f"{title.name} ({WatchProgress.Status(STATUSES[status]).label})")
         elif not has_status:
             WatchProgress.objects.create(
                 profile=profile, title=title, status=STATUSES[status], last_activity_at=_moment(item)
@@ -87,7 +103,7 @@ def import_library(connection, items, labels_out=None):
             added += 1
             if labels_out is not None:
                 labels_out.append(f"{title.name} ({WatchProgress.Status(STATUSES[status]).label})")
-        seen[content_id] = status
+        seen[seen_key] = status
     connection.library_seen = seen
     connection.save(update_fields=["library_seen"])
     return added

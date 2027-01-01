@@ -5622,6 +5622,14 @@ def _history_context(request, profile):
         "title_filter": title_filter,
         "month_filter": month_filter,
         "show_status": show_status,
+        "status_titles_without_plays": (
+            list(
+                Title.objects.filter(
+                    id__in=WatchProgress.objects.filter(profile=profile, status=show_status).values("title_id")
+                ).exclude(id__in=WatchEvent.objects.filter(profile=profile).values("title_id")).order_by("name")[:50]
+            )
+            if show_status and profile is not None else []
+        ),
         "history_filters_active": (period != "all") + (sort != "new") + bool(show_status),
         "base_query": query_without_page.urlencode(),
         "time_format_str": _time_format_str(profile),

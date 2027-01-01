@@ -630,11 +630,16 @@ def upsert_progress_items(profile, items):
             # resync-dedup lookup for why.
             existing_title = Title.objects.filter(external_ids_q({"nuvio": content_id})).first()
             if existing_title:
-                # A show put On hold (SPL-60) keeps that status: Nuvio's
-                # Continue Watching keeps re-reporting old entries.
-                WatchProgress.objects.filter(profile=profile, title=existing_title).exclude(
-                    status=WatchProgress.Status.ON_HOLD
-                ).update(status=WatchProgress.Status.COMPLETED)
+                # A show put On hold (SPL-60) keeps that status unless this
+                # is a play from after the hold: Nuvio's Continue Watching
+                # keeps re-reporting old entries.
+                rows = WatchProgress.objects.filter(profile=profile, title=existing_title)
+                item_time = _item_activity_time(item)
+                if item_time is None:
+                    rows = rows.exclude(status=WatchProgress.Status.ON_HOLD)
+                else:
+                    rows = rows.exclude(status=WatchProgress.Status.ON_HOLD, updated_at__gte=item_time)
+                rows.update(status=WatchProgress.Status.COMPLETED)
             continue
 
         parsed = _parse_content_id(content_id)

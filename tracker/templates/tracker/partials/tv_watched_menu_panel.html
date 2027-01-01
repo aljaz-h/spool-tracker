@@ -12,13 +12,16 @@
 </a>
 
 {% comment %} 0.208.2: the show's status and Drop / Resume, moved here from the Activity tab. {% endcomment %}
-{% if progress.status == "watching" %}
+{% if status == "watching" %}
+  {# SPL-60: offered by the status shown (status, from title_tv_watched_button.html), so an imported show with plays but no progress row has it too. #}
   <button type="button"
     hx-post="{% url 'title_hold' title.pk %}"
     hx-target="#history-card" hx-swap="outerHTML"
     class="menu-opt"
   ><span class="menu-opt-text">Put on hold</span>
   </button>
+{% endif %}
+{% if progress.status == "watching" %}
   <button type="button"
     hx-post="{% url 'title_drop' title.pk %}"
     hx-target="#history-card" hx-swap="outerHTML"

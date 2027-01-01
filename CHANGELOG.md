@@ -12,6 +12,36 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.221.0] - 2027-01-01
+
+### Added
+- **On hold** for shows (SPL-60): "Put on hold" in a show's status menu
+  pauses it. It leaves Continue watching and Up next and gets no new
+  episode or season alerts; its progress and history stay. Resume, or
+  watch an episode, and it is Watching again at the same episode.
+  Offered for every show shown as Watching, also imported ones. Works
+  without Nuvio and matches Nuvio's On Hold.
+- History's Filters can show On hold or Dropped shows, also shows with no
+  plays yet.
+- **Get library** from Nuvio (SPL-59), a switch on the Nuvio card, per
+  person and off by default. Plan to Watch titles go to the Watchlist;
+  Watching, Completed, Dropped and On Hold set a show's status where
+  Spool has none. A status set in Spool is never overwritten, a status
+  never creates watch history, and a title you removed from the
+  Watchlist isn't added back.
+
+### Fixed
+- A show put On hold stays On hold through Nuvio's Continue Watching
+  sync, until Nuvio reports a play newer than the hold. A play after the
+  hold from any import resumes it.
+- A show whose Continue Watching entry comes in during the same sync
+  gets the library's status and keeps its episode and position.
+
+### Migrations
+- Add-only: 0112 (the On hold choice for a show's status) and 0113
+  (`NuvioConnection.get_library`, `library_seen`). Existing data isn't
+  changed.
+
 ## [0.220.0] - 2027-01-01
 
 Spool can now send to Nuvio, not only read from it. Everything here is per

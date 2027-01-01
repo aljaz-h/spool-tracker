@@ -44,6 +44,7 @@ from .models import (
     SyncLog,
     Title,
     WatchEvent,
+    WatchProgress,
     PreviewFanartCache,
     PreviewRatingsCache,
     TitleFanartCache,
@@ -327,6 +328,7 @@ def _pull_nuvio(connection, profile_id):
         progress = nuvio.fetch_watch_progress(access_token, connection.nuvio_profile_id)
         labels = []
         created = nuvio.upsert_history_items(connection.profile, watched, labels_out=labels)
+        had_status = set(WatchProgress.objects.filter(profile=connection.profile).values_list("title_id", flat=True))
         nuvio.upsert_progress_items(connection.profile, progress)
         if connection.get_library:
             # SPL-59: after the history, so a title already watched isn't
@@ -334,7 +336,11 @@ def _pull_nuvio(connection, profile_id):
             from . import nuvio_library
 
             library = nuvio.fetch_library(access_token, connection.nuvio_profile_id)
-            created += nuvio_library.import_library(connection, library, labels_out=labels)
+            new_progress = set(
+                WatchProgress.objects.filter(profile=connection.profile).exclude(title_id__in=had_status)
+                .values_list("title_id", flat=True)
+            )
+            created += nuvio_library.import_library(connection, library, labels_out=labels, new_progress=new_progress)
         return created, labels
 
     created = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, fetch_and_upsert)
