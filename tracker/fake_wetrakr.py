@@ -512,7 +512,7 @@ class FakeWeTrakr:
                 play_id = self.add_movie_play(user, movie_id=item.get("id"), title=f"Movie {item.get('id') or ids.get('tmdb')}",
                                               tmdb=ids.get("tmdb"), watched_at=item.get("tracked_at"))
                 added["movies"] = added.get("movies", 0) + 1
-                plays.append({"type": "movie", "play_id": play_id, "watched_at": item.get("tracked_at") or _iso(now)})
+                plays.append({"play_id": play_id})  # as the real answer: only the play's id (0.220.1)
         for item in body.get("shows") or []:
             status = item.get("status")
             if not status and item.get("seasons"):
@@ -547,8 +547,7 @@ class FakeWeTrakr:
                                                         tmdb=media["ids"].get("tmdb"), season=season["number"],
                                                         number=episode["number"], watched_at=episode.get("tracked_at"))
                         added["episodes"] = added.get("episodes", 0) + 1
-                        plays.append({"type": "episode", "play_id": play_id,
-                                      "watched_at": episode.get("tracked_at") or _iso(now)})
+                        plays.append({"play_id": play_id})
                 continue
             if status not in ("watching", "hold", "paused", "dropped", "planning") or item.get("seasons"):
                 errored.append({**item, "message": "not handled by the fake"})

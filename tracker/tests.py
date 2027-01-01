@@ -42792,12 +42792,21 @@ class WetrakrPushOptionsPlanTests(WetrakrPushBase):
         self.run_push(post=lambda body: _plays(a), options={"rewatches"})
         self.assertEqual(sorted([self.status_of(a), self.status_of(b)]), ["sent", "uncertain"])
 
-    def test_retrying_by_hand_forgets_the_uncertain_records_so_they_are_sent_again(self):
+    def test_one_not_in_wetrakrs_history_is_sent_again_only_after_the_go_ahead(self):
+        # 0.220.1: in place of "Retry anyway", the history check decides; a
+        # missing one waits for the go-ahead (was: sent on the next run).
         again = self.watch_movie(rewatch=True)
         self.run_push(options={"rewatches"})
         self.assertEqual(self.status_of(again), "uncertain")
         self.assertEqual(_wp.status(self.profile)["uncertain"], 1)
-        self.assertEqual(_wp.retry_uncertain(self.profile), 1)
+        other_time = _wp._iso(self.when - timedelta(days=30))  # the movie is there, this play isn't
+        history = [{"type": "movie", "id": 5, "ids": {"tmdb": 99}, "play_id": "p1", "watched_at": other_time}]
+        later = timezone.now() + timedelta(hours=1)  # the record isn't just written any more
+        result = _wp.check_uncertain(self.profile, lambda target, after: (history, None), now=later)
+        self.assertEqual(result["missing"], 1)
+        totals, bodies = self.run_push(post=lambda body: _plays(again), options={"rewatches"})
+        self.assertEqual(bodies, [])  # not by itself
+        self.assertEqual(_wp.release_missing(self.profile, _wp.rewatch_review(self.profile)["missing_key"]), 1)
         totals, bodies = self.run_push(post=lambda body: _plays(again), options={"rewatches"})
         self.assertEqual(len(bodies), 1)
         self.assertEqual(self.status_of(again), "sent")
@@ -43205,18 +43214,20 @@ class WetrakrPushOptionViewTests(WetrakrPushBase):
         self.assertContains(page, "1 rewatch will be sent as extra plays")
         self.assertNotContains(page, "will not be sent (WeTrakr logs a title once)")
 
-    def test_unconfirmed_rewatches_show_on_the_card_and_the_preview_with_a_warning_button(self):
+    def test_unconfirmed_rewatches_show_on_the_card_and_the_preview_with_a_check_button(self):
         again = self.watch_movie(rewatch=True)
         _PushRecord.objects.create(
             profile=self.profile, provider="wetrakr", watch_event=again, status="uncertain", detail="timeout"
         )
         page = self.client.get(reverse("push_preview", args=["wetrakr"]))
         self.assertContains(page, "1 rewatch not confirmed")
-        self.assertContains(page, "Retry anyway")
-        self.assertContains(page, "counted twice")
+        self.assertContains(page, "Check again")  # 0.220.1: was "Retry anyway"
+        self.assertContains(page, "None is sent again by itself.")  # was "Nothing is sent twice."
+        self.assertNotContains(page, "Retry anyway")
         card = self.client.get(reverse("settings") + "?tab=connected_apps")
         self.assertContains(card, "1 rewatch not confirmed")
-        self.assertContains(card, reverse("push_retry_uncertain", args=["wetrakr"]))
+        self.assertContains(card, reverse("push_check_uncertain", args=["wetrakr"]))
+        self.assertContains(card, "Check again")
 
     def test_titles_wetrakr_cannot_identify_are_listed_so_they_can_be_fixed_by_hand(self):
         nameless = Title.objects.create(media_type=MediaType.MOVIE, name="Nameless", year=2001)
@@ -43229,19 +43240,17 @@ class WetrakrPushOptionViewTests(WetrakrPushBase):
         self.assertContains(card, "1 title WeTrakr cannot identify")
 
     @patch("tracker.views._dispatch_sync_task_safely")
-    def test_retry_anyway_needs_the_rewatch_option_then_clears_the_records_and_warns(self, dispatch):
+    def test_check_again_starts_the_history_check_and_sends_nothing(self, dispatch):
+        # 0.220.1: "Check again" replaces "Retry anyway", which forgot the
+        # records and sent them again (a rewatch could count twice).
         again = self.watch_movie(rewatch=True)
         _PushRecord.objects.create(profile=self.profile, provider="wetrakr", watch_event=again, status="uncertain")
-        url = reverse("push_retry_uncertain", args=["wetrakr"])
-        self.client.post(url)
-        self.assertEqual(_PushRecord.objects.filter(status="uncertain").count(), 1)  # the option is not on
-        dispatch.assert_not_called()
-        self.account.push_options = self.account.push_options_confirmed = ["rewatches"]
-        self.account.save()
+        url = reverse("push_check_uncertain", args=["wetrakr"])
         resp = self.client.post(url)
-        self.assertEqual(_PushRecord.objects.filter(status="uncertain").count(), 0)
+        self.assertEqual(_PushRecord.objects.filter(status="uncertain").count(), 1)  # nothing forgotten
         dispatch.assert_called_once()
-        self.assertIn("will count twice", " ".join(str(m) for m in get_messages(resp.wsgi_request)))
+        self.assertEqual(dispatch.call_args.args, (tasks.check_wetrakr_rewatches, [self.profile.id]))
+        self.assertIn("Checking WeTrakr's history", " ".join(str(m) for m in get_messages(resp.wsgi_request)))
         self.assertEqual(self.client.get(url).status_code, 405)  # a link can never trigger it
 
     def test_turning_sending_off_forgets_the_reviews_too(self):
@@ -43267,6 +43276,14 @@ class WetrakrPushOptionTaskTests(WetrakrPushBase):
         pause = patch("tracker.wetrakr_push.SECONDS_BETWEEN_WRITES", 0)
         pause.start()
         self.addCleanup(pause.stop)
+        # 0.221.0: rewatches are looked up in WeTrakr's history first. This
+        # history (read to its end) holds the first watch's play, as WeTrakr
+        # would after the send, so a rewatch on another day goes as before.
+        history = patch("tracker.integrations.wetrakr.compact_rows", side_effect=lambda token, client_id, target, after=None, **kw: (
+            [{"type": "movie", "id": 5, "ids": {"tmdb": 99}, "play_id": "p1", "watched_at": _wp._iso(self.when)}]
+            if target == "movies" else [], None))
+        history.start()
+        self.addCleanup(history.stop)
         self.account = ExternalAccount.objects.create(
             profile=self.profile, provider="wetrakr", sync_direction="push", push_confirmed_at=timezone.now(),
             push_options=["rewatches"], push_options_confirmed=["rewatches"],
@@ -43286,7 +43303,9 @@ class WetrakrPushOptionTaskTests(WetrakrPushBase):
 
     @patch("tracker.integrations.wetrakr.post_tracking")
     def test_an_interrupted_rewatch_request_fails_the_log_with_the_count(self, mock_post):
-        self.watch_movie(rewatch=True)
+        # A day after the play WeTrakr holds (0.221.0: the one at that very
+        # time would count as already there and not be sent).
+        self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
         mock_post.side_effect = requests.Timeout("slow")
         with self.assertRaises(_wp.PushInterrupted):
             tasks.push_wetrakr_history(self.profile.id)
@@ -48782,6 +48801,64 @@ class SecretsHiddenEverywhereTests(TestCase):
         self.assertEqual(out["extra"]["nested"], [{"client_secret": HIDDEN}])
         self.assertEqual(out["level"], "error")
         self.assertEqual(out["exception"]["values"][0]["type"], "HTTPError")
+
+    def test_sentry_never_gets_an_email(self):
+        # 0.221.0: a Sentry report of a Nuvio 429 held the sign-in's email
+        # (the connection's repr in a frame's local variables).
+        from tracker.redact import EMAIL_HIDDEN, scrub_event
+
+        event = {
+            "exception": {"values": [{"type": "HTTPError", "value": "429 for ana.b+tv@mail.example.org",
+                                      "stacktrace": {"frames": [{"vars": {
+                                          "connection": "<NuvioConnection: Ana · Nuvio (ana.b+tv@mail.example.org)>",
+                                          "email": "'ana.b+tv@mail.example.org'", "user": "'someone@x.io'",
+                                          "title": "'Dune'", "url": "'https://api.example.org/rpc'"}}]}}]},
+            "breadcrumbs": {"values": [{"message": "signed in as someone@x.io"}]},
+            "logentry": {"message": "Nuvio for %s", "params": ["ana.b+tv@mail.example.org"]},
+        }
+        out = repr(scrub_event(event))
+        self.assertNotIn("@mail.example.org", out)
+        self.assertNotIn("someone@x.io", out)
+        self.assertIn(EMAIL_HIDDEN, out)
+        self.assertIn("'Dune'", out)
+        self.assertIn("https://api.example.org/rpc", out)
+
+    def test_sentry_hides_emails_in_any_form_and_under_email_names(self):
+        from tracker.redact import EMAIL_HIDDEN, scrub_event
+
+        event = {"vars": {
+            "a": "'žana.čeh@pošta.si'", "b": "o'brien@example.ie", "c": "/login?next=ana%40example.org",
+            "nuvio_email": "not-an-address-form", "email_address": "ana", "title": "'Dune'",
+        }}
+        out = scrub_event(event)["vars"]
+        self.assertNotIn("pošta", out["a"])
+        self.assertNotIn("brien@", out["b"])
+        self.assertNotIn("example.org", out["c"])
+        self.assertEqual(out["nuvio_email"], EMAIL_HIDDEN)
+        self.assertEqual(out["email_address"], EMAIL_HIDDEN)
+        self.assertEqual(out["title"], "'Dune'")
+
+    def test_tokens_in_spool_paths_are_hidden(self):
+        from tracker.redact import redact, sentry_before_send
+
+        self.assertEqual(redact("GET /calendar/feed/abcDEF123-_x.ics 200"), "GET /calendar/feed/[hidden].ics 200")
+        self.assertEqual(redact("https://s.example/wrapped/img/tok_9Z.png?x=1"), "https://s.example/wrapped/img/[hidden].png?x=1")
+        transaction = {"type": "transaction", "request": {"url": "https://s.example/calendar/feed/sekret-token.ics"},
+                       "transaction": "/calendar/feed/sekret-token.ics"}
+        out = repr(sentry_before_send(transaction, {}))
+        self.assertNotIn("sekret-token", out)
+
+    def test_a_nuvio_connection_repr_has_no_email(self):
+        from tracker.models import NuvioConnection
+
+        user = User.objects.create_user("repr-user", password="pw-for-tests-only")
+        profile = Profile.objects.create(user=user, display_name="Ana")
+        connection = NuvioConnection.objects.create(profile=profile, email="ana@example.org", nuvio_profile_id=1)
+        self.assertNotIn("ana@example.org", str(connection))
+        self.assertNotIn("ana@example.org", repr(connection))
+        for model in (ExternalAccount,):
+            account = model.objects.create(profile=profile, provider="wetrakr", redirect_uri="")
+            self.assertNotIn("@", str(account))
 
 
 # --- Content warnings (DoesTheDogDie) ------------------------------------------

@@ -20,8 +20,11 @@ ExternalAccount.push_options / push_options_confirmed):
   and after the first watches. Writing a play twice would count it twice, so a
   rewatch is only called sent when WeTrakr's answer names the play it created
   (added.plays); an answer that cannot say - a timeout, a 5xx, a response
-  without the play - makes it UNCERTAIN, which is never retried by itself
-  (retry_uncertain is the by-hand "Retry anyway");
+  without the play - makes it UNCERTAIN, which is never sent again by
+  itself. check_uncertain settles those from WeTrakr's own history instead
+  (0.220.1): found there, SENT; not there, pending again (sent next run);
+  can't tell, still UNCERTAIN. It runs by itself after a send that left
+  any, and by hand with "Check again";
 - whole_shows: a "watched the whole show" event is expanded into the show's
   episodes Spool knows (specials excluded), all at the event's time, and sent
   as a first watch;
@@ -378,17 +381,460 @@ def status(profile):
         .order_by("watch_event__title__name")
     )
     titles = [(pk, name) for pk, name in no_ids[:200]]
-    return {"uncertain": records.filter(status=PushRecord.Status.UNCERTAIN).count(), "no_id_titles": titles}
+    uncertain = records.filter(status=PushRecord.Status.UNCERTAIN)
+    missing = uncertain.filter(detail=MISSING_DETAIL).count()
+    return {"uncertain": uncertain.count(), "missing": missing, "unclear": uncertain.count() - missing,
+            "no_id_titles": titles}
 
 
-def retry_uncertain(profile):
-    """The by-hand "Retry anyway": forgets the unconfirmed rewatches so the
-    next send tries them again. This can count a rewatch twice if WeTrakr did
-    write it - which is why it is never done automatically. Returns how many."""
-    deleted, _ = PushRecord.objects.filter(
-        profile=profile, provider=PROVIDER, status=PushRecord.Status.UNCERTAIN
-    ).delete()
-    return deleted
+# --- settling unconfirmed rewatches from WeTrakr's history (0.220.1) --------
+
+# Bounds the history read: 200 compact pages are a million plays.
+CHECK_MAX_PAGES = 200
+# A record written more recently than this is never called missing: a play
+# just written may not show in the history yet (the automatic check runs
+# tasks.REWATCH_CHECK_DELAY after a send).
+MIN_AGE_FOR_NOT_THERE = 5 * 60
+NEAR_SECONDS = 60 * 60
+CONFIRMED_DETAIL = "found in WeTrakr's history"
+WITHIN_HOUR_DETAIL = "already on WeTrakr, within the hour"
+SAME_DAY_DETAIL = "already on WeTrakr, the same day"
+ALREADY_ANSWER_DETAIL = "already on WeTrakr (its answer)"
+# Still UNCERTAIN, and never sent by itself: missing ones wait for the
+# person's go-ahead on the review page, unclear ones are only listed.
+MISSING_DETAIL = "missing on WeTrakr, waiting for your go-ahead"
+UNCLEAR_DETAIL = "unclear: WeTrakr's history can't settle it"
+GO_AHEAD_DETAIL = "missing on WeTrakr, sent after your go-ahead"
+# 0.221.0: a rewatch never sent that WeTrakr's history can't settle (see
+# settle_before_send): not sent, listed as unclear, never sent by itself.
+NOT_SENT_DETAIL = "not sent: WeTrakr's history can't tell whether it is there"
+# Details of records a check has looked at already (the automatic check
+# after a send is only for ones that no check has seen).
+CHECKED_DETAILS = (MISSING_DETAIL, UNCLEAR_DETAIL, NOT_SENT_DETAIL)
+ALREADY_DETAILS = (CONFIRMED_DETAIL, WITHIN_HOUR_DETAIL, SAME_DAY_DETAIL, ALREADY_ANSWER_DETAIL)
+
+
+class CheckIncomplete(Exception):
+    """WeTrakr's history could not be read in full, or in a shape Spool
+    knows: nothing was changed. The message names field names only."""
+
+
+def _fields(value):
+    """The field names of one answer entry, never its values."""
+    return ", ".join(sorted(str(k) for k in value)) if isinstance(value, dict) else type(value).__name__
+
+
+def _title_keys(title):
+    """Every id WeTrakr may name this title by."""
+    external = title.external_ids or {}
+    keys = set()
+    for name in ("wetrakr", "tmdb", "imdb"):
+        value = str(external.get(name) or "").strip()
+        if value:
+            keys.add((name, value))
+    return keys
+
+
+def _row_time(row):
+    if not isinstance(row, dict):
+        return None
+    try:
+        when = datetime.fromisoformat(str(row.get("watched_at") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=dt_timezone.utc)
+
+
+def _row_play(row, target):
+    """(kind, title keys, season, episode, second) for one compact row, or
+    None when it doesn't have what a match needs. WeTrakr's compact rows:
+    type, id, ids, play_id, watched_at (id and ids are the movie's or the
+    episode's); an episode row adds show_id, show_ids, season_id,
+    season_number and number."""
+    when = _row_time(row)
+    if when is None:
+        return None
+    if target == "movies":
+        own_id, ids, season, episode = row.get("id"), row.get("ids"), None, None
+    else:
+        own_id, ids = row.get("show_id"), row.get("show_ids")
+        season, episode = row.get("season_number"), row.get("number")
+        if not isinstance(season, int) or not isinstance(episode, int):
+            return None
+    keys = {("wetrakr", str(own_id))} if own_id is not None else set()
+    for name, value in (ids or {}).items() if isinstance(ids, dict) else ():
+        if name in ("tmdb", "imdb") and value not in (None, ""):
+            keys.add((name, str(value)))
+    if not keys:
+        return None
+    return ("movie" if target == "movies" else "episode", frozenset(keys), season, episode, _second(when))
+
+
+def _event_play(event):
+    episode = event.episode
+    return (
+        "movie" if _is_movie(event) else "episode", _title_keys(event.title),
+        episode.season if episode else None, episode.episode if episode else None, _second(event.watched_at),
+    )
+
+
+def _day(second, tz=dt_timezone.utc):
+    return (_EPOCH + timedelta(seconds=second)).astimezone(tz).date()
+
+
+def _same_day(a, b, tz):
+    """Two moments (epoch seconds) on the same calendar day, in UTC or in
+    the profile's own timezone (the days Spool shows)."""
+    return _day(a) == _day(b) or _day(a, tz) == _day(b, tz)
+
+
+def _read_history(targets, read_page, page_size):
+    """Every play of these targets, read to the end before anything is
+    decided: (plays, complete, oldest, unreadable)."""
+    plays, complete, oldest, unreadable = [], {}, {}, []
+    for target in targets:
+        kind = "movie" if target == "movies" else "episode"
+        after, pages, rows_read, bad_fields = None, 0, 0, None
+        while True:
+            if pages >= CHECK_MAX_PAGES:
+                raise CheckIncomplete(f"WeTrakr's {target} history has more than {CHECK_MAX_PAGES} pages")
+            rows, after = read_page(target, after)
+            pages += 1
+            if not isinstance(rows, list):
+                logger.warning("check_uncertain: unexpected %s history answer, fields: %s", target, _fields(rows))
+                raise CheckIncomplete(f"WeTrakr's {target} history came back in an unexpected shape ({_fields(rows)})")
+            for row in rows:
+                rows_read += 1
+                play = _row_play(row, target)
+                if play is None:
+                    if bad_fields is None:
+                        bad_fields = _fields(row)
+                        logger.warning("check_uncertain: a %s history row Spool can't read, fields: %s", target, bad_fields)
+                    when = _row_time(row)
+                    unreadable.append((kind, _second(when) if when else None))
+                    continue
+                plays.append(play)
+                oldest[kind] = min(oldest.get(kind, play[4]), play[4])
+            if not rows or not after:
+                # A full page with no next one may have been cut short.
+                complete[kind] = len(rows) < page_size
+                break
+        if rows_read and not any(p[0] == kind for p in plays):
+            raise CheckIncomplete(f"no row of WeTrakr's {target} history could be read (fields: {bad_fields})")
+    return plays, complete, oldest, unreadable
+
+
+def _match_one_to_one(watches, plays, tz=dt_timezone.utc):
+    """watches: [(event, (kind, keys, season, episode, second))]. Each play
+    of WeTrakr's history pairs with one watch at most: the exact second
+    first, then the closest within an hour, then the closest on the same
+    day (UTC or the profile's timezone, see _same_day). Returns {event id:
+    1 | 2 | 3} (the tier it matched in)."""
+    by_item = {}
+    for index, (kind, keys, season, episode, second) in enumerate(plays):
+        by_item.setdefault((kind, season, episode), []).append(index)
+
+    def candidates(play):
+        kind, keys, season, episode, _s = play
+        return [i for i in by_item.get((kind, season, episode), ()) if plays[i][1] & keys]
+
+    matched, used = {}, set()
+    for tier, fits in ((1, lambda a, b: a == b), (2, lambda a, b: abs(a - b) <= NEAR_SECONDS),
+                       (3, lambda a, b: _same_day(a, b, tz))):
+        pairs = []
+        for event, play in watches:
+            if event.id in matched:
+                continue
+            for index in candidates(play):
+                if index not in used and fits(play[4], plays[index][4]):
+                    pairs.append((abs(play[4] - plays[index][4]), event.watched_at, event.id, index))
+        for _gap, _when, event_id, index in sorted(pairs):
+            if event_id in matched or index in used:
+                continue
+            matched[event_id] = tier
+            used.add(index)
+    return matched
+
+
+def check_uncertain(profile, read_page, page_size=None, now=None):
+    """Settles this profile's unconfirmed rewatches from WeTrakr's history.
+    read_page(target, after) -> (rows, next after or None) reads one compact
+    page ("movies" / "episodes"); it may raise (a daily quota) - then, like
+    any failure here, nothing is changed. The whole history is read before
+    anything is decided, and nothing is sent from here.
+
+    Spool's watches of the same title (any id both know), season and episode
+    are paired one to one with WeTrakr's plays (see _match_one_to_one), the
+    watches Spool sent or got from WeTrakr included, so three watches need
+    three plays. Paired at the same second: SENT. Within the hour or the
+    same day (a play imported with another time): ALREADY. Neither is ever
+    sent. Not paired: still UNCERTAIN, as MISSING_DETAIL - shown on the
+    review page and sent only after the person's go-ahead - when it is
+    provably not there:
+    - the same movie or episode is on WeTrakr at other times (the ids match);
+    - the history was read to its end (the last page was not full), and the
+      watch is not older than the oldest play read;
+    - no unreadable row is from the same day;
+    - its record was last written over MIN_AGE_FOR_NOT_THERE ago.
+    Otherwise UNCLEAR_DETAIL: listed, never sent by itself.
+    Returns {"checked", "confirmed", "already", "missing", "unclear"}."""
+    from django.utils import timezone
+
+    page_size = page_size or wetrakr.COMPACT_PAGE_SIZE
+    now = now or timezone.now()
+    records = list(
+        PushRecord.objects.filter(profile=profile, provider=PROVIDER, status=PushRecord.Status.UNCERTAIN)
+        .select_related("watch_event__title", "watch_event__episode")
+    )
+    result = {"checked": len(records), "confirmed": 0, "already": 0, "missing": 0, "unclear": 0}
+    if not records:
+        return result
+    loaded = {r.watch_event_id: (r.updated_at, r.detail) for r in records}
+    events = [r.watch_event for r in records]
+    targets = [t for t, wanted in (("movies", any(_is_movie(e) for e in events)),
+                                   ("episodes", any(e.episode_id for e in events))) if wanted]
+    plays, complete, oldest, unreadable = _read_history(targets, read_page, page_size)
+
+    # Spool's other watches of these titles that WeTrakr holds too take
+    # their plays in the same pairing.
+    uncertain_ids = {e.id for e in events}
+    known = list(
+        WatchEvent.objects.filter(profile=profile, title_id__in={e.title_id for e in events})
+        .exclude(id__in=uncertain_ids)
+        .filter(Q(source=WatchEvent.Source.WETRAKR) | Q(
+            id__in=PushRecord.objects.filter(
+                provider=PROVIDER, status__in=(PushRecord.Status.SENT, PushRecord.Status.ALREADY)
+            ).values("watch_event_id")))
+        .select_related("title", "episode")
+    )
+    watches = [(e, _event_play(e)) for e in sorted(known + events, key=lambda e: (e.watched_at, e.id))]
+    from .selectors import profile_zoneinfo
+
+    tz = profile_zoneinfo(profile)
+    matched = _match_one_to_one(watches, plays, tz)
+    # A rewatch at the very second of a watch Spool got from WeTrakr is that
+    # same play coming back: confirmed with it, never a missing one.
+    echoes = {
+        (e.title_id, e.episode_id, _second(e.watched_at))
+        for e in known if e.source == WatchEvent.Source.WETRAKR and matched.get(e.id) == 1
+    }
+
+    outcome = {}
+    for event in events:
+        tier = matched.get(event.id)
+        if tier is None and (event.title_id, event.episode_id, _second(event.watched_at)) in echoes:
+            tier = 1
+        if tier == 1:
+            outcome[event.id] = (PushRecord.Status.SENT, CONFIRMED_DETAIL)
+            continue
+        if tier in (2, 3):
+            outcome[event.id] = (PushRecord.Status.ALREADY, WITHIN_HOUR_DETAIL if tier == 2 else SAME_DAY_DETAIL)
+            continue
+        kind, keys, season, episode, second = _event_play(event)
+        missing = (
+            any(p[0] == kind and p[2] == season and p[3] == episode and p[1] & keys for p in plays)
+            and complete.get(kind, False)
+            and second >= oldest.get(kind, second)
+            and not any(k == kind and (at is None or _same_day(at, second, tz)) for k, at in unreadable)
+            and (now - loaded[event.id][0]).total_seconds() >= MIN_AGE_FOR_NOT_THERE
+        )
+        outcome[event.id] = (PushRecord.Status.UNCERTAIN, MISSING_DETAIL if missing else UNCLEAR_DETAIL)
+
+    for event in events:
+        status, detail = outcome[event.id]
+        # Only if it is still the same unconfirmed record (a send may have
+        # run meanwhile), in one statement. updated_at stays the send's, so
+        # a second check still sees how old the send is.
+        still = PushRecord.objects.filter(
+            provider=PROVIDER, watch_event=event, status=PushRecord.Status.UNCERTAIN, updated_at=loaded[event.id][0]
+        ).update(status=status, detail=detail[:255])
+        if not still:
+            continue
+        if status == PushRecord.Status.SENT:
+            result["confirmed"] += 1
+        elif status == PushRecord.Status.ALREADY:
+            result["already"] += 1
+        elif detail == MISSING_DETAIL:
+            result["missing"] += 1
+        else:
+            result["unclear"] += 1
+    return result
+
+
+def check_note(result):
+    """The Logs line for a check."""
+    there = result["confirmed"] + result["already"]
+    parts = [f"{there:,} already on WeTrakr"]
+    if result["missing"]:
+        parts.append(f"{result['missing']:,} missing, waiting for your go-ahead")
+    if result["unclear"]:
+        parts.append(f"{result['unclear']:,} unclear")
+    n = result["checked"]
+    return f"Checked {n:,} unconfirmed rewatch{'' if n == 1 else 'es'}: " + ", ".join(parts)
+
+
+def settle_before_send(profile, plan, read_page, new_since=None, page_size=None):
+    """Rewatches never sent before, looked up in WeTrakr's history before
+    they go (0.221.0), with check_uncertain's one-to-one pairing: the same
+    second, then the closest within the hour, then the closest on the same
+    day. The other watches of those titles that WeTrakr may hold - sent,
+    already there, from WeTrakr, or unconfirmed - are paired too, so three
+    watches need three plays. One already there is recorded ALREADY and not
+    sent: a play imported into WeTrakr from a Spool export, with another
+    time, is never added a second time.
+
+    Not paired:
+    - watched after the last send (new_since): sent, as any new watch;
+    - the history not read to its end, or an unreadable row that day: left
+      pending, tried again next run;
+    - WeTrakr has no play of that movie or episode at all although Spool
+      sent or got one (its ids may not match), or the watch is older than
+      every play read: not sent, recorded unconfirmed (NOT_SENT_DETAIL) -
+      listed on the review page, never sent by itself;
+    - otherwise: sent.
+    The history can't be read: all wait (pending). A daily limit or a
+    refused sign-in (401/403) propagates. Takes every one not to be sent
+    now out of the plan; returns (already, held, unclear)."""
+    from .selectors import profile_zoneinfo
+
+    page_size = page_size or wetrakr.COMPACT_PAGE_SIZE
+    units = [(e, r) for e, r in plan.rewatch_movies] + [
+        (e, g["ref"]) for g in plan.rewatch_shows.values() for e in g["events"]
+    ]
+    events = [e for e, _r in units]
+    if not events:
+        return 0, 0, 0
+    targets = [t for t, wanted in (("movies", any(_is_movie(e) for e in events)),
+                                   ("episodes", any(e.episode_id for e in events))) if wanted]
+    try:
+        plays, complete, oldest, unreadable = _read_history(targets, read_page, page_size)
+    except wetrakr.WeTrakrQuotaError:
+        raise
+    except requests.HTTPError as exc:
+        if _http_status(exc) in (401, 403):
+            raise  # a refused sign-in: the run fails and says so
+        return _hold_all(plan, events, exc)
+    except (CheckIncomplete, requests.RequestException, ValueError) as exc:
+        return _hold_all(plan, events, exc)
+
+    pending_ids = {e.id for e in events}
+    others = list(
+        WatchEvent.objects.filter(profile=profile, title_id__in={e.title_id for e in events})
+        .exclude(id__in=pending_ids)
+        .filter(Q(source=WatchEvent.Source.WETRAKR) | Q(
+            id__in=PushRecord.objects.filter(
+                provider=PROVIDER,
+                status__in=(PushRecord.Status.SENT, PushRecord.Status.ALREADY, PushRecord.Status.UNCERTAIN),
+            ).values("watch_event_id")))
+        .select_related("title", "episode")
+    )
+    uncertain_ids = set(PushRecord.objects.filter(
+        provider=PROVIDER, watch_event__in=others, status=PushRecord.Status.UNCERTAIN
+    ).values_list("watch_event_id", flat=True))
+    # Items (title, episode) WeTrakr should hold: sent, already there, or from it.
+    held_by_wetrakr = {(e.title_id, e.episode_id) for e in others if e.id not in uncertain_ids}
+    tz = profile_zoneinfo(profile)
+    watches = [(e, _event_play(e)) for e in sorted(others + events, key=lambda e: (e.watched_at, e.id))]
+    matched = _match_one_to_one(watches, plays, tz)
+    echoes = {
+        (e.title_id, e.episode_id, _second(e.watched_at))
+        for e in others if e.source == WatchEvent.Source.WETRAKR and matched.get(e.id) == 1
+    }
+    done, held, unclear = set(), set(), set()
+    for event in events:
+        tier = matched.get(event.id)
+        if tier is None and (event.title_id, event.episode_id, _second(event.watched_at)) in echoes:
+            tier = 1
+        if tier:
+            detail = {1: CONFIRMED_DETAIL, 2: WITHIN_HOUR_DETAIL, 3: SAME_DAY_DETAIL}[tier]
+            _record(profile, event, PushRecord.Status.ALREADY, detail)
+            done.add(event.id)
+            continue
+        if new_since is not None and event.watched_at > new_since:
+            continue  # a new watch: it goes
+        kind, keys, season, episode, second = _event_play(event)
+        if not complete.get(kind, False) or any(
+            k == kind and (at is None or _same_day(at, second, tz)) for k, at in unreadable
+        ):
+            held.add(event.id)
+            continue
+        item_there = any(p[0] == kind and p[2] == season and p[3] == episode and p[1] & keys for p in plays)
+        if (not item_there and (event.title_id, event.episode_id) in held_by_wetrakr) or (
+            kind in oldest and second < oldest[kind]
+        ):
+            _record(profile, event, PushRecord.Status.UNCERTAIN, NOT_SENT_DETAIL)
+            unclear.add(event.id)
+    _drop_rewatches(plan, done | held | unclear)
+    return len(done), len(held), len(unclear)
+
+
+def _hold_all(plan, events, exc):
+    logger.warning("settle_before_send: history not read (%s) - %d rewatches wait", type(exc).__name__, len(events))
+    _drop_rewatches(plan, {e.id for e in events})
+    return 0, len(events), 0
+
+
+def _drop_rewatches(plan, ids):
+    plan.rewatch_movies = [(e, r) for e, r in plan.rewatch_movies if e.id not in ids]
+    for key in list(plan.rewatch_shows):
+        group = plan.rewatch_shows[key]
+        group["events"] = [e for e in group["events"] if e.id not in ids]
+        group["entries"] = [(e, ep) for e, ep in group["entries"] if e.id not in ids]
+        if not group["events"]:
+            del plan.rewatch_shows[key]
+
+
+def _rewatch_records(profile):
+    # Every unconfirmed record, as status() and check_uncertain count them.
+    return PushRecord.objects.filter(profile=profile, provider=PROVIDER)
+
+
+def _titled(records, limit=500):
+    events = [r.watch_event for r in records.select_related("watch_event__title", "watch_event__episode")
+              .order_by("watch_event__title__name", "watch_event__watched_at")[:limit]]
+    return [(e.title_id, label(e), e.watched_at) for e in events]
+
+
+def rewatch_review(profile):
+    """The review page after a check: how many rewatches are already on
+    WeTrakr, which are missing (sent only after the go-ahead) and which are
+    unclear (never sent by themselves), with their titles."""
+    records = _rewatch_records(profile)
+    missing = records.filter(status=PushRecord.Status.UNCERTAIN, detail=MISSING_DETAIL)
+    unclear = records.filter(status=PushRecord.Status.UNCERTAIN).exclude(detail=MISSING_DETAIL)
+    already = records.filter(detail__in=ALREADY_DETAILS)
+    missing_ids = sorted(missing.values_list("id", flat=True))
+    return {
+        "already": already.count(),
+        # Released on this page, waiting for the next send (0.221.0).
+        "released": records.filter(status=PushRecord.Status.ERROR, detail=GO_AHEAD_DETAIL).count(),
+        "missing": len(missing_ids),
+        "unclear": unclear.count(),
+        "missing_titles": _titled(missing),
+        "unclear_titles": _titled(unclear),
+        "missing_key": _missing_key(missing_ids),
+    }
+
+
+def _missing_key(ids):
+    import hashlib
+
+    return hashlib.sha256(",".join(map(str, ids)).encode()).hexdigest()[:16]
+
+
+def release_missing(profile, key):
+    """The go-ahead for the missing rewatches shown on the review page: they
+    become pending (sent by the next send). Only when the page showed
+    exactly these (key); returns how many, or None when they changed."""
+    missing = _rewatch_records(profile).filter(status=PushRecord.Status.UNCERTAIN, detail=MISSING_DETAIL)
+    ids = sorted(missing.values_list("id", flat=True))
+    if _missing_key(ids) != key:
+        return None
+    # Still missing at the moment of the update: one a check settled
+    # meanwhile is never reopened.
+    return PushRecord.objects.filter(
+        id__in=ids, status=PushRecord.Status.UNCERTAIN, detail=MISSING_DETAIL
+    ).update(status=PushRecord.Status.ERROR, detail=GO_AHEAD_DETAIL)
 
 
 # --- payloads ---------------------------------------------------------------
@@ -496,7 +942,12 @@ def _played(response):
     added.plays, which names every play a write made."""
     plays = Counter()
     added = response.get("added") if isinstance(response, dict) else None
-    for play in (added or {}).get("plays") or []:
+    entries = (added or {}).get("plays") if isinstance(added, dict) else None
+    if entries and isinstance(entries, list):
+        # What WeTrakr's added.plays entries carry, by field name only (the
+        # docs show play_id; matching needs type and watched_at).
+        logger.info("WeTrakr added.plays entry fields: %s", _fields(entries[0]))
+    for play in entries if isinstance(entries, list) else []:
         if not isinstance(play, dict):
             continue
         try:
@@ -518,6 +969,14 @@ def remember_play_ids(events, response):
     than risk a wrong one (the next read of WeTrakr's history gives each its
     own, by title and episode)."""
     added = response.get("added") if isinstance(response, dict) else None
+    named = [p for p in (added or {}).get("plays") or [] if isinstance(p, dict) and p.get("play_id")]
+    unnamed = [e for e in events if not e.wetrakr_play_id]
+    if len(named) == 1 and len(unnamed) == 1 and not named[0].get("watched_at"):
+        # WeTrakr's real answer names only play_id (0.220.1): with one watch
+        # sent and one play written, that play is this watch's. The others
+        # get theirs when the next sync reads them back from WeTrakr.
+        WatchEvent.objects.filter(pk=unnamed[0].pk).update(wetrakr_play_id=str(named[0]["play_id"])[:40])
+        return
     by_moment = {}
     for play in (added or {}).get("plays") or []:
         if not isinstance(play, dict) or not play.get("play_id"):
@@ -562,9 +1021,42 @@ def apply_rewatch_response(profile, units, response):
             outcome[event.id] = (PushRecord.Status.SENT, "")
         elif event.id in refused:
             outcome[event.id] = refused[event.id]
+    # The rest: WeTrakr's counts may still settle them (its added.plays names
+    # only play_id). Every one written, or every one already there
+    # ("existing"), and nothing else: settled. Anything in between can't be
+    # told apart per watch: UNCERTAIN, for the history check.
+    rest = [event for event, _ref in units if event.id not in outcome]
+    if rest:
+        named = sum(1 for status, _d in outcome.values() if status == PushRecord.Status.SENT)
+        added_left = _added_count(response) - named
+        existing = _existing_count(response)
+        if added_left == len(rest) and existing == 0:
+            settled = (PushRecord.Status.SENT, "")
+        elif added_left <= 0 and existing >= len(rest):
+            settled = (PushRecord.Status.ALREADY, ALREADY_ANSWER_DETAIL)
         else:
-            outcome[event.id] = (PushRecord.Status.UNCERTAIN, "WeTrakr's answer did not name this play")
+            settled = (PushRecord.Status.UNCERTAIN, "WeTrakr's answer did not name this play")
+        for event in rest:
+            outcome[event.id] = settled
     return _save(profile, [e for e, _r in units], outcome)
+
+
+def _added_count(response):
+    """How many plays WeTrakr says a write added."""
+    added = response.get("added") if isinstance(response, dict) else None
+    if not isinstance(added, dict):
+        return 0
+    if isinstance(added.get("plays"), list):
+        return len(added["plays"])
+    return sum(v for k, v in added.items() if k in ("movies", "episodes") and isinstance(v, int))
+
+
+def _existing_count(response):
+    """How many of a write's items WeTrakr says it had already ("existing")."""
+    existing = response.get("existing") if isinstance(response, dict) else None
+    if not isinstance(existing, dict):
+        return 0
+    return sum(v for k, v in existing.items() if k in ("movies", "episodes") and isinstance(v, int))
 
 
 def _save(profile, events, outcome):
@@ -821,21 +1313,29 @@ def _http_status(exc):
     return getattr(response, "status_code", None)
 
 
-def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(), api=None):
+def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(), api=None, read_page=None,
+        new_since=None):
     """Sends everything pending. post(body) -> the Tracking Update dict; it
     may raise (a daily quota, a network failure) - what was already saved
     stays saved and the rest is simply still pending next time.
     `options`: the extras in use (OPTIONS keys). `api`: an object with
     post_ratings(body), get_lists(), create_list(body) and add_list_items(
     list_id, body), needed for ratings and lists (the Watchlist uses `post`).
+    `read_page(target, after)`: reads WeTrakr's compact history (see
+    check_uncertain); given, rewatches never sent before are first looked up
+    there (see settle_before_send) - the history is read at most once a run,
+    and only when there are rewatches to send. `new_since`: the last send's
+    time; a rewatch watched after it goes without being held.
     Returns {"sent", "already", "not_found", "errors", "skipped", "uncertain",
-    "requests", "labels", "extras"}."""
+    "requests", "labels", "extras", "rewatch_already", "rewatch_held",
+    "rewatch_unclear"}."""
     options = frozenset(options or ())
     plan = build_plan(profile, options)
     totals = {
         "sent": 0, "already": 0, "not_found": 0, "errors": 0, "skipped": 0, "uncertain": 0,
         "requests": 0, "labels": [], "extras": {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0},
         "show_titles": set(),  # shows whose episodes were sent (SPL-66 sends their status again)
+        "rewatch_already": 0, "rewatch_held": 0, "rewatch_unclear": 0,
     }
 
     if plan.unresolved:
@@ -885,7 +1385,13 @@ def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(),
         totals["labels"] += [label(events[0]) for _g, events in groups]
         totals["show_titles"].update(e.title_id for _g, events in groups for e in events)
 
-    # Rewatches: after every first watch, in requests of their own.
+    # Rewatches: after every first watch, in requests of their own. First
+    # looked up in WeTrakr's history (after the first watches, so a first
+    # watch WeTrakr already had takes its own play).
+    if (plan.rewatch_movies or plan.rewatch_shows) and read_page is not None:
+        already, held, unclear = settle_before_send(profile, plan, read_page, new_since=new_since)
+        totals["rewatch_already"], totals["rewatch_held"], totals["rewatch_unclear"] = already, held, unclear
+        totals["already"] += already
     if plan.rewatch_movies or plan.rewatch_shows:
         if not _send_rewatches(profile, plan, send, add, totals):
             return totals

@@ -189,11 +189,14 @@
     </div>
     {% if pstat.uncertain %}
       <div class="s-row">
-        <p class="s-row-text s-row-help text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed. {{ pstat.uncertain|pluralize:"It was,They were" }} not retried automatically, because that could count {{ pstat.uncertain|pluralize:"it,them" }} twice.</p>
-        <form method="post" action="{% url 'push_retry_uncertain' provider %}" class="s-row-control" data-confirm="Retry the rewatches that were not confirmed? Any that WeTrakr did log will be counted twice." data-confirm-label="Retry rewatches" data-confirm-tone="neutral">
-          {% csrf_token %}
-          <button type="submit" class="s-btn">Retry anyway</button>
-        </form>
+        <p class="s-row-text s-row-help text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed{% if pstat.missing %}: {{ pstat.missing }} missing on WeTrakr, waiting for your go-ahead{% endif %}{% if pstat.unclear %}{% if pstat.missing %},{% else %}:{% endif %} {{ pstat.unclear }} unclear{% endif %}. None is sent again by itself.</p>
+        <div class="s-row-control flex gap-2">
+          <a href="{% url 'push_rewatch_review' provider %}" class="s-btn">See them</a>
+          <form method="post" action="{% url 'push_check_uncertain' provider %}">
+            {% csrf_token %}
+            <button type="submit" class="s-btn">Check again</button>
+          </form>
+        </div>
       </div>
     {% endif %}
     {% if pstat.unreviewed and account.push_confirmed_at %}

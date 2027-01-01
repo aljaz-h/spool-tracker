@@ -49,6 +49,7 @@ from .models import (
     Notification,
     NuvioConnection,
     Profile,
+    PushRecord,
     SyncLog,
     Title,
     WatchEvent,
@@ -142,8 +143,10 @@ def _run_sync(profile, provider, fetch_and_upsert, direction="pull"):
         # An optional third element is a note to keep with a successful run
         # (a send's "N rewatches not confirmed").
         note = result[2] if len(result) > 2 else ""
-    except wetrakr.WeTrakrQuotaError as e:
-        # Not a failure - WeTrakr's daily quota was reached mid-sync.
+    except (wetrakr.WeTrakrQuotaError, nuvio.NuvioRateLimited) as e:
+        # Not a failure - WeTrakr's daily quota was reached mid-sync (or
+        # Nuvio asked for a break, 0.220.1: "Nuvio asked for a break, Spool
+        # carries on later").
         # PAUSED instead of FAILED so Settings -> Logs doesn't alarm the
         # user over something that resolves itself automatically, and no
         # notify_sync_failure bell ping - a quiet background daily-sync
@@ -269,8 +272,62 @@ def sync_simkl_history(profile_id):
     return created
 
 
+def _nuvio_go_ahead(connection, kind):
+    """A fingerprint of the go-ahead a send ran under (0.220.1): the Nuvio
+    account and profile, the direction and the confirmation. A send carried
+    on later (after a break, or while the account was busy) is dropped when
+    it no longer matches - switched off, reviewed again, signed in again."""
+    import hashlib
+
+    from . import nuvio_push
+
+    if kind == "history":
+        parts = (nuvio_push.identity(connection), connection.sync_direction, str(connection.push_confirmed_at or ""))
+    else:
+        parts = (nuvio_push.identity(connection), connection.sync_direction, str(connection.send_watchlist),
+                 str(connection.watchlist_confirmed_at or ""))
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+def _gentle_nuvio_job(task, connection, args, tries, run, go_ahead=None):
+    """Runs one Nuvio job (0.220.1, see nuvio_jobs): skipped quietly during
+    a break; tried again a little later while another job for the same Nuvio
+    account runs; after a 429, a break and one carry-on with the same
+    arguments, from where it stopped."""
+    import time
+
+    from . import nuvio_jobs
+
+    later = {"go_ahead": go_ahead} if go_ahead is not None else {}
+    until = nuvio_jobs.break_until(connection)
+    if until:
+        # No request during a break; the job runs once after it (a send
+        # confirmed meanwhile isn't lost), never once per skipped run.
+        wait = nuvio_jobs.hop(int(until - time.time()) + 5)
+        if nuvio_jobs.carry_on_once(connection, task.name, wait, go_ahead):
+            task.apply_async(args=args, kwargs=later, countdown=wait)
+        logger.info("%s: profile %s - Nuvio asked for a break, carrying on later", task.name, connection.profile_id)
+        return 0
+    with nuvio_jobs.job(connection) as free:
+        if not free:
+            if tries < nuvio_jobs.BUSY_RETRIES:
+                task.apply_async(args=args, kwargs={"tries": tries + 1, **later}, countdown=nuvio_jobs.BUSY_RETRY_SECONDS)
+            else:
+                logger.warning("%s: profile %s - another Nuvio job kept running, not run", task.name, connection.profile_id)
+            return 0
+        try:
+            return run()
+        except nuvio.NuvioRateLimited as e:
+            nuvio_jobs.start_break(connection, e.retry_after)
+            wait = nuvio_jobs.hop(e.retry_after + 5)
+            if nuvio_jobs.carry_on_once(connection, task.name, wait, go_ahead):
+                task.apply_async(args=args, kwargs=later, countdown=wait)
+            logger.info("%s: profile %s - Nuvio asked for a break of %ss", task.name, connection.profile_id, e.retry_after)
+            return 0
+
+
 @shared_task
-def sync_nuvio_history(profile_id):
+def sync_nuvio_history(profile_id, tries=0):
     """One Celery invocation per profile, same shape as sync_trakt_history/
     sync_simkl_history above - a task instance never iterates other
     profiles' NuvioConnections, so one profile's sync can't read or write
@@ -295,14 +352,19 @@ def sync_nuvio_history(profile_id):
     if not pulls and not pushes and not watchlist:
         logger.info("sync_nuvio_history: profile %s has Nuvio set to %s - nothing to do", profile_id, connection.sync_direction)
         return 0
-    created = _pull_nuvio(connection, profile_id) if pulls else 0
-    if pushes:
-        # After the read, so what just came from Nuvio is known to be from
-        # Nuvio and is never sent back.
-        _push_nuvio(connection)
-    if watchlist:
-        _push_nuvio_watchlist(connection)
-    return created
+
+    def run():
+        # A break in one part (Nuvio's 429) stops the parts after it too.
+        created = _pull_nuvio(connection, profile_id) if pulls else 0
+        if pushes:
+            # After the read, so what just came from Nuvio is known to be
+            # from Nuvio and is never sent back.
+            _push_nuvio(connection)
+        if watchlist:
+            _push_nuvio_watchlist(connection)
+        return created
+
+    return _gentle_nuvio_job(sync_nuvio_history, connection, [profile_id], tries, run)
 
 
 def _push_nuvio_watchlist(connection):
@@ -1152,6 +1214,11 @@ def _push_wetrakr(account):
     def post(body):
         return request(wetrakr.post_tracking, body)
 
+    def read_page(target, after):
+        # 0.221.0: rewatches are looked up in WeTrakr's history before they
+        # go; each page is budget-checked and counted.
+        return request(wetrakr.compact_rows, target, after)
+
     api = SimpleNamespace(
         post_ratings=lambda body: request(wetrakr.post_ratings, body),
         get_lists=lambda: request(wetrakr.get_lists),
@@ -1161,31 +1228,119 @@ def _push_wetrakr(account):
     options = wetrakr_push.active_options(account)
 
     def send():
-        totals = wetrakr_push.run(account.profile, post, options=options, api=api)
+        totals = wetrakr_push.run(account.profile, post, options=options, api=api, read_page=read_page,
+                                  new_since=account.last_pushed_at)
         account._wetrakr_sent_titles = totals.get("show_titles", set())
         extra = sum(totals["extras"].values())
         note = ""
+        if totals.get("rewatch_already"):
+            n = totals["rewatch_already"]
+            note += f"{n} rewatch{'' if n == 1 else 'es'} already on WeTrakr, not sent again. "
+        if totals.get("rewatch_held"):
+            n = totals["rewatch_held"]
+            note += (f"{n} rewatch{'' if n == 1 else 'es'} not sent: WeTrakr's history could not be read in full; "
+                     "tried again next time. ")
+        if totals.get("rewatch_unclear"):
+            n = totals["rewatch_unclear"]
+            note += (f"{n} rewatch{'' if n == 1 else 'es'} not sent: WeTrakr's history can't tell whether "
+                     f"{'it is' if n == 1 else 'they are'} there; listed as unclear, never sent by "
+                     f"{'itself' if n == 1 else 'themselves'}. ")
         if totals["uncertain"]:
             n = totals["uncertain"]
-            note = (
+            note += (
                 f"{n} rewatch{'' if n == 1 else 'es'} not confirmed - WeTrakr may or may not have logged "
-                "them. They are not retried by themselves; see Settings > Connected apps."
+                "them. Spool checks WeTrakr's history for them shortly; none is sent again before that."
             )
-        return totals["sent"] + extra, totals["labels"], note
+        return totals["sent"] + extra, totals["labels"], note.strip()
 
     try:
         sent = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, send, direction="push")
     except wetrakr.WeTrakrQuotaError:
         logger.info("push_wetrakr: profile %s paused on quota", account.profile_id)
         return 0
+    except Exception:
+        _queue_rewatch_check(account)  # a send cut short may leave some too
+        raise
+    _queue_rewatch_check(account)
     account.last_pushed_at = timezone.now()
     account.save(update_fields=["last_pushed_at"])
     logger.info("push_wetrakr: profile %s, %d watches sent", account.profile_id, sent)
     return sent
 
 
+# How long after a send its unconfirmed rewatches are looked up in WeTrakr's
+# history: a play just written may take a moment to show there.
+REWATCH_CHECK_DELAY = 10 * 60
+
+
+def _queue_rewatch_check(account):
+    """After a send (0.220.1): when this profile has unconfirmed rewatches -
+    from this send or an earlier one - check WeTrakr's history for them a
+    little later, once."""
+    from django.core.cache import cache
+
+    # 0.221.0: only for ones no check has looked at yet - missing and
+    # unclear ones wait for "Check again" or the go-ahead, not a daily read.
+    if not PushRecord.objects.filter(
+        profile=account.profile, provider=wetrakr_push.PROVIDER, status=PushRecord.Status.UNCERTAIN
+    ).exclude(detail__in=wetrakr_push.CHECKED_DETAILS).exists():
+        return
+    try:
+        if not cache.add(f"wetrakr:rewatch-check:{account.pk}", 1, REWATCH_CHECK_DELAY):
+            return  # one is queued already
+    except Exception:
+        pass
+    check_wetrakr_rewatches.apply_async(args=[account.profile_id], countdown=REWATCH_CHECK_DELAY)
+
+
 @shared_task
-def send_nuvio_watchlist(profile_id, seen=None):
+def check_wetrakr_rewatches(profile_id):
+    """Settles the unconfirmed rewatches from WeTrakr's own history (0.220.1,
+    see wetrakr_push.check_uncertain): queued after a send that left any, and
+    by "Check again". Reads compact history pages (5,000 plays a request),
+    each budget-checked and counted like every other WeTrakr request; a daily
+    limit or an answer Spool can't read changes nothing."""
+    try:
+        account = ExternalAccount.objects.select_related("profile").get(
+            profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR
+        )
+    except ExternalAccount.DoesNotExist:
+        return 0
+    if not instance_config.key_is_set("wetrakr"):
+        return 0
+    if not PushRecord.objects.filter(
+        profile=account.profile, provider=wetrakr_push.PROVIDER, status=PushRecord.Status.UNCERTAIN
+    ).exists():
+        return 0
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    cfg = InstanceConfig.load()
+
+    def read_page(target, after):
+        _ensure_wetrakr_budget(account, cfg)
+
+        def call():
+            return wetrakr.compact_rows(
+                account.get_access_token(), client_id, target, after,
+                on_request=lambda: _record_wetrakr_request(account, cfg),
+            )
+
+        return _call_with_refresh(account, wetrakr, client_id, client_secret, call)
+
+    def check():
+        result = wetrakr_push.check_uncertain(account.profile, read_page)
+        return result["confirmed"], [], wetrakr_push.check_note(result)
+
+    try:
+        return _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, check, direction="push")
+    except wetrakr.WeTrakrQuotaError:
+        logger.info("check_wetrakr_rewatches: profile %s paused on quota, nothing changed", profile_id)
+    except wetrakr_push.CheckIncomplete:
+        logger.info("check_wetrakr_rewatches: profile %s - history not read in full, nothing changed", profile_id)
+    return 0
+
+
+@shared_task
+def send_nuvio_watchlist(profile_id, seen=None, tries=0, go_ahead=None):
     """"Send Watchlist" (SPL-58), after the person confirmed its preview:
     adds the Watchlist titles the Nuvio library is missing. Does nothing
     unless the switch is on and confirmed."""
@@ -1201,11 +1356,18 @@ def send_nuvio_watchlist(profile_id, seen=None):
     if seen is not None and seen != nuvio_push.identity(connection):
         logger.info("send_nuvio_watchlist: profile %s changed Nuvio account since the review - not sending", profile_id)
         return 0
-    return _push_nuvio_watchlist(connection)
+    current = _nuvio_go_ahead(connection, "watchlist")
+    if go_ahead is not None and go_ahead != current:
+        logger.info("send_nuvio_watchlist: profile %s changed its go-ahead since this send was put off - dropped", profile_id)
+        return 0
+    return _gentle_nuvio_job(
+        send_nuvio_watchlist, connection, [profile_id, seen], tries, lambda: _push_nuvio_watchlist(connection),
+        go_ahead=current,
+    )
 
 
 @shared_task
-def send_nuvio_history(profile_id, seen=None):
+def send_nuvio_history(profile_id, seen=None, tries=0, go_ahead=None):
     """"Send my history to Nuvio" (SPL-56), after the person confirmed the
     preview: sends the movies and episodes Nuvio is missing. Dispatched by
     that confirmation (and "Send now"); the scheduled sends of "Send from
@@ -1220,7 +1382,13 @@ def send_nuvio_history(profile_id, seen=None):
         # Signed in to another Nuvio account or profile since the go-ahead.
         logger.info("send_nuvio_history: profile %s changed Nuvio account since the review - not sending", profile_id)
         return 0
-    return _push_nuvio(connection)
+    current = _nuvio_go_ahead(connection, "history")
+    if go_ahead is not None and go_ahead != current:
+        logger.info("send_nuvio_history: profile %s changed its go-ahead since this send was put off - dropped", profile_id)
+        return 0
+    return _gentle_nuvio_job(
+        send_nuvio_history, connection, [profile_id, seen], tries, lambda: _push_nuvio(connection), go_ahead=current
+    )
 
 
 @shared_task
@@ -1417,14 +1585,41 @@ def _scan_nuvio_session(session):
     (account.import_lists) hasn't been wired into review yet either; it
     starts showing up via the normal daily sync the day after a first
     reviewed history import, not gated behind this scan at all."""
-    connection = NuvioConnection.objects.select_related("profile").get(profile=session.profile)
-    auth = nuvio.refresh_access_token(connection.get_refresh_token())
-    connection.set_refresh_token(auth["refresh_token"])
-    connection.save(update_fields=["encrypted_refresh_token"])
+    import time
 
-    items = nuvio.fetch_watched_items(auth["access_token"], connection.nuvio_profile_id)
+    from . import nuvio_jobs
+
+    connection = NuvioConnection.objects.select_related("profile").get(profile=session.profile)
+    # 0.220.1: one Nuvio job per account, and no request during a break.
+    until = nuvio_jobs.break_until(connection)
+    if until:
+        raise _ScanLater(until - time.time(), nuvio.BREAK_MESSAGE)
+    with nuvio_jobs.job(connection) as free:
+        if not free:
+            raise _ScanLater(nuvio_jobs.BUSY_RETRY_SECONDS, "Waiting for another Nuvio job to finish.")
+        try:
+            auth = nuvio.refresh_access_token(connection.get_refresh_token())
+            connection.set_refresh_token(auth["refresh_token"])
+            connection.save(update_fields=["encrypted_refresh_token"])
+            items = nuvio.fetch_watched_items(auth["access_token"], connection.nuvio_profile_id)
+        except nuvio.NuvioRateLimited as e:
+            nuvio_jobs.start_break(connection, e.retry_after)
+            raise _ScanLater(e.retry_after, nuvio.BREAK_MESSAGE) from e
     normalized = [nuvio.normalize_history_item(item, i) for i, item in enumerate(items, start=1)]
     import_pipeline.scan_normalized_items(session, normalized)
+
+
+class _ScanLater(Exception):
+    """A scan that can't run now (Nuvio's break, or the account is busy):
+    the session stays scanning and the scan runs again `seconds` later."""
+
+    def __init__(self, seconds, reason):
+        super().__init__(reason)
+        self.seconds = seconds
+
+
+# How many times a scan is put off before it is given up on.
+_SCAN_LATER_TRIES = 48
 
 
 def _scan_wetrakr_session(session):
@@ -1699,7 +1894,7 @@ SCAN_HANDLERS = {
 
 
 @shared_task
-def scan_import_session(session_id):
+def scan_import_session(session_id, tries=0):
     """Import Review's scan step - see import_pipeline.py's own
     docstring for why this never writes to canonical Spool state, and
     for why file sources (scan_file_import) and provider sources (this
@@ -1720,6 +1915,22 @@ def scan_import_session(session_id):
             SCAN_HANDLERS[session.source](session)
         else:
             raise NotImplementedError(f"Import scan not yet implemented for source={session.source!r}")
+    except _ScanLater as later:
+        if tries >= _SCAN_LATER_TRIES:
+            session.status = ImportSession.Status.FAILED
+            session.error_message = str(later)[:500]
+            session.save(update_fields=["status", "error_message"])
+            return
+        from . import nuvio_jobs
+
+        # Still scanning: it carries on by itself.
+        session.error_message = str(later)[:500]
+        session.save(update_fields=["error_message"])
+        scan_import_session.apply_async(
+            args=[session_id], kwargs={"tries": tries + 1}, countdown=nuvio_jobs.hop(later.seconds + 5)
+        )
+        logger.info("scan_import_session: session %s put off (%s)", session_id, later)
+        return
     except Exception as e:
         logger.exception("scan_import_session: session %s failed", session_id)
         session.status = ImportSession.Status.FAILED

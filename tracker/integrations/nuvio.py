@@ -76,6 +76,60 @@ _TIMEOUT = 15
 DEFAULT_URL = "https://api.nuvio.tv"
 PUBLISHABLE_KEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN"
 _PAGE_SIZE = 500
+# When Nuvio answers 429 ("too many requests"), Spool stops and waits at
+# least this long, or longer if Retry-After says so (0.220.1). Nuvio
+# publishes no limits, so Spool stays well clear of them.
+MIN_BREAK_SECONDS = 15 * 60
+BREAK_MESSAGE = "Nuvio asked for a break, Spool carries on later."
+
+
+class NuvioRateLimited(requests.HTTPError):
+    """Nuvio answered 429. Nothing is retried in a loop: the caller stops,
+    and the job carries on after retry_after seconds from where it was (the
+    send ledgers know what already went)."""
+
+    def __init__(self, retry_after, response=None):
+        super().__init__(BREAK_MESSAGE, response=response)
+        self.retry_after = retry_after
+
+
+class NuvioEmptyAnswer(ValueError):
+    """A read that came back 2xx with nothing in it: there is no data to go
+    on, so it is an error (a write with an empty answer is a success)."""
+
+
+def _retry_after(resp):
+    """Seconds to wait after a 429: Retry-After (seconds or an HTTP date),
+    never less than MIN_BREAK_SECONDS."""
+    from email.utils import parsedate_to_datetime
+
+    raw = (getattr(resp, "headers", None) or {}).get("Retry-After") or ""
+    seconds = 0
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        try:
+            when = parsedate_to_datetime(raw)
+            seconds = when.timestamp() - time.time()
+        except (TypeError, ValueError, IndexError, OverflowError):
+            seconds = 0
+    return int(max(seconds, MIN_BREAK_SECONDS))
+
+
+def _check(resp):
+    if resp.status_code == 429:
+        raise NuvioRateLimited(_retry_after(resp), response=resp)
+    resp.raise_for_status()
+
+
+def pause():
+    """A short pause between pages and batches (settings.NUVIO_PAUSE_SECONDS),
+    so Spool never sends Nuvio a burst of requests."""
+    from django.conf import settings
+
+    seconds = getattr(settings, "NUVIO_PAUSE_SECONDS", 1.0)
+    if seconds:
+        time.sleep(seconds)
 
 
 # SPL-62: how far apart the add-on's and Nuvio's times for one watch may be.
@@ -133,7 +187,7 @@ def sign_in(email, password):
         headers=_public_headers(),
         json={"email": email, "password": password},
     )
-    resp.raise_for_status()
+    _check(resp)
     return resp.json()
 
 
@@ -144,7 +198,7 @@ def refresh_access_token(refresh_token):
         headers=_public_headers(),
         json={"refresh_token": refresh_token},
     )
-    resp.raise_for_status()
+    _check(resp)
     return resp.json()
 
 
@@ -169,8 +223,17 @@ def _rpc(function_name, access_token, params=None):
         headers=_auth_headers(access_token),
         json=params or {},
     )
-    resp.raise_for_status()
-    data = resp.json()
+    _check(resp)
+    if function_name in WRITE_FUNCTIONS:
+        # Nuvio's write functions answer 2xx with an empty body (0.220.1):
+        # the status is the answer. Whatever body there is isn't needed.
+        return []
+    if not (resp.content or b"").strip():
+        raise NuvioEmptyAnswer(f"Nuvio gave an empty answer to {function_name}")
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise NuvioEmptyAnswer(f"Nuvio's answer to {function_name} could not be read") from exc
     if function_name.startswith("sync_get_"):
         return data  # a single value (the feed's position)
     return data if isinstance(data, list) else []
@@ -189,7 +252,7 @@ def authenticate(email, password):
     return session, profiles
 
 
-def fetch_watched_items(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200):
+def fetch_watched_items(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200, gentle=True):
     """Pages sync_pull_watched_items until a short/empty page. max_pages
     is a hard safety bound (200 * 500 = 100k items) so an unexpected
     pagination signal can't turn this into a truly unbounded loop inside
@@ -198,6 +261,8 @@ def fetch_watched_items(access_token, profile_id, page_size=_PAGE_SIZE, max_page
     items = []
     page = 1
     while page <= max_pages:
+        if page > 1 and gentle:
+            pause()
         batch = _rpc(
             "sync_pull_watched_items", access_token,
             {"p_profile_id": profile_id, "p_page": page, "p_page_size": page_size},
@@ -263,7 +328,9 @@ def fetch_changes(access_token, profile_id, kind, since, max_pages=200):
     Raises DeltaUnusable when the feed looks wrong (events out of order or
     not after `since`, or more pages than any real gap)."""
     rows, cursor = [], since
-    for _page in range(max_pages):
+    for page in range(max_pages):
+        if page:
+            pause()  # gentle with Nuvio between pages (0.220.1)
         batch = _rpc(
             DELTA_FUNCTIONS[kind][1], access_token,
             {"p_profile_id": profile_id, "p_since_event_id": cursor, "p_limit": DELTA_LIMIT},
@@ -284,11 +351,13 @@ def fetch_changes(access_token, profile_id, kind, since, max_pages=200):
     raise DeltaUnusable(f"{kind} changes: more than {max_pages} pages")
 
 
-def fetch_library(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200):
+def fetch_library(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200, gentle=True):
     """The Nuvio profile's library (sync_pull_library, p_limit/p_offset),
     paged until a short page; max_pages bounds it like fetch_watched_items."""
     items = []
     for page in range(max_pages):
+        if page and gentle:
+            pause()
         batch = _rpc(
             "sync_pull_library", access_token,
             {"p_profile_id": profile_id, "p_limit": page_size, "p_offset": page * page_size},

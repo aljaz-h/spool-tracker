@@ -126,6 +126,27 @@ class ExactMatchTests(RemovedBase):
         [(_q, event)] = wetrakr_removed.pending(self.profile)
         self.assertEqual(event.pk, mine.pk)
 
+    def test_watches_sent_together_get_their_play_ids_from_the_next_sync(self):
+        # WeTrakr's real answer names only play_id (0.220.1), so with two
+        # watches sent in one request neither can be told apart by the
+        # answer: the next sync reads them back and gives each its own.
+        from .models import MediaType, Title
+
+        heat = Title.objects.create(media_type=MediaType.MOVIE, name="Heat", year=1995, external_ids={"tmdb": "949", "tmdb_kind": "movie"})
+        self.send_on(direction="both")
+        self.ask_on()
+        day = timezone.now() - timezone.timedelta(days=1)
+        a = WatchEvent.objects.create(profile=self.profile, title=self.arrival, watched_at=day.replace(microsecond=0))
+        b = WatchEvent.objects.create(profile=self.profile, title=heat, watched_at=(day - timezone.timedelta(hours=3)).replace(microsecond=0))
+        self.sync()
+        a.refresh_from_db(), b.refresh_from_db()
+        self.assertEqual((a.wetrakr_play_id, b.wetrakr_play_id), ("", ""))  # never a guess
+        self.later(60)
+        self.sync()
+        a.refresh_from_db(), b.refresh_from_db()
+        self.assertTrue(a.wetrakr_play_id and b.wetrakr_play_id)
+        self.assertNotEqual(a.wetrakr_play_id, b.wetrakr_play_id)
+
     def test_turning_it_off_hides_the_questions(self):
         play_id = self.import_arrival()
         self.ask_on()
