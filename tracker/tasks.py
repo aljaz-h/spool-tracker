@@ -480,7 +480,7 @@ def _push_wetrakr(account):
 
 
 @shared_task
-def send_nuvio_watchlist(profile_id):
+def send_nuvio_watchlist(profile_id, seen=None):
     """"Send Watchlist" (SPL-58), after the person confirmed its preview:
     adds the Watchlist titles the Nuvio library is missing. Does nothing
     unless the switch is on and confirmed."""
@@ -491,11 +491,16 @@ def send_nuvio_watchlist(profile_id):
     if not connection.send_watchlist or connection.watchlist_confirmed_at is None:
         logger.info("send_nuvio_watchlist: profile %s has not confirmed sending the Watchlist", profile_id)
         return 0
+    from . import nuvio_push
+
+    if seen is not None and seen != nuvio_push.identity(connection):
+        logger.info("send_nuvio_watchlist: profile %s changed Nuvio account since the review - not sending", profile_id)
+        return 0
     return _push_nuvio_watchlist(connection)
 
 
 @shared_task
-def send_nuvio_history(profile_id):
+def send_nuvio_history(profile_id, seen=None):
     """"Send my history to Nuvio" (SPL-56), after the person confirmed the
     preview: sends the movies and episodes Nuvio is missing. Dispatched by
     that confirmation (and "Send now"); the scheduled sends of "Send from
@@ -503,6 +508,12 @@ def send_nuvio_history(profile_id):
     try:
         connection = NuvioConnection.objects.select_related("profile").get(profile_id=profile_id)
     except NuvioConnection.DoesNotExist:
+        return 0
+    from . import nuvio_push
+
+    if seen is not None and seen != nuvio_push.identity(connection):
+        # Signed in to another Nuvio account or profile since the go-ahead.
+        logger.info("send_nuvio_history: profile %s changed Nuvio account since the review - not sending", profile_id)
         return 0
     return _push_nuvio(connection)
 

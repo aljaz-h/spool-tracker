@@ -32,6 +32,12 @@ class NuvioBase(TestCase):
         self._ep = 0
         self.client.force_login(self.user)
 
+    def seen(self):
+        from . import nuvio_push
+
+        self.connection.refresh_from_db()
+        return nuvio_push.identity(self.connection)
+
     def episode(self, season=1, number=None):
         self._ep += 1
         return Episode.objects.create(title=self.show, season=season, episode=number or self._ep, runtime_minutes=40)
@@ -168,9 +174,9 @@ class SendHistoryTests(NuvioBase):
     def test_the_post_starts_the_send(self):
         self.watch(self.movie)
         with mock.patch("tracker.views._dispatch_sync_task_safely") as dispatch:
-            resp = self.client.post(reverse("nuvio_send_preview"))
+            resp = self.client.post(reverse("nuvio_send_preview"), {"seen": self.seen()})
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(dispatch.call_args.args[1], [self.profile.id])
+        self.assertEqual(dispatch.call_args.args[1], [self.profile.id, self.seen()])
 
     def test_spool_refuses_to_call_any_other_nuvio_write(self):
         from .integrations import nuvio
@@ -228,7 +234,7 @@ class KeepNuvioUpToDateTests(NuvioBase):
         self.assertTrue(resp.context["needs_confirm"])
         self.assertContains(resp, "Start sending to Nuvio")  # nothing missing yet, still confirmable
         with mock.patch("tracker.views._dispatch_sync_task_safely"):
-            self.client.post(reverse("nuvio_send_preview"))
+            self.client.post(reverse("nuvio_send_preview"), {"seen": resp.context["seen"]})
         self.connection.refresh_from_db()
         self.assertIsNotNone(self.connection.push_confirmed_at)
         # A new watch in Spool reaches Nuvio on the next scheduled run, once,
@@ -346,7 +352,8 @@ class SendWatchlistTests(NuvioBase):
         # The view dispatches on a thread; here the task runs in line.
         run_now = lambda task, args, **kw: task(*args)  # noqa: E731
         with self.fake.patched(), mock.patch("tracker.views._dispatch_sync_task_safely", side_effect=run_now):
-            return self.client.post(reverse("nuvio_watchlist_preview"))
+            # 0.221.0: the form carries which sign-in the preview was for.
+            return self.client.post(reverse("nuvio_watchlist_preview"), {"seen": self.seen()})
 
     def sync(self):
         from . import tasks

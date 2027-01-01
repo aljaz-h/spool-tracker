@@ -40,15 +40,49 @@ def client_id(connection):
     return f"spool-{digest[:32]}"
 
 
-def open_session(connection):
+class NuvioConnectionChanged(Exception):
+    """The Nuvio sign-in, profile or go-ahead changed while a run was on its
+    way: nothing is read or sent with the old go-ahead."""
+
+    def __init__(self):
+        super().__init__(
+            "The Nuvio sign-in or its send settings changed during this run, so nothing was sent. "
+            "Review the send again if it asks you to; otherwise the next run carries on."
+        )
+
+
+def identity(connection):
+    """Which Nuvio account and profile a connection points at, as a short
+    fingerprint: a preview carries it, and its confirmation (and the send it
+    starts) only goes ahead for the same one."""
+    import hashlib
+
+    raw = f"{(connection.email or '').strip().lower()}|{connection.nuvio_profile_id}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def open_session(connection, sending=None):
     """A fresh access token. Nuvio replaces the refresh token on every use,
     so the new one is saved at once - under a row lock, so a send and a sync
     running together can't both spend the same token and strand the
-    connection."""
+    connection.
+
+    Under that same lock it checks that the connection still points at the
+    Nuvio account and profile the caller loaded (a new sign-in meanwhile
+    would otherwise lend its token to the old run), and for a send
+    (sending="history" or "watchlist") that its go-ahead is unchanged.
+    Raises NuvioConnectionChanged otherwise, before anything is sent."""
     from .models import NuvioConnection
 
     with transaction.atomic():
         locked = NuvioConnection.objects.select_for_update().get(pk=connection.pk)
+        changed = identity(locked) != identity(connection)
+        if sending == "history":
+            changed = changed or locked.push_confirmed_at != connection.push_confirmed_at
+        elif sending == "watchlist":
+            changed = changed or not locked.send_watchlist or locked.watchlist_confirmed_at != connection.watchlist_confirmed_at
+        if changed:
+            raise NuvioConnectionChanged()
         session = nuvio.refresh_access_token(locked.get_refresh_token())
         locked.set_refresh_token(session["refresh_token"])
         locked.save(update_fields=["encrypted_refresh_token"])
@@ -215,7 +249,7 @@ def send(connection):
     missing. Returns (sent count, labels)."""
     from .models import PushRecord
 
-    token = open_session(connection)
+    token = open_session(connection, sending="history")
     remote = nuvio.fetch_watched_items(token, connection.nuvio_profile_id)
     plan = build_plan(connection.profile, remote)
     origin = client_id(connection)
