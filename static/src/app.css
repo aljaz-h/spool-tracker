@@ -2918,6 +2918,51 @@
       margin-left: 0;
     }
   }
+  /* WeTrakr's sign-in under its row (and under Connect again on a signed-out
+     card): no box and no line, lined up with the service name (logo + the
+     row's gap). Empty, it takes no room. */
+  .wt-connect {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0 0 0.875rem 3.25rem;
+  }
+  .set-app .wt-connect {
+    margin-left: 3.125rem;
+  }
+  .wt-connect:not(:has(p, input, a, button)) {
+    display: none;
+  }
+  .wt-connect-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+  }
+  .wt-connect-row:has(> form:first-child) {
+    align-items: center;
+  }
+  .wt-other-way {
+    display: inline;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 0.8125rem;
+    color: var(--color-ink-dim);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    text-decoration-color: color-mix(in oklab, var(--color-ink-dim) 45%, transparent);
+    cursor: pointer;
+  }
+  .wt-other-way:hover {
+    color: var(--color-ink);
+  }
+  .wt-other-way:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+  }
   .set-avail + .set-avail > .set-item {
     border-top: 1px solid var(--color-line);
   }

@@ -1,0 +1,60 @@
+{% extends "tracker/base.html" %}
+{% block title %}Send Watchlist to Nuvio | Spool{% endblock %}
+{% block content %}
+  {# context: preview (nuvio_watchlist.Plan.preview()), connection, back, needs_confirm. SPL-58: what "Send Watchlist" would add to the Nuvio library, before anything is sent. Same look as nuvio_send.html. #}
+  <div class="max-w-xl mx-auto py-6">
+    <div class="sch-eyebrow">Nuvio{% if connection.nuvio_profile_name %}, {{ connection.nuvio_profile_name }}{% endif %}</div>
+    <h1 class="text-2xl font-semibold mt-1">Send Watchlist to Nuvio</h1>
+    <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">
+      {% if needs_confirm %}Nothing is sent until you confirm. Spool compared your Watchlist with your Nuvio library; this is what the library is missing. After you confirm, titles you add to your Watchlist are added on your sync schedule.{% else %}Titles you add to your Watchlist are added to the Nuvio library on your sync schedule. This is what the library is missing right now.{% endif %}
+    </p>
+
+    <div class="surface p-5 mt-5" data-nuvio-watchlist-preview>
+      {% if preview.to_send %}
+        <p class="text-[15px] font-semibold">{{ preview.to_send }} title{{ preview.to_send|pluralize }} {{ preview.to_send|pluralize:"is,are" }} missing in the Nuvio library</p>
+      {% endif %}
+      <div class="grid grid-cols-2 gap-3 text-center mt-3">
+        <div><div class="sch-big">{{ preview.movies }}</div><div class="text-[12px] text-ink-dim mt-1">movie{{ preview.movies|pluralize }}</div></div>
+        <div><div class="sch-big">{{ preview.shows }}</div><div class="text-[12px] text-ink-dim mt-1">show{{ preview.shows|pluralize }}</div></div>
+      </div>
+      {% if preview.samples %}
+        <div class="sch-eyebrow mt-5 mb-1.5">For example</div>
+        <ul class="text-[13px] text-ink-dim flex flex-col gap-0.5">
+          {% for name in preview.samples %}<li class="truncate">{{ name }}</li>{% endfor %}
+        </ul>
+      {% else %}
+        <p class="text-[13px] text-ink-dim mt-4">The Nuvio library already has everything on your Watchlist.</p>
+      {% endif %}
+    </div>
+
+    <div class="surface p-5 mt-4 text-[13px] text-ink-dim leading-relaxed flex flex-col gap-1.5">
+      <div class="font-semibold text-base-content text-[13.5px]">What stays safe</div>
+      <div>&bull; Missing titles are added as Plan to Watch.</div>
+      <div>&bull; Titles already in your Nuvio library, and their status, are left as they are.</div>
+      <div>&bull; Nothing in Nuvio is removed. A title you remove there isn't added again.</div>
+      <div>&bull; Only your Watchlist is sent; your other lists stay in Spool.</div>
+      {% if preview.already %}<div>&bull; The library already has {{ preview.already }} of your Watchlist titles.</div>{% endif %}
+      {% if preview.sent_before %}<div>&bull; {{ preview.sent_before }} {{ preview.sent_before|pluralize:"was,were" }} sent or found in the library before.</div>{% endif %}
+    </div>
+
+    {% if preview.unmatched %}
+      <div class="surface p-5 mt-4 text-[13px] leading-relaxed">
+        <div class="font-semibold text-[13.5px]">Titles Nuvio can't identify</div>
+        <p class="text-ink-dim mt-1">These have no IMDb or TMDB id, so they are not sent. Open one and match it again to send it next time.</p>
+        <ul class="mt-2 flex flex-col gap-0.5">
+          {% for title_id, name in preview.unmatched %}<li class="truncate"><a class="link link-hover" href="{% url 'title_detail' title_id %}">{{ name }}</a></li>{% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    {% if preview.to_send or needs_confirm %}
+      <form method="post" action="{% url 'nuvio_watchlist_preview' %}" class="flex items-center gap-3 mt-5">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary btn-sm">{% if preview.to_send %}Add {{ preview.to_send }} to Nuvio{% else %}Start sending my Watchlist{% endif %}</button>
+        <a href="{{ back }}" class="text-[13px] text-ink-dim hover:text-base-content">Not now</a>
+      </form>
+    {% else %}
+      <div class="mt-5"><a href="{{ back }}" class="btn btn-sm btn-soft">Back to Connected apps</a></div>
+    {% endif %}
+  </div>
+{% endblock %}

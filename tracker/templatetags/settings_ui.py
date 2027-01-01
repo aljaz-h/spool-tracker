@@ -10,6 +10,29 @@ from django.utils.html import format_html
 register = template.Library()
 
 
+@register.filter
+def only_sends(connection):
+    """True when a connection only sends ("Send from Spool"): its schedule
+    and footer talk about sending, not syncing."""
+    from tracker import sync_direction
+
+    return sync_direction.allows_push(connection) and not sync_direction.allows_pull(connection)
+
+
+@register.filter
+def ago(when):
+    """"2 hours, 5 minutes ago", or "just now" under a minute (never "0
+    minutes ago")."""
+    from django.utils import timezone
+    from django.utils.timesince import timesince
+
+    if not when:
+        return ""
+    if (timezone.now() - when).total_seconds() < 60:
+        return "just now"
+    return f"{timesince(when)} ago".replace("\xa0", " ")
+
+
 @register.simple_block_tag
 def settings_card(content, extra_class=""):
     """The panel: dark background, 1px border, 16px radius."""

@@ -1,5 +1,5 @@
 {% load icons tracker_extras settings_ui %}
-{# context: provider (str), account (a connected ExternalAccount/NuvioConnection), primary_sync (bool). The rows and footer of a connected app's tile (mockup 35): Direction, Check for new activity, Import my lists (Trakt), what is waiting to be sent, then Synced X ago, the "..." menu (Review full import, Disconnect) and Sync now. The head (logo, name, Connected) belongs to the caller. #}
+{# context: provider (str), account (a connected ExternalAccount/NuvioConnection), primary_sync (bool). The rows and footer of a connected app's tile (mockup 35): Direction, Check for new activity (Send new watches when it only sends), Import my lists (Trakt), what is waiting to be sent, then Synced X ago, the "..." menu (Review full import, Disconnect) and Sync now. The head (logo, name, Connected) belongs to the caller. #}
 {% direction_choices provider as direction_options %}
 {% direction_help provider account as direction_text %}
 <div class="set-rows">
@@ -24,13 +24,11 @@
       {% csrf_token %}
       {% if provider == "nuvio" %}<input type="hidden" name="sync_every_minutes" :value="choice.startsWith('m') ? choice.slice(1) : 0">{% endif %}
       <input type="hidden" name="sync_interval_days" :value="choice.startsWith('d') ? choice.slice(1) : 1">
-      {% settings_row title="Check for new activity" %}
-        <span class="s-saved" x-show="saved" x-cloak role="status">Saved</span>
-        <input type="text" data-picker="time" name="sync_time" value="{{ account.sync_hour|stringformat:'02d' }}:{{ account.sync_minute|stringformat:'02d' }}" class="s-input set-time" aria-label="Time of day to sync" x-show="choice.startsWith('d')" x-cloak>
-        <select data-dd class="s-select" x-model="choice" aria-label="How often to sync {{ provider|title }}">
-          {% for value, label in sched.1 %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-        </select>
-      {% endsettings_row %}
+      {% if account|only_sends %}
+        {% settings_row title="Send new watches" %}{% include "tracker/partials/sync_schedule_controls.html" %}{% endsettings_row %}
+      {% else %}
+        {% settings_row title="Check for new activity" %}{% include "tracker/partials/sync_schedule_controls.html" %}{% endsettings_row %}
+      {% endif %}
       {% if provider == "trakt" %}
         {% settings_row title="Import my lists" help="Your watchlist and own lists too." %}
           <label class="flex flex-none min-h-11 min-w-11 items-center justify-end cursor-pointer">
@@ -41,13 +39,64 @@
     </form>
   {% endif %}
 
-  {% if provider|can_push and account|pushes %}
+  {% if provider == "nuvio" and account|pushes %}
+    {# SPL-57: "Send from Spool"/"Both ways". Reviewed once on the send page; after that new watches go on the schedule above. #}
+    <div class="s-row">
+      {% if account.push_confirmed_at %}
+        <div class="s-row-text">
+          <div class="s-row-title">Sending to Nuvio</div>
+          <p class="s-row-help">New watches are added to Nuvio on the schedule above. Last sent {% if account.last_pushed_at %}{{ account.last_pushed_at|ago }}{% else %}not yet{% endif %}</p>
+        </div>
+        <div class="s-row-control flex-wrap">
+          <a href="{% url 'nuvio_send_preview' %}" class="s-btn">What is pending</a>
+          <form method="post" action="{% url 'nuvio_send_preview' %}">
+            {% csrf_token %}
+            <button type="submit" class="s-btn">Send now</button>
+          </form>
+        </div>
+      {% else %}
+        <div class="s-row-text">
+          <div class="s-row-title">Sending to Nuvio</div>
+          <p class="s-row-help text-warning">Nothing is sent until you have reviewed it.</p>
+        </div>
+        <div class="s-row-control"><a href="{% url 'nuvio_send_preview' %}" class="s-btn">Review what will be sent</a></div>
+      {% endif %}
+    </div>
+  {% elif provider == "nuvio" %}
+    {# SPL-56: a one-time fill-in of what Nuvio is missing; the next page previews it, nothing is sent from here. #}
+    <div class="s-row">
+      <div class="s-row-text">
+        <div class="s-row-title">Send my history to Nuvio</div>
+        <p class="s-row-help">Adds the movies and episodes Nuvio is missing. You see what first; nothing in Nuvio is changed or deleted.</p>
+      </div>
+      <div class="s-row-control"><a href="{% url 'nuvio_send_preview' %}" class="s-btn">Review and send</a></div>
+    </div>
+  {% endif %}
+
+  {% if provider == "nuvio" and account.sync_direction != "off" %}
+    {# SPL-58: Watchlist titles to the Nuvio library as Plan to Watch. Switching on opens the preview; nothing is sent until it is confirmed. #}
+    <form method="post" action="{% url 'nuvio_watchlist_toggle' %}" x-data @change="$el.requestSubmit()">
+      {% csrf_token %}
+      {% settings_row title="Send Watchlist" help="Adds your Watchlist to the Nuvio library as Plan to Watch. Titles already there are left as they are; nothing is removed." %}
+        {% if account.send_watchlist %}
+          {% if account.watchlist_confirmed_at %}<a href="{% url 'nuvio_watchlist_preview' %}" class="s-btn">What is pending</a>{% else %}<a href="{% url 'nuvio_watchlist_preview' %}" class="s-btn">Review</a>{% endif %}
+        {% endif %}
+        <label class="flex flex-none min-h-11 min-w-11 items-center justify-end cursor-pointer">
+          <input type="checkbox" role="switch" name="send_watchlist" class="toggle toggle-primary" aria-label="Send my Watchlist to Nuvio" {% if account.send_watchlist %}checked{% endif %}>
+        </label>
+      {% endsettings_row %}
+      {% if account.send_watchlist and not account.watchlist_confirmed_at %}<p class="s-row-help text-warning px-1">Nothing is sent until you have reviewed it.</p>{% endif %}
+      <noscript><button type="submit" class="s-btn">Save</button></noscript>
+    </form>
+  {% endif %}
+
+  {% if provider|can_push and account|pushes and provider != "nuvio" %}
     {% push_status account as pstat %}
     <div class="s-row">
       {% if account.push_confirmed_at %}
         <div class="s-row-text">
           <div class="s-row-title">Sending to {{ provider|title }}</div>
-          <p class="s-row-help">Last sent {% if account.last_pushed_at %}{{ account.last_pushed_at|timesince }} ago{% else %}not yet{% endif %}</p>
+          <p class="s-row-help">Last sent {% if account.last_pushed_at %}{{ account.last_pushed_at|ago }}{% else %}not yet{% endif %}</p>
         </div>
         <div class="s-row-control flex-wrap">
           <a href="{% url 'push_preview' provider %}" class="s-btn">What is pending</a>
@@ -90,7 +139,7 @@
 
 {% sync_is_stale account as stale %}
 <div class="set-app-foot{% if stale %} is-stale{% endif %}">
-  <span class="set-app-synced">{% icon "clock" "w-4 h-4 flex-none" %}{% if account.last_synced_at %}Synced {{ account.last_synced_at|timesince }} ago{% else %}Never synced{% endif %}</span>
+  <span class="set-app-synced">{% icon "clock" "w-4 h-4 flex-none" %}{% if account|only_sends %}{% if account.last_pushed_at %}Last sent {{ account.last_pushed_at|ago }}{% else %}Nothing sent yet{% endif %}{% elif account.last_synced_at %}Synced {{ account.last_synced_at|ago }}{% elif account.last_pushed_at %}Last sent {{ account.last_pushed_at|ago }}{% else %}Never synced{% endif %}</span>
   <div class="flex items-center gap-1.5">
     <div class="relative" x-data="{ more: false }" @click.outside="more = false" @keydown.escape="more = false; $refs.moreBtn.focus()">
       <button type="button" x-ref="moreBtn" class="s-btn s-btn-icon" aria-label="More {{ provider|title }} actions" aria-haspopup="true" :aria-expanded="more.toString()" @click="more = !more">{% icon "ellipsis" "w-5 h-5" %}</button>

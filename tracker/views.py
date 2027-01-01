@@ -7598,7 +7598,8 @@ def _connected_app_rows(external_accounts, nuvio_connection, configured):
          "description": "Sync watch history and continue-watching progress",
          "account": nuvio_connection,
          "account_label": (
-             f"{nuvio_connection.email}" + (f", profile {nuvio_connection.nuvio_profile_name}" if nuvio_connection.nuvio_profile_name else "")
+             f"{nuvio_connection.email}, "
+             + (nuvio_connection.nuvio_profile_name or f"Profile {nuvio_connection.nuvio_profile_id}")
          ) if nuvio_connection else ""},
         {"key": "trakt", "name": "Trakt", "kind": "oauth", "icon": "trakt", "icon_class": "text-trakt",
          "description": "Sync watched history, ratings and lists", "connect_url": reverse("trakt_connect")},
@@ -7775,14 +7776,9 @@ def _settings_page_context(request, profile):
         "simkl_configured": bool(instance_config.get_simkl_credentials()[0]),
         "wetrakr_configured": bool(instance_config.get_wetrakr_credentials()[0]),
         "wetrakr_redirect_uri": instance_config.get_wetrakr_redirect_uri(),
-        # The paste-a-code box only while a started connection still matches
-        # the configured out-of-band Redirect URI (changing or clearing it
-        # drops the box instead of leaving it stuck on screen).
-        "wetrakr_awaiting_code": bool(request.session.get("wetrakr_awaiting_code"))
-        and request.session.get("wetrakr_awaiting_code") == instance_config.get_wetrakr_redirect_uri(),
-        # SPL-63: the backup way's code box appears as soon as its link is
-        # pressed, when the server's Redirect URI is out-of-band.
-        "wetrakr_out_of_band": _is_out_of_band(instance_config.get_wetrakr_redirect_uri() or "https://"),
+        # SPL-63: the device code, or "the other way" (WeTrakr's approval
+        # link and, with an out-of-band Redirect URI, the code box) - one
+        # panel, never both.
         "wetrakr_device": _wetrakr_device_context(request),
         "timezones": PROFILE_TIMEZONES,
         "timezone_groups": PROFILE_TIMEZONE_GROUPS,
@@ -10125,21 +10121,7 @@ def oauth_connect(request, provider):
     request.session[f"{provider}_oauth_state"] = state
     redirect_uri = request.build_absolute_uri(reverse(f"{provider}_callback"))
     if provider == "wetrakr":
-        redirect_uri = _wetrakr_redirect_uri(request)
-        # An out-of-band Redirect URI (urn:...) never comes back to Spool:
-        # WeTrakr shows a code, which the user pastes into Connected apps.
-        if _is_out_of_band(redirect_uri):
-            request.session["wetrakr_awaiting_code"] = redirect_uri
-        else:
-            request.session.pop("wetrakr_awaiting_code", None)
-        # WeTrakr requires PKCE on top of the plain authorization-code
-        # flow Trakt/Simkl use - the verifier only ever needs to survive
-        # this one connect->callback round trip, so it's stashed in the
-        # session the same way `state` already is, never persisted
-        # anywhere past oauth_callback reading it back below.
-        code_verifier, code_challenge = wetrakr.generate_pkce_pair()
-        request.session["wetrakr_oauth_verifier"] = code_verifier
-        return redirect(wetrakr.authorize_url(redirect_uri, state, client_id, code_challenge))
+        return redirect(_start_wetrakr_other_way(request, client_id, state))
     if provider == "mal":
         # MyAnimeList also requires PKCE, but only supports the "plain"
         # method (challenge == verifier, no S256 - see
@@ -10234,6 +10216,40 @@ WETRAKR_DEVICE_ERRORS = {
 }
 # Polled no faster than WeTrakr's interval; a "slow down" adds this much.
 WETRAKR_SLOW_DOWN_SECONDS = 5
+# "Use the other way": WeTrakr's approval page (the redirect sign-in) in
+# place of the device code. Kept as {"url", "redirect_uri"} so a reload
+# shows the same approval link and code box.
+WETRAKR_OTHER_WAY_SESSION = "wetrakr_other_way"
+
+
+def _start_wetrakr_other_way(request, client_id, state=None):
+    """Sets up WeTrakr's redirect sign-in and returns its approval URL.
+    Cancels any device code first: only one way is ever open."""
+    state = state or secrets.token_urlsafe(24)
+    request.session["wetrakr_oauth_state"] = state
+    redirect_uri = _wetrakr_redirect_uri(request)
+    # An out-of-band Redirect URI (urn:...) never comes back to Spool:
+    # WeTrakr shows a code, which the user pastes into Connected apps.
+    if _is_out_of_band(redirect_uri):
+        request.session["wetrakr_awaiting_code"] = redirect_uri
+    else:
+        request.session.pop("wetrakr_awaiting_code", None)
+    # WeTrakr requires PKCE on top of the plain authorization-code flow
+    # Trakt/Simkl use - the verifier only ever needs to survive this one
+    # connect->callback round trip, so it's stashed in the session the same
+    # way `state` already is, never persisted anywhere past oauth_callback
+    # (or wetrakr_paste_code) reading it back.
+    code_verifier, code_challenge = wetrakr.generate_pkce_pair()
+    request.session["wetrakr_oauth_verifier"] = code_verifier
+    url = wetrakr.authorize_url(redirect_uri, state, client_id, code_challenge)
+    request.session.pop(WETRAKR_DEVICE_SESSION, None)
+    request.session[WETRAKR_OTHER_WAY_SESSION] = {"url": url, "redirect_uri": redirect_uri}
+    return url
+
+
+def _forget_wetrakr_other_way(request):
+    for key in (WETRAKR_OTHER_WAY_SESSION, "wetrakr_awaiting_code", "wetrakr_oauth_verifier", "wetrakr_oauth_state"):
+        request.session.pop(key, None)
 
 
 def _wetrakr_device_state(request):
@@ -10249,7 +10265,15 @@ def _wetrakr_device_context(request):
     going on."""
     state = _wetrakr_device_state(request)
     if not state:
-        return None
+        other = request.session.get(WETRAKR_OTHER_WAY_SESSION)
+        if not other:
+            return None
+        if other.get("redirect_uri") != _wetrakr_redirect_uri(request):
+            # The server's Redirect URI changed since: that approval link
+            # can't finish any more, so back to the plain row.
+            _forget_wetrakr_other_way(request)
+            return None
+        return {"other_way": True, "authorize_url": other["url"], "out_of_band": _is_out_of_band(other["redirect_uri"])}
     if state.get("error"):
         return {"error": state["error"], "message": WETRAKR_DEVICE_ERRORS.get(state["error"], WETRAKR_DEVICE_ERRORS["failed"])}
     return {
@@ -10266,11 +10290,16 @@ def _wetrakr_device_reply(request):
     return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 
-def _wetrakr_device_fail(request, profile, error):
+def _wetrakr_device_fail(request, profile, error, detail=""):
+    """detail: what WeTrakr itself answered (wetrakr.refusal_detail), for the
+    log only - the person sees the plain message."""
     request.session[WETRAKR_DEVICE_SESSION] = {"error": error}
+    message = WETRAKR_DEVICE_ERRORS[error]
+    if detail:
+        message = f"{message} {detail}"
     DataLog.objects.create(
         profile=profile, action=CONNECT_ACTIONS["wetrakr"], provider="wetrakr", status=DataLog.Status.FAILED,
-        error_message=WETRAKR_DEVICE_ERRORS[error],
+        error_message=message[:500],
     )
 
 
@@ -10284,6 +10313,7 @@ def wetrakr_device_start(request):
     if profile is None:
         raise Http404
     client_id, _ = instance_config.get_credentials("wetrakr")
+    _forget_wetrakr_other_way(request)  # never both ways at once
     if not client_id:
         request.session[WETRAKR_DEVICE_SESSION] = {"error": "not_set_up"}
         return _wetrakr_device_reply(request)
@@ -10291,7 +10321,10 @@ def wetrakr_device_start(request):
         data = wetrakr.request_device_code(client_id)
     except requests.HTTPError as e:
         status = getattr(e.response, "status_code", None)
-        _wetrakr_device_fail(request, profile, {429: "too_many", 401: "bad_key", 423: "suspended"}.get(status, "failed"))
+        _wetrakr_device_fail(
+            request, profile, {429: "too_many", 401: "bad_key", 423: "suspended"}.get(status, "failed"),
+            wetrakr.refusal_detail(e),
+        )
         return _wetrakr_device_reply(request)
     except requests.RequestException:
         _wetrakr_device_fail(request, profile, "failed")
@@ -10309,6 +10342,22 @@ def wetrakr_device_start(request):
         "next_poll_at": now + interval,
     }
     return _wetrakr_device_reply(request)
+
+
+def _wetrakr_code_changed_meanwhile(request, device_code):
+    """True when the stored session no longer waits on device_code (another
+    request cancelled it or switched to the other way while this poll was
+    asking WeTrakr). The whole session is saved on every request, so this
+    request then takes the stored copy, not its own old one, and saves that."""
+    if not request.session.session_key:
+        return False
+    stored = request.session.__class__(request.session.session_key)
+    fresh = dict(stored.items())
+    if (fresh.get(WETRAKR_DEVICE_SESSION) or {}).get("device_code") == device_code:
+        return False
+    request.session.clear()
+    request.session.update(fresh)
+    return True
 
 
 @login_required
@@ -10332,6 +10381,12 @@ def wetrakr_device_poll(request):
         status, data = wetrakr.poll_device_token(state["device_code"], client_id)
     except requests.RequestException:
         status, data = None, {}  # a network blip: ask again next time
+    if _wetrakr_code_changed_meanwhile(request, state["device_code"]):
+        # Cancel, "Use the other way" or a new code happened while WeTrakr
+        # was answering: that wins, and this answer is dropped.
+        if request.headers.get("HX-Request"):
+            return HttpResponse(status=204)
+        return redirect(f"{reverse('settings')}?tab=connected_apps")
     if status == 200 and data.get("access_token"):
         request.session.pop(WETRAKR_DEVICE_SESSION, None)
         response = _finish_oauth_connect(request, profile, "wetrakr", data, "")
@@ -10344,7 +10399,10 @@ def wetrakr_device_poll(request):
     if status == 400 and (data.get("error") or "authorization_pending") != "authorization_pending":
         error = "failed"  # the request itself was wrong, not a pending answer
     if error:
-        _wetrakr_device_fail(request, profile, error)
+        _wetrakr_device_fail(
+            request, profile, error,
+            wetrakr.describe_refusal(status, data, hide=(state["device_code"], state.get("user_code"))),
+        )
         return _wetrakr_device_reply(request)
     if status == 429:
         state["interval"] = state["interval"] + WETRAKR_SLOW_DOWN_SECONDS
@@ -10356,7 +10414,27 @@ def wetrakr_device_poll(request):
 @login_required
 @require_POST
 def wetrakr_device_cancel(request):
+    """Cancel or Close, on either way: back to the plain row."""
     request.session.pop(WETRAKR_DEVICE_SESSION, None)
+    _forget_wetrakr_other_way(request)
+    return _wetrakr_device_reply(request)
+
+
+@login_required
+@require_POST
+def wetrakr_other_way(request):
+    """"Use the other way" in the device panel: cancels the device code and
+    puts WeTrakr's approval link (and, with an out-of-band Redirect URI, the
+    code box) in its place."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    client_id, _ = instance_config.get_credentials("wetrakr")
+    if not client_id:
+        _forget_wetrakr_other_way(request)
+        request.session[WETRAKR_DEVICE_SESSION] = {"error": "not_set_up"}
+        return _wetrakr_device_reply(request)
+    _start_wetrakr_other_way(request, client_id)
     return _wetrakr_device_reply(request)
 
 
@@ -10395,9 +10473,8 @@ def wetrakr_paste_code(request):
     if profile is None:
         raise Http404
     if "cancel" in request.POST:
-        request.session.pop("wetrakr_awaiting_code", None)
-        request.session.pop("wetrakr_oauth_verifier", None)
-        return redirect(f"{reverse('settings')}?tab=connected_apps")
+        _forget_wetrakr_other_way(request)
+        return _wetrakr_device_reply(request)
     redirect_uri = request.session.get("wetrakr_awaiting_code")
     code_verifier = request.session.get("wetrakr_oauth_verifier")
     code = request.POST.get("code", "").strip()
@@ -10413,12 +10490,11 @@ def wetrakr_paste_code(request):
     except requests.RequestException as e:
         DataLog.objects.create(
             profile=profile, action=CONNECT_ACTIONS["wetrakr"], provider="wetrakr", status=DataLog.Status.FAILED,
-            error_message=str(e)[:500],
+            error_message=wetrakr.refusal_detail(e, hide=(code, code_verifier, client_secret)),
         )
-        messages.error(request, "WeTrakr didn't accept that code - it may have expired. Click Connect to get a new one.")
+        messages.error(request, "WeTrakr didn't accept that code - it may have expired. Press Open WeTrakr to get a new one.")
         return redirect(f"{reverse('settings')}?tab=connected_apps")
-    request.session.pop("wetrakr_awaiting_code", None)
-    request.session.pop("wetrakr_oauth_verifier", None)
+    _forget_wetrakr_other_way(request)
     return _finish_oauth_connect(request, profile, "wetrakr", token_data, redirect_uri)
 
 
@@ -10432,6 +10508,10 @@ def oauth_callback(request, provider):
     connect_action = CONNECT_ACTIONS[provider]
 
     expected_state = request.session.pop(f"{provider}_oauth_state", None)
+    if provider == "wetrakr":
+        # That approval link is used up whatever happens next (its state is
+        # gone), so the panel shouldn't keep offering it.
+        request.session.pop(WETRAKR_OTHER_WAY_SESSION, None)
     if not expected_state or request.GET.get("state") != expected_state:
         DataLog.objects.create(
             profile=profile, action=connect_action, provider=provider, status=DataLog.Status.FAILED,
@@ -10453,6 +10533,7 @@ def oauth_callback(request, provider):
     if provider == "wetrakr":
         redirect_uri = _wetrakr_redirect_uri(request)
     client_id, client_secret = instance_config.get_credentials(provider)
+    code_verifier = None
     try:
         if provider == "wetrakr":
             code_verifier = request.session.pop("wetrakr_oauth_verifier", None)
@@ -10463,9 +10544,13 @@ def oauth_callback(request, provider):
         else:
             token_data = PROVIDER_MODULES[provider].exchange_code(code, redirect_uri, client_id, client_secret)
     except requests.RequestException as e:
+        if provider == "wetrakr":
+            error_message = wetrakr.refusal_detail(e, hide=(code, code_verifier, client_secret))
+        else:
+            error_message = str(e)[:500]
         DataLog.objects.create(
             profile=profile, action=connect_action, provider=provider, status=DataLog.Status.FAILED,
-            error_message=str(e)[:500],
+            error_message=error_message,
         )
         messages.error(request, f"Couldn't complete the {provider.title()} connection. Please try again.")
         return redirect(f"{reverse('settings')}?tab=connected_apps")
@@ -10477,6 +10562,8 @@ def _finish_oauth_connect(request, profile, provider, token_data, redirect_uri):
     """Stores the tokens an OAuth exchange returned and starts the first import
     review (new connection) or a sync (reconnect). Shared by oauth_callback and
     WeTrakr's paste-the-code step."""
+    if provider == "wetrakr":
+        request.session.pop(WETRAKR_OTHER_WAY_SESSION, None)
     connect_action = CONNECT_ACTIONS[provider]
     expires_in = token_data.get("expires_in")
     # access_token/refresh_token are encrypted at rest (see
@@ -10621,12 +10708,26 @@ def _finish_nuvio_connect(request, profile, email, refresh_token, nuvio_profile)
     "created" here means exactly that - keeps the old immediate-sync
     behavior)."""
     nuvio_profile_id = int(nuvio_profile.get("profile_index") or 0)
+    previous = NuvioConnection.objects.filter(profile=profile).first()
+    if previous is not None and (
+        previous.email.strip().lower() != email.strip().lower() or previous.nuvio_profile_id != nuvio_profile_id
+    ):
+        # Another Nuvio account or profile: what was sent to the old one
+        # says nothing about this one.
+        from . import nuvio_push
+
+        nuvio_push.forget_sent(profile)
     connection, created = NuvioConnection.objects.update_or_create(
         profile=profile,
         defaults={
             "email": email,
             "nuvio_profile_id": nuvio_profile_id,
             "nuvio_profile_name": nuvio_profile.get("name") or "",
+            # A reconnect may be another account or Nuvio profile: sending
+            # there (SPL-57) waits for a new review, never inherits the old
+            # go-ahead.
+            "push_confirmed_at": None,
+            "watchlist_confirmed_at": None,
         },
     )
     connection.set_refresh_token(refresh_token)
@@ -10648,6 +10749,10 @@ def _finish_nuvio_connect(request, profile, email, refresh_token, nuvio_profile)
         messages.success(request, "Reconnected to Nuvio. Syncing your history now.")
     else:
         messages.success(request, f"Reconnected to Nuvio. It is set to \"{connection.get_sync_direction_display()}\".")
+    if sync_direction.allows_push(connection):
+        return redirect("nuvio_send_preview")
+    if connection.send_watchlist:
+        return redirect("nuvio_watchlist_preview")
     return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 
@@ -10760,6 +10865,10 @@ def disconnect_provider(request, provider):
     account = _get_provider_account(profile, provider)
     scheduling.remove_periodic_task(account)
     account.delete()
+    if provider == "nuvio":
+        from . import nuvio_push
+
+        nuvio_push.forget_sent(profile)
     DataLog.objects.create(
         profile=profile,
         action=DataLog.Action.DISCONNECT,
@@ -10810,6 +10919,10 @@ def disconnect_and_wipe_provider(request, provider):
     account = _get_provider_account(profile, provider)
     scheduling.remove_periodic_task(account)
     account.delete()
+    if provider == "nuvio":
+        from . import nuvio_push
+
+        nuvio_push.forget_sent(profile)
     deleted, _ = WatchEvent.objects.filter(
         profile=profile, **{f"title__external_ids__{provider}__isnull": False}
     ).delete()
@@ -10896,6 +11009,104 @@ def _forget_push_confirmation(connection):
         # The extras were reviewed along with it; they are reviewed again too.
         if hasattr(connection, "push_options_confirmed"):
             connection.push_options_confirmed = []
+
+
+@login_required
+@require_POST
+def nuvio_watchlist_toggle(request):
+    """The "Send Watchlist" switch (SPL-58). On opens the preview - nothing
+    is sent until it is confirmed there; off stops it and forgets the
+    confirmation."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    connection = get_object_or_404(NuvioConnection, profile=profile)
+    connection.send_watchlist = request.POST.get("send_watchlist") == "on"
+    connection.watchlist_confirmed_at = None
+    connection.save(update_fields=["send_watchlist", "watchlist_confirmed_at"])
+    if connection.send_watchlist:
+        return redirect("nuvio_watchlist_preview")
+    messages.success(request, "Your Watchlist is no longer sent to Nuvio. Nothing already in Nuvio was changed.")
+    return redirect(f"{reverse('settings')}?tab=connected_apps")
+
+
+@login_required
+def nuvio_watchlist_preview(request):
+    """What "Send Watchlist" would add to the Nuvio library, before anything
+    is: the POST is the go-ahead, and starts the first send."""
+    from . import nuvio_watchlist
+
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    connection = get_object_or_404(NuvioConnection, profile=profile)
+    back = f"{reverse('settings')}?tab=connected_apps"
+    if not connection.send_watchlist:
+        messages.error(request, "Turn on Send Watchlist first.")
+        return redirect(back)
+    if request.method == "POST":
+        if connection.watchlist_confirmed_at is None:
+            connection.watchlist_confirmed_at = timezone.now()
+            connection.save(update_fields=["watchlist_confirmed_at"])
+        _dispatch_sync_task_safely(tasks.send_nuvio_watchlist, [profile.id])
+        messages.success(request, "Sending your Watchlist to Nuvio started. Its result shows in Settings, Logs.")
+        return redirect(back)
+    try:
+        preview = nuvio_watchlist.preview(connection)
+    except Exception:
+        logging.getLogger(__name__).warning("Nuvio Watchlist preview failed for profile %s", profile.id, exc_info=True)
+        messages.error(request, "Couldn't read your Nuvio library right now. Try again in a minute, or sign in to Nuvio again.")
+        return redirect(back)
+    return render(
+        request, "tracker/nuvio_watchlist.html",
+        {"preview": preview, "connection": connection, "back": back,
+         "needs_confirm": connection.watchlist_confirmed_at is None},
+    )
+
+
+def _push_review(provider):
+    """Where a service's sending is reviewed before anything goes: Nuvio
+    has its own page (it sends watch history only), the rest push_preview."""
+    if provider == "nuvio":
+        return redirect("nuvio_send_preview")
+    return redirect("push_preview", provider=provider)
+
+
+@login_required
+def nuvio_send_preview(request):
+    """"Send my history to Nuvio" (SPL-56): reads the Nuvio profile and
+    shows what is missing there - nothing is sent until the person presses
+    Send (the POST), and then only what is still missing."""
+    from . import nuvio_push
+
+    profile = Profile.objects.filter(user=request.user).first()
+    connection = get_object_or_404(NuvioConnection, profile=profile) if profile else None
+    if connection is None:
+        raise Http404
+    back = f"{reverse('settings')}?tab=connected_apps"
+    if request.method == "POST":
+        if sync_direction.allows_push(connection) and connection.push_confirmed_at is None:
+            # SPL-57: with "Send from Spool"/"Both ways" chosen, this review
+            # is the go-ahead for the scheduled sends too.
+            connection.push_confirmed_at = timezone.now()
+            connection.save(update_fields=["push_confirmed_at"])
+        _dispatch_sync_task_safely(tasks.send_nuvio_history, [profile.id])
+        messages.success(request, "Sending to Nuvio started. Its result shows in Settings, Logs.")
+        return redirect(back)
+    try:
+        preview = nuvio_push.preview(connection)
+    except Exception:
+        logging.getLogger(__name__).warning("Nuvio send preview failed for profile %s", profile.id, exc_info=True)
+        messages.error(request, "Couldn't read your Nuvio profile right now. Try again in a minute, or sign in to Nuvio again.")
+        return redirect(back)
+    return render(
+        request, "tracker/nuvio_send.html",
+        {
+            "preview": preview, "connection": connection, "back": back,
+            "pushes": sync_direction.allows_push(connection),
+            "needs_confirm": sync_direction.allows_push(connection) and connection.push_confirmed_at is None,
+        },
+    )
 
 
 PUSH_MODULES = {"wetrakr": wetrakr_push}
@@ -11037,7 +11248,7 @@ def sync_direction_setup(request, provider):
             return redirect("import_review", session_id=session.id)
         if sync_direction.allows_push(connection):
             messages.success(request, f"{_provider_name(provider)} is connected - review what Spool will send before anything goes.")
-            return redirect("push_preview", provider=provider)
+            return _push_review(provider)
         messages.success(request, f"{_provider_name(provider)} is connected and set to \"{connection.get_sync_direction_display()}\".")
         return redirect(f"{reverse('settings')}?tab=connected_apps")
     return render(
@@ -11082,7 +11293,7 @@ def save_sync_direction(request, provider):
             import_pipeline.discard_session(session)
     messages.success(request, f"{_provider_name(provider)} is now set to \"{connection.get_sync_direction_display()}\".")
     if sync_direction.allows_push(connection) and connection.push_confirmed_at is None:
-        return redirect("push_preview", provider=provider)
+        return _push_review(provider)
     return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 

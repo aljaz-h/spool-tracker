@@ -9,7 +9,8 @@ picks (views.sync_direction_setup), so the choice always comes before the
 first read.
 
 PUSH_PROVIDERS lists the services Spool can send data to. Only those offer
-the PUSH and BOTH options; the rest offer pull and off. Today that is WeTrakr.
+the PUSH and BOTH options; the rest offer pull and off. Today that is WeTrakr
+and Nuvio (watch history only, adding only - see nuvio_push).
 """
 
 from .models import SyncDirection
@@ -18,7 +19,7 @@ PULL, PUSH, BOTH, OFF = SyncDirection.PULL, SyncDirection.PUSH, SyncDirection.BO
 
 # Services Spool is able to send data to (watch history, so far). Add one here
 # when its push exists.
-PUSH_PROVIDERS = frozenset({"wetrakr"})
+PUSH_PROVIDERS = frozenset({"wetrakr", "nuvio"})
 
 NAMES = {"trakt": "Trakt", "simkl": "Simkl", "wetrakr": "WeTrakr", "nuvio": "Nuvio", "tmdb": "TMDB", "mal": "MyAnimeList", "anilist": "AniList", "kitsu": "Kitsu"}
 
