@@ -14,6 +14,22 @@
     </div>
     {% include "tracker/partials/status_badge.html" with kind="connected" %}
   </div>
+  {% if row.signed_out %}
+    {# SPL-63: WeTrakr refused the refresh token for good; connecting again keeps every setting. #}
+    <div class="s-row">
+      <div class="s-row-text">
+        <div class="s-row-title">Signed out</div>
+        <p class="s-row-help text-warning">WeTrakr signed Spool out, so syncing has stopped. Connect again to carry on. Your settings stay as they are.</p>
+      </div>
+      <div class="s-row-control">
+        <form method="post" action="{% url 'wetrakr_device_start' %}" hx-post="{% url 'wetrakr_device_start' %}" hx-target="#wetrakr-device" hx-swap="outerHTML">
+          {% csrf_token %}
+          <button type="submit" class="s-btn s-btn-primary flex-none">Connect again</button>
+        </form>
+      </div>
+    </div>
+    {% include "tracker/partials/wetrakr_device_panel.html" with device=wetrakr_device %}
+  {% endif %}
   {% if row.kind == "username" %}
     <form method="post" action="{% url 'anime_list_connect' row.key %}" class="s-row">
       {% csrf_token %}

@@ -1,0 +1,324 @@
+"""A fake WeTrakr API, for tests and for a test stack (manage.py fake_wetrakr).
+
+Spool must never talk to the real WeTrakr while it is being built or tested.
+This answers the requests Spool makes from memory, with the request and
+response shapes and the limits of WeTrakr's public docs (API 1.0.12):
+
+- Sign-in: POST /oauth/device/code (at most 5 new codes per 15 minutes per
+  caller, 429 beyond), POST /oauth/device/token (400 pending, 404 unknown,
+  409 used, 410 expired, 418 denied, 429 polled faster than interval),
+  POST /oauth/token (code + PKCE) and POST /oauth/token/refresh (the
+  refresh token rotates; the old one keeps working for a minute, then 401
+  for good).
+- Limits on every call with a user token: the user's daily quota
+  (QUOTA_EXCEEDED), the app's daily quota (APP_QUOTA_EXCEEDED; a develop
+  key has 2,000 for the whole app), the per-user app quota
+  (APP_USER_QUOTA_EXCEEDED), and at most 2 writes in flight per user
+  (CONCURRENCY_LIMIT with Retry-After: 1). Every answer carries the
+  X-Quota-*, X-App-Quota-* and X-App-User-Quota-* headers.
+
+Written from the documented shapes only; nothing of WeTrakr's own code is in
+here. `now` can be moved by tests (fake.clock)."""
+
+import json
+import secrets
+import threading
+import time
+from contextlib import contextmanager
+from unittest import mock
+from urllib.parse import parse_qs, urlparse
+
+import requests
+
+WRITE_METHODS = {"POST", "PUT", "DELETE"}
+DEVICE_CODES_PER_WINDOW = 5
+DEVICE_CODE_WINDOW = 15 * 60
+REFRESH_GRACE = 60
+
+
+class FakeWeTrakr:
+    def __init__(self, client_id="fake-client-id", user_quota=1000, app_quota=2000, app_user_quota=5000,
+                 max_writes=2, device_expires_in=600, device_interval=5):
+        self.client_id = client_id
+        self.user_quota, self.app_quota, self.app_user_quota = user_quota, app_quota, app_user_quota
+        self.max_writes = max_writes
+        self.device_expires_in, self.device_interval = device_expires_in, device_interval
+        self.clock = time.time
+        self.lock = threading.Lock()
+        self.access_tokens = {}  # token -> user
+        self.refresh_tokens = {}  # token -> {"user", "retired_at"}
+        self.devices = {}  # device_code -> {...}
+        self.device_code_times = []
+        self.used_today = {}  # user -> requests
+        self.app_used_today = 0
+        self.writes_in_flight = {}  # user -> count
+        self.write_delay = 0.0  # seconds a write takes (to test overlap on a real server)
+        self.calls = []  # (method, path)
+        self.routes = {}  # (method, path) -> handler(fake, user, query, body) -> (status, body[, headers])
+
+    # ---- seeding ----------------------------------------------------------
+
+    def sign_in(self, user="tester"):
+        """Tokens for `user`, as if they had connected: (access, refresh)."""
+        access, refresh = "at-" + secrets.token_hex(8), "rt-" + secrets.token_hex(8)
+        self.access_tokens[access] = user
+        self.refresh_tokens[refresh] = {"user": user, "retired_at": None}
+        return access, refresh
+
+    def approve(self, user_code, user="tester"):
+        self._device_by_user_code(user_code)["answer"] = ("approved", user)
+
+    def deny(self, user_code):
+        self._device_by_user_code(user_code)["answer"] = ("denied", None)
+
+    def expire_access(self, user=None):
+        """Every access token (of `user`) stops working, like after 7 days."""
+        for token, owner in list(self.access_tokens.items()):
+            if user is None or owner == user:
+                del self.access_tokens[token]
+
+    def revoke(self, user="tester"):
+        """The user disconnects Spool on WeTrakr: refresh tokens die too."""
+        self.expire_access(user)
+        for token, info in list(self.refresh_tokens.items()):
+            if info["user"] == user:
+                del self.refresh_tokens[token]
+
+    def _device_by_user_code(self, user_code):
+        for device in self.devices.values():
+            if device["user_code"] == user_code:
+                return device
+        raise KeyError(user_code)
+
+    # ---- requests ---------------------------------------------------------
+
+    def handle(self, method, url, params=None, body=None, headers=None):
+        """(status, json body, extra headers) for one request."""
+        parsed = urlparse(url)
+        path = parsed.path
+        query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+        query.update({k: str(v) for k, v in (params or {}).items()})
+        body = body or {}
+        headers = headers or {}
+        with self.lock:
+            self.calls.append((method, path))
+        if headers.get("wetrakr-api-key", self.client_id) != self.client_id and path != "/oauth/device/token":
+            return 401, {"error": "INVALID_API_KEY"}, {}
+        if path == "/oauth/device/code":
+            return self._device_code(body)
+        if path == "/oauth/device/token":
+            return self._device_token(body)
+        if path == "/oauth/token/refresh":
+            return self._refresh(body)
+        if path == "/oauth/token":
+            return 400, {"error": "invalid_grant"}, {}
+        token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        user = self.access_tokens.get(token)
+        if user is None:
+            return 401, {"error": "TOKEN_REVOKED" if token.startswith("at-") else "INVALID_TOKEN"}, {}
+        limited = self._count(user)
+        if limited:
+            return limited
+        handler = self.routes.get((method, path)) or self._match_route(method, path)
+        if handler is None:
+            return 404, {"error": "NOT_FOUND"}, self._quota_headers(user)
+        if method in WRITE_METHODS:
+            with self.lock:
+                if self.writes_in_flight.get(user, 0) >= self.max_writes:
+                    return 429, {"error": "CONCURRENCY_LIMIT", "message": "Too many simultaneous write requests (limit 2 per user)."}, {"Retry-After": "1", **self._quota_headers(user)}
+                self.writes_in_flight[user] = self.writes_in_flight.get(user, 0) + 1
+            try:
+                if self.write_delay:
+                    time.sleep(self.write_delay)
+                result = handler(self, user, query, body)
+            finally:
+                with self.lock:
+                    self.writes_in_flight[user] -= 1
+        else:
+            result = handler(self, user, query, body)
+        status, data = result[0], result[1]
+        extra = result[2] if len(result) > 2 else {}
+        return status, data, {**self._quota_headers(user), **extra}
+
+    def _match_route(self, method, path):
+        """Routes with {placeholders}, e.g. ("GET", "/sync/lists/{id}/items")."""
+        for (m, pattern), handler in self.routes.items():
+            if m != method or "{" not in pattern:
+                continue
+            want, got = pattern.strip("/").split("/"), path.strip("/").split("/")
+            if len(want) == len(got) and all(w.startswith("{") or w == g for w, g in zip(want, got)):
+                return lambda fake, user, query, body, _h=handler, _g=got, _w=want: _h(
+                    fake, user, {**query, **{w.strip("{}"): g for w, g in zip(_w, _g) if w.startswith("{")}}, body)
+        return None
+
+    def _count(self, user):
+        with self.lock:
+            if self.app_used_today >= self.app_quota:
+                return 429, {"error": "APP_QUOTA_EXCEEDED", "message": "This app has a development key, which allows 2000 API requests per day across all its users."}, self._quota_headers(user)
+            used = self.used_today.get(user, 0)
+            if used >= self.app_user_quota:
+                return 429, {"error": "APP_USER_QUOTA_EXCEEDED", "message": "This user has made 5000 requests today through this app."}, self._quota_headers(user)
+            if used >= self.user_quota:
+                return 429, {"error": "QUOTA_EXCEEDED", "message": "This user's free plan allows 1000 API requests per day.", "upgrade_url": "https://wetrakr.com/vip"}, self._quota_headers(user)
+            self.used_today[user] = used + 1
+            self.app_used_today += 1
+        return None
+
+    def _quota_headers(self, user):
+        used = self.used_today.get(user, 0)
+        return {
+            "X-Quota-Limit": str(self.user_quota),
+            "X-Quota-Remaining": str(max(0, self.user_quota - used)),
+            "X-Quota-Reset": "3600",
+            "X-App-Quota-Limit": str(self.app_quota),
+            "X-App-Quota-Remaining": str(max(0, self.app_quota - self.app_used_today)),
+            "X-App-User-Quota-Limit": str(self.app_user_quota),
+            "X-App-User-Quota-Remaining": str(max(0, self.app_user_quota - used)),
+        }
+
+    def _issue(self, user):
+        access, refresh = self.sign_in(user)
+        return {"access_token": access, "token_type": "Bearer", "expires_in": 7 * 86400,
+                "refresh_token": refresh, "new_refresh_token": refresh}
+
+    def _device_code(self, body):
+        if body.get("client_id") != self.client_id:
+            return 401, {"error": "INVALID_CLIENT"}, {}
+        now = self.clock()
+        self.device_code_times = [t for t in self.device_code_times if now - t < DEVICE_CODE_WINDOW]
+        if len(self.device_code_times) >= DEVICE_CODES_PER_WINDOW:
+            return 429, {"error": "TOO_MANY_REQUESTS"}, {}
+        self.device_code_times.append(now)
+        device_code = "dc-" + secrets.token_hex(16)
+        user_code = secrets.token_hex(3).upper()
+        self.devices[device_code] = {"user_code": user_code, "created": now, "last_poll": None,
+                                     "answer": None, "used": False}
+        return 200, {"device_code": device_code, "user_code": user_code,
+                     "verification_url": "https://wetrakr.com/activate",
+                     "expires_in": self.device_expires_in, "interval": self.device_interval}, {}
+
+    def _device_token(self, body):
+        code, client_id = body.get("code") or body.get("device_code"), body.get("client_id")
+        if not code or not client_id:
+            return 400, {"error": "invalid_request"}, {}
+        device = self.devices.get(code)
+        if device is None or client_id != self.client_id:
+            return 404, {"error": "invalid_code"}, {}
+        now = self.clock()
+        if device["used"]:
+            return 409, {"error": "already_used"}, {}
+        if now - device["created"] >= self.device_expires_in:
+            return 410, {"error": "expired_token"}, {}
+        if device["last_poll"] is not None and now - device["last_poll"] < self.device_interval:
+            device["last_poll"] = now
+            return 429, {"error": "slow_down"}, {}
+        device["last_poll"] = now
+        answer = device["answer"]
+        if answer is None:
+            return 400, {"error": "authorization_pending"}, {}
+        if answer[0] == "denied":
+            return 418, {"error": "access_denied"}, {}
+        device["used"] = True
+        return 200, self._issue(answer[1]), {}
+
+    def _refresh(self, body):
+        token = body.get("refresh_token")
+        if not token:
+            return 400, {"error": "invalid_request"}, {}
+        info = self.refresh_tokens.get(token)
+        now = self.clock()
+        if info is None or (info["retired_at"] is not None and now - info["retired_at"] > REFRESH_GRACE):
+            return 401, {"error": "TOKEN_REVOKED", "message": "The refresh token is invalid, expired or was rotated."}, {}
+        info["retired_at"] = info["retired_at"] or now
+        return 200, self._issue(info["user"]), {}
+
+    # ---- in tests ---------------------------------------------------------
+
+    def response(self, method, url, params=None, json=None, headers=None, **kwargs):
+        status, data, extra = self.handle(method.upper(), url, params=params, body=json, headers=headers)
+        response = requests.Response()
+        response.status_code = status
+        response._content = (json_module.dumps(data) if data is not None else "").encode()
+        response.headers.update({"Content-Type": "application/json", **extra})
+        response.url = url
+        response.request = requests.Request(method.upper(), url).prepare()
+        return response
+
+    @contextmanager
+    def patched(self):
+        """Routes integrations.wetrakr's requests to this fake."""
+        target = "tracker.integrations.wetrakr.requests"
+        with mock.patch(f"{target}.request", side_effect=lambda method, url, **kw: self.response(method, url, **kw)), \
+                mock.patch(f"{target}.post", side_effect=lambda url, **kw: self.response("POST", url, **kw)), \
+                mock.patch(f"{target}.get", side_effect=lambda url, **kw: self.response("GET", url, **kw)):
+            yield self
+
+
+json_module = json
+
+
+def serve(fake, host="0.0.0.0", port=8298):
+    """Serves a FakeWeTrakr over HTTP (manage.py fake_wetrakr)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def _activate(self, method):
+            """The fake's own approval page (WETRAKR_ACTIVATE_URL on a test
+            stack): Allow or Deny a code, as the person would on wetrakr.com."""
+            from html import escape
+            from urllib.parse import parse_qs as _qs
+
+            query = {k: v[0] for k, v in _qs(urlparse(self.path).query).items()}
+            note = ""
+            if method == "POST":
+                length = int(self.headers.get("Content-Length") or 0)
+                form = {k: v[0] for k, v in _qs(self.rfile.read(length).decode()).items()}
+                query["code"] = form.get("code", "")
+                try:
+                    (fake.deny if form.get("answer") == "deny" else fake.approve)(query["code"].strip().upper())
+                    note = "Denied." if form.get("answer") == "deny" else "Allowed. You can go back to Spool."
+                except KeyError:
+                    note = "Unknown code."
+            code = escape(query.get("code", ""))
+            page = (f"<!doctype html><title>Fake WeTrakr</title><h1>Fake WeTrakr: allow Spool?</h1><p>{note}</p>"
+                    f"<form method=post><input name=code value='{code}'> "
+                    "<button name=answer value=allow>Allow</button> <button name=answer value=deny>Deny</button></form>")
+            payload = page.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _answer(self, method):
+            if urlparse(self.path).path == "/activate":
+                return self._activate(method)
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+            status, data, extra = fake.handle(method, self.path, body=body, headers=dict(self.headers))
+            payload = json.dumps(data).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            for name, value in extra.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_GET(self):
+            self._answer("GET")
+
+        def do_POST(self):
+            self._answer("POST")
+
+        def do_PUT(self):
+            self._answer("PUT")
+
+        def do_DELETE(self):
+            self._answer("DELETE")
+
+        def log_message(self, fmt, *args):  # keep tokens out of logs
+            return
+
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.serve_forever()
