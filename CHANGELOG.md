@@ -52,10 +52,18 @@ migration/env step or breaking an existing workflow.
   history before it goes, with the same one-to-one pairing as "Check
   again" (the same time, within the hour, the same day). Already there,
   for example from an imported Spool export with other times: marked as
-  already on WeTrakr and not sent. New watches still go out by themselves.
+  already on WeTrakr and not sent. Unconfirmed watches take part in the
+  pairing too. New watches (after the last send) still go out by
+  themselves. An older one WeTrakr's history can't settle - no play of
+  that movie or episode though Spool sent it, or older than anything in
+  the history - is not sent and is listed as unclear on the rewatch page.
   The history is read once a run at most, and only when there are
   rewatches to send. If it can't be read in full, the rewatches wait for
-  the next run; a daily limit pauses the run as before.
+  the next run; a daily limit pauses the run as before, and a refused
+  WeTrakr sign-in fails it.
+- WeTrakr: the automatic check after a send only looks at rewatches no
+  check has seen yet, so missing and unclear ones no longer cause a
+  history read after every send (0.220.1 did).
 - WeTrakr rewatch page: the send button also sits above a long list of
   missing rewatches, the page says how many go with the next send after
   your go-ahead, and long titles stay on one line on phones.
@@ -86,9 +94,11 @@ migration/env step or breaking an existing workflow.
   and `tests_nuvio_session_0221` (one sign-in per run, and the checks that
   still run for each part). Sentry tests for emails in any form and
   for path tokens.
-- Changed: `WetrakrPushOptionTaskTests` gives the history read an empty
-  WeTrakr history (so its rewatches go as before), since the read now
-  happens before rewatches are sent.
+- Changed: `WetrakrPushOptionTaskTests` gives the history read a WeTrakr
+  history holding the first watch's play (so its rewatches go as before),
+  since the read now happens before rewatches are sent; its interrupted
+  rewatch is a day after that play (at the same second it would count as
+  already there).
 
 ### Migrations
 - Add-only: 0112 (the On hold choice for a show's status) and 0113

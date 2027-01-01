@@ -539,7 +539,8 @@ def _push_wetrakr(account):
     options = wetrakr_push.active_options(account)
 
     def send():
-        totals = wetrakr_push.run(account.profile, post, options=options, api=api, read_page=read_page)
+        totals = wetrakr_push.run(account.profile, post, options=options, api=api, read_page=read_page,
+                                  new_since=account.last_pushed_at)
         extra = sum(totals["extras"].values())
         note = ""
         if totals.get("rewatch_already"):
@@ -549,6 +550,11 @@ def _push_wetrakr(account):
             n = totals["rewatch_held"]
             note += (f"{n} rewatch{'' if n == 1 else 'es'} not sent: WeTrakr's history could not be read in full; "
                      "tried again next time. ")
+        if totals.get("rewatch_unclear"):
+            n = totals["rewatch_unclear"]
+            note += (f"{n} rewatch{'' if n == 1 else 'es'} not sent: WeTrakr's history can't tell whether "
+                     f"{'it is' if n == 1 else 'they are'} there; listed as unclear, never sent by "
+                     f"{'itself' if n == 1 else 'themselves'}. ")
         if totals["uncertain"]:
             n = totals["uncertain"]
             note += (
@@ -583,9 +589,11 @@ def _queue_rewatch_check(account):
     little later, once."""
     from django.core.cache import cache
 
+    # 0.221.0: only for ones no check has looked at yet - missing and
+    # unclear ones wait for "Check again" or the go-ahead, not a daily read.
     if not PushRecord.objects.filter(
         profile=account.profile, provider=wetrakr_push.PROVIDER, status=PushRecord.Status.UNCERTAIN
-    ).exists():
+    ).exclude(detail__in=wetrakr_push.CHECKED_DETAILS).exists():
         return
     try:
         if not cache.add(f"wetrakr:rewatch-check:{account.pk}", 1, REWATCH_CHECK_DELAY):

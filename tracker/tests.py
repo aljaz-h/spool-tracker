@@ -43270,9 +43270,12 @@ class WetrakrPushOptionTaskTests(WetrakrPushBase):
         pause = patch("tracker.wetrakr_push.SECONDS_BETWEEN_WRITES", 0)
         pause.start()
         self.addCleanup(pause.stop)
-        # 0.221.0: rewatches are looked up in WeTrakr's history first; an
-        # empty history (read to its end) lets them go as before.
-        history = patch("tracker.integrations.wetrakr.compact_rows", return_value=([], None))
+        # 0.221.0: rewatches are looked up in WeTrakr's history first. This
+        # history (read to its end) holds the first watch's play, as WeTrakr
+        # would after the send, so a rewatch on another day goes as before.
+        history = patch("tracker.integrations.wetrakr.compact_rows", side_effect=lambda token, client_id, target, after=None, **kw: (
+            [{"type": "movie", "id": 5, "ids": {"tmdb": 99}, "play_id": "p1", "watched_at": _wp._iso(self.when)}]
+            if target == "movies" else [], None))
         history.start()
         self.addCleanup(history.stop)
         self.account = ExternalAccount.objects.create(
@@ -43294,7 +43297,9 @@ class WetrakrPushOptionTaskTests(WetrakrPushBase):
 
     @patch("tracker.integrations.wetrakr.post_tracking")
     def test_an_interrupted_rewatch_request_fails_the_log_with_the_count(self, mock_post):
-        self.watch_movie(rewatch=True)
+        # A day after the play WeTrakr holds (0.221.0: the one at that very
+        # time would count as already there and not be sent).
+        self.watch_movie(rewatch=True, when=self.when + timedelta(days=1))
         mock_post.side_effect = requests.Timeout("slow")
         with self.assertRaises(_wp.PushInterrupted):
             tasks.push_wetrakr_history(self.profile.id)

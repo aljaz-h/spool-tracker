@@ -46,7 +46,7 @@
     {% if review.unclear %}
       <div class="surface p-5 mt-4 text-[13px] leading-relaxed">
         <div class="font-semibold text-[13.5px]">{{ review.unclear }} unclear</div>
-        <p class="text-ink-dim mt-1">{{ provider_name }}'s history could not settle {{ review.unclear|pluralize:"this one,these" }} (not checked yet, or the history could not be read in full). {{ review.unclear|pluralize:"It stays,They stay" }} not confirmed and {{ review.unclear|pluralize:"is,are" }} never sent by {{ review.unclear|pluralize:"itself,themselves" }}.</p>
+        <p class="text-ink-dim mt-1">{{ provider_name }}'s history could not settle {{ review.unclear|pluralize:"this one,these" }} (not checked yet, the history could not be read in full, or Spool can't tell whether a rewatch it hasn't sent is there). {{ review.unclear|pluralize:"It stays,They stay" }} not confirmed and {{ review.unclear|pluralize:"is,are" }} never sent by {{ review.unclear|pluralize:"itself,themselves" }}.</p>
         <ul class="mt-2">
           {% for title_id, label, when in review.unclear_titles %}<li class="flex flex-wrap gap-x-2 min-w-0"><a href="{% url 'title_detail' title_id %}" class="link link-hover truncate max-w-full">{{ label }}</a><span class="text-ink-dim">{{ when|date:"j M Y, H:i" }}</span></li>{% endfor %}
         </ul>

@@ -5,6 +5,7 @@ and not sent. Against the fake WeTrakr only."""
 from datetime import timedelta
 from unittest import mock
 
+from django.urls import reverse
 from django.utils import timezone
 
 from . import tasks, wetrakr_push
@@ -81,13 +82,83 @@ class NewWatchesStillGoTests(BeforeSendBase):
         self.assertEqual(self.status_of(rewatch), PushRecord.Status.SENT)
         self.assertEqual(len(self.rewatches_sent()), 1)
 
-    def test_an_unconfirmed_one_does_not_take_the_play(self):
-        self.rewatch(self.when)  # unconfirmed: it may be that very play
+    def test_an_unconfirmed_one_competes_for_the_play_and_the_closest_wins(self):
+        # Renamed and kept (was "does_not_take_the_play"): the new watch is
+        # closer to the play (10 minutes against 30), so it is the one there.
+        self.rewatch(self.when)
         self.history["movies"].append(self.movie_row(self.when + timedelta(minutes=30)))
         pending = self.new_rewatch(self.when + timedelta(minutes=40))
         self.send()
         self.assertEqual(self.status_of(pending), PushRecord.Status.ALREADY)
         self.assertEqual(self.tracking, [])
+
+    def test_an_unconfirmed_ones_own_play_is_not_taken_by_a_new_rewatch(self):
+        # The unconfirmed watch's play is at its very second; a rewatch five
+        # hours later the same day is another watch and goes.
+        self.first_watch(self.when - timedelta(days=30))
+        self.history["movies"].append(self.movie_row(self.when - timedelta(days=30)))
+        self.rewatch(self.when)
+        self.history["movies"].append(self.movie_row(self.when))
+        later = self.new_rewatch(self.when + timedelta(hours=5))
+        self.send()
+        self.assertEqual(self.status_of(later), PushRecord.Status.SENT)
+        self.assertEqual(self.rewatches_sent(), [wetrakr_push._iso(later.watched_at)])
+
+
+class CantTellTests(BeforeSendBase):
+    """Not paired, and WeTrakr's history can't show it isn't there: not
+    sent, listed as unclear - unless it is a new watch."""
+
+    def test_no_play_of_a_movie_spool_sent_means_unclear(self):
+        self.first_watch(self.when - timedelta(days=30))  # sent, yet no play of it shows
+        self.history["movies"].append(self.movie_row(self.when, tmdb="12345", wetrakr_id=77))  # another movie
+        old = self.new_rewatch(self.when - timedelta(days=3))
+        self.send()
+        self.assertEqual(self.tracking, [])
+        self.assertEqual((self.status_of(old), self.detail_of(old)),
+                         (PushRecord.Status.UNCERTAIN, wetrakr_push.NOT_SENT_DETAIL))
+        self.assertIn("1 rewatch not sent: WeTrakr's history can't tell whether it is there",
+                      SyncLog.objects.get(provider="wetrakr", direction="push").error_message)
+        page = self.client.get(reverse("push_rewatch_review", args=["wetrakr"]))
+        self.assertContains(page, "1 unclear")
+        self.send()
+        self.assertEqual(self.tracking, [])  # never by itself
+
+    def test_the_same_but_watched_after_the_last_send_goes(self):
+        self.first_watch(self.when - timedelta(days=30))
+        self.history["movies"].append(self.movie_row(self.when, tmdb="12345", wetrakr_id=77))
+        self.account.last_pushed_at = self.when - timedelta(days=1)
+        self.account.save()
+        new = self.new_rewatch(self.when)
+        self.send()
+        self.assertEqual(self.status_of(new), PushRecord.Status.SENT)
+
+    def test_older_than_every_play_read_means_unclear(self):
+        self.history["movies"].append(self.movie_row(self.when))
+        old = self.new_rewatch(self.when - timedelta(days=90))
+        self.send()
+        self.assertEqual(self.tracking, [])
+        self.assertEqual(self.detail_of(old), wetrakr_push.NOT_SENT_DETAIL)
+
+    def test_a_refused_sign_in_fails_the_run_and_sends_nothing(self):
+        import requests
+
+        rewatch = self.new_rewatch(self.when)
+        resp = requests.Response()
+        resp.status_code = 403
+        with mock.patch("tracker.integrations.wetrakr.compact_rows", side_effect=requests.HTTPError(response=resp)):
+            with self.assertRaises(requests.HTTPError):
+                self.send()
+        self.assertEqual(self.tracking, [])
+        self.assertFalse(PushRecord.objects.filter(watch_event=rewatch).exists())
+        self.assertEqual(SyncLog.objects.get(provider="wetrakr").status, SyncLog.Status.FAILED)
+
+    def test_checked_ones_are_not_checked_again_after_every_send(self):
+        missing = self.rewatch(self.when)
+        PushRecord.objects.filter(watch_event=missing).update(detail=wetrakr_push.MISSING_DETAIL)
+        self.assertFalse(self.send().called)
+        self.rewatch(self.when + timedelta(days=2))  # one no check has seen
+        self.assertTrue(self.send().called)
 
 
 class ReadOnceTests(BeforeSendBase):
@@ -150,8 +221,6 @@ class WhenUnsureTheyWaitTests(BeforeSendBase):
         self.assertFalse(PushRecord.objects.filter(watch_event=rewatch).exists())
         self.assertEqual(SyncLog.objects.get(provider="wetrakr").status, SyncLog.Status.PAUSED)
 
-
-from django.urls import reverse  # noqa: E402
 
 
 
