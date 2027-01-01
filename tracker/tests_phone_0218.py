@@ -3,6 +3,7 @@ pages on phones. Server-side parts here; what only a browser can show is in
 tests_browser.PhoneV3*BrowserTests."""
 import re
 from datetime import timedelta
+from datetime import timezone as dt_timezone
 from pathlib import Path
 
 from django.conf import settings as django_settings
@@ -153,7 +154,11 @@ class HistoryPhoneTests(TestCase):
         self.assertIn('class="hist-stack-rest"', html)
 
     def test_one_year_only_has_no_year_menu(self):
-        WatchEvent.objects.filter(profile=self.profile, watched_at__lt=timezone.now() - timedelta(days=300)).delete()
+        # Only this year's days (the profile is on UTC): early in January some
+        # of the last 12 days are last year's.
+        start = timezone.now().astimezone(dt_timezone.utc).replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        WatchEvent.objects.filter(profile=self.profile, watched_at__lt=start).delete()
+        self.assertTrue(WatchEvent.objects.filter(profile=self.profile).exists())
         heat = self.client.get(reverse("stats_heatmap"), {"variant": "history"}).content.decode()
         self.assertNotIn('name="year"', heat)  # nothing to copy...
         css = read("static/src/app.css")

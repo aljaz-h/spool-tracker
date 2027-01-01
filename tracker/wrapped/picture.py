@@ -28,8 +28,19 @@ KEYS = tuple(key for key, _label in SHOW)
 TEMPLATE = "share"
 
 
+# Choices saved for the picture before 0.219.3, read as the nearest new ones
+# so nothing that was turned off comes back: the top titles were the number
+# one and the favourites, the movies/TV split is now in "Hours and titles".
+LEGACY_KEYS = {"top_titles": ("top", "favourites"), "split": ("hours",)}
+
+
 def hidden_from_profile(profile):
-    return {key for key in (profile.wrapped_hidden_stats or []) if key in KEYS}
+    hidden = set()
+    for key in profile.wrapped_hidden_stats or []:
+        if key in KEYS:
+            hidden.add(key)
+        hidden.update(LEGACY_KEYS.get(key, ()))
+    return hidden
 
 
 def saved_as(fmt, hidden):
@@ -149,7 +160,8 @@ def context(profile, period, fmt=render.DEFAULT_FORMAT, hidden=None, inline=True
         "word": word,
         "word_size": "long" if len(word) > 6 else "short",
         "sub": str(period.year) if period.kind == page.MONTH else "",
-        "backdrop": img((number_one or {}).get("backdrop") or data["hero"].get("backdrop", "")),
+        # The backdrop is the number one's art: with "Number one" off, none.
+        "backdrop": img((number_one or {}).get("backdrop") or data["hero"].get("backdrop", "")) if show_top else "",
         "stats": stats,
         "posters": posters,
         "top": top_line,

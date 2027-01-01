@@ -1633,6 +1633,8 @@
   .st-bar-label { grid-row: 3; }
   .st-bar { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); display: block; width: 100%; max-width: 2.25rem; min-height: 3px; border-radius: 5px; background: var(--color-tv); }
   .st-bar.is-peak { background: var(--color-primary); }
+  /* 0.219.4: nothing to show, no stub. A small value above 0 keeps its 3px. */
+  .st-bar.is-zero { min-height: 0; }
   .st-bar-value { align-self: end; font-size: 0.75rem; line-height: 1.15; white-space: nowrap; color: var(--color-ink-dim); padding-bottom: 0.25rem; }
   .st-bar-value.is-peak { color: var(--color-base-content); font-weight: 600; }
   .st-bar-label { font-size: 0.75rem; line-height: 1rem; color: var(--color-ink-dim); padding-top: 0.5rem; min-height: 1.5rem; white-space: nowrap; }

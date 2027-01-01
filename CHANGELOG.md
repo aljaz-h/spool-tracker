@@ -12,6 +12,38 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.219.4] - 2027-01-01
+
+**What was wrong in 0.219.3:** the new share picture read only its own
+options. Someone who had turned off "Top 3 shows and movies" or the
+"Movies, TV and anime split" for the old image got the number one, the
+favourites and the hours back on recaps made for them. With "Number one"
+off, the background was still the number one's backdrop. Changing an
+option while a picture was being made could hand out the picture made
+for the older choices.
+
+### Fixed
+- Options saved for the old image count for the new picture: top titles
+  hides the number one and the other favourites, the split hides hours
+  and titles. Settings, Wrapped shows them that way.
+- With "Number one" off the picture has no backdrop.
+- A picture made for older choices is never kept or shared after the
+  choices change; press the button again.
+- Stats: a bar for 0 (an hour, a day, a rating or a decade with
+  nothing in it) no longer shows a small stub. It is still there for
+  screen readers, and a small value above 0 keeps its 3px.
+- History: removing a play on the last day at the bottom of the page no
+  longer moves the page under you (the browser's scroll anchoring could
+  shift it when that day was redrawn).
+
+### Tests
+- Some tests assumed it wasn't early January or between 01:00 and 02:00:
+  they now set up their plays for any date and hour and check the same
+  things as before. Home's live-update check now waits for a tile that
+  loads when it comes into view, as a person scrolling would.
+- The Wrapped recap task test gives the task its date directly; it had
+  made a real recap on the 1st of a month.
+
 ## [0.219.3] - 2026-12-31
 
 ### Added

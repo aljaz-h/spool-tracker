@@ -45,6 +45,7 @@
       group.querySelector('input[name="hide"]').value = hide;
       delete group.dataset.url;  // the next press makes a picture with these choices
       delete group.dataset.name;
+      group.dataset.choice = String((parseInt(group.dataset.choice || '0', 10) || 0) + 1);
     }
     // Reload-safe: the address keeps the choices (and reopens the popup).
     const url = new URL(window.location.href);
@@ -117,6 +118,9 @@
   async function ensureImage(group) {
     if (group.dataset.url) return { url: group.dataset.url, name: group.dataset.name };
     const form = group.querySelector('form[data-create]');
+    // The choices can change while the picture is made: a picture made for
+    // older choices is never kept for, or handed out with, the newer ones.
+    const choice = group.dataset.choice || '0';
     const response = await fetch(form.action, {
       method: 'POST',
       body: new FormData(form),
@@ -125,6 +129,7 @@
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.ok) throw new Error(data.message || "Couldn't make the image.");
+    if ((group.dataset.choice || '0') !== choice) throw new Error('The choices changed. Press it again.');
     group.dataset.url = data.url;
     group.dataset.name = data.name;
     return data;

@@ -260,6 +260,61 @@ class BrowserLayoutTests(_BrowserCase):
                     # The chart fills its tile: no empty band under it.
                     self.assertLess(chart["tileBottom"] - chart["olBottom"], 48, chart["cls"])
 
+    def test_stats_empty_bars_show_nothing_and_small_ones_keep_their_stub(self):
+        # 0.219.4: a bar for 0 had a 3px stub, so an empty hour or day looked like a little watching.
+        # Yesterday only (the last 30 days, so it counts on Jan 1 too): 100 plays at 10:00 and one
+        # rated play of an older film at 20:00.
+        movie = Title.objects.create(media_type=MediaType.MOVIE, name="Harbor Lights", year=2021, runtime_minutes=30)
+        old = Title.objects.create(media_type=MediaType.MOVIE, name="Old Reel", year=1985, runtime_minutes=30)
+        day = timezone.localtime() - timedelta(days=1)
+        WatchEvent.objects.bulk_create([WatchEvent(profile=self.profile, title=movie, watched_at=day.replace(hour=10, minute=n % 60, second=n // 60))
+                                        for n in range(100)])
+        WatchEvent.objects.create(profile=self.profile, title=old, watched_at=day.replace(hour=20, minute=0), user_rating=8)
+        measure = """() => [...document.querySelectorAll('.st-bars')].filter(o => o.offsetParent).flatMap(o =>
+            [...o.children].map(li => { const bar = li.querySelector('.st-bar');
+                return {chart: o.className, zero: bar.classList.contains('is-zero'), pct: parseFloat(bar.style.height) || 0,
+                        h: bar.getBoundingClientRect().height, track: li.querySelector('.st-bar-track').getBoundingClientRect().height,
+                        label: (li.querySelector('.st-bar-label')?.textContent || '').trim(),
+                        sr: (li.querySelector('.sr-only')?.textContent || bar.getAttribute('aria-label') || '').trim()}; }))"""
+        for width in (1440, 390):
+            with self.subTest(width=width):
+                page = self._page(width=width)
+                paths = ["/stats/?period=30d"] if width > 1023 else [
+                    "/stats/?section=when&period=30d", "/stats/?section=titles&period=30d", "/stats/?section=taste&period=30d"]
+                bars = []
+                for path in paths:
+                    self._css.clear()
+                    page.goto(f"{self.live_server_url}{path}", wait_until="networkidle")
+                    self._assert_css_loaded(page)
+                    bars += page.evaluate(measure)
+                    last7 = page.get_by_role("button", name="Last 7 days", exact=True)
+                    if last7.count() and last7.first.is_visible():
+                        last7.first.click()
+                        page.wait_for_function("() => [...document.querySelectorAll('.st-bars-week')].some(o => o.offsetParent && o.querySelector('[role=img]'))")
+                        bars += [dict(b, chart=b["chart"] + " last-7") for b in page.evaluate(measure) if "st-bars-week" in b["chart"]]
+                charts = {b["chart"] for b in bars}
+                # Every bar chart on Stats was measured: hours, weekday average, last 7 days, ratings, decades.
+                for name in ("st-bars-hour", "st-bars-week", "last-7", "st-bars-rating", "st-bars-decades"):
+                    self.assertTrue(any(name in c for c in charts), (name, charts))
+                # Decades only lists decades with titles; the others all have empty bars here.
+                for name in ("st-bars-hour", "st-bars-week", "last-7", "st-bars-rating"):
+                    self.assertTrue(any(b["zero"] and name in b["chart"] for b in bars), (name, width))
+                for b in bars:
+                    if b["zero"]:
+                        # Nothing drawn, but the bar stays with its label and what a screen reader says.
+                        self.assertEqual(b["pct"], 0, b)
+                        self.assertLess(b["h"], 0.5, b)
+                        self.assertTrue(b["label"] or b["sr"], b)
+                    else:
+                        self.assertGreaterEqual(b["h"], 2.5, b)  # a value above 0 keeps at least its 3px
+                # The one play at 20:00 is tiny next to the hundred at 10:00: under 3px by its value,
+                # and it still shows its 3px stub.
+                tiny = [b for b in bars if not b["zero"] and b["track"] * b["pct"] / 100 < 3]
+                self.assertTrue(tiny, bars)
+                for b in tiny:
+                    self.assertLess(abs(b["h"] - 3), 0.6, b)
+                page.context.close()
+
     def _home(self, page):
         # Some history, so this is the full Home, not the new-profile one.
         page.goto(f"{self.live_server_url}/", wait_until="networkidle")
@@ -875,7 +930,7 @@ class _LiveCase(_BrowserCase):
         self.assertTrue(page.evaluate("() => window.__same_document === true"), "the page reloaded itself")
         return page.evaluate(LIVE_STATE)
 
-    def _assert_same_as_refresh(self, page, state, ready=None):
+    def _assert_same_as_refresh(self, page, state, ready=None, lazy=None):
         # The episode list keeps the season you were looking at (the live refresh asks for it by
         # its own address); a reload of the page with that season is the same view.
         url = page.evaluate("() => document.querySelector('#episodes-panel')?.dataset.liveUrl || ''")
@@ -886,6 +941,14 @@ class _LiveCase(_BrowserCase):
             page.reload(wait_until="networkidle")
         if ready:
             page.wait_for_selector(ready, state="attached")
+        # A tile that loads when it comes into view (`lazy`: its id -> its placeholder) and that the
+        # live page showed: on the fresh page it may sit below the fold until a person scrolls to it.
+        # Scroll there and wait for it to arrive; the comparison below stays the whole page.
+        for block, placeholder in (lazy or {}).items():
+            if block in state:
+                page.locator(f"#{block}, {placeholder}").first.evaluate("(el) => el.scrollIntoView({block: 'center', behavior: 'instant'})")
+                page.wait_for_selector(f"#{block}", state="attached")
+                page.wait_for_load_state("networkidle")
         fresh = page.evaluate(LIVE_STATE)
         self.assertTrue(fresh, "no live blocks on the page")
         self.assertEqual(state, fresh)
@@ -995,7 +1058,10 @@ class LiveUpdateBrowserTests(_LiveCase):
                     card.locator("button.cw-mark").click()
                     self._menu(page, "Watched now").click()
                 state = self._after(page, mark)
-                self._assert_same_as_refresh(page, state, "#dash-top")
+                # Early in a month "This month" grows with the mark, which can push Recently watched
+                # (it loads on scroll) below the fold of the fresh page.
+                self._assert_same_as_refresh(page, state, "#dash-top",
+                                             lazy={"dash-recent-tile": "[hx-get*='recently-watched']"})
                 page.context.close()
 
     # -- Search ------------------------------------------------------------
@@ -1720,6 +1786,13 @@ class HistoryGroupsBrowserTests(_LiveCase):
     def test_the_heatmap_and_month_follow_a_remove_and_its_undo(self):
         (group,) = self._day([4, "m"])
         page = self._history()
+        if self.day.year != timezone.localdate().year:
+            # Early in January yesterday's plays are last year's, and the heatmap opens on the
+            # new year: pick their year in its menu, as a person would.
+            menu = "#heatmap-panel select[name=year]"
+            page.wait_for_selector(menu, state="attached")
+            page.evaluate(f"() => {{ const s = document.querySelector('{menu}'); s.value = '{self.day.year}'; s.dispatchEvent(new Event('change', {{ bubbles: true }})); }}")
+            page.wait_for_function(f"() => document.querySelector('#heatmap-panel')?.dataset.year === '{self.day.year}'")
         start = self._heat(page)
         self._open_group(page)
         page.locator(f'#hist-group-panel [data-event-id="{group[0].pk}"] [data-remove]').click()
@@ -4067,8 +4140,10 @@ class PhoneV3BrowserTests(_BrowserCase):
 
     def test_history_one_row_toolbar_above_the_heatmap_and_load_more(self):
         now = timezone.now()
-        for i in range(6, 14):  # 14 days with plays this year, one last year
-            WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=now - timedelta(days=i, hours=1))
+        # 14 days with plays, one last year. Two hours back like setUp's plays, so that between 01:00 and
+        # 02:00 day 6 doesn't land on the same date as setUp's day 5 (14 days instead of 15).
+        for i in range(6, 14):
+            WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=now - timedelta(days=i, hours=2))
         WatchEvent.objects.create(profile=self.profile, title=self.movie, watched_at=now - timedelta(days=400))
         for width, height in ((390, 844), (360, 780)):
             with self.subTest(width=width):

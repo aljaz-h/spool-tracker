@@ -38706,22 +38706,23 @@ class WrappedTests(TestCase):
 
     @patch("tracker.wrapped.service.generate")
     def test_daily_task_skips_existing_recaps_and_profiles_with_wrapped_off(self, mock_generate):
-        from datetime import date
+        from datetime import date, datetime, timezone as dt_tz
 
         WrappedReport.objects.create(
             profile=self.profile, kind="monthly", period_label="January 2026",
             since=date(2026, 1, 1), until=date(2026, 2, 1), status="skipped_no_history",
         )
-        with patch("tracker.tasks.date") as mock_date:
-            mock_date.today.return_value = date(2026, 2, 10)
-            tasks.generate_wrapped_recaps()
+        # 0.219.4: the task works from `now` since 0.219.0 (patching date.today no longer reached it,
+        # so on a real 1st of the month a real recap was due). Give it the test's moment instead.
+        feb_10 = datetime(2026, 2, 10, 12, tzinfo=dt_tz.utc)
+        with patch("tracker.wrapped.service.update_time", return_value=None):
+            tasks.generate_wrapped_recaps(now=feb_10)
         self.assertNotIn("monthly", {c.args[1] for c in mock_generate.call_args_list})
         mock_generate.reset_mock()
         self.profile.wrapped_recaps_enabled = False
         self.profile.save()
-        with patch("tracker.tasks.date") as mock_date:
-            mock_date.today.return_value = date(2026, 2, 10)
-            self.assertEqual(tasks.generate_wrapped_recaps(), 0)
+        with patch("tracker.wrapped.service.update_time", return_value=None):
+            self.assertEqual(tasks.generate_wrapped_recaps(now=feb_10), 0)
 
     def test_settings_save_updates_the_wrapped_options(self):
         resp = self.client.post(
