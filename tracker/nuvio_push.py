@@ -30,6 +30,50 @@ logger = logging.getLogger(__name__)
 PROVIDER = "nuvio"
 BATCH = 200  # items per sync_push_watched_items call
 SAMPLE = 8
+# A preview keeps what it read from Nuvio this long (0.220.1), so opening it
+# twice in a row doesn't read everything again. A send always reads afresh.
+READ_KEPT_SECONDS = 5 * 60
+
+
+def _read_key(connection, kind):
+    return f"nuvio:read:{kind}:{connection.pk}:{identity(connection)}"
+
+
+def cached_read(connection, kind, fetch):
+    """What a preview read from Nuvio (kind "watched" or "library"), kept
+    for READ_KEPT_SECONDS per connection and sign-in. fetch(token) reads it;
+    a kept read needs no sign-in refresh either."""
+    from django.core.cache import cache
+
+    key = _read_key(connection, kind)
+    try:
+        kept = cache.get(key)
+    except Exception:  # no cache: just read
+        kept = None
+    if kept is not None:
+        return kept
+    from . import nuvio_jobs
+
+    # A preview read takes its turn like any Nuvio job (0.220.1).
+    with nuvio_jobs.job(connection) as free:
+        if not free:
+            raise nuvio_jobs.NuvioBusy()
+        items = fetch(open_session(connection))
+    try:
+        cache.set(key, items, READ_KEPT_SECONDS)
+    except Exception:
+        pass
+    return items
+
+
+def forget_reads(connection):
+    """After a send, what a preview kept no longer matches Nuvio."""
+    from django.core.cache import cache
+
+    try:
+        cache.delete_many([_read_key(connection, "watched"), _read_key(connection, "library")])
+    except Exception:
+        pass
 
 
 def client_id(connection):
@@ -40,15 +84,49 @@ def client_id(connection):
     return f"spool-{digest[:32]}"
 
 
-def open_session(connection):
+class NuvioConnectionChanged(Exception):
+    """The Nuvio sign-in, profile or go-ahead changed while a run was on its
+    way: nothing is read or sent with the old go-ahead."""
+
+    def __init__(self):
+        super().__init__(
+            "The Nuvio sign-in or its send settings changed during this run, so nothing was sent. "
+            "Review the send again if it asks you to; otherwise the next run carries on."
+        )
+
+
+def identity(connection):
+    """Which Nuvio account and profile a connection points at, as a short
+    fingerprint: a preview carries it, and its confirmation (and the send it
+    starts) only goes ahead for the same one."""
+    import hashlib
+
+    raw = f"{(connection.email or '').strip().lower()}|{connection.nuvio_profile_id}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def open_session(connection, sending=None):
     """A fresh access token. Nuvio replaces the refresh token on every use,
     so the new one is saved at once - under a row lock, so a send and a sync
     running together can't both spend the same token and strand the
-    connection."""
+    connection.
+
+    Under that same lock it checks that the connection still points at the
+    Nuvio account and profile the caller loaded (a new sign-in meanwhile
+    would otherwise lend its token to the old run), and for a send
+    (sending="history" or "watchlist") that its go-ahead is unchanged.
+    Raises NuvioConnectionChanged otherwise, before anything is sent."""
     from .models import NuvioConnection
 
     with transaction.atomic():
         locked = NuvioConnection.objects.select_for_update().get(pk=connection.pk)
+        changed = identity(locked) != identity(connection)
+        if sending == "history":
+            changed = changed or locked.push_confirmed_at != connection.push_confirmed_at
+        elif sending == "watchlist":
+            changed = changed or not locked.send_watchlist or locked.watchlist_confirmed_at != connection.watchlist_confirmed_at
+        if changed:
+            raise NuvioConnectionChanged()
         session = nuvio.refresh_access_token(locked.get_refresh_token())
         locked.set_refresh_token(session["refresh_token"])
         locked.save(update_fields=["encrypted_refresh_token"])
@@ -112,6 +190,7 @@ class Plan:
     def __init__(self):
         self.items = []  # what would be sent: (payload, watch event)
         self.already = 0  # movies/episodes Nuvio has already
+        self.already_events = []  # those: remembered on a send (0.220.1)
         self.from_nuvio = 0  # came from Nuvio: never sent back
         self.sent_before = 0  # sent by Spool before
         self.unmatched = {}  # title id -> name: no id Nuvio could know
@@ -186,6 +265,7 @@ def build_plan(profile, remote_items):
         season_episode = (episode.season, episode.episode) if episode else (None, None)
         if any((i, *season_episode) in remote for i in ids):
             plan.already += 1
+            plan.already_events.append(event)
             continue
         payload = {
             "content_id": ids[0],
@@ -203,9 +283,13 @@ def build_plan(profile, remote_items):
 
 
 def preview(connection):
-    """The preview: reads Nuvio, sends nothing."""
-    token = open_session(connection)
-    remote = nuvio.fetch_watched_items(token, connection.nuvio_profile_id)
+    """The preview: reads Nuvio (or uses what the last preview read, for a
+    few minutes), sends nothing."""
+    # No pause between pages here: a preview runs while someone waits, and
+    # is read once for a few minutes.
+    remote = cached_read(
+        connection, "watched", lambda token: nuvio.fetch_watched_items(token, connection.nuvio_profile_id, gentle=False)
+    )
     return build_plan(connection.profile, remote).preview()
 
 
@@ -215,13 +299,24 @@ def send(connection):
     missing. Returns (sent count, labels)."""
     from .models import PushRecord
 
-    token = open_session(connection)
+    token = open_session(connection, sending="history")
     remote = nuvio.fetch_watched_items(token, connection.nuvio_profile_id)
     plan = build_plan(connection.profile, remote)
     origin = client_id(connection)
+    forget_reads(connection)
+    # What Nuvio has already (also what an earlier send delivered even though
+    # its answer couldn't be read) is remembered as sent first, so a break or
+    # a failure later in this send doesn't lose it; nothing goes twice.
+    for event in plan.already_events:
+        PushRecord.objects.update_or_create(
+            provider=PROVIDER, watch_event=event,
+            defaults={"profile": connection.profile, "status": PushRecord.Status.SENT, "detail": "already in Nuvio"},
+        )
     sent, labels = 0, []
     for start in range(0, len(plan.items), BATCH):
         batch = plan.items[start:start + BATCH]
+        if start:
+            nuvio.pause()
         nuvio.push_watched_items(token, connection.nuvio_profile_id, [payload for payload, _e in batch], origin)
         # Recorded only once Nuvio took the batch: a failed batch stays
         # unsent and goes out next time.

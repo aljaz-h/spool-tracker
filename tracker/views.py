@@ -7628,6 +7628,11 @@ def _connected_app_rows(external_accounts, nuvio_connection, configured):
                 row["account_label"] = f"Reading the list of {row['account'].external_username}"
             else:
                 row.setdefault("account_label", "")
+        elif row["account"]:
+            from . import nuvio_jobs
+
+            # 0.220.1: a quiet note while Nuvio has asked for a break.
+            row["nuvio_break"] = bool(nuvio_jobs.break_until(row["account"]))
         row["configured"] = True if row["kind"] in ("username", "nuvio") else bool(configured.get(row["key"]))
         row["connected"] = row["account"] is not None
         # Danger zone's "Disconnect and wipe": the services whose imported history it can find again.
@@ -10778,6 +10783,9 @@ def nuvio_connect_submit(request):
 
     try:
         session, profiles = nuvio.authenticate(email, password)
+    except nuvio.NuvioRateLimited:
+        messages.info(request, "Nuvio asked for a break. Try signing in again in a little while.")
+        return redirect(f"{reverse('settings')}?tab=connected_apps")
     except requests.RequestException as e:
         DataLog.objects.create(
             profile=profile, action=DataLog.Action.NUVIO_CONNECT, status=DataLog.Status.FAILED,
@@ -11034,7 +11042,7 @@ def nuvio_watchlist_toggle(request):
 def nuvio_watchlist_preview(request):
     """What "Send Watchlist" would add to the Nuvio library, before anything
     is: the POST is the go-ahead, and starts the first send."""
-    from . import nuvio_watchlist
+    from . import nuvio_push, nuvio_watchlist
 
     profile = Profile.objects.filter(user=request.user).first()
     if profile is None:
@@ -11045,23 +11053,58 @@ def nuvio_watchlist_preview(request):
         messages.error(request, "Turn on Send Watchlist first.")
         return redirect(back)
     if request.method == "POST":
+        if request.POST.get("seen") != nuvio_push.identity(connection):
+            messages.error(request, "Your Nuvio sign-in changed since that preview. Check what would be added, then confirm again.")
+            return redirect("nuvio_watchlist_preview")
         if connection.watchlist_confirmed_at is None:
             connection.watchlist_confirmed_at = timezone.now()
             connection.save(update_fields=["watchlist_confirmed_at"])
-        _dispatch_sync_task_safely(tasks.send_nuvio_watchlist, [profile.id])
-        messages.success(request, "Sending your Watchlist to Nuvio started. Its result shows in Settings, Logs.")
+        _dispatch_sync_task_safely(tasks.send_nuvio_watchlist, [profile.id, nuvio_push.identity(connection)])
+        if not _nuvio_break_message(request, connection):
+            messages.success(request, "Sending your Watchlist to Nuvio started. Its result shows in Settings, Logs.")
         return redirect(back)
-    try:
-        preview = nuvio_watchlist.preview(connection)
-    except Exception:
-        logging.getLogger(__name__).warning("Nuvio Watchlist preview failed for profile %s", profile.id, exc_info=True)
-        messages.error(request, "Couldn't read your Nuvio library right now. Try again in a minute, or sign in to Nuvio again.")
+    preview = _nuvio_preview_or_break(
+        request, connection, nuvio_watchlist.preview,
+        "Couldn't read your Nuvio library right now. Try again in a minute, or sign in to Nuvio again.",
+    )
+    if preview is None:
         return redirect(back)
     return render(
         request, "tracker/nuvio_watchlist.html",
         {"preview": preview, "connection": connection, "back": back,
-         "needs_confirm": connection.watchlist_confirmed_at is None},
+         "needs_confirm": connection.watchlist_confirmed_at is None, "seen": nuvio_push.identity(connection)},
     )
+
+
+def _nuvio_break_message(request, connection):
+    """True (with the message shown) while Nuvio has asked for a break
+    (0.220.1): nothing is read from Nuvio until it is over."""
+    from . import nuvio_jobs
+
+    if nuvio_jobs.break_until(connection):
+        messages.info(request, nuvio.BREAK_MESSAGE)
+        return True
+    return False
+
+
+def _nuvio_preview_or_break(request, connection, read, failed_text):
+    """A preview read, or None after showing why there is none: Nuvio's
+    break (a 429 now or before), or another failure."""
+    from . import nuvio_jobs
+
+    if _nuvio_break_message(request, connection):
+        return None
+    try:
+        return read(connection)
+    except nuvio_jobs.NuvioBusy:
+        messages.info(request, "Nuvio is busy with another Spool job for this account. Try again in a minute.")
+    except nuvio.NuvioRateLimited as e:
+        nuvio_jobs.start_break(connection, e.retry_after)
+        messages.info(request, nuvio.BREAK_MESSAGE)
+    except Exception:
+        logging.getLogger(__name__).warning("Nuvio preview failed for profile %s", connection.profile_id, exc_info=True)
+        messages.error(request, failed_text)
+    return None
 
 
 def _push_review(provider):
@@ -11085,24 +11128,31 @@ def nuvio_send_preview(request):
         raise Http404
     back = f"{reverse('settings')}?tab=connected_apps"
     if request.method == "POST":
+        seen = request.POST.get("seen")
+        if seen != nuvio_push.identity(connection) and not (seen is None and connection.push_confirmed_at):
+            # The preview was for another Nuvio account or profile (signed in
+            # again meanwhile), or there was no preview and no go-ahead yet.
+            messages.error(request, "Your Nuvio sign-in changed since that preview. Check what would be sent, then confirm again.")
+            return redirect("nuvio_send_preview")
         if sync_direction.allows_push(connection) and connection.push_confirmed_at is None:
             # SPL-57: with "Send from Spool"/"Both ways" chosen, this review
             # is the go-ahead for the scheduled sends too.
             connection.push_confirmed_at = timezone.now()
             connection.save(update_fields=["push_confirmed_at"])
-        _dispatch_sync_task_safely(tasks.send_nuvio_history, [profile.id])
-        messages.success(request, "Sending to Nuvio started. Its result shows in Settings, Logs.")
+        _dispatch_sync_task_safely(tasks.send_nuvio_history, [profile.id, nuvio_push.identity(connection)])
+        if not _nuvio_break_message(request, connection):
+            messages.success(request, "Sending to Nuvio started. Its result shows in Settings, Logs.")
         return redirect(back)
-    try:
-        preview = nuvio_push.preview(connection)
-    except Exception:
-        logging.getLogger(__name__).warning("Nuvio send preview failed for profile %s", profile.id, exc_info=True)
-        messages.error(request, "Couldn't read your Nuvio profile right now. Try again in a minute, or sign in to Nuvio again.")
+    preview = _nuvio_preview_or_break(
+        request, connection, nuvio_push.preview,
+        "Couldn't read your Nuvio profile right now. Try again in a minute, or sign in to Nuvio again.",
+    )
+    if preview is None:
         return redirect(back)
     return render(
         request, "tracker/nuvio_send.html",
         {
-            "preview": preview, "connection": connection, "back": back,
+            "preview": preview, "connection": connection, "back": back, "seen": nuvio_push.identity(connection),
             "pushes": sync_direction.allows_push(connection),
             "needs_confirm": sync_direction.allows_push(connection) and connection.push_confirmed_at is None,
         },
@@ -11189,10 +11239,43 @@ def push_options(request, provider):
 
 @login_required
 @require_POST
-def push_retry_uncertain(request, provider):
-    """"Retry anyway": forgets the rewatches WeTrakr's answer could not
-    confirm and sends them again. If WeTrakr did log one, it now has two
-    plays - which is why this only ever happens when asked for."""
+def push_check_uncertain(request, provider):
+    """"Check again" (0.220.1, in place of "Retry anyway"): looks the
+    unconfirmed rewatches up in WeTrakr's own history, then shows the review
+    page. Found there (same time, within the hour or the same day): already
+    there. Missing: listed, and sent only after the go-ahead on the review
+    page. Nothing is sent from here."""
+    profile, account = _push_connection(request, provider)
+    if provider != "wetrakr":
+        raise Http404
+    _dispatch_sync_task_safely(tasks.check_wetrakr_rewatches, [profile.id])
+    messages.success(
+        request,
+        "Checking WeTrakr's history for the rewatches that were not confirmed. Reload this page in a moment for the result; nothing is sent.",
+    )
+    return redirect("push_rewatch_review", provider=provider)
+
+
+@login_required
+def push_rewatch_review(request, provider):
+    """What the last check found: how many rewatches are already on WeTrakr,
+    which are missing and which are unclear, with their titles (0.220.1)."""
+    profile, account = _push_connection(request, provider)
+    if provider != "wetrakr":
+        raise Http404
+    return render(
+        request,
+        "tracker/push_rewatch_review.html",
+        {"provider": provider, "provider_name": _provider_name(provider), "review": wetrakr_push.rewatch_review(profile)},
+    )
+
+
+@login_required
+@require_POST
+def push_rewatch_send(request, provider):
+    """The go-ahead for the missing rewatches the review page showed: only
+    exactly those (the page's key), and only while sending is on. They are
+    sent by the send this starts."""
     profile, account = _push_connection(request, provider)
     if provider != "wetrakr":
         raise Http404
@@ -11200,15 +11283,16 @@ def push_retry_uncertain(request, provider):
         messages.error(request, "Review what will be sent to WeTrakr first.")
         return redirect("push_preview", provider=provider)
     if "rewatches" not in wetrakr_push.active_options(account):
-        messages.error(request, "Turn on and review \"Include rewatches\" before retrying them.")
+        messages.error(request, 'Turn on "Include rewatches" and review it first; nothing was sent.')
         return redirect("push_preview", provider=provider)
-    retried = wetrakr_push.retry_uncertain(profile)
-    _dispatch_sync_task_safely(PUSH_TASKS[provider], [profile.id])
-    messages.warning(
-        request,
-        f"Retrying {retried} rewatch{'' if retried == 1 else 'es'} on WeTrakr. Any that were already logged will count twice.",
-    )
-    return redirect(f"{reverse('settings')}?tab=connected_apps")
+    released = wetrakr_push.release_missing(profile, request.POST.get("key", ""))
+    if released is None:
+        messages.error(request, "The missing rewatches changed since this page was opened. Look them over again.")
+        return redirect("push_rewatch_review", provider=provider)
+    if released:
+        _dispatch_sync_task_safely(PUSH_TASKS[provider], [profile.id])
+        messages.success(request, f"Sending the {released} missing rewatch{'' if released == 1 else 'es'} to WeTrakr.")
+    return redirect("push_rewatch_review", provider=provider)
 
 
 @login_required

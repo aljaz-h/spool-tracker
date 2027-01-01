@@ -19,7 +19,7 @@ from datetime import timezone as dt_timezone
 from django.utils import timezone
 
 from .integrations import nuvio
-from .nuvio_push import PROVIDER, SAMPLE, client_id, nuvio_ids, open_session
+from .nuvio_push import PROVIDER, SAMPLE, cached_read, client_id, forget_reads, nuvio_ids, open_session
 
 BATCH = 500  # items per sync_push_library_items call, as Nuvio's apps batch
 # Nuvio's "Plan to Watch" status as it is written on the wire.
@@ -129,21 +129,36 @@ def build_plan(profile, library_items, now=None):
 
 
 def preview(connection):
-    """Reads the Nuvio library, sends nothing."""
-    token = open_session(connection)
-    return build_plan(connection.profile, nuvio.fetch_library(token, connection.nuvio_profile_id)).preview()
+    """Reads the Nuvio library (or uses what the last preview read, for a few
+    minutes), sends nothing."""
+    library = cached_read(
+        connection, "library", lambda token: nuvio.fetch_library(token, connection.nuvio_profile_id, gentle=False)
+    )
+    return build_plan(connection.profile, library).preview()
 
 
 def send(connection):
     """Adds the Watchlist titles the library is missing. Returns (sent, labels)."""
     from .models import PushedItem, PushRecord
 
-    token = open_session(connection)
+    token = open_session(connection, sending="watchlist")
     plan = build_plan(connection.profile, nuvio.fetch_library(token, connection.nuvio_profile_id))
     origin = client_id(connection)
+    forget_reads(connection)
+    # Titles the library has already (also ones an earlier send delivered
+    # even though its answer couldn't be read) are remembered first, so one
+    # removed in Nuvio later isn't added back, and a break or failure later
+    # in this send doesn't lose them.
+    for title in plan.already_titles:
+        PushedItem.objects.update_or_create(
+            profile=connection.profile, provider=PROVIDER, kind=PushedItem.Kind.WATCHLIST, key=f"title:{title.id}",
+            defaults={"value": PLAN_TO_WATCH, "status": PushRecord.Status.SENT, "detail": "already in Nuvio", "attempts": 0},
+        )
     sent, labels = 0, []
     for start in range(0, len(plan.items), BATCH):
         batch = plan.items[start:start + BATCH]
+        if start:
+            nuvio.pause()
         nuvio.push_library_items(token, connection.nuvio_profile_id, [p for p, _t in batch], origin)
         # Kept only once Nuvio took the batch; a failed one goes next time.
         for _p, title in batch:
@@ -153,11 +168,4 @@ def send(connection):
             )
             labels.append(title.name)
         sent += len(batch)
-    # Titles the library had already are remembered as well, so one removed
-    # in Nuvio later isn't added back.
-    for title in plan.already_titles:
-        PushedItem.objects.update_or_create(
-            profile=connection.profile, provider=PROVIDER, kind=PushedItem.Kind.WATCHLIST, key=f"title:{title.id}",
-            defaults={"value": PLAN_TO_WATCH, "status": PushRecord.Status.SENT, "detail": "already in Nuvio", "attempts": 0},
-        )
     return sent, labels

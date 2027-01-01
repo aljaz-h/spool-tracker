@@ -6,6 +6,7 @@
     <div class="min-w-0 flex-1">
       <h4 class="set-item-title">{{ row.name }}</h4>
       <p class="set-item-sub">{{ row.description }}{% if row.account_label %}. {{ row.account_label }}{% endif %}</p>
+      {% if row.nuvio_break %}<p class="set-item-sub">Nuvio asked for a break, Spool carries on later.</p>{% endif %}
       {% if row.account.wetrakr_plan %}
         <p class="set-item-sub">
           {% if row.account.wetrakr_plan == "vip" or row.account.wetrakr_plan == "patron" %}{{ row.account.wetrakr_plan|title }} plan{% elif row.account.wetrakr_plan == "free" %}Free plan{% endif %}{% if row.account.paused_import_session %}, <a href="{% url 'import_review' row.account.paused_import_session.id %}" class="s-link">Paused - resuming after the quota resets</a>{% endif %}
