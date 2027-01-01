@@ -462,8 +462,14 @@ def _event_play(event):
     )
 
 
-def _day(second):
-    return (_EPOCH + timedelta(seconds=second)).date()
+def _day(second, tz=dt_timezone.utc):
+    return (_EPOCH + timedelta(seconds=second)).astimezone(tz).date()
+
+
+def _same_day(a, b, tz):
+    """Two moments (epoch seconds) on the same calendar day, in UTC or in
+    the profile's own timezone (the days Spool shows)."""
+    return _day(a) == _day(b) or _day(a, tz) == _day(b, tz)
 
 
 def _read_history(targets, read_page, page_size):
@@ -489,7 +495,7 @@ def _read_history(targets, read_page, page_size):
                         bad_fields = _fields(row)
                         logger.warning("check_uncertain: a %s history row Spool can't read, fields: %s", target, bad_fields)
                     when = _row_time(row)
-                    unreadable.append((kind, _day(_second(when)) if when else None))
+                    unreadable.append((kind, _second(when) if when else None))
                     continue
                 plays.append(play)
                 oldest[kind] = min(oldest.get(kind, play[4]), play[4])
@@ -502,11 +508,12 @@ def _read_history(targets, read_page, page_size):
     return plays, complete, oldest, unreadable
 
 
-def _match_one_to_one(watches, plays):
+def _match_one_to_one(watches, plays, tz=dt_timezone.utc):
     """watches: [(event, (kind, keys, season, episode, second))]. Each play
     of WeTrakr's history pairs with one watch at most: the exact second
     first, then the closest within an hour, then the closest on the same
-    day (UTC). Returns {event id: 1 | 2 | 3} (the tier it matched in)."""
+    day (UTC or the profile's timezone, see _same_day). Returns {event id:
+    1 | 2 | 3} (the tier it matched in)."""
     by_item = {}
     for index, (kind, keys, season, episode, second) in enumerate(plays):
         by_item.setdefault((kind, season, episode), []).append(index)
@@ -517,7 +524,7 @@ def _match_one_to_one(watches, plays):
 
     matched, used = {}, set()
     for tier, fits in ((1, lambda a, b: a == b), (2, lambda a, b: abs(a - b) <= NEAR_SECONDS),
-                       (3, lambda a, b: _day(a) == _day(b))):
+                       (3, lambda a, b: _same_day(a, b, tz))):
         pairs = []
         for event, play in watches:
             if event.id in matched:
@@ -585,7 +592,10 @@ def check_uncertain(profile, read_page, page_size=None, now=None):
         .select_related("title", "episode")
     )
     watches = [(e, _event_play(e)) for e in sorted(known + events, key=lambda e: (e.watched_at, e.id))]
-    matched = _match_one_to_one(watches, plays)
+    from .selectors import profile_zoneinfo
+
+    tz = profile_zoneinfo(profile)
+    matched = _match_one_to_one(watches, plays, tz)
     # A rewatch at the very second of a watch Spool got from WeTrakr is that
     # same play coming back: confirmed with it, never a missing one.
     echoes = {
@@ -609,7 +619,7 @@ def check_uncertain(profile, read_page, page_size=None, now=None):
             any(p[0] == kind and p[2] == season and p[3] == episode and p[1] & keys for p in plays)
             and complete.get(kind, False)
             and second >= oldest.get(kind, second)
-            and not any(k == kind and (d is None or d == _day(second)) for k, d in unreadable)
+            and not any(k == kind and (at is None or _same_day(at, second, tz)) for k, at in unreadable)
             and (now - loaded[event.id][0]).total_seconds() >= MIN_AGE_FOR_NOT_THERE
         )
         outcome[event.id] = (PushRecord.Status.UNCERTAIN, MISSING_DETAIL if missing else UNCLEAR_DETAIL)
@@ -617,10 +627,11 @@ def check_uncertain(profile, read_page, page_size=None, now=None):
     for event in events:
         status, detail = outcome[event.id]
         # Only if it is still the same unconfirmed record (a send may have
-        # run meanwhile).
+        # run meanwhile), in one statement. updated_at stays the send's, so
+        # a second check still sees how old the send is.
         still = PushRecord.objects.filter(
             provider=PROVIDER, watch_event=event, status=PushRecord.Status.UNCERTAIN, updated_at=loaded[event.id][0]
-        ).exists()
+        ).update(status=status, detail=detail[:255])
         if not still:
             continue
         if status == PushRecord.Status.SENT:
@@ -631,8 +642,6 @@ def check_uncertain(profile, read_page, page_size=None, now=None):
             result["missing"] += 1
         else:
             result["unclear"] += 1
-        if (status, detail) != (PushRecord.Status.UNCERTAIN, loaded[event.id][1]):
-            _record(profile, event, status, detail)
     return result
 
 
@@ -649,7 +658,8 @@ def check_note(result):
 
 
 def _rewatch_records(profile):
-    return PushRecord.objects.filter(profile=profile, provider=PROVIDER, watch_event__is_rewatch=True)
+    # Every unconfirmed record, as status() and check_uncertain count them.
+    return PushRecord.objects.filter(profile=profile, provider=PROVIDER)
 
 
 def _titled(records, limit=500):
@@ -665,9 +675,7 @@ def rewatch_review(profile):
     records = _rewatch_records(profile)
     missing = records.filter(status=PushRecord.Status.UNCERTAIN, detail=MISSING_DETAIL)
     unclear = records.filter(status=PushRecord.Status.UNCERTAIN).exclude(detail=MISSING_DETAIL)
-    already = records.filter(
-        Q(status=PushRecord.Status.ALREADY) | Q(status=PushRecord.Status.SENT, detail=CONFIRMED_DETAIL)
-    )
+    already = records.filter(detail__in=ALREADY_DETAILS)
     missing_ids = sorted(missing.values_list("id", flat=True))
     return {
         "already": already.count(),
@@ -693,8 +701,11 @@ def release_missing(profile, key):
     ids = sorted(missing.values_list("id", flat=True))
     if _missing_key(ids) != key:
         return None
-    PushRecord.objects.filter(id__in=ids).update(status=PushRecord.Status.ERROR, detail=GO_AHEAD_DETAIL)
-    return len(ids)
+    # Still missing at the moment of the update: one a check settled
+    # meanwhile is never reopened.
+    return PushRecord.objects.filter(
+        id__in=ids, status=PushRecord.Status.UNCERTAIN, detail=MISSING_DETAIL
+    ).update(status=PushRecord.Status.ERROR, detail=GO_AHEAD_DETAIL)
 
 
 # --- payloads ---------------------------------------------------------------

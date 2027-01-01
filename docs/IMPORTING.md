@@ -115,7 +115,8 @@ and what was already sent stays on WeTrakr.
   history (compact pages of 5,000 plays, within the daily limit). Spool's
   watches of a title are paired one to one with WeTrakr's plays of it, so
   three watches need three plays: the same second first, then the closest
-  within the hour, then the closest on the same day (UTC). A play found any of
+  within the hour, then the closest on the same day (in UTC or in your own
+  timezone). A play found any of
   these ways counts as already there - for example one imported into WeTrakr
   from a Spool export with another time - and is never sent again. One that is
   missing (the movie or episode is on WeTrakr, but not on that day) is only

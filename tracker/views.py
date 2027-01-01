@@ -11282,6 +11282,9 @@ def push_rewatch_send(request, provider):
     if not sync_direction.allows_push(account) or account.push_confirmed_at is None:
         messages.error(request, "Review what will be sent to WeTrakr first.")
         return redirect("push_preview", provider=provider)
+    if "rewatches" not in wetrakr_push.active_options(account):
+        messages.error(request, 'Turn on "Include rewatches" and review it first; nothing was sent.')
+        return redirect("push_preview", provider=provider)
     released = wetrakr_push.release_missing(profile, request.POST.get("key", ""))
     if released is None:
         messages.error(request, "The missing rewatches changed since this page was opened. Look them over again.")

@@ -4,7 +4,7 @@ to one with WeTrakr's plays: the same second, then within the hour, then the
 same day (a play imported with another time) all count as already there.
 Missing ones are only listed, and sent after the go-ahead on the review
 page. Every call goes to the fake WeTrakr, never the real one."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -412,6 +412,20 @@ class LoganStaysThreeTests(RewatchCheckBase):
         self.assertEqual(self.detail_of(early), wetrakr_push.SAME_DAY_DETAIL)
         self.assertEqual({self.status_of(early), self.status_of(late)}, {PushRecord.Status.ALREADY})
 
+    def test_the_same_day_in_the_profiles_timezone_counts_too(self):
+        # 00:30 on 5 May in Ljubljana is 22:30 on 4 May in UTC.
+        Profile.objects.filter(pk=self.profile.pk).update(timezone="Europe/Ljubljana")
+        from zoneinfo import ZoneInfo
+
+        local = ZoneInfo("Europe/Ljubljana")
+        watched = datetime(2026, 5, 5, 0, 30, tzinfo=local)
+        rewatch = self.rewatch(watched, self.logan)
+        self.history["movies"] += [self.logan_row(datetime(2026, 5, 5, 21, 0, tzinfo=local)),
+                                   self.logan_row(datetime(2026, 1, 1, 12, 0, tzinfo=local))]
+        self.check()
+        self.assertEqual((self.status_of(rewatch), self.detail_of(rewatch)),
+                         (PushRecord.Status.ALREADY, wetrakr_push.SAME_DAY_DETAIL))
+
     def test_another_day_is_not_the_same_watch(self):
         rewatch = self.rewatch(self.days[1].replace(hour=12), self.logan)
         self.history["movies"] += [self.logan_row(self.days[1].replace(hour=12) + timedelta(days=1)),
@@ -521,6 +535,43 @@ class ReviewAndGoAheadTests(RewatchCheckBase):
             self.client.post(url, {"key": key})
         self.assertFalse(dispatch.called)
         self.assertMissing(self.missing)
+
+    def test_checking_twice_keeps_the_missing_list(self):
+        key = self.review().context["review"]["missing_key"]
+        self.check()
+        self.assertMissing(self.missing)
+        self.assertEqual(self.review().context["review"]["missing_key"], key)
+        run_now = lambda task, args, **kw: task(*args)
+        with self.fake.patched(), mock.patch("tracker.views._dispatch_sync_task_safely", side_effect=run_now), \
+                mock.patch.object(tasks.check_wetrakr_rewatches, "apply_async"):
+            self.client.post(reverse("push_rewatch_send", args=["wetrakr"]), {"key": key})
+        sent = [m["tracked_at"] for body in self.tracking for m in body.get("movies", [])]
+        self.assertEqual(sent, [wetrakr_push._iso(self.missing.watched_at)])
+
+    def test_the_go_ahead_needs_rewatches_switched_on(self):
+        key = self.review().context["review"]["missing_key"]
+        ExternalAccount.objects.filter(pk=self.account.pk).update(push_options=[])
+        with mock.patch("tracker.views._dispatch_sync_task_safely") as dispatch:
+            resp = self.client.post(reverse("push_rewatch_send", args=["wetrakr"]), {"key": key})
+        self.assertRedirects(resp, reverse("push_preview", args=["wetrakr"]))
+        self.assertFalse(dispatch.called)
+        self.assertMissing(self.missing)
+
+    def test_one_settled_meanwhile_is_not_reopened(self):
+        key = self.review().context["review"]["missing_key"]
+        real_update = wetrakr_push.PushRecord.objects.filter
+
+        # A check settles it between the key check and the update.
+        def settle_then_filter(*args, **kwargs):
+            if "id__in" in kwargs:
+                PushRecord.objects.filter(watch_event=self.missing).update(
+                    status=PushRecord.Status.ALREADY, detail=wetrakr_push.SAME_DAY_DETAIL)
+            return real_update(*args, **kwargs)
+
+        with mock.patch.object(wetrakr_push.PushRecord.objects, "filter", side_effect=settle_then_filter):
+            released = wetrakr_push.release_missing(self.profile, key)
+        self.assertEqual(released, 0)
+        self.assertEqual(self.status_of(self.missing), PushRecord.Status.ALREADY)
 
     def test_the_scheduled_run_sends_no_missing_one(self):
         self.send()
