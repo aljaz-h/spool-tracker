@@ -7628,6 +7628,11 @@ def _connected_app_rows(external_accounts, nuvio_connection, configured):
                 row["account_label"] = f"Reading the list of {row['account'].external_username}"
             else:
                 row.setdefault("account_label", "")
+        elif row["account"]:
+            from . import nuvio_jobs
+
+            # 0.220.1: a quiet note while Nuvio has asked for a break.
+            row["nuvio_break"] = bool(nuvio_jobs.break_until(row["account"]))
         row["configured"] = True if row["kind"] in ("username", "nuvio") else bool(configured.get(row["key"]))
         row["connected"] = row["account"] is not None
         # Danger zone's "Disconnect and wipe": the services whose imported history it can find again.
@@ -10778,6 +10783,9 @@ def nuvio_connect_submit(request):
 
     try:
         session, profiles = nuvio.authenticate(email, password)
+    except nuvio.NuvioRateLimited:
+        messages.info(request, "Nuvio asked for a break. Try signing in again in a little while.")
+        return redirect(f"{reverse('settings')}?tab=connected_apps")
     except requests.RequestException as e:
         DataLog.objects.create(
             profile=profile, action=DataLog.Action.NUVIO_CONNECT, status=DataLog.Status.FAILED,
@@ -11052,19 +11060,49 @@ def nuvio_watchlist_preview(request):
             connection.watchlist_confirmed_at = timezone.now()
             connection.save(update_fields=["watchlist_confirmed_at"])
         _dispatch_sync_task_safely(tasks.send_nuvio_watchlist, [profile.id, nuvio_push.identity(connection)])
-        messages.success(request, "Sending your Watchlist to Nuvio started. Its result shows in Settings, Logs.")
+        if not _nuvio_break_message(request, connection):
+            messages.success(request, "Sending your Watchlist to Nuvio started. Its result shows in Settings, Logs.")
         return redirect(back)
-    try:
-        preview = nuvio_watchlist.preview(connection)
-    except Exception:
-        logging.getLogger(__name__).warning("Nuvio Watchlist preview failed for profile %s", profile.id, exc_info=True)
-        messages.error(request, "Couldn't read your Nuvio library right now. Try again in a minute, or sign in to Nuvio again.")
+    preview = _nuvio_preview_or_break(
+        request, connection, nuvio_watchlist.preview,
+        "Couldn't read your Nuvio library right now. Try again in a minute, or sign in to Nuvio again.",
+    )
+    if preview is None:
         return redirect(back)
     return render(
         request, "tracker/nuvio_watchlist.html",
         {"preview": preview, "connection": connection, "back": back,
          "needs_confirm": connection.watchlist_confirmed_at is None, "seen": nuvio_push.identity(connection)},
     )
+
+
+def _nuvio_break_message(request, connection):
+    """True (with the message shown) while Nuvio has asked for a break
+    (0.220.1): nothing is read from Nuvio until it is over."""
+    from . import nuvio_jobs
+
+    if nuvio_jobs.break_until(connection):
+        messages.info(request, nuvio.BREAK_MESSAGE)
+        return True
+    return False
+
+
+def _nuvio_preview_or_break(request, connection, read, failed_text):
+    """A preview read, or None after showing why there is none: Nuvio's
+    break (a 429 now or before), or another failure."""
+    from . import nuvio_jobs
+
+    if _nuvio_break_message(request, connection):
+        return None
+    try:
+        return read(connection)
+    except nuvio.NuvioRateLimited as e:
+        nuvio_jobs.start_break(connection, e.retry_after)
+        messages.info(request, nuvio.BREAK_MESSAGE)
+    except Exception:
+        logging.getLogger(__name__).warning("Nuvio preview failed for profile %s", connection.profile_id, exc_info=True)
+        messages.error(request, failed_text)
+    return None
 
 
 def _push_review(provider):
@@ -11100,13 +11138,14 @@ def nuvio_send_preview(request):
             connection.push_confirmed_at = timezone.now()
             connection.save(update_fields=["push_confirmed_at"])
         _dispatch_sync_task_safely(tasks.send_nuvio_history, [profile.id, nuvio_push.identity(connection)])
-        messages.success(request, "Sending to Nuvio started. Its result shows in Settings, Logs.")
+        if not _nuvio_break_message(request, connection):
+            messages.success(request, "Sending to Nuvio started. Its result shows in Settings, Logs.")
         return redirect(back)
-    try:
-        preview = nuvio_push.preview(connection)
-    except Exception:
-        logging.getLogger(__name__).warning("Nuvio send preview failed for profile %s", profile.id, exc_info=True)
-        messages.error(request, "Couldn't read your Nuvio profile right now. Try again in a minute, or sign in to Nuvio again.")
+    preview = _nuvio_preview_or_break(
+        request, connection, nuvio_push.preview,
+        "Couldn't read your Nuvio profile right now. Try again in a minute, or sign in to Nuvio again.",
+    )
+    if preview is None:
         return redirect(back)
     return render(
         request, "tracker/nuvio_send.html",

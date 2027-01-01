@@ -196,6 +196,8 @@ TIME_ZONE = env("TIME_ZONE", default="UTC")
 # Nuvio's server. Only a test stack sets this, to a fake Nuvio
 # (manage.py fake_nuvio); real servers always use api.nuvio.tv.
 NUVIO_API_URL = env("NUVIO_API_URL", default="")
+# A short pause between Nuvio pages and batches (0.220.1); none in tests.
+NUVIO_PAUSE_SECONDS = 0 if "test" in sys.argv else 1.0
 USE_I18N = True
 USE_TZ = True
 

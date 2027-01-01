@@ -133,8 +133,10 @@ def _run_sync(profile, provider, fetch_and_upsert, direction="pull"):
         # An optional third element is a note to keep with a successful run
         # (a send's "N rewatches not confirmed").
         note = result[2] if len(result) > 2 else ""
-    except wetrakr.WeTrakrQuotaError as e:
-        # Not a failure - WeTrakr's daily quota was reached mid-sync.
+    except (wetrakr.WeTrakrQuotaError, nuvio.NuvioRateLimited) as e:
+        # Not a failure - WeTrakr's daily quota was reached mid-sync (or
+        # Nuvio asked for a break, 0.220.1: "Nuvio asked for a break, Spool
+        # carries on later").
         # PAUSED instead of FAILED so Settings -> Logs doesn't alarm the
         # user over something that resolves itself automatically, and no
         # notify_sync_failure bell ping - a quiet background daily-sync
@@ -260,8 +262,43 @@ def sync_simkl_history(profile_id):
     return created
 
 
+def _gentle_nuvio_job(task, connection, args, tries, run):
+    """Runs one Nuvio job (0.220.1, see nuvio_jobs): skipped quietly during
+    a break; tried again a little later while another job for the same Nuvio
+    account runs; after a 429, a break and one carry-on with the same
+    arguments, from where it stopped."""
+    import time
+
+    from . import nuvio_jobs
+
+    until = nuvio_jobs.break_until(connection)
+    if until:
+        # No request during a break; the job runs once after it (a send
+        # confirmed meanwhile isn't lost), never once per skipped run.
+        wait = int(until - time.time()) + 5
+        if nuvio_jobs.carry_on_once(connection, task.name, wait):
+            task.apply_async(args=args, countdown=wait)
+        logger.info("%s: profile %s - Nuvio asked for a break, carrying on later", task.name, connection.profile_id)
+        return 0
+    with nuvio_jobs.job(connection) as free:
+        if not free:
+            if tries < nuvio_jobs.BUSY_RETRIES:
+                task.apply_async(args=args, kwargs={"tries": tries + 1}, countdown=nuvio_jobs.BUSY_RETRY_SECONDS)
+            else:
+                logger.warning("%s: profile %s - another Nuvio job kept running, not run", task.name, connection.profile_id)
+            return 0
+        try:
+            return run()
+        except nuvio.NuvioRateLimited as e:
+            nuvio_jobs.start_break(connection, e.retry_after)
+            if nuvio_jobs.carry_on_once(connection, task.name, e.retry_after):
+                task.apply_async(args=args, countdown=e.retry_after + 5)
+            logger.info("%s: profile %s - Nuvio asked for a break of %ss", task.name, connection.profile_id, e.retry_after)
+            return 0
+
+
 @shared_task
-def sync_nuvio_history(profile_id):
+def sync_nuvio_history(profile_id, tries=0):
     """One Celery invocation per profile, same shape as sync_trakt_history/
     sync_simkl_history above - a task instance never iterates other
     profiles' NuvioConnections, so one profile's sync can't read or write
@@ -286,14 +323,19 @@ def sync_nuvio_history(profile_id):
     if not pulls and not pushes and not watchlist:
         logger.info("sync_nuvio_history: profile %s has Nuvio set to %s - nothing to do", profile_id, connection.sync_direction)
         return 0
-    created = _pull_nuvio(connection, profile_id) if pulls else 0
-    if pushes:
-        # After the read, so what just came from Nuvio is known to be from
-        # Nuvio and is never sent back.
-        _push_nuvio(connection)
-    if watchlist:
-        _push_nuvio_watchlist(connection)
-    return created
+
+    def run():
+        # A break in one part (Nuvio's 429) stops the parts after it too.
+        created = _pull_nuvio(connection, profile_id) if pulls else 0
+        if pushes:
+            # After the read, so what just came from Nuvio is known to be
+            # from Nuvio and is never sent back.
+            _push_nuvio(connection)
+        if watchlist:
+            _push_nuvio_watchlist(connection)
+        return created
+
+    return _gentle_nuvio_job(sync_nuvio_history, connection, [profile_id], tries, run)
 
 
 def _push_nuvio_watchlist(connection):
@@ -480,7 +522,7 @@ def _push_wetrakr(account):
 
 
 @shared_task
-def send_nuvio_watchlist(profile_id, seen=None):
+def send_nuvio_watchlist(profile_id, seen=None, tries=0):
     """"Send Watchlist" (SPL-58), after the person confirmed its preview:
     adds the Watchlist titles the Nuvio library is missing. Does nothing
     unless the switch is on and confirmed."""
@@ -496,11 +538,13 @@ def send_nuvio_watchlist(profile_id, seen=None):
     if seen is not None and seen != nuvio_push.identity(connection):
         logger.info("send_nuvio_watchlist: profile %s changed Nuvio account since the review - not sending", profile_id)
         return 0
-    return _push_nuvio_watchlist(connection)
+    return _gentle_nuvio_job(
+        send_nuvio_watchlist, connection, [profile_id, seen], tries, lambda: _push_nuvio_watchlist(connection)
+    )
 
 
 @shared_task
-def send_nuvio_history(profile_id, seen=None):
+def send_nuvio_history(profile_id, seen=None, tries=0):
     """"Send my history to Nuvio" (SPL-56), after the person confirmed the
     preview: sends the movies and episodes Nuvio is missing. Dispatched by
     that confirmation (and "Send now"); the scheduled sends of "Send from
@@ -515,7 +559,7 @@ def send_nuvio_history(profile_id, seen=None):
         # Signed in to another Nuvio account or profile since the go-ahead.
         logger.info("send_nuvio_history: profile %s changed Nuvio account since the review - not sending", profile_id)
         return 0
-    return _push_nuvio(connection)
+    return _gentle_nuvio_job(send_nuvio_history, connection, [profile_id, seen], tries, lambda: _push_nuvio(connection))
 
 
 @shared_task
