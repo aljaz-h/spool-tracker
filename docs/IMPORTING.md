@@ -42,11 +42,12 @@
    Spool finishes by itself; there is nothing to paste. The code lasts about
    10 minutes; if it runs out, is denied, or WeTrakr says there were too
    many tries (5 new codes every 15 minutes), the row says so and offers
-   **Try again**. The old way is still there as a backup: "sign in on
-   WeTrakr with a redirect instead" opens WeTrakr's approval page in a new
-   tab. With the out-of-band `urn:ietf:wg:oauth:2.0:oob` Redirect URI,
-   WeTrakr then shows a code and the box to paste it appears in Spool as
-   soon as you press that link.
+   **Try again**. The old way is still there as a backup: **Use the other
+   way** (at the end of the code's help text, or next to Try again) cancels
+   the code and shows an **Open WeTrakr** button for WeTrakr's approval
+   page instead. With the out-of-band `urn:ietf:wg:oauth:2.0:oob` Redirect
+   URI, WeTrakr then shows a code, and the box to paste it is already
+   there in Spool. **Cancel** goes back to the plain row.
 
    If WeTrakr ever refuses Spool's sign-in for good (you disconnected
    Spool on WeTrakr, or it went unused for 180 days), syncing stops and the

@@ -318,6 +318,7 @@ urlpatterns = [
     path("import/wetrakr/device/", views.wetrakr_device_start, name="wetrakr_device_start"),
     path("import/wetrakr/device/poll/", views.wetrakr_device_poll, name="wetrakr_device_poll"),
     path("import/wetrakr/device/cancel/", views.wetrakr_device_cancel, name="wetrakr_device_cancel"),
+    path("import/wetrakr/other-way/", views.wetrakr_other_way, name="wetrakr_other_way"),
     path("import/wetrakr/callback/", views.oauth_callback, {"provider": "wetrakr"}, name="wetrakr_callback"),
     path("import/tmdb/connect/", views.oauth_connect, {"provider": "tmdb"}, name="tmdb_connect"),
     path("import/tmdb/callback/", views.oauth_callback, {"provider": "tmdb"}, name="tmdb_callback"),
