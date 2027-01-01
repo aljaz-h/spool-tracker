@@ -12,6 +12,55 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.220.1] - 2027-01-01
+
+Fixes for sending to Nuvio and WeTrakr, found with real accounts.
+
+### Fixed
+- Nuvio: **Send Watchlist** (and sending history) no longer fails with
+  "Expecting value: line 1 column 1 (char 0)". Nuvio answers a send with an
+  empty body, which now counts as a success. A read with an empty answer is
+  still an error. What an earlier send delivered while it was logged as
+  failed (the Watchlist titles did arrive) is found in Nuvio on the next run
+  and remembered as sent, so nothing is sent twice.
+- Nuvio: Spool is gentler with Nuvio, which publishes no limits. It leaves a
+  short pause between pages and batches, and runs one Nuvio job at a time
+  per Nuvio account. When Nuvio answers "too many requests", Spool stops,
+  waits as long as Nuvio asks (at least 15 minutes) and then carries on once
+  from where it stopped, without retrying in a loop. Logs and the Nuvio card
+  say "Nuvio asked for a break, Spool carries on later" instead of showing an
+  error. A send that was put off is dropped if its go-ahead changed
+  meanwhile. Opening a preview twice in a row reads Nuvio only once (for a
+  few minutes; a send always reads it afresh).
+- Nuvio: sending only goes ahead for the Nuvio account and profile you
+  reviewed. If you sign in again (another account or profile) while a
+  preview is open or a send is on its way, or turn the send off meanwhile,
+  nothing is sent with the old go-ahead: the confirm asks you to review
+  again, and a send already running stops with the reason in Logs.
+- WeTrakr: rewatches WeTrakr's answer didn't confirm (all of them in
+  0.220.0, as the answer names only a play id) are now looked up in
+  WeTrakr's own history a little after a send, by title, season, episode and
+  time to the second. Found there: sent. Not there: sent on the next run.
+  Spool can't tell: still not confirmed, never sent again as it is. The
+  rewatches 0.220.0 left unconfirmed are settled this way without being
+  sent again first. The check reads compact history pages (5,000 plays a
+  request) and counts them against the daily limit; if it can't read the
+  whole history, nothing changes. "Retry anyway", which could count a
+  rewatch twice, is replaced by **Check again**. Spool logs only the field
+  names of WeTrakr's answer, never its values.
+
+### Tests
+- New: `tests_nuvio_gentle_0220_1` (empty answers, breaks, one job per
+  account, pauses, kept previews), `tests_nuvio_consent_0221` (the reviewed
+  sign-in) and `tests_wetrakr_rewatch_check_0220_1` (the history check).
+- The fake Nuvio answers sends with an empty body and can answer "too many
+  requests".
+- Changed: the Nuvio confirm tests post the preview's new hidden `seen`
+  field, as the page does, and expect it in the dispatched send. Three
+  "Retry anyway" tests now test "Check again": a rewatch that isn't in
+  WeTrakr's history is sent on the next run, the card and the preview show
+  Check again, and Check again starts the check without sending anything.
+
 ## [0.220.0] - 2027-01-01
 
 Spool can now send to Nuvio, not only read from it. Sending is per person

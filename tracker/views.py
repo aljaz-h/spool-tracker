@@ -11237,25 +11237,16 @@ def push_options(request, provider):
 
 @login_required
 @require_POST
-def push_retry_uncertain(request, provider):
-    """"Retry anyway": forgets the rewatches WeTrakr's answer could not
-    confirm and sends them again. If WeTrakr did log one, it now has two
-    plays - which is why this only ever happens when asked for."""
+def push_check_uncertain(request, provider):
+    """"Check again" (0.220.1, in place of "Retry anyway"): looks the
+    unconfirmed rewatches up in WeTrakr's own history. Found there: sent.
+    Not there: sent on the next run. Nothing is sent from here, so nothing
+    can count twice."""
     profile, account = _push_connection(request, provider)
     if provider != "wetrakr":
         raise Http404
-    if not sync_direction.allows_push(account) or account.push_confirmed_at is None:
-        messages.error(request, "Review what will be sent to WeTrakr first.")
-        return redirect("push_preview", provider=provider)
-    if "rewatches" not in wetrakr_push.active_options(account):
-        messages.error(request, "Turn on and review \"Include rewatches\" before retrying them.")
-        return redirect("push_preview", provider=provider)
-    retried = wetrakr_push.retry_uncertain(profile)
-    _dispatch_sync_task_safely(PUSH_TASKS[provider], [profile.id])
-    messages.warning(
-        request,
-        f"Retrying {retried} rewatch{'' if retried == 1 else 'es'} on WeTrakr. Any that were already logged will count twice.",
-    )
+    _dispatch_sync_task_safely(tasks.check_wetrakr_rewatches, [profile.id])
+    messages.success(request, "Checking WeTrakr's history for the rewatches that were not confirmed. The result shows in Settings, Logs.")
     return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 

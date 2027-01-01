@@ -41,6 +41,7 @@ from .models import (
     Notification,
     NuvioConnection,
     Profile,
+    PushRecord,
     SyncLog,
     Title,
     WatchEvent,
@@ -524,7 +525,7 @@ def _push_wetrakr(account):
             n = totals["uncertain"]
             note = (
                 f"{n} rewatch{'' if n == 1 else 'es'} not confirmed - WeTrakr may or may not have logged "
-                "them. They are not retried by themselves; see Settings > Connected apps."
+                "them. Spool checks WeTrakr's history for them shortly; none is sent again before that."
             )
         return totals["sent"] + extra, totals["labels"], note
 
@@ -533,10 +534,83 @@ def _push_wetrakr(account):
     except wetrakr.WeTrakrQuotaError:
         logger.info("push_wetrakr: profile %s paused on quota", account.profile_id)
         return 0
+    except Exception:
+        _queue_rewatch_check(account)  # a send cut short may leave some too
+        raise
+    _queue_rewatch_check(account)
     account.last_pushed_at = timezone.now()
     account.save(update_fields=["last_pushed_at"])
     logger.info("push_wetrakr: profile %s, %d watches sent", account.profile_id, sent)
     return sent
+
+
+# How long after a send its unconfirmed rewatches are looked up in WeTrakr's
+# history: a play just written may take a moment to show there.
+REWATCH_CHECK_DELAY = 10 * 60
+
+
+def _queue_rewatch_check(account):
+    """After a send (0.220.1): when this profile has unconfirmed rewatches -
+    from this send or an earlier one - check WeTrakr's history for them a
+    little later, once."""
+    from django.core.cache import cache
+
+    if not PushRecord.objects.filter(
+        profile=account.profile, provider=wetrakr_push.PROVIDER, status=PushRecord.Status.UNCERTAIN
+    ).exists():
+        return
+    try:
+        if not cache.add(f"wetrakr:rewatch-check:{account.pk}", 1, REWATCH_CHECK_DELAY):
+            return  # one is queued already
+    except Exception:
+        pass
+    check_wetrakr_rewatches.apply_async(args=[account.profile_id], countdown=REWATCH_CHECK_DELAY)
+
+
+@shared_task
+def check_wetrakr_rewatches(profile_id):
+    """Settles the unconfirmed rewatches from WeTrakr's own history (0.220.1,
+    see wetrakr_push.check_uncertain): queued after a send that left any, and
+    by "Check again". Reads compact history pages (5,000 plays a request),
+    each budget-checked and counted like every other WeTrakr request; a daily
+    limit or an answer Spool can't read changes nothing."""
+    try:
+        account = ExternalAccount.objects.select_related("profile").get(
+            profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR
+        )
+    except ExternalAccount.DoesNotExist:
+        return 0
+    if not instance_config.key_is_set("wetrakr"):
+        return 0
+    if not PushRecord.objects.filter(
+        profile=account.profile, provider=wetrakr_push.PROVIDER, status=PushRecord.Status.UNCERTAIN
+    ).exists():
+        return 0
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    cfg = InstanceConfig.load()
+
+    def read_page(target, after):
+        _ensure_wetrakr_budget(account, cfg)
+
+        def call():
+            return wetrakr.compact_rows(
+                account.get_access_token(), client_id, target, after,
+                on_request=lambda: _record_wetrakr_request(account, cfg),
+            )
+
+        return _call_with_refresh(account, wetrakr, client_id, client_secret, call)
+
+    def check():
+        result = wetrakr_push.check_uncertain(account.profile, read_page)
+        return result["confirmed"], [], wetrakr_push.check_note(result)
+
+    try:
+        return _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, check, direction="push")
+    except wetrakr.WeTrakrQuotaError:
+        logger.info("check_wetrakr_rewatches: profile %s paused on quota, nothing changed", profile_id)
+    except wetrakr_push.CheckIncomplete:
+        logger.info("check_wetrakr_rewatches: profile %s - history not read in full, nothing changed", profile_id)
+    return 0
 
 
 @shared_task

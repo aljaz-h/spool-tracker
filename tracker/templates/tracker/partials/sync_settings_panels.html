@@ -115,10 +115,10 @@
     </div>
     {% if pstat.uncertain %}
       <div class="s-row">
-        <p class="s-row-text s-row-help text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed. {{ pstat.uncertain|pluralize:"It was,They were" }} not retried automatically, because that could count {{ pstat.uncertain|pluralize:"it,them" }} twice.</p>
-        <form method="post" action="{% url 'push_retry_uncertain' provider %}" class="s-row-control" data-confirm="Retry the rewatches that were not confirmed? Any that WeTrakr did log will be counted twice." data-confirm-label="Retry rewatches" data-confirm-tone="neutral">
+        <p class="s-row-text s-row-help text-warning">{{ pstat.uncertain }} rewatch{{ pstat.uncertain|pluralize:",es" }} not confirmed. Spool looks {{ pstat.uncertain|pluralize:"it,them" }} up in WeTrakr's history after each send and never sends {{ pstat.uncertain|pluralize:"it,them" }} again before that.</p>
+        <form method="post" action="{% url 'push_check_uncertain' provider %}" class="s-row-control">
           {% csrf_token %}
-          <button type="submit" class="s-btn">Retry anyway</button>
+          <button type="submit" class="s-btn">Check again</button>
         </form>
       </div>
     {% endif %}
