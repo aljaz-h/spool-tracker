@@ -42786,12 +42786,21 @@ class WetrakrPushOptionsPlanTests(WetrakrPushBase):
         self.run_push(post=lambda body: _plays(a), options={"rewatches"})
         self.assertEqual(sorted([self.status_of(a), self.status_of(b)]), ["sent", "uncertain"])
 
-    def test_retrying_by_hand_forgets_the_uncertain_records_so_they_are_sent_again(self):
+    def test_one_not_in_wetrakrs_history_is_sent_again_only_after_the_go_ahead(self):
+        # 0.220.1: in place of "Retry anyway", the history check decides; a
+        # missing one waits for the go-ahead (was: sent on the next run).
         again = self.watch_movie(rewatch=True)
         self.run_push(options={"rewatches"})
         self.assertEqual(self.status_of(again), "uncertain")
         self.assertEqual(_wp.status(self.profile)["uncertain"], 1)
-        self.assertEqual(_wp.retry_uncertain(self.profile), 1)
+        other_time = _wp._iso(self.when - timedelta(days=30))  # the movie is there, this play isn't
+        history = [{"type": "movie", "id": 5, "ids": {"tmdb": 99}, "play_id": "p1", "watched_at": other_time}]
+        later = timezone.now() + timedelta(hours=1)  # the record isn't just written any more
+        result = _wp.check_uncertain(self.profile, lambda target, after: (history, None), now=later)
+        self.assertEqual(result["missing"], 1)
+        totals, bodies = self.run_push(post=lambda body: _plays(again), options={"rewatches"})
+        self.assertEqual(bodies, [])  # not by itself
+        self.assertEqual(_wp.release_missing(self.profile, _wp.rewatch_review(self.profile)["missing_key"]), 1)
         totals, bodies = self.run_push(post=lambda body: _plays(again), options={"rewatches"})
         self.assertEqual(len(bodies), 1)
         self.assertEqual(self.status_of(again), "sent")
@@ -43199,18 +43208,20 @@ class WetrakrPushOptionViewTests(WetrakrPushBase):
         self.assertContains(page, "1 rewatch will be sent as extra plays")
         self.assertNotContains(page, "will not be sent (WeTrakr logs a title once)")
 
-    def test_unconfirmed_rewatches_show_on_the_card_and_the_preview_with_a_warning_button(self):
+    def test_unconfirmed_rewatches_show_on_the_card_and_the_preview_with_a_check_button(self):
         again = self.watch_movie(rewatch=True)
         _PushRecord.objects.create(
             profile=self.profile, provider="wetrakr", watch_event=again, status="uncertain", detail="timeout"
         )
         page = self.client.get(reverse("push_preview", args=["wetrakr"]))
         self.assertContains(page, "1 rewatch not confirmed")
-        self.assertContains(page, "Retry anyway")
-        self.assertContains(page, "counted twice")
+        self.assertContains(page, "Check again")  # 0.220.1: was "Retry anyway"
+        self.assertContains(page, "None is sent again by itself.")  # was "Nothing is sent twice."
+        self.assertNotContains(page, "Retry anyway")
         card = self.client.get(reverse("settings") + "?tab=connected_apps")
         self.assertContains(card, "1 rewatch not confirmed")
-        self.assertContains(card, reverse("push_retry_uncertain", args=["wetrakr"]))
+        self.assertContains(card, reverse("push_check_uncertain", args=["wetrakr"]))
+        self.assertContains(card, "Check again")
 
     def test_titles_wetrakr_cannot_identify_are_listed_so_they_can_be_fixed_by_hand(self):
         nameless = Title.objects.create(media_type=MediaType.MOVIE, name="Nameless", year=2001)
@@ -43223,19 +43234,17 @@ class WetrakrPushOptionViewTests(WetrakrPushBase):
         self.assertContains(card, "1 title WeTrakr cannot identify")
 
     @patch("tracker.views._dispatch_sync_task_safely")
-    def test_retry_anyway_needs_the_rewatch_option_then_clears_the_records_and_warns(self, dispatch):
+    def test_check_again_starts_the_history_check_and_sends_nothing(self, dispatch):
+        # 0.220.1: "Check again" replaces "Retry anyway", which forgot the
+        # records and sent them again (a rewatch could count twice).
         again = self.watch_movie(rewatch=True)
         _PushRecord.objects.create(profile=self.profile, provider="wetrakr", watch_event=again, status="uncertain")
-        url = reverse("push_retry_uncertain", args=["wetrakr"])
-        self.client.post(url)
-        self.assertEqual(_PushRecord.objects.filter(status="uncertain").count(), 1)  # the option is not on
-        dispatch.assert_not_called()
-        self.account.push_options = self.account.push_options_confirmed = ["rewatches"]
-        self.account.save()
+        url = reverse("push_check_uncertain", args=["wetrakr"])
         resp = self.client.post(url)
-        self.assertEqual(_PushRecord.objects.filter(status="uncertain").count(), 0)
+        self.assertEqual(_PushRecord.objects.filter(status="uncertain").count(), 1)  # nothing forgotten
         dispatch.assert_called_once()
-        self.assertIn("will count twice", " ".join(str(m) for m in get_messages(resp.wsgi_request)))
+        self.assertEqual(dispatch.call_args.args, (tasks.check_wetrakr_rewatches, [self.profile.id]))
+        self.assertIn("Checking WeTrakr's history", " ".join(str(m) for m in get_messages(resp.wsgi_request)))
         self.assertEqual(self.client.get(url).status_code, 405)  # a link can never trigger it
 
     def test_turning_sending_off_forgets_the_reviews_too(self):

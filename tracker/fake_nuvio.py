@@ -10,7 +10,9 @@ functions, as Nuvio's open-source apps call them) from memory:
   sync_pull_watch_progress, sync_pull_library (limit/offset), and the delta
   functions with an event cursor.
 - sync_push_watched_items and sync_push_library_items add or update by key,
-  like an upsert.
+  like an upsert, and answer 200 with an empty body, as the real ones do.
+- limit_next makes a function (or "token" for the sign-in) answer 429 once,
+  with a Retry-After header when given.
 - Any delete function answers 400 and is remembered, so a test can prove
   Spool never asked for one.
 
@@ -36,6 +38,7 @@ class FakeNuvio:
         self.calls = []  # (function, params)
         self.refused = []  # functions Spool must never call
         self.fail_next = {}  # function -> HTTP status to answer once
+        self.limit_next = {}  # function or "token" -> Retry-After value (or None) for one 429
 
     # ---- seeding ----------------------------------------------------------
 
@@ -86,7 +89,24 @@ class FakeNuvio:
     # ---- requests ---------------------------------------------------------
 
     def handle(self, url, params=None, body=None, headers=None):
-        """(status, json body) for one POST."""
+        """(status, json body) for one POST; a body of None is an empty one."""
+        status, data, _headers = self.respond(url, params=params, body=body, headers=headers)
+        return status, data
+
+    def respond(self, url, params=None, body=None, headers=None):
+        """(status, json body or None for an empty body, response headers)."""
+        parsed = urlparse(url)
+        name = "token" if parsed.path.endswith("/auth/v1/token") else parsed.path.rsplit("/", 1)[-1]
+        if name in self.limit_next:
+            retry_after = self.limit_next.pop(name)
+            self.calls.append(("429:" + name, body or {}))  # refused: not a write
+            return 429, {"message": "too many requests, try again later"}, (
+                {"Retry-After": str(retry_after)} if retry_after is not None else {}
+            )
+        status, data = self._answer(url, params=params, body=body, headers=headers)
+        return status, data, {}
+
+    def _answer(self, url, params=None, body=None, headers=None):
         parsed = urlparse(url)
         query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
         query.update(params or {})
@@ -191,18 +211,20 @@ class FakeNuvio:
     def patched(self):
         """Routes integrations.nuvio's requests.post to this fake."""
 
-        def post(url, timeout=None, params=None, headers=None, json=None, **kwargs):
-            status, data = self.handle(url, params=params, body=json, headers=headers)
-            response = mock.Mock(status_code=status)
-            response.json.return_value = data
-            if status >= 400:
-                import requests
+        import json as json_module
 
-                error = requests.HTTPError(f"{status} from fake Nuvio")
-                error.response = response
-                response.raise_for_status.side_effect = error
-            else:
-                response.raise_for_status.return_value = None
+        import requests
+
+        def post(url, timeout=None, params=None, headers=None, json=None, **kwargs):
+            status, data, extra = self.respond(url, params=params, body=json, headers=headers)
+            # A real Response, so an empty body fails .json() exactly as it
+            # does against the real Nuvio.
+            response = requests.Response()
+            response.status_code = status
+            response.reason = "fake"
+            response.url = url
+            response.headers.update({"Content-Type": "application/json", **extra})
+            response._content = b"" if data is None else json_module.dumps(data).encode()
             return response
 
         with mock.patch("tracker.integrations.nuvio.requests.post", side_effect=post):
@@ -217,10 +239,12 @@ def serve(fake, host="0.0.0.0", port=8299):
         def do_POST(self):
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}") if length else {}
-            status, data = fake.handle(self.path, body=body, headers={"Authorization": self.headers.get("Authorization", "")})
-            payload = json.dumps(data).encode()
+            status, data, extra = fake.respond(self.path, body=body, headers={"Authorization": self.headers.get("Authorization", "")})
+            payload = b"" if data is None else json.dumps(data).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
+            for key, value in extra.items():
+                self.send_header(key, value)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)

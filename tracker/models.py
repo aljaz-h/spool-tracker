@@ -2541,7 +2541,8 @@ class PushRecord(models.Model):
         # A rewatch whose outcome WeTrakr's answer did not settle (a timeout, a
         # 5xx, or a response that does not name the play). It may or may not be
         # there, and sending it again could count it twice, so it is never
-        # retried automatically - only by hand ("Retry anyway").
+        # sent again as it is: wetrakr_push.check_uncertain settles it from
+        # WeTrakr's history (0.220.1, also "Check again").
         UNCERTAIN = "uncertain", "Not confirmed"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="push_records")
