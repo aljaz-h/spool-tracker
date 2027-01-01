@@ -465,3 +465,87 @@ class SendWatchlistTests(NuvioBase):
 
         with self.assertRaises(ValueError):
             nuvio._rpc("sync_delete_library_items", "token", {})
+
+
+@override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+class SentMemoryPerNuvioProfileTests(NuvioBase):
+    """What was sent belongs to the Nuvio account and profile it went to."""
+
+    def send(self):
+        from . import tasks
+
+        with self.fake.patched():
+            return tasks.send_nuvio_history(self.profile.id)
+
+    def reconnect(self, nuvio_profile, email="a@x.com"):
+        session = {"access_token": "at", "refresh_token": self.fake.issue_refresh_token()}
+        with mock.patch("tracker.integrations.nuvio.authenticate",
+                        return_value=(session, [{"profile_index": nuvio_profile, "name": "P"}])), \
+                mock.patch("tracker.views._dispatch_sync_task_safely"):
+            self.client.post(reverse("nuvio_connect_submit"), {"email": email, "password": "pw-for-tests-only"})
+        self.connection.refresh_from_db()
+
+    def test_switching_to_another_nuvio_profile_sends_there_too(self):
+        self.watch(self.movie)
+        self.assertEqual(self.send(), 1)
+        self.reconnect(2)
+        self.assertEqual(self.connection.nuvio_profile_id, 2)
+        self.assertEqual(self.send(), 1)
+        self.assertIn(("tt0137523", None, None), self.fake.watched(2))
+
+    def test_signing_in_again_to_the_same_profile_keeps_it(self):
+        self.watch(self.movie)
+        self.send()
+        self.fake.remove_watched(1, "tt0137523")
+        self.reconnect(1)
+        self.assertEqual(self.send(), 0)  # removed in Nuvio: not put back
+        self.assertTrue(PushRecord.objects.filter(provider="nuvio").exists())
+
+    def test_disconnecting_forgets_it(self):
+        from .models import PushedItem
+
+        self.watch(self.movie)
+        self.send()
+        PushedItem.objects.create(profile=self.profile, provider="nuvio", kind="watchlist", key="title:1",
+                                  value="plantowatch", status="sent")
+        self.client.post(reverse("disconnect_provider", args=["nuvio"]))
+        self.assertFalse(PushRecord.objects.filter(provider="nuvio").exists())
+        self.assertFalse(PushedItem.objects.filter(provider="nuvio").exists())
+        self.assertEqual(WatchEvent.objects.filter(profile=self.profile).count(), 1)
+
+
+@override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+class SendWatchlistReviewFixTests(NuvioBase):
+    def setUp(self):
+        super().setUp()
+        from .models import WatchList
+
+        self.watchlist = WatchList.objects.create(profile=self.profile, name="Watchlist", is_watchlist=True)
+        self.connection.send_watchlist = True
+        self.connection.watchlist_confirmed_at = self.when
+        self.connection.save()
+
+    def add(self, title):
+        from .models import WatchListItem
+
+        WatchListItem.objects.create(watchlist=self.watchlist, title=title)
+
+    def send(self):
+        from . import tasks
+
+        with self.fake.patched():
+            return tasks.send_nuvio_watchlist(self.profile.id)
+
+    def test_a_title_already_there_and_removed_later_is_not_added_back(self):
+        self.add(self.movie)
+        self.fake.add_library(1, "tt0137523", "movie", "Glass Harbour", status="completed")
+        self.assertEqual(self.send(), 0)
+        del self.fake.library(1)[("tt0137523", "movie")]
+        self.assertEqual(self.send(), 0)
+        self.assertEqual(self.fake.library(1), {})
+
+    def test_the_same_tmdb_id_as_a_movie_does_not_hide_a_show(self):
+        self.add(self.show)  # tmdb:1399, a show
+        self.fake.add_library(1, "tmdb:1399", "movie", "A film with the same number")
+        self.assertEqual(self.send(), 1)
+        self.assertIn(("tmdb:1399", "series"), self.fake.library(1))

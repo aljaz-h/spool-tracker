@@ -10621,6 +10621,15 @@ def _finish_nuvio_connect(request, profile, email, refresh_token, nuvio_profile)
     "created" here means exactly that - keeps the old immediate-sync
     behavior)."""
     nuvio_profile_id = int(nuvio_profile.get("profile_index") or 0)
+    previous = NuvioConnection.objects.filter(profile=profile).first()
+    if previous is not None and (
+        previous.email.strip().lower() != email.strip().lower() or previous.nuvio_profile_id != nuvio_profile_id
+    ):
+        # Another Nuvio account or profile: what was sent to the old one
+        # says nothing about this one.
+        from . import nuvio_push
+
+        nuvio_push.forget_sent(profile)
     connection, created = NuvioConnection.objects.update_or_create(
         profile=profile,
         defaults={
@@ -10769,6 +10778,10 @@ def disconnect_provider(request, provider):
     account = _get_provider_account(profile, provider)
     scheduling.remove_periodic_task(account)
     account.delete()
+    if provider == "nuvio":
+        from . import nuvio_push
+
+        nuvio_push.forget_sent(profile)
     DataLog.objects.create(
         profile=profile,
         action=DataLog.Action.DISCONNECT,
@@ -10819,6 +10832,10 @@ def disconnect_and_wipe_provider(request, provider):
     account = _get_provider_account(profile, provider)
     scheduling.remove_periodic_task(account)
     account.delete()
+    if provider == "nuvio":
+        from . import nuvio_push
+
+        nuvio_push.forget_sent(profile)
     deleted, _ = WatchEvent.objects.filter(
         profile=profile, **{f"title__external_ids__{provider}__isnull": False}
     ).delete()

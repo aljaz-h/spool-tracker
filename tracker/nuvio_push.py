@@ -56,6 +56,18 @@ def open_session(connection):
     return session["access_token"]
 
 
+def forget_sent(profile):
+    """What Spool sent to Nuvio is remembered per Spool profile, not per Nuvio
+    account: when the connection goes away or points at another Nuvio
+    account or profile, that memory no longer describes where sends go, so
+    it is cleared (Spool's own bookkeeping only - no watch or list is
+    touched)."""
+    from .models import PushedItem, PushRecord
+
+    PushRecord.objects.filter(profile=profile, provider=PROVIDER).delete()
+    PushedItem.objects.filter(profile=profile, provider=PROVIDER).delete()
+
+
 def nuvio_ids(title):
     """The ids Nuvio may know a title by, best first: its IMDb id (what
     Nuvio's catalogs mostly use), then "tmdb:<id>"."""

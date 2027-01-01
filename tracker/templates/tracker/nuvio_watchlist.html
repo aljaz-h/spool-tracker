@@ -34,7 +34,7 @@
       <div>&bull; Nothing in Nuvio is removed. A title you remove there isn't added again.</div>
       <div>&bull; Only your Watchlist is sent; your other lists stay in Spool.</div>
       {% if preview.already %}<div>&bull; The library already has {{ preview.already }} of your Watchlist titles.</div>{% endif %}
-      {% if preview.sent_before %}<div>&bull; {{ preview.sent_before }} {{ preview.sent_before|pluralize:"was,were" }} sent before.</div>{% endif %}
+      {% if preview.sent_before %}<div>&bull; {{ preview.sent_before }} {{ preview.sent_before|pluralize:"was,were" }} sent or found in the library before.</div>{% endif %}
     </div>
 
     {% if preview.unmatched %}

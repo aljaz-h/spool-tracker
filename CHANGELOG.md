@@ -12,6 +12,37 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.220.0] - 2027-01-01
+
+Spool can now send to Nuvio, not only read from it. Everything here is per
+person and off until that person turns it on and confirms a preview.
+Nothing in Nuvio is ever removed or changed.
+
+### Added
+- **Send history to Nuvio** (Settings > Connected apps > Nuvio). A preview
+  first shows how many movies and episodes the Nuvio profile is missing,
+  what is there already and what can't be matched. Nothing is sent until
+  you press Send. Watches go with their own dates, once each, and a watch
+  that came from Nuvio is never sent back. Anything that fails is listed
+  in Logs, and the send can be run again.
+- **Send from Spool** and **Both ways** in Nuvio's direction setting.
+  After you confirm the send preview, new watches go to Nuvio on the sync
+  schedule. Both ways reads from Nuvio first, so nothing goes in a circle.
+- **Send Watchlist**: after a preview, Watchlist titles the Nuvio library
+  doesn't have are added as Plan to Watch. Titles already in the library
+  keep their status, and a title you remove in Nuvio isn't added back.
+  Your other lists stay in Spool.
+
+### Changed
+- Signing in to Nuvio again asks for the send preview again, because it
+  may be another Nuvio account or profile. If it is, or if you disconnect,
+  Spool forgets what it sent, so sends reach the new one.
+
+### Migrations
+- Add-only: 0110 (`NuvioConnection.push_confirmed_at`, `last_pushed_at`)
+  and 0111 (`NuvioConnection.send_watchlist`, `watchlist_confirmed_at`).
+  Existing data isn't changed.
+
 ## [0.219.5] - 2027-01-01
 
 **What was wrong:** connecting WeTrakr couldn't be finished. WeTrakr showed

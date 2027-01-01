@@ -47,8 +47,17 @@ def watchlist_items(profile):
     return out
 
 
-def library_ids(items):
-    return {str(item.get("content_id") or "").strip() for item in items} - {""}
+def kind(content_type):
+    """"movie" or "series" for a Nuvio content_type (a TMDB id like tmdb:550
+    can be a movie and a show, so an id alone doesn't name one title)."""
+    return "movie" if str(content_type or "").lower() == "movie" else "series"
+
+
+def library_keys(items):
+    return {
+        (kind(item.get("content_type")), str(item.get("content_id") or "").strip())
+        for item in items if item.get("content_id")
+    }
 
 
 def payload(title, added_at, now_ms):
@@ -77,6 +86,7 @@ class Plan:
     def __init__(self):
         self.items = []  # (payload, title)
         self.already = 0
+        self.already_titles = []  # in the library already: remembered on a send
         self.sent_before = 0
         self.unmatched = {}
 
@@ -95,7 +105,7 @@ def build_plan(profile, library_items, now=None):
     from .models import PushedItem, PushRecord
 
     now_ms = _ms(now or timezone.now())
-    in_library = library_ids(library_items)
+    in_library = library_keys(library_items)
     sent = set(
         PushedItem.objects.filter(profile=profile, provider=PROVIDER, kind=PushedItem.Kind.WATCHLIST,
                                   status=PushRecord.Status.SENT).values_list("key", flat=True)
@@ -109,10 +119,12 @@ def build_plan(profile, library_items, now=None):
         if not ids:
             plan.unmatched[title.id] = title.name
             continue
-        if in_library.intersection(ids):
+        item = payload(title, added_at, now_ms)
+        if in_library.intersection((item["content_type"], i) for i in ids):
             plan.already += 1
+            plan.already_titles.append(title)
             continue
-        plan.items.append((payload(title, added_at, now_ms), title))
+        plan.items.append((item, title))
     return plan
 
 
@@ -141,4 +153,11 @@ def send(connection):
             )
             labels.append(title.name)
         sent += len(batch)
+    # Titles the library had already are remembered as well, so one removed
+    # in Nuvio later isn't added back.
+    for title in plan.already_titles:
+        PushedItem.objects.update_or_create(
+            profile=connection.profile, provider=PROVIDER, kind=PushedItem.Kind.WATCHLIST, key=f"title:{title.id}",
+            defaults={"value": PLAN_TO_WATCH, "status": PushRecord.Status.SENT, "detail": "already in Nuvio", "attempts": 0},
+        )
     return sent, labels
