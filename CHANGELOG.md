@@ -31,7 +31,8 @@ migration/env step or breaking an existing workflow.
   feed that went back, events out of order) falls back to a full read,
   and the place is kept only after a sync succeeds, so a failed sync
   loses nothing. Removals in Nuvio never delete anything in Spool.
-  Signing in again starts with a full read.
+  Signing in again starts with a full read. Like every other Nuvio read,
+  the change feeds pause briefly between pages.
 - Sentry performance traces go through the same redaction as errors.
 
 ### Tests
