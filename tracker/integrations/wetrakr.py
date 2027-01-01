@@ -943,7 +943,8 @@ def _history_item_error(source_row, reason):
 # fetch runs in the background, and a slow WeTrakr only means no score yet.
 CATALOG_TIMEOUT = 8
 # WeTrakr's docs give no address for a title's page on wetrakr.com, so the
-# credit links to the site itself (its brand rules allow that credit line).
+# credit links to the site itself. Its brand rules ask for a link to the
+# title's own page; that waits for a documented address.
 SITE_URL = "https://wetrakr.com"
 
 
@@ -962,9 +963,11 @@ def get_catalog(client_id, path, params=None, on_request=None):
 
 def community_score(media):
     """(rating 0-10, votes) of the WeTrakr community score in a title object:
-    ratings.wetrakr, whose numbers the changelog puts under audience (a flat
-    { rating, votes } is read too). Never the plain rating field, which
-    averages several sources. None when the object carries no ratings."""
+    ratings.wetrakr.audience, with the raw rating, votes, base (10 or 100) and
+    normalized_rating on a 10 scale (Model objects; absent when nobody has
+    rated). A flat { rating, votes } is read too. Never the plain rating
+    field, which averages several sources. None when the object carries no
+    ratings."""
     if not isinstance(media, dict) or not isinstance(media.get("ratings"), dict):
         return None
     block = media["ratings"].get("wetrakr")
@@ -973,8 +976,13 @@ def community_score(media):
     if isinstance(block.get("audience"), dict):
         block = block["audience"]
     try:
-        rating = float(block["rating"]) if block.get("rating") is not None else None
-    except (TypeError, ValueError):
+        if block.get("normalized_rating") is not None:
+            rating = float(block["normalized_rating"])
+        elif block.get("rating") is not None:
+            rating = float(block["rating"]) * 10 / float(block.get("base") or 10)
+        else:
+            rating = None
+    except (TypeError, ValueError, ZeroDivisionError):
         rating = None
     try:
         votes = int(block.get("votes") or 0)

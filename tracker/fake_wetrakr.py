@@ -142,14 +142,15 @@ class FakeWeTrakr:
     def add_catalog_title(self, kind="movie", title_id=None, title="A Title", tmdb=None, imdb=None,
                           community=None, votes=0, rating=None):
         """A title in the public catalog. community/votes: ratings.wetrakr
-        (under audience, as the changelog has it); rating: the plain field,
+        (under audience, as Model objects has it); rating: the plain field,
         the average of several sources, which Spool must not show."""
         title_id = title_id or self._new_id()
         media = {"id": title_id, "type": kind, "title": title, "ids": {"tmdb": tmdb, "imdb": imdb},
                  "rating": rating if rating is not None else 6.1, "rating_votes": 99999,
                  "ratings": {"imdb": {"rating": 7.0, "votes": 5000}}}
         if community is not None:
-            media["ratings"]["wetrakr"] = {"audience": {"rating": community, "votes": votes}}
+            media["ratings"]["wetrakr"] = {"audience": {"rating": community, "votes": votes, "base": 10,
+                                                        "normalized_rating": community}}
         self.catalog[(kind, title_id)] = media
         return title_id
 

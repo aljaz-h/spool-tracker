@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import tasks, wetrakr_score
+from .integrations import wetrakr
 from .models import InstanceConfig, MediaType, Title, WeTrakrScore
 from .tests_wetrakr_pull_spl65 import PullBase
 
@@ -125,6 +126,15 @@ class ScoreTests(ScoreBase):
         self.open()
         self.assertEqual(self.reads()[1:], [f"/movies/{self.arrival_id}"])
         self.assertContains(self.open(), "WeTrakr, 121 votes")
+
+    def test_the_score_is_read_on_a_10_scale(self):
+        self.assertEqual(wetrakr.community_score(
+            {"ratings": {"wetrakr": {"audience": {"rating": 74, "votes": 9, "base": 100}}}}), (7.4, 9))
+        self.assertEqual(wetrakr.community_score(
+            {"ratings": {"wetrakr": {"audience": {"rating": 74, "votes": 9, "base": 100, "normalized_rating": 7.4}}}}),
+            (7.4, 9))
+        self.assertEqual(wetrakr.community_score({"rating": 6.1, "ratings": {"imdb": {}}}), (None, 0))
+        self.assertIsNone(wetrakr.community_score({"rating": 6.1}))
 
     def test_hidden_without_votes(self):
         self.fake.catalog[("movie", self.arrival_id)]["ratings"]["wetrakr"]["audience"] = {"rating": 0, "votes": 0}
