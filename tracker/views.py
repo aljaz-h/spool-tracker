@@ -7833,14 +7833,9 @@ def _settings_page_context(request, profile):
         "simkl_configured": bool(instance_config.get_simkl_credentials()[0]),
         "wetrakr_configured": bool(instance_config.get_wetrakr_credentials()[0]),
         "wetrakr_redirect_uri": instance_config.get_wetrakr_redirect_uri(),
-        # The paste-a-code box only while a started connection still matches
-        # the configured out-of-band Redirect URI (changing or clearing it
-        # drops the box instead of leaving it stuck on screen).
-        "wetrakr_awaiting_code": bool(request.session.get("wetrakr_awaiting_code"))
-        and request.session.get("wetrakr_awaiting_code") == instance_config.get_wetrakr_redirect_uri(),
-        # SPL-63: the backup way's code box appears as soon as its link is
-        # pressed, when the server's Redirect URI is out-of-band.
-        "wetrakr_out_of_band": _is_out_of_band(instance_config.get_wetrakr_redirect_uri() or "https://"),
+        # SPL-63: the device code, or "the other way" (WeTrakr's approval
+        # link and, with an out-of-band Redirect URI, the code box) - one
+        # panel, never both.
         "wetrakr_device": _wetrakr_device_context(request),
         "timezones": PROFILE_TIMEZONES,
         "timezone_groups": PROFILE_TIMEZONE_GROUPS,
@@ -10183,21 +10178,7 @@ def oauth_connect(request, provider):
     request.session[f"{provider}_oauth_state"] = state
     redirect_uri = request.build_absolute_uri(reverse(f"{provider}_callback"))
     if provider == "wetrakr":
-        redirect_uri = _wetrakr_redirect_uri(request)
-        # An out-of-band Redirect URI (urn:...) never comes back to Spool:
-        # WeTrakr shows a code, which the user pastes into Connected apps.
-        if _is_out_of_band(redirect_uri):
-            request.session["wetrakr_awaiting_code"] = redirect_uri
-        else:
-            request.session.pop("wetrakr_awaiting_code", None)
-        # WeTrakr requires PKCE on top of the plain authorization-code
-        # flow Trakt/Simkl use - the verifier only ever needs to survive
-        # this one connect->callback round trip, so it's stashed in the
-        # session the same way `state` already is, never persisted
-        # anywhere past oauth_callback reading it back below.
-        code_verifier, code_challenge = wetrakr.generate_pkce_pair()
-        request.session["wetrakr_oauth_verifier"] = code_verifier
-        return redirect(wetrakr.authorize_url(redirect_uri, state, client_id, code_challenge))
+        return redirect(_start_wetrakr_other_way(request, client_id, state))
     if provider == "mal":
         # MyAnimeList also requires PKCE, but only supports the "plain"
         # method (challenge == verifier, no S256 - see
@@ -10292,6 +10273,40 @@ WETRAKR_DEVICE_ERRORS = {
 }
 # Polled no faster than WeTrakr's interval; a "slow down" adds this much.
 WETRAKR_SLOW_DOWN_SECONDS = 5
+# "Use the other way": WeTrakr's approval page (the redirect sign-in) in
+# place of the device code. Kept as {"url", "redirect_uri"} so a reload
+# shows the same approval link and code box.
+WETRAKR_OTHER_WAY_SESSION = "wetrakr_other_way"
+
+
+def _start_wetrakr_other_way(request, client_id, state=None):
+    """Sets up WeTrakr's redirect sign-in and returns its approval URL.
+    Cancels any device code first: only one way is ever open."""
+    state = state or secrets.token_urlsafe(24)
+    request.session["wetrakr_oauth_state"] = state
+    redirect_uri = _wetrakr_redirect_uri(request)
+    # An out-of-band Redirect URI (urn:...) never comes back to Spool:
+    # WeTrakr shows a code, which the user pastes into Connected apps.
+    if _is_out_of_band(redirect_uri):
+        request.session["wetrakr_awaiting_code"] = redirect_uri
+    else:
+        request.session.pop("wetrakr_awaiting_code", None)
+    # WeTrakr requires PKCE on top of the plain authorization-code flow
+    # Trakt/Simkl use - the verifier only ever needs to survive this one
+    # connect->callback round trip, so it's stashed in the session the same
+    # way `state` already is, never persisted anywhere past oauth_callback
+    # (or wetrakr_paste_code) reading it back.
+    code_verifier, code_challenge = wetrakr.generate_pkce_pair()
+    request.session["wetrakr_oauth_verifier"] = code_verifier
+    url = wetrakr.authorize_url(redirect_uri, state, client_id, code_challenge)
+    request.session.pop(WETRAKR_DEVICE_SESSION, None)
+    request.session[WETRAKR_OTHER_WAY_SESSION] = {"url": url, "redirect_uri": redirect_uri}
+    return url
+
+
+def _forget_wetrakr_other_way(request):
+    for key in (WETRAKR_OTHER_WAY_SESSION, "wetrakr_awaiting_code", "wetrakr_oauth_verifier", "wetrakr_oauth_state"):
+        request.session.pop(key, None)
 
 
 def _wetrakr_device_state(request):
@@ -10307,7 +10322,15 @@ def _wetrakr_device_context(request):
     going on."""
     state = _wetrakr_device_state(request)
     if not state:
-        return None
+        other = request.session.get(WETRAKR_OTHER_WAY_SESSION)
+        if not other:
+            return None
+        if other.get("redirect_uri") != _wetrakr_redirect_uri(request):
+            # The server's Redirect URI changed since: that approval link
+            # can't finish any more, so back to the plain row.
+            _forget_wetrakr_other_way(request)
+            return None
+        return {"other_way": True, "authorize_url": other["url"], "out_of_band": _is_out_of_band(other["redirect_uri"])}
     if state.get("error"):
         return {"error": state["error"], "message": WETRAKR_DEVICE_ERRORS.get(state["error"], WETRAKR_DEVICE_ERRORS["failed"])}
     return {
@@ -10324,11 +10347,16 @@ def _wetrakr_device_reply(request):
     return redirect(f"{reverse('settings')}?tab=connected_apps")
 
 
-def _wetrakr_device_fail(request, profile, error):
+def _wetrakr_device_fail(request, profile, error, detail=""):
+    """detail: what WeTrakr itself answered (wetrakr.refusal_detail), for the
+    log only - the person sees the plain message."""
     request.session[WETRAKR_DEVICE_SESSION] = {"error": error}
+    message = WETRAKR_DEVICE_ERRORS[error]
+    if detail:
+        message = f"{message} {detail}"
     DataLog.objects.create(
         profile=profile, action=CONNECT_ACTIONS["wetrakr"], provider="wetrakr", status=DataLog.Status.FAILED,
-        error_message=WETRAKR_DEVICE_ERRORS[error],
+        error_message=message[:500],
     )
 
 
@@ -10342,6 +10370,7 @@ def wetrakr_device_start(request):
     if profile is None:
         raise Http404
     client_id, _ = instance_config.get_credentials("wetrakr")
+    _forget_wetrakr_other_way(request)  # never both ways at once
     if not client_id:
         request.session[WETRAKR_DEVICE_SESSION] = {"error": "not_set_up"}
         return _wetrakr_device_reply(request)
@@ -10349,7 +10378,10 @@ def wetrakr_device_start(request):
         data = wetrakr.request_device_code(client_id)
     except requests.HTTPError as e:
         status = getattr(e.response, "status_code", None)
-        _wetrakr_device_fail(request, profile, {429: "too_many", 401: "bad_key", 423: "suspended"}.get(status, "failed"))
+        _wetrakr_device_fail(
+            request, profile, {429: "too_many", 401: "bad_key", 423: "suspended"}.get(status, "failed"),
+            wetrakr.refusal_detail(e),
+        )
         return _wetrakr_device_reply(request)
     except requests.RequestException:
         _wetrakr_device_fail(request, profile, "failed")
@@ -10367,6 +10399,22 @@ def wetrakr_device_start(request):
         "next_poll_at": now + interval,
     }
     return _wetrakr_device_reply(request)
+
+
+def _wetrakr_code_changed_meanwhile(request, device_code):
+    """True when the stored session no longer waits on device_code (another
+    request cancelled it or switched to the other way while this poll was
+    asking WeTrakr). The whole session is saved on every request, so this
+    request then takes the stored copy, not its own old one, and saves that."""
+    if not request.session.session_key:
+        return False
+    stored = request.session.__class__(request.session.session_key)
+    fresh = dict(stored.items())
+    if (fresh.get(WETRAKR_DEVICE_SESSION) or {}).get("device_code") == device_code:
+        return False
+    request.session.clear()
+    request.session.update(fresh)
+    return True
 
 
 @login_required
@@ -10390,6 +10438,12 @@ def wetrakr_device_poll(request):
         status, data = wetrakr.poll_device_token(state["device_code"], client_id)
     except requests.RequestException:
         status, data = None, {}  # a network blip: ask again next time
+    if _wetrakr_code_changed_meanwhile(request, state["device_code"]):
+        # Cancel, "Use the other way" or a new code happened while WeTrakr
+        # was answering: that wins, and this answer is dropped.
+        if request.headers.get("HX-Request"):
+            return HttpResponse(status=204)
+        return redirect(f"{reverse('settings')}?tab=connected_apps")
     if status == 200 and data.get("access_token"):
         request.session.pop(WETRAKR_DEVICE_SESSION, None)
         response = _finish_oauth_connect(request, profile, "wetrakr", data, "")
@@ -10402,7 +10456,10 @@ def wetrakr_device_poll(request):
     if status == 400 and (data.get("error") or "authorization_pending") != "authorization_pending":
         error = "failed"  # the request itself was wrong, not a pending answer
     if error:
-        _wetrakr_device_fail(request, profile, error)
+        _wetrakr_device_fail(
+            request, profile, error,
+            wetrakr.describe_refusal(status, data, hide=(state["device_code"], state.get("user_code"))),
+        )
         return _wetrakr_device_reply(request)
     if status == 429:
         state["interval"] = state["interval"] + WETRAKR_SLOW_DOWN_SECONDS
@@ -10414,7 +10471,27 @@ def wetrakr_device_poll(request):
 @login_required
 @require_POST
 def wetrakr_device_cancel(request):
+    """Cancel or Close, on either way: back to the plain row."""
     request.session.pop(WETRAKR_DEVICE_SESSION, None)
+    _forget_wetrakr_other_way(request)
+    return _wetrakr_device_reply(request)
+
+
+@login_required
+@require_POST
+def wetrakr_other_way(request):
+    """"Use the other way" in the device panel: cancels the device code and
+    puts WeTrakr's approval link (and, with an out-of-band Redirect URI, the
+    code box) in its place."""
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    client_id, _ = instance_config.get_credentials("wetrakr")
+    if not client_id:
+        _forget_wetrakr_other_way(request)
+        request.session[WETRAKR_DEVICE_SESSION] = {"error": "not_set_up"}
+        return _wetrakr_device_reply(request)
+    _start_wetrakr_other_way(request, client_id)
     return _wetrakr_device_reply(request)
 
 
@@ -10453,9 +10530,8 @@ def wetrakr_paste_code(request):
     if profile is None:
         raise Http404
     if "cancel" in request.POST:
-        request.session.pop("wetrakr_awaiting_code", None)
-        request.session.pop("wetrakr_oauth_verifier", None)
-        return redirect(f"{reverse('settings')}?tab=connected_apps")
+        _forget_wetrakr_other_way(request)
+        return _wetrakr_device_reply(request)
     redirect_uri = request.session.get("wetrakr_awaiting_code")
     code_verifier = request.session.get("wetrakr_oauth_verifier")
     code = request.POST.get("code", "").strip()
@@ -10471,12 +10547,11 @@ def wetrakr_paste_code(request):
     except requests.RequestException as e:
         DataLog.objects.create(
             profile=profile, action=CONNECT_ACTIONS["wetrakr"], provider="wetrakr", status=DataLog.Status.FAILED,
-            error_message=str(e)[:500],
+            error_message=wetrakr.refusal_detail(e, hide=(code, code_verifier, client_secret)),
         )
-        messages.error(request, "WeTrakr didn't accept that code - it may have expired. Click Connect to get a new one.")
+        messages.error(request, "WeTrakr didn't accept that code - it may have expired. Press Open WeTrakr to get a new one.")
         return redirect(f"{reverse('settings')}?tab=connected_apps")
-    request.session.pop("wetrakr_awaiting_code", None)
-    request.session.pop("wetrakr_oauth_verifier", None)
+    _forget_wetrakr_other_way(request)
     return _finish_oauth_connect(request, profile, "wetrakr", token_data, redirect_uri)
 
 
@@ -10490,6 +10565,10 @@ def oauth_callback(request, provider):
     connect_action = CONNECT_ACTIONS[provider]
 
     expected_state = request.session.pop(f"{provider}_oauth_state", None)
+    if provider == "wetrakr":
+        # That approval link is used up whatever happens next (its state is
+        # gone), so the panel shouldn't keep offering it.
+        request.session.pop(WETRAKR_OTHER_WAY_SESSION, None)
     if not expected_state or request.GET.get("state") != expected_state:
         DataLog.objects.create(
             profile=profile, action=connect_action, provider=provider, status=DataLog.Status.FAILED,
@@ -10511,6 +10590,7 @@ def oauth_callback(request, provider):
     if provider == "wetrakr":
         redirect_uri = _wetrakr_redirect_uri(request)
     client_id, client_secret = instance_config.get_credentials(provider)
+    code_verifier = None
     try:
         if provider == "wetrakr":
             code_verifier = request.session.pop("wetrakr_oauth_verifier", None)
@@ -10521,9 +10601,13 @@ def oauth_callback(request, provider):
         else:
             token_data = PROVIDER_MODULES[provider].exchange_code(code, redirect_uri, client_id, client_secret)
     except requests.RequestException as e:
+        if provider == "wetrakr":
+            error_message = wetrakr.refusal_detail(e, hide=(code, code_verifier, client_secret))
+        else:
+            error_message = str(e)[:500]
         DataLog.objects.create(
             profile=profile, action=connect_action, provider=provider, status=DataLog.Status.FAILED,
-            error_message=str(e)[:500],
+            error_message=error_message,
         )
         messages.error(request, f"Couldn't complete the {provider.title()} connection. Please try again.")
         return redirect(f"{reverse('settings')}?tab=connected_apps")
@@ -10535,6 +10619,8 @@ def _finish_oauth_connect(request, profile, provider, token_data, redirect_uri):
     """Stores the tokens an OAuth exchange returned and starts the first import
     review (new connection) or a sync (reconnect). Shared by oauth_callback and
     WeTrakr's paste-the-code step."""
+    if provider == "wetrakr":
+        request.session.pop(WETRAKR_OTHER_WAY_SESSION, None)
     connect_action = CONNECT_ACTIONS[provider]
     expires_in = token_data.get("expires_in")
     # access_token/refresh_token are encrypted at rest (see

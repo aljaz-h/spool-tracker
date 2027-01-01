@@ -820,7 +820,7 @@ class FakeWeTrakr:
         if path == "/oauth/token/refresh":
             return self._refresh(body)
         if path == "/oauth/token":
-            return 400, {"error": "invalid_grant"}, {}
+            return 400, {"error": "invalid_grant", "message": "The authorization code is invalid, expired or was already used."}, {}
         token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
         if not token and (path.startswith("/media/external/") or path.split("/")[1:2] in (["movies"], ["shows"])):
             return self._catalog(path, query, headers)

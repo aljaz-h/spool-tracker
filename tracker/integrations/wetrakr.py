@@ -134,6 +134,39 @@ def exchange_code(code, redirect_uri, client_id, client_secret, code_verifier):
     return resp.json()
 
 
+def refusal_detail(error, hide=()):
+    """What goes in the log when WeTrakr refuses a sign-in request: the HTTP
+    status with WeTrakr's own error name and message ({"error", "message"},
+    or OAuth's "error_description"), not just "400 Bad Request". Never the
+    URL or the request: any value in `hide` (the code, verifier, secret or
+    tokens) is blanked out if WeTrakr echoes it back."""
+    response = getattr(error, "response", None)
+    if response is None:
+        return f"Couldn't reach WeTrakr ({type(error).__name__})."
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    return describe_refusal(response.status_code, body, hide)
+
+
+def describe_refusal(status_code, body, hide=()):
+    """refusal_detail for an answer already read (poll_device_token's)."""
+    if not isinstance(body, dict):
+        body = {}
+    name = str(body.get("error") or body.get("code") or "").strip()
+    message = str(body.get("message") or body.get("error_description") or "").strip()
+    detail = f"WeTrakr refused it: HTTP {status_code}"
+    if name:
+        detail += f" {name}"
+    if message:
+        detail += f": {message}"
+    for value in hide:
+        if value and len(str(value)) >= 4:
+            detail = detail.replace(str(value), "[hidden]")
+    return detail[:500]
+
+
 def refresh_access_token(refresh_token, client_id, client_secret, redirect_uri):
     """WeTrakr's refresh grant - takes only the refresh token (the app is
     identified by the key header) and returns a new access token plus a
