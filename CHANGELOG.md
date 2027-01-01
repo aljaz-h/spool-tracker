@@ -12,6 +12,38 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.222.0] - 2027-01-01
+
+### Added
+- **Live watching add-on for Nuvio** (SPL-62), optional, per person: the
+  Nuvio card's **Live watching add-on** row makes a private link to add
+  in Nuvio (1.2.0 or later). Start, pause and stop show on Continue
+  watching at once, and a stop at 90% or later logs the watch without
+  waiting for the sync. A watch reported by the add-on and the sync
+  counts once. **Make a new link** stops the old one; disconnecting
+  Nuvio, or signing in to another Nuvio account or profile, turns it
+  off. The link is hidden in Spool's logs and in Sentry.
+
+### Changed
+- **The Nuvio sync reads only what changed** (SPL-61). After the first
+  sync, Spool reads Nuvio's change feeds for watch history and Continue
+  Watching instead of everything. Anything that looks wrong (an error, a
+  feed that went back, events out of order) falls back to a full read,
+  and the place is kept only after a sync succeeds, so a failed sync
+  loses nothing. Removals in Nuvio never delete anything in Spool.
+  Signing in again starts with a full read.
+- Sentry performance traces go through the same redaction as errors.
+
+### Tests
+- `manage.py fake_nuvio`: an in-memory fake Nuvio for a test stack,
+  seeded from titles already in the database.
+- SyncNuvioHistoryTaskTests now stubs the change-feed position as unknown,
+  so its stubbed full reads behave as before.
+
+### Migrations
+- Add-only: 0114 (`NuvioConnection.watched_cursor`, `progress_cursor`)
+  and 0115 (a new table for the add-on link). Existing data isn't changed.
+
 ## [0.221.0] - 2027-01-01
 
 ### Added
