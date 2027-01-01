@@ -30,12 +30,33 @@ migration/env step or breaking an existing workflow.
   never creates watch history, and a title you removed from the
   Watchlist isn't added back.
 
+### Changed
+- Home: Continue watching shows every item, newest first, also the ones
+  in the hero, on computers and phones. Before, the row left out the
+  hero's item, which then couldn't be seen once the hero moved on. Mark
+  watched in the hero updates that show's tile in the row, and the other
+  way round. A single item shows in both places.
+- Logs: one line per sync. Reading, sending history and sending the
+  Watchlist come together, like "4 in, 85 sent, Watchlist up to date",
+  with the titles under More, or "Nothing new" when nothing changed. A
+  part that failed keeps its own line with the reason. The same for
+  WeTrakr (read and send).
+
 ### Fixed
 - A show put On hold stays On hold through Nuvio's Continue Watching
   sync, until Nuvio reports a play newer than the hold. A play after the
   hold from any import resumes it.
 - A show whose Continue Watching entry comes in during the same sync
   gets the library's status and keeps its episode and position.
+
+### Tests
+- New: `tests_home_0221` (the row has every item, Mark watched in either
+  place) and `tests_logs_0221` (one line per sync).
+- Changed for the new behaviour: `DashboardHeroCarousel0213Tests` now
+  expects the row to include the first slide's item, and the phone test
+  `test_continue_watching_has_the_hero_show_only_for_phones` now checks
+  that no tile is hidden. The Watchlist send failure test looks its log
+  row up as "list" (the Watchlist part's own kind) instead of "push".
 
 ### Migrations
 - Add-only: 0112 (the On hold choice for a show's status) and 0113

@@ -447,7 +447,8 @@ class SendWatchlistTests(NuvioBase):
         self.fake.fail_next["sync_push_library_items"] = 503
         with self.assertRaises(requests.HTTPError):
             self.confirm()
-        self.assertEqual(SyncLog.objects.get(direction="push").status, SyncLog.Status.FAILED)
+        # 0.221.0: the Watchlist send is logged as "list", not "push".
+        self.assertEqual(SyncLog.objects.get(direction="list").status, SyncLog.Status.FAILED)
         self.sync()
         self.assertIn(("tt0137523", "movie"), self.fake.library(1))
 

@@ -300,7 +300,9 @@ def sync_nuvio_history(profile_id):
 def _push_nuvio_watchlist(connection):
     from . import nuvio_watchlist
 
-    sent = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, lambda: nuvio_watchlist.send(connection), direction="push")
+    # 0.221.0: "list", so Logs can tell the Watchlist part of a sync from the
+    # history part ("Watchlist up to date").
+    sent = _run_sync(connection.profile, ExternalAccount.Provider.NUVIO, lambda: nuvio_watchlist.send(connection), direction="list")
     logger.info("send_nuvio_watchlist: profile %s, %d titles added to the library", connection.profile_id, sent)
     return sent
 
