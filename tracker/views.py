@@ -7598,7 +7598,8 @@ def _connected_app_rows(external_accounts, nuvio_connection, configured):
          "description": "Sync watch history and continue-watching progress",
          "account": nuvio_connection,
          "account_label": (
-             f"{nuvio_connection.email}" + (f", profile {nuvio_connection.nuvio_profile_name}" if nuvio_connection.nuvio_profile_name else "")
+             f"{nuvio_connection.email}, "
+             + (nuvio_connection.nuvio_profile_name or f"Profile {nuvio_connection.nuvio_profile_id}")
          ) if nuvio_connection else ""},
         {"key": "trakt", "name": "Trakt", "kind": "oauth", "icon": "trakt", "icon_class": "text-trakt",
          "description": "Sync watched history, ratings and lists", "connect_url": reverse("trakt_connect")},

@@ -46,12 +46,25 @@ apps.
   shown, and Cancel goes back to the plain row. The same goes for
   Connect again on a signed-out card.
 
+- Clearer words around sending: the send preview shows two numbers
+  ("15 movies" and "70 episodes from 1 show"); the Nuvio card shows the
+  account as "email, Profile 1"; and a Nuvio or WeTrakr connection that
+  only sends says "Send new watches" instead of "Check for new activity".
+- Logs says what a send or sync did ("Sent 3 items", "Nothing new to
+  send", "Nothing new to import") instead of "Done".
+
 ### Fixed
+- A connection that only sends showed "Never synced" even after a send.
+  It now says "Last sent ..." (or "Nothing sent yet").
+- Under a minute ago now reads "just now", not "0 minutes ago", on the
+  Connected apps cards.
 - When WeTrakr refuses a sign-in code, Logs now shows WeTrakr's own error
   name and message instead of only "400 Bad Request". The code, tokens
   and the app secret are never written there.
 
 ### Tests
+- New tests for the send wording (`SendTextFixesTests`). No existing test
+  was changed for it.
 - Two tests were changed because the redirect link left the plain row:
   `WetrakrConnectNewTabTests` now checks that WeTrakr's approval link
   opens in a new tab from the sign-in panel, and
