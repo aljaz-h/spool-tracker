@@ -360,6 +360,10 @@ GOOGLE_CLIENT_SECRET = env("GOOGLE_CLIENT_SECRET", default="")
 DROPBOX_APP_KEY = env("DROPBOX_APP_KEY", default="")
 DROPBOX_APP_SECRET = env("DROPBOX_APP_SECRET", default="")
 BACKUP_ROOT = env("BACKUP_ROOT", default=str(BASE_DIR / "backups"))
+# A fake WeTrakr on a test stack (tracker/fake_wetrakr.py); unset, the real
+# https://api.wetrakr.com is used.
+WETRAKR_API_URL = env("WETRAKR_API_URL", default="")
+WETRAKR_ACTIVATE_URL = env("WETRAKR_ACTIVATE_URL", default="")
 SIMKL_CLIENT_ID = env("SIMKL_CLIENT_ID", default="")
 SIMKL_CLIENT_SECRET = env("SIMKL_CLIENT_SECRET", default="")
 WETRAKR_CLIENT_ID = env("WETRAKR_CLIENT_ID", default="")

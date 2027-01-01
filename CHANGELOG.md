@@ -12,6 +12,26 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.219.5] - 2027-01-01
+
+**What was wrong:** connecting WeTrakr couldn't be finished. WeTrakr showed
+a code to paste into Spool, but the box for it only appeared after
+reloading the Connected apps page.
+
+### Fixed
+- **Connect** for WeTrakr now uses WeTrakr's device sign-in: Spool shows a
+  short code and an **Open WeTrakr** button with the code filled in. Press
+  Allow there and Spool finishes by itself, with nothing to paste. An
+  expired or denied code, or too many tries, says so and offers
+  **Try again**. It needs no redirect address, so it also works on a home
+  network.
+- The old way stays as a backup, and its code box shows as soon as you
+  open WeTrakr, without a reload.
+- A WeTrakr connection made this way keeps working after its first token
+  refresh. If WeTrakr refuses a refresh, the card says "Signed out" with
+  **Connect again**, and you get one notification.
+- People already connected notice no change. No migration.
+
 ## [0.219.4] - 2027-01-01
 
 **What was wrong in 0.219.3:** the new share picture read only its own
