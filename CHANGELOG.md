@@ -12,7 +12,7 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
-## [0.221.0] - 2027-01-01
+## [0.221.0] - 2027-01-02
 
 ### Added
 - **On hold** for shows (SPL-60): "Put on hold" in a show's status menu
