@@ -48786,6 +48786,39 @@ class SecretsHiddenEverywhereTests(TestCase):
         self.assertEqual(out["level"], "error")
         self.assertEqual(out["exception"]["values"][0]["type"], "HTTPError")
 
+    def test_sentry_never_gets_an_email(self):
+        # 0.221.0: a Sentry report of a Nuvio 429 held the sign-in's email
+        # (the connection's repr in a frame's local variables).
+        from tracker.redact import EMAIL_HIDDEN, scrub_event
+
+        event = {
+            "exception": {"values": [{"type": "HTTPError", "value": "429 for ana.b+tv@mail.example.org",
+                                      "stacktrace": {"frames": [{"vars": {
+                                          "connection": "<NuvioConnection: Ana · Nuvio (ana.b+tv@mail.example.org)>",
+                                          "email": "'ana.b+tv@mail.example.org'", "user": "'someone@x.io'",
+                                          "title": "'Dune'", "url": "'https://api.example.org/rpc'"}}]}}]},
+            "breadcrumbs": {"values": [{"message": "signed in as someone@x.io"}]},
+            "logentry": {"message": "Nuvio for %s", "params": ["ana.b+tv@mail.example.org"]},
+        }
+        out = repr(scrub_event(event))
+        self.assertNotIn("@mail.example.org", out)
+        self.assertNotIn("someone@x.io", out)
+        self.assertIn(EMAIL_HIDDEN, out)
+        self.assertIn("'Dune'", out)
+        self.assertIn("https://api.example.org/rpc", out)
+
+    def test_a_nuvio_connection_repr_has_no_email(self):
+        from tracker.models import NuvioConnection
+
+        user = User.objects.create_user("repr-user", password="pw-for-tests-only")
+        profile = Profile.objects.create(user=user, display_name="Ana")
+        connection = NuvioConnection.objects.create(profile=profile, email="ana@example.org", nuvio_profile_id=1)
+        self.assertNotIn("ana@example.org", str(connection))
+        self.assertNotIn("ana@example.org", repr(connection))
+        for model in (ExternalAccount,):
+            account = model.objects.create(profile=profile, provider="wetrakr", redirect_uri="")
+            self.assertNotIn("@", str(account))
+
 
 # --- Content warnings (DoesTheDogDie) ------------------------------------------
 # Every test answers from FakeDoesTheDogDie below - never the real site - and

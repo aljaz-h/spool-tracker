@@ -571,4 +571,6 @@ if SENTRY_DSN:
         # Keys and tokens in error messages and request URLs never leave
         # the server (tracker/redact.py).
         before_send=sentry_before_send,
+        # Performance traces get the same cleaning (URLs, span data).
+        before_send_transaction=sentry_before_send,
     )

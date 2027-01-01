@@ -215,12 +215,25 @@ def is_secret_name(name):
     return isinstance(name, str) and bool(_SECRET_NAME.search(name.strip("'\" ")))
 
 
+# An email address anywhere in a string (0.221.0): never sent to Sentry - a
+# Nuvio sign-in's email, a username that is an email, a model's repr in a
+# frame's local variables. Only Sentry events; logs on the server keep them.
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+EMAIL_HIDDEN = "[email hidden]"
+
+
+def hide_emails(text):
+    return _EMAIL.sub(EMAIL_HIDDEN, text) if isinstance(text, str) else text
+
+
 def scrub_event(value):
     """A Sentry event (or any nested dict/list): every value stored under a
     secret-looking name is hidden whole, header lists given as [name, value]
-    pairs too, and every other string is redacted."""
+    pairs too, and every other string is redacted, emails included."""
     if isinstance(value, str):
-        return redact(value)
+        return hide_emails(redact(value))
+    if isinstance(value, dict):
+        value = {hide_emails(k) if isinstance(k, str) else k: v for k, v in value.items()}
     if isinstance(value, dict):
         return {k: (HIDDEN if is_secret_name(k) and v not in (None, "") else scrub_event(v)) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

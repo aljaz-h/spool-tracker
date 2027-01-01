@@ -1609,7 +1609,9 @@ class NuvioConnection(models.Model):
         self.encrypted_refresh_token = crypto.keep_or_encrypt(self.encrypted_refresh_token, plaintext)
 
     def __str__(self):
-        return f"{self.profile} · Nuvio ({self.email})"
+        # 0.221.0: no email - a repr lands in tracebacks and Sentry's local
+        # variables.
+        return f"{self.profile} · Nuvio"
 
 
 class InstanceConfig(models.Model):
