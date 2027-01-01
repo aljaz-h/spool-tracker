@@ -180,6 +180,27 @@ class BreakTests(NuvioBase):
         self.assertEqual(self.fake.writes("sync_push_watched_items"), [])
         later.assert_called_once()
 
+    def test_a_put_off_send_is_dropped_when_its_go_ahead_changed(self):
+        NuvioConnection.objects.filter(pk=self.connection.pk).update(sync_direction="push", push_confirmed_at=timezone.now())
+        self.two_watches()
+        _result, later = self.send_with_a_429_on_the_second_batch()
+        kwargs = later.call_args.kwargs["kwargs"]
+        cache.clear()  # the break is over
+        # Meanwhile sending was switched off (its go-ahead goes with it).
+        NuvioConnection.objects.filter(pk=self.connection.pk).update(sync_direction="pull", push_confirmed_at=None)
+        writes = len(self.fake.writes("sync_push_watched_items"))
+        with self.fake.patched():
+            self.assertEqual(tasks.send_nuvio_history(*later.call_args.kwargs["args"], **kwargs), 0)
+        self.assertEqual(len(self.fake.writes("sync_push_watched_items")), writes)
+
+    def test_a_put_off_send_with_an_unchanged_go_ahead_goes(self):
+        self.two_watches()
+        _result, later = self.send_with_a_429_on_the_second_batch()
+        cache.clear()
+        with self.fake.patched():
+            tasks.send_nuvio_history(*later.call_args.kwargs["args"], **later.call_args.kwargs["kwargs"])
+        self.assertEqual(len(self.fake.watched(1)), 2)
+
     def test_runs_during_the_break_ask_nothing_and_carry_on_once(self):
         nuvio_jobs.start_break(self.connection, 900)
         self.watch(self.movie)
@@ -205,7 +226,8 @@ class OneJobPerAccountTests(NuvioBase):
             with self.fake.patched(), mock.patch.object(tasks.send_nuvio_history, "apply_async") as later:
                 self.assertEqual(tasks.send_nuvio_history(self.profile.id), 0)
         self.assertEqual(self.fake.calls, [])
-        self.assertEqual(later.call_args.kwargs["kwargs"], {"tries": 1})
+        self.assertEqual(later.call_args.kwargs["kwargs"]["tries"], 1)
+        self.assertEqual(later.call_args.kwargs["kwargs"]["go_ahead"], tasks._nuvio_go_ahead(self.connection, "history"))
         self.assertEqual(later.call_args.kwargs["countdown"], nuvio_jobs.BUSY_RETRY_SECONDS)
 
     def test_two_spool_profiles_on_one_nuvio_account_share_it(self):

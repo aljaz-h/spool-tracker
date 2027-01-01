@@ -262,7 +262,24 @@ def sync_simkl_history(profile_id):
     return created
 
 
-def _gentle_nuvio_job(task, connection, args, tries, run):
+def _nuvio_go_ahead(connection, kind):
+    """A fingerprint of the go-ahead a send ran under (0.220.1): the Nuvio
+    account and profile, the direction and the confirmation. A send carried
+    on later (after a break, or while the account was busy) is dropped when
+    it no longer matches - switched off, reviewed again, signed in again."""
+    import hashlib
+
+    from . import nuvio_push
+
+    if kind == "history":
+        parts = (nuvio_push.identity(connection), connection.sync_direction, str(connection.push_confirmed_at or ""))
+    else:
+        parts = (nuvio_push.identity(connection), connection.sync_direction, str(connection.send_watchlist),
+                 str(connection.watchlist_confirmed_at or ""))
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+def _gentle_nuvio_job(task, connection, args, tries, run, go_ahead=None):
     """Runs one Nuvio job (0.220.1, see nuvio_jobs): skipped quietly during
     a break; tried again a little later while another job for the same Nuvio
     account runs; after a 429, a break and one carry-on with the same
@@ -271,19 +288,20 @@ def _gentle_nuvio_job(task, connection, args, tries, run):
 
     from . import nuvio_jobs
 
+    later = {"go_ahead": go_ahead} if go_ahead is not None else {}
     until = nuvio_jobs.break_until(connection)
     if until:
         # No request during a break; the job runs once after it (a send
         # confirmed meanwhile isn't lost), never once per skipped run.
         wait = int(until - time.time()) + 5
         if nuvio_jobs.carry_on_once(connection, task.name, wait):
-            task.apply_async(args=args, countdown=wait)
+            task.apply_async(args=args, kwargs=later, countdown=wait)
         logger.info("%s: profile %s - Nuvio asked for a break, carrying on later", task.name, connection.profile_id)
         return 0
     with nuvio_jobs.job(connection) as free:
         if not free:
             if tries < nuvio_jobs.BUSY_RETRIES:
-                task.apply_async(args=args, kwargs={"tries": tries + 1}, countdown=nuvio_jobs.BUSY_RETRY_SECONDS)
+                task.apply_async(args=args, kwargs={"tries": tries + 1, **later}, countdown=nuvio_jobs.BUSY_RETRY_SECONDS)
             else:
                 logger.warning("%s: profile %s - another Nuvio job kept running, not run", task.name, connection.profile_id)
             return 0
@@ -292,7 +310,7 @@ def _gentle_nuvio_job(task, connection, args, tries, run):
         except nuvio.NuvioRateLimited as e:
             nuvio_jobs.start_break(connection, e.retry_after)
             if nuvio_jobs.carry_on_once(connection, task.name, e.retry_after):
-                task.apply_async(args=args, countdown=e.retry_after + 5)
+                task.apply_async(args=args, kwargs=later, countdown=e.retry_after + 5)
             logger.info("%s: profile %s - Nuvio asked for a break of %ss", task.name, connection.profile_id, e.retry_after)
             return 0
 
@@ -522,7 +540,7 @@ def _push_wetrakr(account):
 
 
 @shared_task
-def send_nuvio_watchlist(profile_id, seen=None, tries=0):
+def send_nuvio_watchlist(profile_id, seen=None, tries=0, go_ahead=None):
     """"Send Watchlist" (SPL-58), after the person confirmed its preview:
     adds the Watchlist titles the Nuvio library is missing. Does nothing
     unless the switch is on and confirmed."""
@@ -538,13 +556,18 @@ def send_nuvio_watchlist(profile_id, seen=None, tries=0):
     if seen is not None and seen != nuvio_push.identity(connection):
         logger.info("send_nuvio_watchlist: profile %s changed Nuvio account since the review - not sending", profile_id)
         return 0
+    current = _nuvio_go_ahead(connection, "watchlist")
+    if go_ahead is not None and go_ahead != current:
+        logger.info("send_nuvio_watchlist: profile %s changed its go-ahead since this send was put off - dropped", profile_id)
+        return 0
     return _gentle_nuvio_job(
-        send_nuvio_watchlist, connection, [profile_id, seen], tries, lambda: _push_nuvio_watchlist(connection)
+        send_nuvio_watchlist, connection, [profile_id, seen], tries, lambda: _push_nuvio_watchlist(connection),
+        go_ahead=current,
     )
 
 
 @shared_task
-def send_nuvio_history(profile_id, seen=None, tries=0):
+def send_nuvio_history(profile_id, seen=None, tries=0, go_ahead=None):
     """"Send my history to Nuvio" (SPL-56), after the person confirmed the
     preview: sends the movies and episodes Nuvio is missing. Dispatched by
     that confirmation (and "Send now"); the scheduled sends of "Send from
@@ -559,7 +582,13 @@ def send_nuvio_history(profile_id, seen=None, tries=0):
         # Signed in to another Nuvio account or profile since the go-ahead.
         logger.info("send_nuvio_history: profile %s changed Nuvio account since the review - not sending", profile_id)
         return 0
-    return _gentle_nuvio_job(send_nuvio_history, connection, [profile_id, seen], tries, lambda: _push_nuvio(connection))
+    current = _nuvio_go_ahead(connection, "history")
+    if go_ahead is not None and go_ahead != current:
+        logger.info("send_nuvio_history: profile %s changed its go-ahead since this send was put off - dropped", profile_id)
+        return 0
+    return _gentle_nuvio_job(
+        send_nuvio_history, connection, [profile_id, seen], tries, lambda: _push_nuvio(connection), go_ahead=current
+    )
 
 
 @shared_task
