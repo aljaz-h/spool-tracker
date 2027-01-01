@@ -140,21 +140,204 @@ class DeviceSignInTests(WeTrakrBase):
         self.assertIn("/settings/sync-direction/wetrakr/", resp["Location"])
 
 
-class BackupCodeBoxTests(WeTrakrBase):
+OOB = "urn:ietf:wg:oauth:2.0:oob"
+
+
+class OtherWayTests(WeTrakrBase):
+    """The redirect sign-in ("Use the other way") lives only inside the
+    device panel, and only one way is ever shown."""
+
     def page(self):
         return self.client.get(reverse("settings") + "?tab=connected_apps").content.decode()
 
-    def test_code_box_is_on_the_page_before_any_reload(self):
-        InstanceConfig.objects.update_or_create(pk=1, defaults={"wetrakr_redirect_uri": "urn:ietf:wg:oauth:2.0:oob"})
-        html = self.page()
-        self.assertIn('x-show="awaiting"', html)
-        self.assertIn('action="/import/wetrakr/code/"', html)
-        self.assertIn('@click="awaiting = true"', html)
+    def use_oob(self):
+        InstanceConfig.objects.update_or_create(pk=1, defaults={"wetrakr_redirect_uri": OOB})
 
-    def test_with_a_normal_redirect_there_is_no_code_box(self):
+    def other_way(self, **extra):
+        return self.client.post(reverse("wetrakr_other_way"), **{**HX, **extra})
+
+    def test_the_plain_row_is_like_the_other_services(self):
+        self.use_oob()
         html = self.page()
+        self.assertNotIn("redirect instead", html)
+        self.assertNotIn("Use the other way", html)
         self.assertNotIn('action="/import/wetrakr/code/"', html)
-        self.assertIn("sign in on WeTrakr with a redirect instead", html)
+        self.assertIn(reverse("wetrakr_device_start"), html)
+
+    def test_the_code_panel_offers_the_other_way(self):
+        resp = self.start()
+        self.assertContains(resp, "Use the other way")
+        self.assertContains(resp, f'action="{reverse("wetrakr_other_way")}"')
+
+    def test_a_failed_code_offers_it_next_to_try_again(self):
+        self.start()
+        self.fake.deny(self.user_code())
+        self.wait(5)
+        html = self.poll().content.decode()
+        self.assertIn("Try again", html)
+        self.assertIn("Use the other way", html)
+        self.assertLess(html.index("Try again"), html.index("Use the other way"))
+
+    def test_choosing_it_cancels_the_code_and_shows_the_code_box(self):
+        self.use_oob()
+        self.start()
+        code = self.user_code()
+        resp = self.other_way()
+        self.assertNotIn("wetrakr_device", self.client.session)
+        self.assertNotContains(resp, code)
+        self.assertNotContains(resp, "hx-trigger")  # no more asking about the old code
+        self.assertContains(resp, 'action="/import/wetrakr/code/"')
+        self.assertContains(resp, "https://wetrakr.com/oauth/authorize?")
+        self.assertNotContains(resp, "Use the other way")
+        self.assertEqual(self.client.session["wetrakr_awaiting_code"], OOB)
+        # A reload shows the same box, and still only one way.
+        html = self.page()
+        self.assertEqual(html.count('action="/import/wetrakr/code/"'), 1)
+        self.assertNotIn(code, html)
+
+    def test_with_a_normal_redirect_it_shows_only_the_approval_link(self):
+        self.start()
+        resp = self.other_way()
+        self.assertContains(resp, "Open WeTrakr")
+        self.assertContains(resp, "https://wetrakr.com/oauth/authorize?")
+        self.assertNotContains(resp, 'action="/import/wetrakr/code/"')
+        self.assertNotIn("wetrakr_awaiting_code", self.client.session)
+
+    def test_cancel_goes_back_to_the_plain_row(self):
+        self.use_oob()
+        self.other_way()
+        resp = self.client.post(reverse("wetrakr_device_cancel"), **HX)
+        self.assertNotContains(resp, "Open WeTrakr")
+        for key in ("wetrakr_other_way", "wetrakr_awaiting_code", "wetrakr_oauth_verifier", "wetrakr_device"):
+            self.assertNotIn(key, self.client.session)
+        self.assertNotIn('action="/import/wetrakr/code/"', self.page())
+
+    def test_connect_again_closes_the_other_way(self):
+        self.use_oob()
+        self.other_way()
+        resp = self.start()
+        self.assertContains(resp, self.user_code())
+        self.assertNotContains(resp, 'action="/import/wetrakr/code/"')
+        self.assertNotIn("wetrakr_other_way", self.client.session)
+
+    def test_a_changed_redirect_uri_drops_the_box(self):
+        self.use_oob()
+        self.other_way()
+        InstanceConfig.objects.filter(pk=1).update(wetrakr_redirect_uri="")
+        self.assertNotIn('action="/import/wetrakr/code/"', self.page())
+        self.assertNotIn("wetrakr_other_way", self.client.session)
+
+    @override_settings(WETRAKR_CLIENT_ID="")
+    def test_not_set_up(self):
+        resp = self.other_way()
+        self.assertContains(resp, "set up on this server yet")
+
+    def test_a_poll_still_on_its_way_doesnt_undo_the_other_way(self):
+        from django.test import Client
+
+        self.use_oob()
+        self.start()
+        self.wait(5)
+        second_tab = Client()
+        second_tab.cookies = self.client.cookies
+
+        def wetrakr_answers_while_the_person_switches(device_code, client_id):
+            second_tab.post(reverse("wetrakr_other_way"), **HX)
+            return 400, {"error": "authorization_pending"}
+
+        with mock.patch("tracker.integrations.wetrakr.poll_device_token",
+                        side_effect=wetrakr_answers_while_the_person_switches):
+            resp = self.client.post(reverse("wetrakr_device_poll"), **HX)
+        self.assertEqual(resp.status_code, 204)
+        session = self.client.session
+        self.assertNotIn("wetrakr_device", session)
+        self.assertIn("wetrakr_other_way", session)
+        self.assertIn("wetrakr_oauth_verifier", session)
+        self.assertEqual(session["wetrakr_awaiting_code"], OOB)
+
+    def test_works_without_javascript_too(self):
+        self.use_oob()
+        resp = self.client.post(reverse("wetrakr_other_way"))
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps", fetch_redirect_response=False)
+        self.assertIn('action="/import/wetrakr/code/"', self.page())
+        resp = self.client.post(reverse("wetrakr_paste_code"), {"cancel": "1"})
+        self.assertRedirects(resp, reverse("settings") + "?tab=connected_apps", fetch_redirect_response=False)
+        self.assertNotIn("wetrakr_other_way", self.client.session)
+
+    def test_signed_out_card_does_the_same(self):
+        account = ExternalAccount.objects.create(profile=self.profile, provider="wetrakr")
+        account.set_access_token("at-old")
+        account.save()
+        SyncLog.objects.create(profile=self.profile, provider="wetrakr", status=SyncLog.Status.FAILED,
+                               error_message=wetrakr.SIGNED_OUT_MESSAGE)
+        self.use_oob()
+        html = self.page()
+        self.assertIn("Connect again", html)
+        self.assertNotIn("Use the other way", html)
+        self.start()
+        self.assertIn("Use the other way", self.page())
+        self.other_way()
+        html = self.page()
+        self.assertEqual(html.count('action="/import/wetrakr/code/"'), 1)
+        self.assertNotIn(self.client.session.get("wetrakr_device", {}).get("user_code", "no-code"), html)
+
+
+@override_settings(WETRAKR_CLIENT_SECRET="secret-for-tests-only")
+class RefusedCodeLogTests(WeTrakrBase):
+    """A refused code logs WeTrakr's own error name and message, never the
+    code, the verifier, the secret or a token."""
+
+    def last_log(self):
+        return DataLog.objects.filter(provider="wetrakr", status=DataLog.Status.FAILED).latest("id").error_message
+
+    def assert_clean(self, message, *secret_values):
+        for value in ("secret-for-tests-only", *secret_values):
+            self.assertNotIn(value, message)
+        self.assertNotIn("Bad Request for url", message)
+
+    def test_a_pasted_code_that_is_refused(self):
+        InstanceConfig.objects.update_or_create(pk=1, defaults={"wetrakr_redirect_uri": OOB})
+        self.client.post(reverse("wetrakr_other_way"), **HX)
+        verifier = self.client.session["wetrakr_oauth_verifier"]
+        with self.fake.patched():
+            self.client.post(reverse("wetrakr_paste_code"), {"code": "pasted-code-1234"})
+        message = self.last_log()
+        self.assertIn("HTTP 400 invalid_grant", message)
+        self.assertIn("invalid, expired or was already used", message)
+        self.assert_clean(message, "pasted-code-1234", verifier)
+
+    def test_a_callback_code_that_is_refused(self):
+        self.client.post(reverse("wetrakr_other_way"), **HX)
+        state = self.client.session["wetrakr_oauth_state"]
+        verifier = self.client.session["wetrakr_oauth_verifier"]
+        with self.fake.patched():
+            self.client.get(reverse("wetrakr_callback"), {"code": "callback-code-5678", "state": state})
+        message = self.last_log()
+        self.assertIn("invalid_grant", message)
+        self.assert_clean(message, "callback-code-5678", verifier)
+        # That approval link is used up: the row is plain again, not a dead link.
+        page = self.client.get(reverse("settings") + "?tab=connected_apps").content.decode()
+        self.assertNotIn("https://wetrakr.com/oauth/authorize?", page)
+
+    def test_a_device_code_refused_as_a_bad_request(self):
+        self.start()
+        device_code = self.client.session["wetrakr_device"]["device_code"]
+        self.wait(5)
+        with mock.patch("tracker.integrations.wetrakr.poll_device_token",
+                        return_value=(400, {"error": "INVALID_REQUEST", "message": f"Unknown field near {device_code}"})):
+            self.client.post(reverse("wetrakr_device_poll"), **HX)
+        message = self.last_log()
+        self.assertIn("HTTP 400 INVALID_REQUEST: Unknown field near [hidden]", message)
+        self.assert_clean(message, device_code)
+
+    def test_echoed_values_are_hidden(self):
+        detail = wetrakr.describe_refusal(400, {"error": "invalid_grant", "error_description": "code abcd-1234 is bad"},
+                                          hide=("abcd-1234", None, ""))
+        self.assertEqual(detail, "WeTrakr refused it: HTTP 400 invalid_grant: code [hidden] is bad")
+
+    def test_no_answer_at_all(self):
+        self.assertEqual(wetrakr.refusal_detail(requests.ConnectionError("boom")),
+                         "Couldn't reach WeTrakr (ConnectionError).")
 
 
 class RefreshTests(WeTrakrBase):
