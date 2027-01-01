@@ -362,6 +362,10 @@
     // A single tile's title with the focus (where a remove left it) keeps it across the swap.
     const titleOf = content.contains(document.activeElement) && document.activeElement.matches('.hist-card-title')
       ? document.activeElement.closest('.hist-card')?.id : null;
+    // 0.219.4: where that tile sits on screen, so a swap of its day can't move the page under it
+    // (Chrome's scroll anchoring could, at the bottom of the page).
+    const titleTop = titleOf ? document.getElementById(titleOf)?.getBoundingClientRect().top : null;
+    let wholePage = false;
     if (keep) { keep.remove(); resized.disconnect(); }
     panel = null;
     owner = null;
@@ -369,6 +373,7 @@
     const list = (root) => [...root.querySelectorAll('section.hist-day')].map((s) => s.getAttribute('aria-labelledby')).join('|');
     if (dirty.has('') || list(doc) !== list(content) || [...content.querySelectorAll('section.hist-day')].some((s) => s.hidden)) {
       // A day went or came back: the whole page of days, so paging by date skips no day.
+      wholePage = true;
       htmx.swap(content, doc.body.innerHTML, { swapStyle: 'innerHTML', swapDelay: 0, settleDelay: 0 });
     } else {
       dirty.forEach((id) => {
@@ -380,6 +385,10 @@
     swapping = false;
     dirty.clear();
     if (titleOf) document.getElementById(titleOf)?.querySelector('.hist-card-title')?.focus({ preventScroll: true });
+    if (titleTop != null && !wholePage) {
+      const moved = (document.getElementById(titleOf)?.getBoundingClientRect().top ?? titleTop) - titleTop;
+      if (Math.abs(moved) > 0.5) window.scrollBy({ top: moved, behavior: 'instant' });
+    }
     const findTile = (ids) => [...content.querySelectorAll('[data-group-ids]')].find((t) => idsOf(t).some((i) => ids.has(i)));
     if (keep) {
       const tile = findTile(keepIds);
