@@ -1,0 +1,12 @@
+{% extends "tracker/base.html" %}
+{% block title %}Add-on activity | Spool{% endblock %}
+{% block content %}
+  {# SPL-77. context: rows [AddonActivity] newest first, has_link, last_at. Only the person's own activity; never the link, an IP or the request. #}
+  <div class="max-w-xl mx-auto py-6">
+    <div class="sch-eyebrow">Nuvio</div>
+    <h1 class="text-2xl font-semibold mt-1">Live watching add-on</h1>
+    <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">What the add-on received from Nuvio and what Spool did with it. Updates by itself while this page is open.</p>
+    {% include "tracker/partials/addon_activity_list.html" %}
+    <div class="mt-5"><a href="{% url 'settings' %}?tab=connected_apps" class="text-[13px] text-ink-dim hover:text-base-content">Back to Connected apps</a></div>
+  </div>
+{% endblock %}

@@ -76,7 +76,8 @@
   {% if provider == "nuvio" and account|pulls %}
     {# SPL-62: the optional Spool add-on for Nuvio - a private link per person, pasted into Nuvio's add-ons once. #}
     {% nuvio_addon_url account as addon_url %}
-    <div class="s-row" x-data="{ copied: false }">
+    {# With a link, four buttons: they go below the text so it keeps its width. #}
+    <div class="s-row{% if addon_url %} !flex-col !items-stretch{% endif %}" x-data="{ copied: false }">
       <div class="s-row-text min-w-0">
         <div class="s-row-title">Live watching add-on</div>
         {% if addon_url %}
@@ -88,6 +89,7 @@
       </div>
       <div class="s-row-control flex-wrap">
         {% if addon_url %}
+          <a href="{% url 'nuvio_addon_activity' %}" class="s-btn">See activity</a>
           <button type="button" class="s-btn" @click="navigator.clipboard && navigator.clipboard.writeText($refs.addonUrl.value).then(() => { copied = true; setTimeout(() => copied = false, 1500) })"><span x-show="!copied">Copy</span><span x-show="copied" x-cloak>Copied</span></button>
           <form method="post" action="{% url 'nuvio_addon_link' %}" data-confirm="Make a new link? The current one stops working, so you add the new one in Nuvio again." data-confirm-label="Make a new link" data-confirm-tone="neutral">
             {% csrf_token %}
@@ -169,7 +171,7 @@
     <div class="s-row">
       {% if account.push_confirmed_at %}
         <div class="s-row-text">
-          <div class="s-row-title">Sending to {{ provider|title }}</div>
+          <div class="s-row-title">Sending to {{ account.get_provider_display }}</div>
           <p class="s-row-help">Last sent {% if account.last_pushed_at %}{{ account.last_pushed_at|ago }}{% else %}not yet{% endif %}</p>
         </div>
         <div class="s-row-control flex-wrap">
@@ -181,7 +183,7 @@
         </div>
       {% else %}
         <div class="s-row-text">
-          <div class="s-row-title">Sending to {{ provider|title }}</div>
+          <div class="s-row-title">Sending to {{ account.get_provider_display }}</div>
           <p class="s-row-help text-warning">Nothing is sent until you have reviewed it.</p>
         </div>
         <div class="s-row-control"><a href="{% url 'push_preview' provider %}" class="s-btn">Review what will be sent</a></div>

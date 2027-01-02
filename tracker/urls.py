@@ -332,6 +332,7 @@ urlpatterns = [
     path("settings/nuvio/watchlist/switch/", views.nuvio_watchlist_toggle, name="nuvio_watchlist_toggle"),
     path("settings/nuvio/library/switch/", views.nuvio_library_toggle, name="nuvio_library_toggle"),
     path("settings/nuvio/addon/", views.nuvio_addon_link, name="nuvio_addon_link"),
+    path("settings/nuvio/addon/activity/", views.nuvio_addon_activity, name="nuvio_addon_activity"),
     # SPL-62: the add-on Nuvio calls. <token> is the person's secret.
     path("nuvio-addon/<str:token>/manifest.json", views.nuvio_addon_manifest, name="nuvio_addon_manifest"),
     path(

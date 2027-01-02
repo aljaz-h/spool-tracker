@@ -11116,6 +11116,24 @@ def nuvio_addon_player(request, token, media_type, video_id, extra):
 
 
 @login_required
+def nuvio_addon_activity(request):
+    """SPL-77: "See activity" - what the person's own add-on link received,
+    newest first. The page polls itself (?part=1 is just the list)."""
+    from . import addon_activity
+    from .models import NuvioAddonLink
+
+    profile = Profile.objects.filter(user=request.user).first()
+    if profile is None:
+        raise Http404
+    rows = addon_activity.latest(profile)
+    link = NuvioAddonLink.objects.filter(profile=profile).first()
+    context = {"rows": rows, "has_link": link is not None, "last_at": rows[0].at if rows else None,
+               "actions": addon_activity.ACTIONS}
+    template = "tracker/partials/addon_activity_list.html" if request.GET.get("part") else "tracker/addon_activity.html"
+    return render(request, template, context)
+
+
+@login_required
 @require_POST
 def nuvio_addon_link(request):
     """SPL-62: "Make a link" / "Make a new link" (the old one stops working)

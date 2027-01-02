@@ -12,6 +12,34 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.223.1] - 2027-01-02
+
+### Added
+- **See activity** for the live watching add-on (SPL-77): a button on the
+  Nuvio card's Live watching add-on row opens what the add-on received,
+  newest first, with what Spool did with each message (added to history,
+  updated Continue watching, already there, or ignored and why) and
+  whether it went on to WeTrakr. "Last message ... ago" or "Nothing
+  received yet" at the top; the page updates itself every 5 seconds.
+  Repeated updates of the same episode are one line. Kept: the last 100
+  messages and 7 days per person, cleaned as new ones come in. Only your
+  own activity; the link, IP addresses and the requests are never saved,
+  and a wrong link saves nothing. Saving it can never slow down or stop a
+  watch. With a link, the row's buttons sit below its text.
+
+### Fixed
+- The WeTrakr card no longer has an empty gap above "Last sent" when it is
+  shorter than the card beside it (SPL-75, part).
+- "Sending to Wetrakr" now says "Sending to WeTrakr" (SPL-75, part).
+
+### Tests
+- `tests_addon_activity_spl77.py`: the activity list, grouping, reasons,
+  keeping 100 / 7 days, privacy, a failing save, WeTrakr, the card name.
+
+### Migrations
+- Add-only: 0123 (a new table for the add-on's activity). Existing data
+  isn't changed.
+
 ## [0.223.0] - 2027-01-02
 
 More of WeTrakr, each part per person and off until that person turns

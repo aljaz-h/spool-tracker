@@ -1711,6 +1711,43 @@ class NuvioAddonLink(models.Model):
         return f"{self.profile} · Nuvio add-on link"
 
 
+class AddonActivity(models.Model):
+    """SPL-77: what the live watching add-on received, for "See activity".
+    One row per message, or per run of the same message for the same title
+    (count). Never the link, an IP address or the request itself. Kept to
+    the newest ADDON_ACTIVITY_KEEP rows and ADDON_ACTIVITY_DAYS per person
+    (tracker/addon_activity.py)."""
+
+    class Result(models.TextChoices):
+        WATCHED = "watched", "Added to your history"
+        PROGRESS = "progress", "Updated Continue watching"
+        ALREADY = "already", "Already in your history"
+        IGNORED = "ignored", "Ignored"
+
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="addon_activity")
+    first_at = models.DateTimeField()
+    at = models.DateTimeField(db_index=True)
+    action = models.CharField(max_length=8, blank=True, default="")
+    label = models.CharField(max_length=300, blank=True, default="")
+    title = models.ForeignKey("Title", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    percent = models.FloatField(null=True, blank=True)
+    result = models.CharField(max_length=10, choices=Result.choices)
+    reason = models.CharField(max_length=200, blank=True, default="")
+    wetrakr = models.BooleanField(default=False)
+    count = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        ordering = ["-at", "-id"]
+        indexes = [models.Index(fields=["profile", "-at"])]
+
+    def __str__(self):
+        return f"{self.profile} · add-on {self.action} {self.label}"
+
+    @property
+    def action_label(self):
+        return {"start": "Play", "pause": "Pause", "stop": "Stop"}.get(self.action, "Other message")
+
+
 class InstanceConfig(models.Model):
     """Singleton row (always pk=1) holding admin-configurable Trakt/Simkl/
     TMDB credentials, so they're settable from the app instead of only via
