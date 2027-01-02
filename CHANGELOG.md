@@ -12,7 +12,7 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
-## [0.223.0] - 2027-01-01
+## [0.223.0] - 2027-01-02
 
 More of WeTrakr, each part per person and off until that person turns
 it on. Where something comes in, a preview comes first.
@@ -61,12 +61,22 @@ it on. Where something comes in, a preview comes first.
 - A watch sent on its own gets its WeTrakr play id from the answer (which
   names only the play id); watches sent together get theirs when the next
   sync reads them back, as before.
+- Matched to WeTrakr's public docs, where the fake had it wrong: ratings
+  are read from `interactions.user.rating.rating` (they were never
+  imported); a list deleted on WeTrakr is skipped instead of failing
+  every later sync (Spool's copy stays); a show status's date is read
+  from `interactions.user.tracking.last`, so the newest change really
+  wins; an episode WeTrakr doesn't know (`notFound.episodes`) is marked
+  not found instead of sent.
 
 ### Tests
 - The fake WeTrakr serves plays, the change journal, ratings, lists,
   statuses, the playing list, scrobbles and the public catalog.
 - A stand-in `post_ratings` in WetrakrPushOptionTaskTests now accepts
   the new `on_response` argument.
+- The fake WeTrakr now answers ratings, list deletions, show-status lists
+  and unknown episodes as WeTrakr's docs describe; one SPL-66 test reads
+  the status from there. New tests for each.
 - The fake WeTrakr's `added.plays` carries only `play_id`, as WeTrakr's
   real answer does (0.220.1). New SPL-68 test: watches sent together get
   their play ids from the next sync.
