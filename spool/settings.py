@@ -571,6 +571,7 @@ if SENTRY_DSN:
         # Keys and tokens in error messages and request URLs never leave
         # the server (tracker/redact.py).
         before_send=sentry_before_send,
-        # Performance traces get the same cleaning (URLs, span data).
+        # Performance traces carry request URLs too (the Nuvio add-on's
+        # private link is in its path), so they get the same cleaning.
         before_send_transaction=sentry_before_send,
     )

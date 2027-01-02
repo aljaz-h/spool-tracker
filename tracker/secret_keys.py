@@ -55,6 +55,7 @@ FIELDS = (
         ("ExternalAccount", "encrypted_access_token"),
         ("ExternalAccount", "encrypted_refresh_token"),
         ("NuvioConnection", "encrypted_refresh_token"),
+        ("NuvioAddonLink", "encrypted_token"),
         ("BackupDestination", "encrypted_secret"),
     ]
 )
@@ -71,6 +72,8 @@ def label(instance, field):
         return f"{instance.get_provider_display()} sign-in ({instance.profile})"
     if name == "NuvioConnection":
         return f"Nuvio sign-in ({instance.profile})"
+    if name == "NuvioAddonLink":
+        return f"Nuvio add-on link ({instance.profile})"
     if name == "BackupDestination":
         return f"{instance.get_kind_display()} backup ({instance.profile})"
     return f"{name}.{field}"

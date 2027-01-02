@@ -166,11 +166,13 @@ def forget_sent(profile):
     account: when the connection goes away or points at another Nuvio
     account or profile, that memory no longer describes where sends go, so
     it is cleared (Spool's own bookkeeping only - no watch or list is
-    touched)."""
-    from .models import PushedItem, PushRecord
+    touched). The live watching add-on link (SPL-62) goes too, so an old
+    link can't start working again with the next connection."""
+    from .models import NuvioAddonLink, PushedItem, PushRecord
 
     PushRecord.objects.filter(profile=profile, provider=PROVIDER).delete()
     PushedItem.objects.filter(profile=profile, provider=PROVIDER).delete()
+    NuvioAddonLink.objects.filter(profile=profile).delete()
 
 
 def nuvio_ids(title):

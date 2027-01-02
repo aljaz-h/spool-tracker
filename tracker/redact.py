@@ -47,6 +47,8 @@ _PATTERNS = [
     # Name: value as a header line
     (re.compile(rf"(?im)^(\s*({_NAMES})\s*:\s*)(?:bearer\s+)?\S.*$"), rf"\1{HIDDEN}"),
     (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{6,}"), rf"\1 {HIDDEN}"),
+    # the Nuvio add-on's private link (SPL-62): the part after /nuvio-addon/
+    (re.compile(r"(/nuvio-addon/)[^/\s\"'<>?]+"), rf"\1{HIDDEN}"),
     # webhook URLs: keep the host, hide the rest
     (re.compile(r"(?i)(https?://[^/\s\"'<>]+/(?:api/)?webhooks?/)[^\s\"'<>]+"), rf"\1{HIDDEN}"),
     (re.compile(r"(?i)(https?://hooks\.slack\.com/)[^\s\"'<>]+"), rf"\1{HIDDEN}"),

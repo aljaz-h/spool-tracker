@@ -3,6 +3,7 @@ Nuvio library into Spool (against a fake Nuvio, never the real one)."""
 from datetime import timedelta
 from unittest import mock
 
+import requests
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -340,6 +341,177 @@ class OnHoldWithNuvioProgressTests(OnHoldBase):
         self.sync()
         self.assertEqual(self.progress.status, "watching")
         self.assertEqual(self.progress.position_seconds, 900)
+
+
+@override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+class NuvioChangesOnlyTests(TestCase):
+    """SPL-61: after the first sync, only what changed in Nuvio is read."""
+
+    def setUp(self):
+        from .fake_nuvio import FakeNuvio
+        from .models import NuvioConnection
+
+        self.fake = FakeNuvio(profiles=(1,))
+        self.user = User.objects.create_user("delta", password="pw-for-tests-only")
+        self.profile = Profile.objects.create(user=self.user, display_name="Ana")
+        self.connection = NuvioConnection.objects.create(profile=self.profile, email="a@x.com", nuvio_profile_id=1)
+        self.connection.set_refresh_token(self.fake.issue_refresh_token())
+        self.connection.save()
+        self.titles = {}
+        for n in range(1, 6):
+            cid = f"tt000000{n}"
+            self.titles[cid] = Title.objects.create(media_type=MediaType.MOVIE, name=f"Film {n}", year=2000 + n,
+                                                    external_ids={"imdb": cid})
+        self.base = int((timezone.now() - timedelta(days=10)).timestamp() * 1000)
+
+    def sync(self, profile=None):
+        from . import tasks
+
+        def same(media_type, content_id, *a):
+            return self.titles[content_id]
+
+        with self.fake.patched(), mock.patch("tracker.integrations.nuvio._get_or_create_title", side_effect=same):
+            return tasks.sync_nuvio_history((profile or self.profile).id)
+
+    def watched(self, n, minutes=0):
+        self.fake.add_watched(1, f"tt000000{n}", "movie", self.base + n * 3_600_000 + minutes * 60_000)
+
+    def reads(self, name):
+        return sum(1 for function, _p in self.fake.calls if function == name)
+
+    def plays(self, profile=None):
+        return sorted(WatchEvent.objects.filter(profile=profile or self.profile)
+                      .values_list("title__name", "watched_at"))
+
+    def test_first_sync_reads_everything_then_only_changes(self):
+        self.watched(1)
+        self.watched(2)
+        self.sync()
+        self.assertEqual(self.reads("sync_pull_watched_items"), 1)
+        self.connection.refresh_from_db()
+        self.assertIsNotNone(self.connection.watched_cursor)
+        self.watched(3)
+        self.sync()
+        self.assertEqual(self.reads("sync_pull_watched_items"), 1)  # no second full read
+        self.assertEqual(self.reads("sync_pull_watched_items_delta"), 1)
+        self.assertEqual(len(self.plays()), 3)
+
+    def test_the_result_is_the_same_as_a_full_sync(self):
+        from .models import NuvioConnection
+
+        self.watched(1)
+        self.sync()
+        self.watched(2)
+        self.watched(4, minutes=5)
+        self.sync()
+        self.watched(5)
+        self.fake.remove_watched(1, "tt0000002")
+        self.sync()
+        # Someone else reading the same Nuvio profile in one full sync.
+        other_user = User.objects.create_user("full", password="pw-for-tests-only")
+        other = Profile.objects.create(user=other_user, display_name="Bo")
+        conn = NuvioConnection.objects.create(profile=other, email="b@x.com", nuvio_profile_id=1)
+        conn.set_refresh_token(self.fake.issue_refresh_token())
+        conn.save()
+        self.sync(other)
+        full = [(name, at) for name, at in self.plays(other)]
+        mine = [(name, at) for name, at in self.plays()]
+        # Same, except that a watch removed in Nuvio stays in Spool.
+        self.assertEqual([p for p in mine if p[0] != "Film 2"], full)
+        self.assertIn("Film 2", [p[0] for p in mine])
+
+    def test_removed_watches_delete_nothing_in_spool(self):
+        self.watched(1)
+        self.sync()
+        self.fake.remove_watched(1, "tt0000001")
+        self.sync()
+        self.assertEqual(len(self.plays()), 1)
+
+    def test_a_failed_sync_loses_nothing(self):
+        self.watched(1)
+        self.sync()
+        self.connection.refresh_from_db()
+        before = (self.connection.watched_cursor, self.connection.progress_cursor)
+        self.watched(2)
+        # The progress changes fail, and so does the full read it falls back to.
+        self.fake.fail_next["sync_pull_watch_progress_delta"] = 503
+        self.fake.fail_next["sync_pull_watch_progress"] = 503
+        with self.assertRaises(requests.HTTPError):
+            self.sync()
+        self.connection.refresh_from_db()
+        self.assertEqual((self.connection.watched_cursor, self.connection.progress_cursor), before)
+        self.sync()
+        self.assertEqual([name for name, _at in self.plays()], ["Film 1", "Film 2"])
+
+    def test_unusable_changes_fall_back_to_reading_everything(self):
+        self.watched(1)
+        self.sync()
+        self.watched(2)
+        self.fake.fail_next["sync_pull_watched_items_delta"] = 500
+        self.sync()
+        self.assertEqual(self.reads("sync_pull_watched_items"), 2)
+        self.assertEqual(len(self.plays()), 2)
+
+    def test_a_feed_that_went_back_is_read_in_full(self):
+        self.watched(1)
+        self.sync()
+        self.connection.refresh_from_db()
+        self.connection.watched_cursor += 1000  # as if Nuvio's feed was reset
+        self.connection.save()
+        self.watched(2)
+        self.sync()
+        self.assertEqual(self.reads("sync_pull_watched_items"), 2)
+        self.assertEqual(len(self.plays()), 2)
+        self.connection.refresh_from_db()
+        self.assertLess(self.connection.watched_cursor, 1000)
+
+    def test_an_empty_answer_while_the_feed_moved_is_read_in_full(self):
+        from .integrations import nuvio
+
+        self.watched(1)
+        self.sync()
+        self.connection.refresh_from_db()
+        before = self.connection.watched_cursor
+        self.watched(2)
+        with mock.patch.object(nuvio, "fetch_changes", side_effect=lambda t, p, kind, since: ([], since)):
+            self.sync()
+        self.assertEqual(self.reads("sync_pull_watched_items"), 2)
+        self.assertEqual(len(self.plays()), 2)
+        self.connection.refresh_from_db()
+        self.assertGreater(self.connection.watched_cursor, before)
+
+    def test_an_answer_in_the_wrong_shape_is_read_in_full(self):
+        from .integrations import nuvio
+
+        self.watched(1)
+        self.sync()
+        self.watched(2)
+        real = nuvio._rpc
+
+        def odd(function, *a, **k):
+            return {"unexpected": True} if function == "sync_pull_watched_items_delta" else real(function, *a, **k)
+
+        with mock.patch.object(nuvio, "_rpc", side_effect=odd):
+            self.sync()
+        self.assertEqual(self.reads("sync_pull_watched_items"), 2)
+        self.assertEqual(len(self.plays()), 2)
+
+    def test_a_429_on_the_changes_pauses_instead_of_reading_everything(self):
+        self.watched(1)
+        self.sync()
+        self.watched(2)
+        self.fake.limit_next["sync_pull_watched_items_delta"] = None
+        self.sync()
+        self.assertEqual(self.reads("429:sync_pull_watched_items_delta"), 1)
+        self.assertEqual(self.reads("sync_pull_watched_items"), 1)  # no full read after the 429
+        self.assertEqual(len(self.plays()), 2)  # the carry-on after the break read the change
+
+    def test_out_of_order_changes_are_not_trusted(self):
+        from .integrations import nuvio
+
+        bad = [{"event_id": 7, "operation": "upsert"}, {"event_id": 5, "operation": "upsert"}]
+        with mock.patch("tracker.integrations.nuvio._rpc", return_value=bad), self.assertRaises(nuvio.DeltaUnusable):
+            nuvio.fetch_changes("token", 1, "watched", 4)
 
 
 class ReviewFixesOnHoldTests(OnHoldBase):

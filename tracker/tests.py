@@ -7713,6 +7713,12 @@ class SyncNuvioHistoryTaskTests(TestCase):
     each other's rows, even when one of them fails."""
 
     def setUp(self):
+        # SPL-61: these tests stub the full reads; the change feed's position
+        # is stubbed too (as unknown), so every sync here reads everything,
+        # as before. The feed itself is tested in tests_on_hold_0221.
+        cursor = patch("tracker.integrations.nuvio.fetch_delta_cursor", side_effect=ValueError("no feed in this test"))
+        cursor.start()
+        self.addCleanup(cursor.stop)
         self.user_a = User.objects.create_user("nuvioa", password="pass12345")
         self.profile_a = Profile.objects.create(user=self.user_a, display_name="NuvioA")
         self.conn_a = NuvioConnection.objects.create(profile=self.profile_a, email="a@x.com", nuvio_profile_id=0)

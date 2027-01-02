@@ -392,6 +392,22 @@ def can_push(provider):
     return sync_direction.supports_push(provider)
 
 
+@register.simple_tag(takes_context=True)
+def nuvio_addon_url(context, connection):
+    """SPL-62: the person's private add-on link for Nuvio (its manifest URL),
+    or "" when they haven't made one."""
+    from django.urls import reverse
+
+    from tracker import nuvio_addon
+
+    token = nuvio_addon.token_for(connection.profile)
+    if not token:
+        return ""
+    path = reverse("nuvio_addon_manifest", args=[token])
+    request = context.get("request")
+    return request.build_absolute_uri(path) if request is not None else path
+
+
 @register.filter
 def pushes(connection):
     """True when a connection sends Spool's data out to its service."""

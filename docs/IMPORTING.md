@@ -219,6 +219,14 @@ only watch history is reviewable so far; continue-watching progress
 stays routine-sync-only for now, so it starts appearing the day after a
 first reviewed import via the normal daily sync, not gated behind it.
 
+After the first sync, Spool reads only what changed in Nuvio since the
+last one (Nuvio's own change feeds), so routine syncs stay quick for a
+long history. If the changes can't be trusted (an error, or the feed
+looks reset), that sync reads everything instead, and a sync that fails
+is read again in full detail next time. A watch removed in Nuvio is
+never deleted in Spool. Signing in to Nuvio again starts over with one
+full read.
+
 #### Sending your history to Nuvio
 
 Settings & Import → Nuvio → **Send my history to Nuvio** → *Review and
@@ -246,6 +254,32 @@ back, even if you later remove it in Nuvio. It only ever adds: removing a
 watch in Spool doesn't remove it in Nuvio. Switching back to importing
 only (or off) forgets the confirmation, so turning sending on again asks
 for a new review. Only watch history is sent this way.
+
+#### Live watching add-on (optional)
+
+Nuvio 1.2.0 and later can tell an add-on when you start, pause and stop
+playing something. The Nuvio card's **Live watching add-on** row makes a
+private link for you (**Make a link**); paste it into Nuvio's add-ons once
+(per Nuvio profile; Nuvio keeps add-ons per profile). From then on, what
+you play shows up on Continue watching right away, and stopping at 90% or
+later logs the watch at once instead of at the next sync. The normal sync
+keeps working with or without it.
+
+- Treat the link like a password. **Make a new link** turns the old one
+  off; **Turn off** removes it. Disconnecting Nuvio, or signing in to
+  another Nuvio account or profile, turns it off too. A wrong or old link
+  is refused. Spool
+  never writes the link to its own logs; if Spool sits behind a reverse
+  proxy that logs request paths, those logs will contain it.
+- Your Spool must be reachable from the TV or phone running Nuvio, at the
+  address shown in the link.
+- It only reports what is played from now on (no older history) and only
+  ever adds. A watch reported by both the add-on and the sync counts once
+  (the same movie or episode within six hours is one watch; it takes
+  Nuvio's own time once the sync brings it).
+- Events are ignored while the card is set to send only or to
+  "Connected, not syncing". Only play events are used; Nuvio's library
+  add/remove events aren't asked for.
 
 #### Get library
 

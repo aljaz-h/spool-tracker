@@ -59,6 +59,7 @@ silently:
   (via tasks._run_sync) - visible in Settings -> Logs, not silent.
 """
 
+import datetime
 import logging
 import time
 
@@ -129,6 +130,10 @@ def pause():
     seconds = getattr(settings, "NUVIO_PAUSE_SECONDS", 1.0)
     if seconds:
         time.sleep(seconds)
+
+
+# SPL-62: how far apart the add-on's and Nuvio's times for one watch may be.
+ADDON_SAME_WATCH = datetime.timedelta(hours=6)
 
 
 def _base():
@@ -204,13 +209,17 @@ WRITE_FUNCTIONS = frozenset({"sync_push_watched_items", "sync_push_library_items
 
 
 def _rpc(function_name, access_token, params=None):
-    if not function_name.startswith("sync_pull_") and function_name not in WRITE_FUNCTIONS:
+    # Reads: sync_pull_* and (SPL-61) the change feeds' sync_get_*_cursor.
+    is_read = function_name.startswith("sync_pull_") or (
+        function_name.startswith("sync_get_") and function_name.endswith("_cursor")
+    )
+    if not is_read and function_name not in WRITE_FUNCTIONS:
         raise ValueError(f"Spool does not call {function_name} on Nuvio")
-    # A sync_pull_* read that timed out can be asked again; a write is not
-    # retried after it reached Nuvio (it may have been applied).
+    # A read that timed out can be asked again; a write is not retried after
+    # it reached Nuvio (it may have been applied).
     resp = _post(
         f"{_base()}/rest/v1/rpc/{function_name}",
-        read_only=function_name.startswith("sync_pull_"),
+        read_only=is_read,
         headers=_auth_headers(access_token),
         json=params or {},
     )
@@ -225,6 +234,8 @@ def _rpc(function_name, access_token, params=None):
         data = resp.json()
     except ValueError as exc:
         raise NuvioEmptyAnswer(f"Nuvio's answer to {function_name} could not be read") from exc
+    if function_name.startswith("sync_get_"):
+        return data  # a single value (the feed's position)
     return data if isinstance(data, list) else []
 
 
@@ -276,6 +287,68 @@ def push_watched_items(access_token, profile_id, items, origin_client_id):
         "sync_push_watched_items", access_token,
         {"p_profile_id": profile_id, "p_items": items, "p_origin_client_id": origin_client_id},
     )
+
+
+# SPL-61: Nuvio's change feeds, as its own apps read them.
+DELTA_FUNCTIONS = {
+    "watched": ("sync_get_watched_items_delta_cursor", "sync_pull_watched_items_delta"),
+    "progress": ("sync_get_watch_progress_delta_cursor", "sync_pull_watch_progress_delta"),
+}
+DELTA_LIMIT = 900
+
+
+class DeltaUnusable(Exception):
+    """The change feed said something Spool can't trust; read everything."""
+
+
+def _as_event_id(value):
+    if isinstance(value, list) and len(value) == 1:  # a scalar RPC may come back wrapped
+        value = value[0]
+    if isinstance(value, dict) and len(value) == 1:
+        value = next(iter(value.values()))
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise DeltaUnusable(f"not an event id: {value!r}")
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise DeltaUnusable(f"not an event id: {value!r}") from None
+    if number < 0:
+        raise DeltaUnusable(f"not an event id: {value!r}")
+    return number
+
+
+def fetch_delta_cursor(access_token, profile_id, kind):
+    """Where the change feed is now (the latest event id)."""
+    return _as_event_id(_rpc(DELTA_FUNCTIONS[kind][0], access_token, {"p_profile_id": profile_id}))
+
+
+def fetch_changes(access_token, profile_id, kind, since, max_pages=200):
+    """The changes after event `since`: (upserted rows, new cursor). Removal
+    events are left out - Spool never deletes anything because of them.
+    Raises DeltaUnusable when the feed looks wrong (events out of order or
+    not after `since`, or more pages than any real gap)."""
+    rows, cursor = [], since
+    for page in range(max_pages):
+        if page:
+            pause()  # gentle with Nuvio between pages (0.220.1)
+        batch = _rpc(
+            DELTA_FUNCTIONS[kind][1], access_token,
+            {"p_profile_id": profile_id, "p_since_event_id": cursor, "p_limit": DELTA_LIMIT},
+        )
+        if not isinstance(batch, list):
+            raise DeltaUnusable(f"{kind} changes: not a list")
+        for event in batch:
+            if not isinstance(event, dict):
+                raise DeltaUnusable(f"{kind} changes: not an event")
+            event_id = _as_event_id(event.get("event_id"))
+            if event_id <= cursor:
+                raise DeltaUnusable(f"{kind} changes: event {event_id} is not after {cursor}")
+            cursor = event_id
+            if str(event.get("operation") or "upsert").lower() != "delete":
+                rows.append(event)
+        if len(batch) < DELTA_LIMIT:
+            return rows, cursor
+    raise DeltaUnusable(f"{kind} changes: more than {max_pages} pages")
 
 
 def fetch_library(access_token, profile_id, page_size=_PAGE_SIZE, max_pages=200, gentle=True):
@@ -562,6 +635,18 @@ def upsert_history_items(profile, items, labels_out=None):
             profile=profile, title=title, episode=episode, watched_at=watched_at
         ).first()
         if existing is None:
+            # SPL-62: the add-on logs a watch as it ends; Nuvio's own record
+            # of it says a slightly different time. Nuvio keeps one watched
+            # item per movie/episode, so a Nuvio watch of the same one within
+            # ADDON_SAME_WATCH is that watch: it takes Nuvio's time.
+            existing = WatchEvent.objects.filter(
+                profile=profile, title=title, episode=episode, source=WatchEvent.Source.NUVIO,
+                watched_at__gt=watched_at - ADDON_SAME_WATCH, watched_at__lt=watched_at + ADDON_SAME_WATCH,
+            ).first()
+            if existing is not None and existing.watched_at != watched_at:
+                existing.watched_at = watched_at
+                existing.save(update_fields=["watched_at"])
+        if existing is None:
             # Nuvio keeps times to the millisecond: a watch Spool sent there
             # (SPL-56) comes back up to a millisecond off. The same title and
             # episode within a second is that same watch, not a new one.
@@ -581,8 +666,9 @@ def upsert_history_items(profile, items, labels_out=None):
             touched_watch_keys.add((title.id, episode.id if episode else None))
         elif not existing.source and not existing.push_records.filter(provider="nuvio").exists():
             # (A watch Spool itself sent to Nuvio keeps its own source.)
-            # fetch_watched_items() re-pulls the whole Nuvio history every
-            # sync (no incremental cursor), so this branch is how rows
+            # A full read (the first sync, or a fall-back one - since
+            # SPL-61 later syncs read only Nuvio's changes) sees every
+            # Nuvio watch, so this branch is how rows
             # logged before the source field existed - or ones a different
             # importer happened to log first, same dedup key and all -
             # get backfilled with the marker on the next sync, without a

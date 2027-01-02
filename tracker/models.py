@@ -1591,6 +1591,11 @@ class NuvioConnection(models.Model):
     # put back.
     get_library = models.BooleanField(default=False)
     library_seen = models.JSONField(default=dict, blank=True)
+    # SPL-61: where the last sync's reading of Nuvio's change feeds ended
+    # (an event id). None reads everything once; a sync that fails leaves
+    # them as they were, so its changes are read again next time.
+    watched_cursor = models.BigIntegerField(null=True, blank=True)
+    progress_cursor = models.BigIntegerField(null=True, blank=True)
 
     # Duck-typed to match ExternalAccount's shape so scheduling.py's
     # ensure_periodic_task/remove_periodic_task and the provider-keyed
@@ -1612,6 +1617,23 @@ class NuvioConnection(models.Model):
         # 0.221.0: no email - a repr lands in tracebacks and Sentry's local
         # variables.
         return f"{self.profile} · Nuvio"
+
+
+class NuvioAddonLink(models.Model):
+    """SPL-62: a person's private link for the optional Spool add-on in
+    Nuvio, which reports play/pause/stop as they happen. The link's secret
+    is found by its SHA-256 (token_hash) and kept encrypted only so Settings
+    can show the link again; "Make a new link" replaces both, which turns
+    the old link off. No row: no add-on, nothing changes."""
+
+    profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name="nuvio_addon_link")
+    token_hash = models.CharField(max_length=64, unique=True)
+    encrypted_token = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.profile} · Nuvio add-on link"
 
 
 class InstanceConfig(models.Model):

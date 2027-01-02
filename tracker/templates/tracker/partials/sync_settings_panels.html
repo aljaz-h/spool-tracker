@@ -74,6 +74,39 @@
   {% endif %}
 
   {% if provider == "nuvio" and account|pulls %}
+    {# SPL-62: the optional Spool add-on for Nuvio - a private link per person, pasted into Nuvio's add-ons once. #}
+    {% nuvio_addon_url account as addon_url %}
+    <div class="s-row" x-data="{ copied: false }">
+      <div class="s-row-text min-w-0">
+        <div class="s-row-title">Live watching add-on</div>
+        {% if addon_url %}
+          <p class="s-row-help">Add this link in Nuvio's add-ons: what you play shows up right away. Keep it private, like a password.</p>
+          <input type="text" readonly value="{{ addon_url }}" x-ref="addonUrl" class="s-input w-full mt-2 font-mono text-[12px]" aria-label="Your Spool add-on link for Nuvio" @focus="$el.select()">
+        {% else %}
+          <p class="s-row-help">Optional. A private link to add in Nuvio, so what you play shows up right away. The sync above works without it.</p>
+        {% endif %}
+      </div>
+      <div class="s-row-control flex-wrap">
+        {% if addon_url %}
+          <button type="button" class="s-btn" @click="navigator.clipboard && navigator.clipboard.writeText($refs.addonUrl.value).then(() => { copied = true; setTimeout(() => copied = false, 1500) })"><span x-show="!copied">Copy</span><span x-show="copied" x-cloak>Copied</span></button>
+          <form method="post" action="{% url 'nuvio_addon_link' %}" data-confirm="Make a new link? The current one stops working, so you add the new one in Nuvio again." data-confirm-label="Make a new link" data-confirm-tone="neutral">
+            {% csrf_token %}
+            <button type="submit" class="s-btn">Make a new link</button>
+          </form>
+          <form method="post" action="{% url 'nuvio_addon_link' %}">
+            {% csrf_token %}
+            <input type="hidden" name="off" value="1">
+            <button type="submit" class="s-btn">Turn off</button>
+          </form>
+        {% else %}
+          <form method="post" action="{% url 'nuvio_addon_link' %}">
+            {% csrf_token %}
+            <button type="submit" class="s-btn">Make a link</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+
     {# SPL-59: titles saved in the Nuvio library come into Spool on each sync; only adds, never overwrites a status set in Spool. #}
     <form method="post" action="{% url 'nuvio_library_toggle' %}" x-data @change="$el.requestSubmit()">
       {% csrf_token %}
