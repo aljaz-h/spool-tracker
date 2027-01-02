@@ -18,6 +18,7 @@ from .models import (
     Profile,
     PushedItem,
     SeasonRating,
+    SyncLog,
     Title,
     WatchEvent,
     WatchList,
@@ -346,6 +347,24 @@ class NothingComesBackTests(KeepInSyncTests):
         self.sync()
         names = sorted(WatchListItem.objects.values_list("title__name", flat=True))
         self.assertEqual(names, ["Dark"])
+
+    def test_a_list_deleted_on_wetrakr_keeps_spools_list_and_the_sync_going(self):
+        remote = self.fake.add_list(name="Favourites", items=[("movie", 1, "Arrival", 329865)])
+        other = self.fake.add_list(name="Later", items=[("movie", 1, "Arrival", 329865)])
+        self.choose("lists", mode="keep")
+        self.check()
+        self.confirm()
+        self.later(600)
+        self.fake.remove_list("tester", remote["id"])
+        self.fake.add_list_item("tester", other["id"], "show", 2, "Dark", 70523)
+        self.later(60)
+        self.sync()
+        self.later(60)
+        self.sync()
+        self.assertEqual(SyncLog.objects.filter(profile=self.profile).first().status, SyncLog.Status.SUCCESS)
+        lists = {w.name: sorted(w.items.values_list("title__name", flat=True))
+                 for w in WatchList.objects.filter(profile=self.profile, is_watchlist=False)}
+        self.assertEqual(lists, {"Favourites": ["Arrival"], "Later": ["Arrival", "Dark"]})
 
     def test_check_again_leaves_out_a_rating_and_a_watchlist_title_removed_in_spool(self):
         self.watch(self.arrival)

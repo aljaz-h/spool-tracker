@@ -230,6 +230,15 @@ class SendTests(ProgressBase):
         item = PushedItem.objects.get(profile=self.profile, kind="progress")
         self.assertIn("Already watched", item.detail)
 
+    def test_an_episode_of_a_show_wetrakr_does_not_know_is_marked_not_found(self):
+        self.send_on()
+        self.fake.known_shows.clear()  # WeTrakr answers it under notFound.episodes, as its docs say
+        episode = Episode.objects.create(title=self.dark, season=2, episode=4, runtime_minutes=60)
+        self.left_in_spool(self.dark, 1800, episode=episode)
+        self.sync()
+        item = PushedItem.objects.get(profile=self.profile, kind="progress")
+        self.assertEqual(item.status, "not_found")
+
     def test_the_daily_limit_leaves_it_for_the_next_sync(self):
         self.send_on()
         self.left_in_spool(self.arrival, 1200)

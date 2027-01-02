@@ -145,8 +145,8 @@ class SendTests(StatusBase):
         self.assertEqual(self.fake.status_of("tester", 2), "hold")
         sent = self.status_posts()[-1]["shows"]
         self.assertEqual([s["status"] for s in sent], ["hold"])
-        _status, rows, _headers = self.fake._status_page("tester", {"target": "shows"}, "hold")
-        self.assertEqual(rows[0]["status"], "paused")
+        _status, rows, _headers = self.fake._status_page("tester", {"target": "shows", "extended": "interactions"}, "hold")
+        self.assertEqual(rows[0]["interactions"]["user"]["tracking"]["last"]["status"], "paused")
 
     def test_the_send_preview_counts_statuses(self):
         self.send_on()

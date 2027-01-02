@@ -31,6 +31,8 @@ The rules:
 
 import logging
 
+import requests
+
 from django.utils import timezone
 
 from . import title_matching
@@ -100,6 +102,9 @@ def _title_entry(obj, kind):
 def _rating_of(obj):
     user = ((obj or {}).get("interactions") or {}).get("user") or {}
     value = user.get("rating", (obj or {}).get("rating"))
+    if isinstance(value, dict):
+        # WeTrakr's docs: interactions.user.rating is {"rating": 9, "rated_at": ...}
+        value = value.get("rating")
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -155,6 +160,8 @@ def fetch(get, options, since=None):
             permissions = remote.get("permissions") or {}
             if permissions and not permissions.get("is_owner", True):
                 continue
+            if remote.get("status") == "removed":
+                continue  # deleted on WeTrakr (from_date answers name them): nothing in Spool changes
             entry = {"remote_id": remote.get("id"), "name": (remote.get("name") or "")[:100], "locked": False, "items": [],
                      "private": remote.get("privacy") == "private"}
             try:
@@ -164,6 +171,10 @@ def fetch(get, options, since=None):
                         entry["items"].append(_title_entry(obj, kind))
             except wetrakr.WeTrakrListLocked:
                 entry["locked"] = True
+            except requests.HTTPError as e:
+                if e.response is None or e.response.status_code != 404:
+                    raise
+                continue  # gone since the list of lists was read
             lists.append(entry)
         out["lists"] = lists
     if "statuses" in options:

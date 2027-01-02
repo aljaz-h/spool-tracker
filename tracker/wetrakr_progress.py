@@ -365,7 +365,9 @@ def send(profile, items, post, spend):
         failed = {}
         for entry, status, detail in wetrakr_push._failures(response if isinstance(response, dict) else {}):
             for key in wetrakr_push._entry_keys(entry):
-                failed[(isinstance(entry, dict) and "seasons" in entry, key)] = (status, detail)
+                # An episode comes back as {"show": ..., "season", "number"}
+                # under notFound.episodes (WeTrakr's docs), or echoed with seasons.
+                failed[(isinstance(entry, dict) and ("seasons" in entry or "show" in entry), key)] = (status, detail)
         for item in batch:
             is_show = item["position"].where is not None
             problem = next((failed[(is_show, k)] for k in wetrakr_push._ref_keys(item["ref"]) if (is_show, k) in failed),

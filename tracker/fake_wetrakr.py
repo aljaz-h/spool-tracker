@@ -474,8 +474,13 @@ class FakeWeTrakr:
         for show_id, row in self.show_status.get(user, {}).items():
             if row["status"] == want:
                 media = self.known_shows[show_id]
-                rows.append({"obj": {**media, "status": "paused" if want == "hold" else want,
-                                     "tracked_at": _iso(row["tracked_at"])}, "changed_at": row["tracked_at"]})
+                # As WeTrakr's docs: the compact show only; the status row
+                # (with its date) only with extended=interactions.
+                obj = dict(media)
+                if "interactions" in str(query.get("extended") or ""):
+                    obj["interactions"] = {"user": {"tracking": {"last": {
+                        "status": "paused" if want == "hold" else want, "tracked_at": _iso(row["tracked_at"])}}}}
+                rows.append({"obj": obj, "changed_at": row["tracked_at"]})
         chunk, headers = self._paged(rows, query)
         return 200, [r["obj"] for r in chunk], headers
 
@@ -487,6 +492,7 @@ class FakeWeTrakr:
         self.tracking_posts.append((user, body))
         now = self.clock()
         added, existing, not_found, errored, plays = {}, {}, [], [], []
+        not_found_episodes = []
         errored_movies = []
 
         def paused(key, describe, item, errored_into):
@@ -520,7 +526,11 @@ class FakeWeTrakr:
                 # (paused on the show itself would mean on hold).
                 show_id = self._find_show(item)
                 if show_id is None:
-                    not_found.append(item)
+                    # As WeTrakr's docs: nested episodes not found come back
+                    # under notFound.episodes, with their show and numbers.
+                    show = {k: item[k] for k in ("id", "ids") if k in item}
+                    not_found_episodes.extend({"show": show, "season": season["number"], "number": episode["number"]}
+                                              for season in item["seasons"] for episode in season.get("episodes") or [])
                     continue
                 media = self.known_shows[show_id]
                 for season in item["seasons"]:
@@ -563,7 +573,7 @@ class FakeWeTrakr:
                 existing[key] = existing.get(key, 0) + 1
         if plays:
             added["plays"] = plays
-        answer = {"added": added, "existing": existing, "notFound": {"shows": not_found}}
+        answer = {"added": added, "existing": existing, "notFound": {"shows": not_found, "episodes": not_found_episodes}}
         if errored or errored_movies:
             answer["errored"] = {"shows": errored, "movies": errored_movies}
         return 200, answer
@@ -585,7 +595,8 @@ class FakeWeTrakr:
                    "show": self._media("show", title_id, title, tmdb, date)}
         else:
             obj = self._media(kind, title_id, title, tmdb, date)
-        obj["interactions"] = {"user": {"rating": rating, "rated_at": _iso(now)}}
+        # As WeTrakr's docs: interactions.user.rating is {rating, rated_at}.
+        obj["interactions"] = {"user": {"rating": {"rating": rating, "rated_at": _iso(now)}}}
         self.ratings.setdefault(user, []).append({"kind": kind, "obj": obj, "changed_at": now})
         self._touch(user, "ratings", "last_updated_at", now)
         return obj
@@ -605,6 +616,15 @@ class FakeWeTrakr:
         self.lists.setdefault(user, []).append(entry)
         self._touch(user, "lists", "last_updated_at", now)
         return entry
+
+    def remove_list(self, user, list_id):
+        """Deletes a list: with from_date, GET /sync/lists then names it with
+        status removed (WeTrakr's docs); its items answer 404."""
+        now = self.clock()
+        for entry in self.lists.get(user, []):
+            if entry["id"] == list_id:
+                entry["removed"], entry["changed_at"] = True, now
+                self._touch(user, "lists", "last_updated_at", now)
 
     def add_list_item(self, user, list_id, kind, title_id, title, tmdb=None):
         now = self.clock()
@@ -651,15 +671,16 @@ class FakeWeTrakr:
     def _lists(self, user, query, body):
         from_date = _seconds(query.get("from_date"))
         rows = [e for e in self.lists.get(user, []) if from_date is None or e["changed_at"] > from_date]
-        return 200, [{"id": e["id"], "name": e["name"], "privacy": e.get("privacy", "private"), "locked": e["locked"],
+        rows = [e for e in rows if not e.get("removed") or from_date is not None]
+        return 200, [{"id": e["id"], "status": "removed"} if e.get("removed") else {"id": e["id"], "name": e["name"], "privacy": e.get("privacy", "private"), "locked": e["locked"],
                       "total_items": len(e["items"]), "items_count": len(e["items"]),
                       "permissions": {"is_owner": True, "is_collaborator": False}} for e in rows]
 
     def _list_items(self, user, query, body):
         for entry in self.lists.get(user, []):
-            if str(entry["id"]) == str(query.get("id")):
+            if str(entry["id"]) == str(query.get("id")) and not entry.get("removed"):
                 if entry["locked"]:
-                    return 420, {"error": "LIST_LOCKED", "reason": "lists", "upgrade_url": "https://wetrakr.com/vip"}
+                    return 420, {"error": "PLAN_LIMIT_REACHED", "reason": "lists", "upgrade_url": "https://wetrakr.com/vip"}
                 chunk, headers = self._paged([{"changed_at": 0, **item} for item in entry["items"]],
                                              {k: v for k, v in query.items() if k != "from_date"})
                 return 200, [{k: v for k, v in item.items() if k != "changed_at"} for item in chunk], headers

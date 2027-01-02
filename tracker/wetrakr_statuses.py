@@ -66,11 +66,14 @@ def read_remote(get):
     shows On hold or Dropped on WeTrakr. get(path, params) -> (data, page_count)."""
     rows = []
     for list_name, state in REMOTE_LISTS:
-        for obj in wetrakr_pull._pages(get, f"/sync/tracking/{list_name}/shows"):
+        for obj in wetrakr_pull._pages(get, f"/sync/tracking/{list_name}/shows", {"extended": "interactions"}):
             if not isinstance(obj, dict):
                 continue
+            # WeTrakr's docs: the date of the status is only in
+            # interactions.user.tracking.last (with extended=interactions).
+            last = (((obj.get("interactions") or {}).get("user") or {}).get("tracking") or {}).get("last") or {}
             rows.append({"entry": wetrakr_pull._title_entry(obj, "show"), "state": state,
-                         "at": obj.get("tracked_at") or ""})
+                         "at": (last.get("tracked_at") if isinstance(last, dict) else None) or obj.get("tracked_at") or ""})
     return rows
 
 
