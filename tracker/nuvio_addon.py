@@ -124,43 +124,64 @@ def handle_player(link, media_type, video_id, extra):
     from . import sync_direction
     from .models import NuvioConnection
 
+    from . import addon_activity
+
     profile = link.profile
     link.last_used_at = timezone.now()
     link.save(update_fields=["last_used_at"])
+    event = parse_extra(extra)
+    action = event[0] if event else (parse_qs(extra or "").get("action") or [""])[-1][:8]
+    # SPL-77: what shows under "See activity" when Spool can't place it.
+    fallback = f"{media_type}: {(video_id or '')[:60]}"
     connection = NuvioConnection.objects.filter(profile=profile).first()
     if connection is None or not sync_direction.allows_pull(connection):
+        addon_activity.record(profile, action, result="ignored", fallback_label=fallback,
+                              reason="The Nuvio card doesn't get watches from Nuvio")
         return "ignored"
-    event = parse_extra(extra)
     ids = parse_video_id(media_type, video_id) if media_type in ("movie", "series") else None
     if event is None or ids is None:
+        reason = "Not a play, pause or stop message" if event is None else "Not a movie or episode id Spool can read"
+        addon_activity.record(profile, action, result="ignored", reason=reason, fallback_label=fallback)
         return "ignored"
     action, position_ms, duration_ms = event
-    if action == "stop" and duration_ms > 0 and position_ms >= duration_ms * STOP_WATCHED:
-        result = _watched(profile, media_type, ids)
-    else:
-        result = _progress(profile, media_type, ids, position_ms, duration_ms)
-    _tell_wetrakr(profile, media_type, ids, action, position_ms, duration_ms, result)
+    percent = position_ms * 100 / duration_ms if duration_ms > 0 else None
+    try:
+        placed = _place(media_type, ids)
+        if action == "stop" and duration_ms > 0 and position_ms >= duration_ms * STOP_WATCHED:
+            result = _watched(profile, media_type, ids, placed)
+        else:
+            result = _progress(profile, media_type, ids, position_ms, duration_ms, placed)
+    except Exception:
+        addon_activity.record(profile, action, percent=percent, result="ignored", fallback_label=fallback,
+                              reason="Spool couldn't recognise this title")
+        raise
+    passed_on = _tell_wetrakr(profile, media_type, ids, action, position_ms, duration_ms, result, placed)
+    title, episode = placed
+    addon_activity.record(profile, action, title, episode, percent, result, wetrakr=passed_on, fallback_label=fallback,
+                          reason="" if title is None or title.external_ids.get("tmdb") else "Not matched to a known title yet")
     return result
 
 
-def _tell_wetrakr(profile, media_type, ids, action, position_ms, duration_ms, result):
+def _tell_wetrakr(profile, media_type, ids, action, position_ms, duration_ms, result, placed=None):
     """SPL-67: the same event passed on to WeTrakr when the person switched
     that on (tracker/wetrakr_live.py). Needs the length to give a percent.
-    Never fails the add-on's own answer."""
+    Never fails the add-on's own answer. True when it was passed on."""
     from . import wetrakr_live
 
     try:
         if duration_ms <= 0 or wetrakr_live.account_for(profile) is None:
-            return
+            return False
         from .models import WatchEvent
 
-        title, episode = _place(media_type, ids)
+        title, episode = placed or _place(media_type, ids)
         watch = None
         if result == "watched":
             watch = WatchEvent.objects.filter(profile=profile, title=title, episode=episode).order_by("-id").first()
         wetrakr_live.note(profile, action, title, episode, position_ms * 100 / duration_ms, watch)
+        return True
     except Exception:
         logger.exception("nuvio add-on: passing it on to WeTrakr failed")
+        return False
 
 
 def _place(media_type, ids):
@@ -180,10 +201,10 @@ def _place(media_type, ids):
     return title, episode
 
 
-def _progress(profile, media_type, ids, position_ms, duration_ms):
+def _progress(profile, media_type, ids, position_ms, duration_ms, placed=None):
     from .models import WatchProgress
 
-    title, episode = _place(media_type, ids)
+    title, episode = placed or _place(media_type, ids)
     now = timezone.now()
     row, created = WatchProgress.objects.get_or_create(
         profile=profile, title=title,
@@ -203,12 +224,12 @@ def _progress(profile, media_type, ids, position_ms, duration_ms):
     return "progress"
 
 
-def _watched(profile, media_type, ids):
+def _watched(profile, media_type, ids, placed=None):
     from . import completion
     from .integrations import nuvio
     from .models import WatchEvent, WatchProgress
 
-    title, episode = _place(media_type, ids)
+    title, episode = placed or _place(media_type, ids)
     now = timezone.now()
     if WatchEvent.objects.filter(
         profile=profile, title=title, episode=episode,

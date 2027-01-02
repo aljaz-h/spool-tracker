@@ -423,6 +423,15 @@ keeps working with or without it.
 - Events are ignored while the card is set to send only or to
   "Connected, not syncing". Only play events are used; Nuvio's library
   add/remove events aren't asked for.
+- **See activity** (on the same row) shows what the add-on received, newest
+  first: the time, play, pause or stop, the title and episode, the
+  position, what Spool did with it (added to your history, updated
+  Continue watching, already there, or ignored and why) and whether it was
+  passed on to WeTrakr. Repeated updates of the same episode are one line.
+  The page updates itself every few seconds. Spool keeps the last 100
+  messages and at most 7 days per person; each person sees only their own,
+  and the link, IP addresses and the requests themselves are never saved.
+  It stays out of Settings > Logs.
 
 #### Get library
 

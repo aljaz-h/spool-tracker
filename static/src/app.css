@@ -2825,6 +2825,9 @@
   .set-app {
     display: flex !important;
     flex-direction: column;
+    /* 0.223.1 (SPL-75): as tall as its own rows, so a short card (WeTrakr set
+       to Send from Spool) has no empty gap above its footer. */
+    align-self: start;
   }
   .set-app-head {
     display: flex;

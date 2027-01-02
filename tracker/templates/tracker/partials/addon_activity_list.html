@@ -1,0 +1,21 @@
+{% load settings_ui %}
+{# SPL-77: the status line and list of addon_activity.html; polled every 5 s (?part=1). context: rows, has_link, last_at. #}
+<div id="addon-activity" hx-get="{% url 'nuvio_addon_activity' %}?part=1" hx-trigger="every 5s" hx-swap="outerHTML">
+  <p class="text-[13.5px] font-semibold mt-4" aria-live="polite">
+    {% if last_at %}Last message {{ last_at|ago }}{% elif has_link %}Nothing received yet{% else %}The add-on is off. Make a link on the Nuvio card first.{% endif %}
+  </p>
+  {% if rows %}
+    <div class="surface p-5 mt-3 flex flex-col gap-3">
+      {% for row in rows %}
+        <div class="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3 text-[13.5px] min-w-0">
+          <time datetime="{{ row.at|date:'c' }}" class="text-ink-dim tabular-nums shrink-0">{% if row.at|date:"Ymd" == last_at|date:"Ymd" %}{{ row.at|date:"H:i" }}{% else %}{{ row.at|date:"j M H:i" }}{% endif %}</time>
+          <div class="min-w-0">
+            <span class="font-semibold">{{ row.action_label }}</span>,
+            {% if row.title_id %}<a href="{% url 'title_detail' row.title_id %}" class="hover:underline break-words">{{ row.label }}</a>{% else %}<span class="break-words">{{ row.label }}</span>{% endif %}{% if row.percent is not None %}, at {{ row.percent|floatformat:"0" }}%{% endif %}{% if row.count > 1 %} <span class="text-ink-dim">({{ row.count }} updates)</span>{% endif %}
+            <div class="text-ink-dim text-[12.5px]">{{ row.get_result_display }}{% if row.reason %}: {{ row.reason }}{% endif %}{% if row.wetrakr %}. Passed on to WeTrakr{% endif %}</div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>
