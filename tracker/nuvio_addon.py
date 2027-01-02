@@ -136,8 +136,31 @@ def handle_player(link, media_type, video_id, extra):
         return "ignored"
     action, position_ms, duration_ms = event
     if action == "stop" and duration_ms > 0 and position_ms >= duration_ms * STOP_WATCHED:
-        return _watched(profile, media_type, ids)
-    return _progress(profile, media_type, ids, position_ms, duration_ms)
+        result = _watched(profile, media_type, ids)
+    else:
+        result = _progress(profile, media_type, ids, position_ms, duration_ms)
+    _tell_wetrakr(profile, media_type, ids, action, position_ms, duration_ms, result)
+    return result
+
+
+def _tell_wetrakr(profile, media_type, ids, action, position_ms, duration_ms, result):
+    """SPL-67: the same event passed on to WeTrakr when the person switched
+    that on (tracker/wetrakr_live.py). Needs the length to give a percent.
+    Never fails the add-on's own answer."""
+    from . import wetrakr_live
+
+    try:
+        if duration_ms <= 0 or wetrakr_live.account_for(profile) is None:
+            return
+        from .models import WatchEvent
+
+        title, episode = _place(media_type, ids)
+        watch = None
+        if result == "watched":
+            watch = WatchEvent.objects.filter(profile=profile, title=title, episode=episode).order_by("-id").first()
+        wetrakr_live.note(profile, action, title, episode, position_ms * 100 / duration_ms, watch)
+    except Exception:
+        logger.exception("nuvio add-on: passing it on to WeTrakr failed")
 
 
 def _place(media_type, ids):
@@ -202,7 +225,7 @@ def _watched(profile, media_type, ids):
     nuvio.upsert_history_items(profile, [item])
     if episode is None:
         WatchProgress.objects.filter(profile=profile, title=title, status=WatchProgress.Status.WATCHING).update(
-            status=WatchProgress.Status.COMPLETED
+            status=WatchProgress.Status.COMPLETED, status_changed_at=timezone.now()
         )
     else:
         completion.sync_show_completion(profile, title, ensure_watching=True)

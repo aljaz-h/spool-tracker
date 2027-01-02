@@ -99,6 +99,8 @@ OPTIONS = (
     ("ratings", "Send ratings", "Your ratings of movies, shows and seasons (the same 1 to 10 scale). WeTrakr replaces a rating it already has."),
     ("watchlist", "Send Watchlist", "Unwatched Watchlist titles, as WeTrakr's planning list. A title already on another WeTrakr list moves to planning."),
     ("lists", "Send lists", "Your own lists, as private lists with the same name."),
+    ("statuses", "Send show statuses", "On hold and Dropped, and picking a show up again. If it changed on both sides, the newest change wins. Watches are never added or removed by a status."),
+    ("progress", "Send Continue watching", "Where you left a movie or episode halfway, so you can pick it up on WeTrakr. If it changed on both sides, the newest wins. No watch is ever added by a position."),
 )
 OPTION_KEYS = tuple(key for key, _label, _help in OPTIONS)
 
@@ -334,7 +336,15 @@ def preview(profile, options=frozenset()):
     plan = build_plan(profile, options)
     records = PushRecord.objects.filter(profile=profile, provider=PROVIDER)
     counts = plan.counts()
-    extras = {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0}
+    extras = {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0, "statuses": 0, "progress": 0}
+    if "statuses" in options:
+        from . import wetrakr_statuses
+
+        extras["statuses"] = wetrakr_statuses.pending_sends(profile)
+    if "progress" in options:
+        from . import wetrakr_progress
+
+        extras["progress"] = wetrakr_progress.pending_sends(profile)
     if "ratings" in options:
         extras["ratings"] = len(_pending_ratings(profile))
     if "watchlist" in options:
@@ -345,7 +355,7 @@ def preview(profile, options=frozenset()):
         extras["list_items"] = sum(len(items) for _list, items in pending_lists)
     to_send = (
         len(plan.movies) + plan.episode_count + plan.rewatch_count
-        + extras["ratings"] + extras["watchlist"] + extras["list_items"]
+        + extras["ratings"] + extras["watchlist"] + extras["list_items"] + extras["statuses"] + extras["progress"]
     )
     return {
         **counts,
@@ -950,6 +960,44 @@ def _played(response):
     return plays
 
 
+def remember_play_ids(events, response):
+    """Stores WeTrakr's play id on a sent watch the answer names (added.plays;
+    SPL-68 ties a removal on WeTrakr to it). The docs only promise play_id in
+    those rows, so a play is matched by kind and moment to the second, and
+    only when exactly one sent watch and one play share that: episodes
+    marked watched together at one moment are left without an id rather
+    than risk a wrong one (the next read of WeTrakr's history gives each its
+    own, by title and episode)."""
+    added = response.get("added") if isinstance(response, dict) else None
+    named = [p for p in (added or {}).get("plays") or [] if isinstance(p, dict) and p.get("play_id")]
+    unnamed = [e for e in events if not e.wetrakr_play_id]
+    if len(named) == 1 and len(unnamed) == 1 and not named[0].get("watched_at"):
+        # WeTrakr's real answer names only play_id (0.220.1): with one watch
+        # sent and one play written, that play is this watch's. The others
+        # get theirs when the next sync reads them back from WeTrakr.
+        WatchEvent.objects.filter(pk=unnamed[0].pk).update(wetrakr_play_id=str(named[0]["play_id"])[:40])
+        return
+    by_moment = {}
+    for play in (added or {}).get("plays") or []:
+        if not isinstance(play, dict) or not play.get("play_id"):
+            continue
+        try:
+            when = datetime.fromisoformat(str(play.get("watched_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=dt_timezone.utc)
+        by_moment.setdefault((play.get("type"), _second(when)), []).append(str(play["play_id"])[:40])
+    sent = {}
+    for event in events:
+        if not event.wetrakr_play_id:
+            sent.setdefault(("movie" if _is_movie(event) else "episode", _second(event.watched_at)), []).append(event)
+    for key, same in sent.items():
+        ids = by_moment.get(key) or []
+        if len(same) == 1 and len(ids) == 1:
+            WatchEvent.objects.filter(pk=same[0].pk).update(wetrakr_play_id=ids[0])
+
+
 def apply_rewatch_response(profile, units, response):
     """units: [(event, ref)] - one per rewatch in a request that was sent with
     allow_rewatch=true. An event is SENT only when the answer names the play
@@ -1286,6 +1334,7 @@ def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(),
     totals = {
         "sent": 0, "already": 0, "not_found": 0, "errors": 0, "skipped": 0, "uncertain": 0,
         "requests": 0, "labels": [], "extras": {"ratings": 0, "watchlist": 0, "lists": 0, "list_items": 0},
+        "show_titles": set(),  # shows whose episodes were sent (SPL-66 sends their status again)
         "rewatch_already": 0, "rewatch_held": 0, "rewatch_unclear": 0,
     }
 
@@ -1324,6 +1373,7 @@ def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(),
         if response is None:
             return totals
         add(apply_movie_response(profile, batch, response))
+        remember_play_ids([e for e, _r in batch], response)
         totals["labels"] += [label(e) for e, _r in batch][: PREVIEW_SAMPLE * 4]
 
     for groups in _show_requests(plan.shows):
@@ -1331,7 +1381,9 @@ def run(profile, post, sleep=time.sleep, max_requests=None, options=frozenset(),
         if response is None:
             return totals
         add(apply_show_response(profile, groups, response))
+        remember_play_ids([e for _g, events in groups for e in events], response)
         totals["labels"] += [label(events[0]) for _g, events in groups]
+        totals["show_titles"].update(e.title_id for _g, events in groups for e in events)
 
     # Rewatches: after every first watch, in requests of their own. First
     # looked up in WeTrakr's history (after the first watches, so a first
@@ -1372,6 +1424,7 @@ def _send_rewatches(profile, plan, send, add, totals):
             return None
         if not isinstance(response, dict):
             response = {}
+        remember_play_ids([e for e, _r in units], response)
         return apply_rewatch_response(profile, units, response)
 
     for batch in _chunks(plan.rewatch_movies, REWATCH_MOVIE_BATCH):
@@ -1388,6 +1441,7 @@ def _send_rewatches(profile, plan, send, add, totals):
             return False
         add(counts)
         totals["labels"] += [label(events[0]) + " (rewatch)" for _g, events in groups]
+        totals["show_titles"].update(e.title_id for _g, events in groups for e in events)
     return True
 
 

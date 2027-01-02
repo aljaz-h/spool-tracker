@@ -12,6 +12,81 @@ migration/env step or breaking an existing workflow.
 - Exact anime times for later seasons: follow AniList's season links by id
   from the stored MyAnimeList id to the season that is airing.
 
+## [0.223.0] - 2027-01-02
+
+More of WeTrakr, each part per person and off until that person turns
+it on. Where something comes in, a preview comes first.
+
+### Added
+- **Get from WeTrakr** (SPL-65): ratings, Watchlist and lists. A check
+  shows what would come in (new, already in Spool, not watched, not
+  found, locked lists) and nothing is added until you confirm. Once or
+  Keep in sync. Ratings go onto the latest watch without a rating and
+  never create a watch; a score set in Spool stays. What came from
+  WeTrakr is never sent back, and something removed in Spool isn't
+  brought back. Only private WeTrakr lists are linked.
+- **Show statuses** with WeTrakr (SPL-66): "Get show statuses" (with a
+  preview) and "Send show statuses", each one direction. Watching, On
+  hold and Dropped; if both sides changed, the newest change wins. A
+  status never adds or removes a watch and never touches a finished
+  show.
+- **Continue watching** with WeTrakr (SPL-67): a movie or episode left
+  halfway is kept at the same place in Spool and WeTrakr. "Get Continue
+  watching" (with a preview) and "Send Continue watching". It never adds
+  or removes a watch or changes a status.
+- **Show what I'm playing on WeTrakr** (SPL-67), while the card sends:
+  play, pause and stop from the Nuvio add-on and the scrobble link go to
+  WeTrakr as they happen, in the background. One viewing is one watch.
+- **Ask about watches removed on WeTrakr** (SPL-68): when a play is
+  removed there, Spool asks (Remove here too / Keep in Spool) instead of
+  removing anything itself. Only that exact play is asked about.
+- **WeTrakr's community rating** on title pages (SPL-69): the score out
+  of 10 and its votes beside the other scores. Fetched in the background
+  and kept for a day; the page never waits for it.
+
+### Changed
+- **A lighter WeTrakr sync** (SPL-64): it asks what changed first, so a
+  quiet day costs one request, then reads only the changes. The first
+  sync after the update reads the old way once, so connected people
+  notice nothing. A first import reads much larger pages. WeTrakr's
+  daily and per-minute limits are read on every answer: nearly out for
+  the day pauses until the next day (`WETRAKR_QUOTA_HEADROOM`, default
+  50). If the "what changed" answer is an error, in an unexpected
+  shape, or empty although plays changed, that sync reads the old way
+  instead. A used-up limit or a 429 still pauses and carries on later.
+
+### Fixed
+- A watch sent in Both ways could come back from WeTrakr a fraction of a
+  second off and be imported a second time. It is now the same watch.
+- A watch sent on its own gets its WeTrakr play id from the answer (which
+  names only the play id); watches sent together get theirs when the next
+  sync reads them back, as before.
+- Matched to WeTrakr's public docs, where the fake had it wrong: ratings
+  are read from `interactions.user.rating.rating` (they were never
+  imported); a list deleted on WeTrakr is skipped instead of failing
+  every later sync (Spool's copy stays); a show status's date is read
+  from `interactions.user.tracking.last`, so the newest change really
+  wins; an episode WeTrakr doesn't know (`notFound.episodes`) is marked
+  not found instead of sent.
+
+### Tests
+- The fake WeTrakr serves plays, the change journal, ratings, lists,
+  statuses, the playing list, scrobbles and the public catalog.
+- A stand-in `post_ratings` in WetrakrPushOptionTaskTests now accepts
+  the new `on_response` argument.
+- The fake WeTrakr now answers ratings, list deletions, show-status lists
+  and unknown episodes as WeTrakr's docs describe; one SPL-66 test reads
+  the status from there. New tests for each.
+- The fake WeTrakr's `added.plays` carries only `play_id`, as WeTrakr's
+  real answer does (0.220.1). New SPL-68 test: watches sent together get
+  their play ids from the next sync.
+
+### Migrations
+- Add-only, 0116 to 0122: WeTrakr sync state, get-from-WeTrakr records,
+  `WatchProgress.status_changed_at`, `WatchEvent.wetrakr_play_id`, the
+  new switches (all off) and a shared table for community scores.
+  Existing data isn't changed.
+
 ## [0.222.0] - 2027-01-02
 
 ### Added

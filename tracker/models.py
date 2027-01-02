@@ -768,6 +768,34 @@ class PreviewRatingsCache(models.Model):
         return f"{self.tmdb_kind}/{self.tmdb_id} ratings cache"
 
 
+class WeTrakrScore(models.Model):
+    """SPL-69: WeTrakr's community rating of one title, shared by everyone who
+    turned "Show WeTrakr's community rating" on. Filled in the background the
+    first time such a person opens the title (wetrakr_score.py), refreshed at
+    most once a day, never for the whole library. wetrakr_id is the id
+    WeTrakr answered with - kept here, not in Title.external_ids, so sending
+    to WeTrakr names the title exactly as before."""
+
+    title = models.OneToOneField(Title, on_delete=models.CASCADE, related_name="wetrakr_score")
+    wetrakr_id = models.CharField(max_length=32, blank=True, default="")
+    # "movie" or "show": which WeTrakr page the id belongs to.
+    wetrakr_type = models.CharField(max_length=8, blank=True, default="")
+    rating = models.FloatField(null=True, blank=True)
+    votes = models.PositiveIntegerField(default=0)
+    # The last answer (found or not found); null until the first one.
+    checked_at = models.DateTimeField(null=True, blank=True)
+    # When the background fetch was last started - one fetch at a time.
+    queued_at = models.DateTimeField(null=True, blank=True)
+    # Not before this: a day after an answer, a while after a failure.
+    next_try_at = models.DateTimeField(null=True, blank=True)
+    # The last try failed (slow, down, over the daily budget): the page stops
+    # waiting and keeps any older score.
+    failed = models.BooleanField(default=False)
+
+    def __str__(self):
+        return f"{self.title} WeTrakr score"
+
+
 class ContentWarnings(models.Model):
     """One shared copy of DoesTheDogDie's answers for a TMDB title, used by
     tracked titles, preview pages and every profile alike (anime that share
@@ -946,6 +974,10 @@ class WatchEvent(models.Model):
         Episode, null=True, blank=True, on_delete=models.SET_NULL, related_name="watch_events"
     )
     watched_at = models.DateTimeField()
+    # SPL-68: WeTrakr's id for this play (from an import, a send's answer, or
+    # the one-time match when "Ask about watches removed on WeTrakr" is
+    # switched on). How a removal on WeTrakr is tied to exactly this watch.
+    wetrakr_play_id = models.CharField(max_length=40, blank=True, default="", db_index=True)
     is_rewatch = models.BooleanField(default=False)
     user_rating = models.PositiveSmallIntegerField(
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(10)]
@@ -1011,6 +1043,10 @@ class WatchProgress(models.Model):
     duration_seconds = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=12, choices=Status.choices)
     updated_at = models.DateTimeField(auto_now=True)
+    # SPL-66: when status last really changed (stamped by save(); queryset
+    # .update() calls that change it set it themselves). Null for rows not
+    # changed since this was added. WeTrakr status sync: the newest change wins.
+    status_changed_at = models.DateTimeField(null=True, blank=True)
     # When this was last actually watched/moved - unlike updated_at, which
     # every re-sync of an unchanged row bumps, so ordering Continue Watching
     # by it would reshuffle on every sync.
@@ -1028,6 +1064,21 @@ class WatchProgress(models.Model):
 
     def __str__(self):
         return f"{self.profile} · {self.title} ({self.status})"
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        row = super().from_db(db, field_names, values)
+        row._loaded_status = row.__dict__.get("status")
+        return row
+
+    def save(self, *args, **kwargs):
+        if self.status != getattr(self, "_loaded_status", None):
+            self.status_changed_at = timezone.now()
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None and "status_changed_at" not in update_fields:
+                kwargs["update_fields"] = [*update_fields, "status_changed_at"]
+        super().save(*args, **kwargs)
+        self._loaded_status = self.status
 
 
 class WrappedReport(models.Model):
@@ -1494,6 +1545,30 @@ class ExternalAccount(models.Model):
     wetrakr_plan_checked_at = models.DateTimeField(null=True, blank=True)
     wetrakr_quota_date = models.DateField(null=True, blank=True)
     wetrakr_quota_count = models.PositiveIntegerField(default=0)
+    # SPL-64's lighter sync: the last_activities stamps already read
+    # ("movies"/"episodes"), the journal mark ("journal_mark"), and
+    # "quota_low_on" (the UTC day WeTrakr's own X-Quota-* headers said the
+    # account was nearly out). Empty until the first sync after the update.
+    wetrakr_sync_state = models.JSONField(default=dict, blank=True)
+    # SPL-65: ratings, Watchlist and lists from WeTrakr (tracker/wetrakr_pull.py).
+    # Off by default. pull_options: switched on; pull_confirmed: reviewed in
+    # the preview and confirmed; pull_keep: keep in sync on every sync instead
+    # of once. pull_preview: the last check (counts, titles not found, and the
+    # entries a confirm applies); pull_result: what the last run added.
+    wetrakr_pull_options = models.JSONField(default=list, blank=True)
+    wetrakr_pull_confirmed = models.JSONField(default=list, blank=True)
+    wetrakr_pull_keep = models.BooleanField(default=False)
+    wetrakr_pull_preview = models.JSONField(default=dict, blank=True)
+    wetrakr_pull_result = models.JSONField(default=dict, blank=True)
+    # SPL-68: ask what to do when a watch is removed on WeTrakr. Off by default.
+    wetrakr_ask_removed = models.BooleanField(default=False)
+    # SPL-67: pass play, pause and stop on to WeTrakr as they happen (others
+    # may see it there). Off by default. The state is the small queue of
+    # player events waiting to go out and what WeTrakr was last told.
+    wetrakr_live = models.BooleanField(default=False)
+    wetrakr_live_state = models.JSONField(default=dict, blank=True)
+    # SPL-69: show WeTrakr's community rating on title pages. Off by default.
+    wetrakr_show_score = models.BooleanField(default=False)
     # TMDB only - every /account/{account_id}/favorite|watchlist/* call
     # needs this numeric id, and TMDB gives no way to look it up except
     # GET /account?session_id=... (see tmdb_account.get_account_id) -
@@ -2599,6 +2674,16 @@ class PushedItem(models.Model):
         WATCHLIST = "watchlist", "Watchlist"
         LIST = "list", "List"
         LIST_ITEM = "list_item", "List item"
+        # SPL-66: a show's status (On hold, Dropped or neither) as both sides
+        # last agreed on it; value "hold", "dropped" or "-".
+        STATUS = "status", "Show status"
+        # SPL-68: a Spool watch whose play was removed on WeTrakr; key
+        # "event:<WatchEvent id>", value "ask" (waiting for a click) or "keep".
+        REMOVED = "removed", "Removed on WeTrakr"
+        # SPL-67: where a title was left halfway, as both sides last agreed
+        # on it; key "title:<Title id>", value "<season>x<episode>:<percent>"
+        # ("-:<percent>" for a movie).
+        PROGRESS = "progress", "Continue watching"
 
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="pushed_items")
     provider = models.CharField(max_length=10)

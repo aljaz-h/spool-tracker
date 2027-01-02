@@ -185,7 +185,7 @@ history import.
 top of that your **app key** has its own daily budget shared by every account
 connected to your Spool: a develop key is small (1,000-2,000 requests a day,
 whichever your app's page on WeTrakr shows), a production key gets 300 per
-connected user (minimum 2,000) and is granted on request. Spool paces itself
+connected user (minimum 4,000) and is granted on request. Spool paces itself
 to 900 a day by default; once you have a production key, raise
 `WETRAKR_APP_QUOTA_PAUSE_AT` in `.env` to match. Spool checks which plan an account is on right before
 a scan starts, and self-paces to stay under a free account's limit rather
@@ -198,6 +198,149 @@ and no action is needed; this can take a few days in a row for a very large
 free-tier history. A routine (already-connected, incremental) daily sync
 that hits the quota mid-run simply retries the same small delta on its next
 scheduled run, the same as if nothing had happened.
+
+**Getting ratings, Watchlist and lists from WeTrakr.** By default only watch
+history comes in. On the WeTrakr card (when it is set to *Import into Spool* or
+*Both ways*), **Get ratings, Watchlist and lists** opens a page with three
+switches, all off by default. **Get ratings** brings movie, show and season
+ratings. **Get watchlist** brings WeTrakr's planning list into your Watchlist.
+**Get lists** brings your WeTrakr lists in as private Spool lists. Each person
+chooses **Once** (for moving to Spool) or **Keep in sync** (new things come in
+on every sync). **Check what would come in** reads WeTrakr and shows how many
+items are new, already in Spool, or not found, with the titles that weren't
+found listed. Nothing is added until you press **Bring these in**. The rules:
+
+- Only adds. A title you already rated in Spool keeps its score, and so does
+  a season rating or a list item. Removing something on WeTrakr removes
+  nothing here, and running it again adds nothing twice. Something you
+  removed in Spool after it came in (or after Spool sent it) stays removed:
+  the preview counts it as "removed in Spool (left out)". A new score given
+  on WeTrakr later does come in.
+- Spool keeps a rating on a watch, so a WeTrakr rating goes onto your latest
+  watch of that title that has no rating. A title you haven't watched in
+  Spool isn't given a made-up watch: it is listed as "not watched in Spool"
+  instead. WeTrakr rates 0 to 10 with one decimal. Spool's 1 to 10 is rounded
+  half up from it (8.5 becomes 9), and a 0 stays on WeTrakr. Episode ratings
+  are only counted, because Spool rates shows and seasons.
+- Titles you have already watched are left off the Watchlist.
+- A list goes into the Spool list Spool itself sent to WeTrakr, if any.
+  Otherwise it goes into your list with the same name (never one shared
+  with your household), or a new private list. Only a private WeTrakr list
+  is linked for *Both ways*: Spool never adds items to a public WeTrakr list
+  it brought in. A list that WeTrakr locked because the account is over the free
+  plan's list limit can't be read; the preview names it.
+- With *Both ways*, nothing loops: what came from WeTrakr is marked as
+  already sent, so the daily send never sends it back.
+
+**Show statuses with WeTrakr.** A show's *On hold* and *Dropped* (and picking
+it up again) can follow WeTrakr, both off by default and per person: **Get
+show statuses** on the Get page (with a preview first, like the rest of that
+page) and **Send show statuses** in the send options. Each works in its own
+direction, so with *Both ways* and both switched on a status changed on either
+side shows up on the other after the next sync. The rules:
+
+- If it changed on both sides since the last sync, the newest change wins.
+  A Spool status set before this version has no date, so Spool's stays.
+- A status never adds or removes a watch. A show Spool counts as finished is
+  never changed by a status, a show WeTrakr has that Spool doesn't is left
+  out, and a show whose progress you removed in Spool is not brought back.
+- WeTrakr's own watching, waiting and watched all count as "watching" here,
+  so a caught-up show isn't sent back and forth.
+- WeTrakr calls On hold `hold` when Spool sends it, and still answers
+  `paused`. Episodes Spool sends for a show that is On hold or Dropped move it
+  to watching on WeTrakr, so Spool sends its status again right after.
+- WeTrakr's two status lists are only read when they changed there or Spool
+  has a change to send: on a quiet day this adds no request.
+
+**Continue watching with WeTrakr.** Where you left a movie or an episode
+halfway can be kept the same in Spool and WeTrakr, off by default: **Get
+Continue watching** on the Get page (with a preview first) and **Send Continue
+watching** in the send options, each its own direction.
+
+- Spool keeps one position per title (for a show, the episode you are in);
+  WeTrakr keeps a whole percent per movie or episode. A position that comes
+  back rounded by a percent is the same one, so nothing goes back and forth.
+- If a position moved on both sides since they last agreed, the newest wins.
+- A position never adds or removes a watch and never changes a status: a
+  title that is On hold, Dropped or finished in Spool is left out, and so is
+  one Spool doesn't have. A position from before a watch Spool already has of
+  that movie or episode isn't brought back, and neither is one you cleared in
+  Spool while WeTrakr's stayed the same.
+- A title WeTrakr is playing right now is taken once it is paused there.
+- Spool reads WeTrakr's playing list only when it changed there, and sends
+  every moved position in one request per sync, however often you paused.
+
+**Playing now on WeTrakr.** **Show what I'm playing on WeTrakr** on the
+WeTrakr card (off by default, since others may see it there, and only while
+the card sends to WeTrakr) passes play, pause and stop on to WeTrakr as they
+happen. Spool only knows them from the Nuvio add-on and the scrobble link; an
+event those ignore sends nothing.
+
+- One viewing is one watch on both sides. Spool counts a watch at 90% and
+  tells WeTrakr to do the same (WeTrakr's own default is 80%). A finished
+  stop that WeTrakr logged counts as sent, so the history send skips it, and
+  the play WeTrakr logged at its own clock is taken for Spool's watch (within
+  6 hours) when it comes back.
+- WeTrakr asks for events, not a steady stream: a seek or a repeated start
+  sends nothing, a pause goes out only after it has lasted two minutes (a
+  short pause sends nothing), and a stop always goes out, in order.
+- Start and pause stop 100 requests before Spool's own daily pause point, so
+  stops and the sync still go out. A stop the daily limit refuses leaves the
+  watch for the normal history send.
+- If a player closes without a stop, WeTrakr ends that session by its own
+  clock and may count it as watched. That play then comes into Spool once.
+
+**WeTrakr's community rating.** **Show WeTrakr's community rating** on the
+WeTrakr card (off by default, in any direction) adds WeTrakr's community score
+to the scores on a title's page: the score out of 10 and its votes, named and
+linked to WeTrakr as its terms ask. It is the community score
+(`ratings.wetrakr`), not the plain `rating`, which averages several sources.
+
+- Only titles someone with the option on opens are fetched, in the
+  background, never the whole library. The page never waits: while the first
+  fetch runs the score slot asks again for up to 45 seconds, then gives up.
+- A score is kept for a day and shared by everyone on the server, so opening
+  the page again makes no new request. A title WeTrakr does not have is asked
+  for again after a week; a failure (slow, down) after 30 minutes, and an
+  older score stays on the page meanwhile.
+- These are public reads with the app key only, so they never spend your own
+  daily requests. They stop 100 requests before the app's pause point
+  (`WETRAKR_APP_QUOTA_PAUSE_AT`), so the syncs keep their room.
+- Nothing shows for a title without votes, or when WeTrakr isn't set up on
+  the server or you aren't connected. The link goes to wetrakr.com: WeTrakr's
+  docs give no address for a title's own page.
+
+**Watches removed on WeTrakr.** Spool never removes a watch by itself, since
+it may be your backup. On the WeTrakr card, **Ask about watches removed on
+WeTrakr** (off by default) makes a removal on WeTrakr a question instead: the
+card says how many watches were removed there, and **Review** lists them with
+**Remove here too** or **Keep in Spool** for each (or for all).
+
+- Only a watch that came from WeTrakr or was sent there is asked about, and
+  only the exact play that was removed: Spool keeps WeTrakr's id for each
+  play. Turning the switch on matches those ids to the watches synced before
+  (one read of WeTrakr's history, 5,000 plays a request); a watch it can't
+  match exactly is never asked about.
+- Keep in Spool is not asked again for that watch, and a kept watch is not
+  sent back to WeTrakr by itself.
+- It needs *Import into Spool* or *Both ways*, because it reads WeTrakr's
+  change journal.
+
+**How Spool keeps WeTrakr requests low.** A routine sync first asks WeTrakr
+what changed since the last one (one request). On a day with no new watches
+that is all it does. When something changed, it reads WeTrakr's change
+journal and applies the new plays straight from it. If a play belongs to a
+title Spool doesn't have yet, it falls back to reading that part of the
+history the usual way. A first import reads WeTrakr's small "compact" pages
+(up to 5,000 plays per request instead of 100). It names each title from
+Spool's own library or from TMDB, so naming costs no WeTrakr requests. Only
+a play whose title neither can name is read in full, one request each. Spool
+also reads the limits WeTrakr sends back with every answer. When the
+account's or the app key's requests for the day are nearly used up (50 left
+by default, `WETRAKR_QUOTA_HEADROOM`), it pauses WeTrakr until the next day
+(UTC), whatever the plan. When the per-minute allowance is nearly used up,
+it waits for it to reset. The first sync after updating to this version
+still reads the history the usual way, once.
 
 ### Nuvio
 

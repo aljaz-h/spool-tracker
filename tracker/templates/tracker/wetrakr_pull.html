@@ -1,0 +1,45 @@
+{% extends "tracker/base.html" %}
+{% block title %}Get from WeTrakr | Spool{% endblock %}
+{% block content %}
+  {# SPL-65. context: views._wetrakr_pull_context. Ratings, Watchlist and lists from WeTrakr; nothing is added before the preview is confirmed. #}
+  <div class="max-w-xl mx-auto py-6">
+    <div class="sch-eyebrow">WeTrakr</div>
+    <h1 class="text-2xl font-semibold mt-1">Get from WeTrakr</h1>
+    <p class="text-[14px] text-ink-dim mt-2 leading-relaxed">
+      Bring more than watch history into Spool. Nothing is added until you have seen what would come in and confirmed it.
+    </p>
+
+    <form method="post" action="{% url 'wetrakr_pull_options' %}" class="surface p-5 mt-5">
+      {% csrf_token %}
+      <div class="font-semibold text-[13.5px]">What to get</div>
+      <p class="text-[12.5px] text-ink-dim mt-1">All off by default. Ratings, Watchlist and lists only add: nothing set in Spool is changed, and removing something on WeTrakr removes nothing here. Show statuses and Continue watching are the exceptions: they change a show's status or where you left a title in Spool.</p>
+      <div class="flex flex-col gap-2.5 mt-3">
+        {% for key, label, help_text, on, reviewed in options %}
+          <label class="flex items-start gap-3 cursor-pointer">
+            <input type="checkbox" name="option" value="{{ key }}" class="checkbox checkbox-primary checkbox-sm mt-0.5" {% if on %}checked{% endif %}>
+            <span class="text-[13.5px] leading-snug">
+              {{ label }}{% if on and not reviewed %} <span class="text-warning text-[12px]">(waiting for your review)</span>{% endif %}
+              <span class="block text-[12.5px] text-ink-dim">{{ help_text }}</span>
+            </span>
+          </label>
+        {% endfor %}
+      </div>
+      <div class="font-semibold text-[13.5px] mt-5">How often</div>
+      <div class="flex flex-col gap-2.5 mt-2">
+        <label class="flex items-start gap-3 cursor-pointer">
+          <input type="radio" name="mode" value="once" class="radio radio-primary radio-sm mt-0.5" {% if not keep %}checked{% endif %}>
+          <span class="text-[13.5px] leading-snug">Once<span class="block text-[12.5px] text-ink-dim">For moving to Spool: brought in when you confirm, then left alone.</span></span>
+        </label>
+        <label class="flex items-start gap-3 cursor-pointer">
+          <input type="radio" name="mode" value="keep" class="radio radio-primary radio-sm mt-0.5" {% if keep %}checked{% endif %}>
+          <span class="text-[13.5px] leading-snug">Keep in sync<span class="block text-[12.5px] text-ink-dim">For a backup: new ratings, Watchlist titles and list items come in on every sync, and show statuses and Continue watching follow.</span></span>
+        </label>
+      </div>
+      <button type="submit" class="btn btn-soft btn-sm mt-4">Save</button>
+    </form>
+
+    {% include "tracker/partials/wetrakr_pull_check.html" %}
+
+    <div class="mt-5"><a href="{% url 'settings' %}?tab=connected_apps" class="text-[13px] text-ink-dim hover:text-base-content">Back to Connected apps</a></div>
+  </div>
+{% endblock %}

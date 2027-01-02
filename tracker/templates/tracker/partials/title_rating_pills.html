@@ -1,5 +1,5 @@
 {% load icons %}
-{# context: title, profile, latest_rating, tmdb_pill, mdblist_ratings, mdblist_pending. The Scores card's figures (mockups 07/17): your rating first, then each source's score, big, with its name under it. Re-fetches itself every 3s while MDBList is still loading. #}
+{# context: title, profile, latest_rating, tmdb_pill, mdblist_ratings, mdblist_pending, wetrakr_score* (SPL-69). The Scores card's figures (mockups 07/17): your rating first, then each source's score, big, with its name under it. Re-fetches itself every 3s while MDBList is still loading. #}
 <div
   id="rating-pills-{{ title.pk }}"
   class="tl-scores"
@@ -10,7 +10,8 @@
     {% if tmdb_pill %}<div class="ext-score" title="{{ tmdb_pill.label }}"><span class="ext-score-value">{{ tmdb_pill.display }}</span><span class="ext-score-source">{{ tmdb_pill.label }}</span></div>{% endif %}
     {% for p in mdblist_ratings %}<div class="ext-score" title="{{ p.label }}"><span class="ext-score-value">{{ p.display }}{% if p.unit == "%" %}%{% endif %}</span><span class="ext-score-source">{{ p.label }}</span></div>{% endfor %}
     {% for r in title.ratings.all %}<div class="ext-score" title="{{ r.get_source_display }}"><span class="ext-score-value">{{ r.score }}</span><span class="ext-score-source">{{ r.get_source_display }}</span></div>{% endfor %}
-    {% if not tmdb_pill and not mdblist_ratings and not title.ratings.all %}{% if hide_you or not latest_rating %}<p class="text-ink-dim">No scores yet.</p>{% endif %}{% endif %}
+    {% if wetrakr_score_on %}{% include "tracker/partials/title_wetrakr_score.html" %}{% endif %}
+    {% if not tmdb_pill and not mdblist_ratings and not title.ratings.all and not wetrakr_score %}{% if hide_you or not latest_rating %}<p class="text-ink-dim">No scores yet.</p>{% endif %}{% endif %}
   </div>
   {% if profile.is_owner and title and not title.tmdb_removed_on %}{# 0.215.0: no Refresh for a title TMDB removed #}
     <form method="post" action="{% url 'title_refresh_mdblist_ratings' title.pk %}" class="tl-scores-refresh">

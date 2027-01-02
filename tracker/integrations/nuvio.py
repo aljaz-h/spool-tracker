@@ -792,7 +792,9 @@ def upsert_progress_items(profile, items):
                     rows = rows.exclude(status=WatchProgress.Status.ON_HOLD)
                 else:
                     rows = rows.exclude(status=WatchProgress.Status.ON_HOLD, updated_at__gte=item_time)
-                rows.update(status=WatchProgress.Status.COMPLETED)
+                rows.exclude(status=WatchProgress.Status.COMPLETED).update(
+                    status=WatchProgress.Status.COMPLETED, status_changed_at=timezone.now()
+                )
             continue
 
         parsed = _parse_content_id(content_id)

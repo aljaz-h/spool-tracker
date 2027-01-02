@@ -28,8 +28,12 @@ module follows exactly:
 - Limits (see docs/IMPORTING.md): a daily request quota per connected user
   (free plan 1,000/day, resets at UTC midnight) plus a daily quota for the
   whole app key (a develop key is small - 1,000-2,000/day across every
-  connected account). There are no X-RateLimit-* headers; the only signal is
-  a 429 whose JSON body carries one of QUOTA_EXCEEDED / APP_QUOTA_EXCEEDED /
+  connected account). Every answer carries where the account stands
+  (X-Quota-*, X-App-Quota-*, X-App-User-Quota-* for the day, RateLimit-*
+  for the minute): _request hands them to an on_response callback (see
+  limits_from_headers) so tasks.py can slow down before a limit runs out.
+  Past a limit the signal is a 429 whose JSON body carries one of
+  QUOTA_EXCEEDED / APP_QUOTA_EXCEEDED /
   APP_USER_QUOTA_EXCEEDED (a day-scale ceiling - NOT retried here, raised as
   WeTrakrQuotaError so the caller can pause and resume later) or
   CONCURRENCY_LIMIT (retried once with Retry-After). See tracker/tasks.py's
@@ -43,6 +47,7 @@ confirming on first use with real credentials is an actual history page.
 """
 
 import base64
+import datetime
 import hashlib
 import logging
 import secrets
@@ -65,10 +70,11 @@ DEVICE_TOKEN_PATH = "/oauth/device/token"
 ACTIVATE_URL = "https://wetrakr.com/activate"
 # Plays per page: the documented maximum for the regular (non-compact) history.
 HISTORY_PAGE_SIZE = 100
-# compact=true pages: a few ids and a date per row, up to 5,000 rows a page,
-# walked with the `after` cursor (X-Pagination-Next). Used to check which
-# rewatches WeTrakr logged (0.220.1).
+# compact=true pages (SPL-64): a few ids and a date per row, up to 5,000 rows
+# a page, walked with the `after` cursor (X-Pagination-Next).
 COMPACT_PAGE_SIZE = 5000
+JOURNAL_PAGE_SIZE = 1000
+COMPACT_CURSOR_PREFIX = "compact:"
 USER_AGENT = f"Spool/{version.APP_VERSION} (+https://github.com/aljaz-h/spool-tracker)"
 
 # Resumable fetch_history_page walks these two target resources in order -
@@ -275,7 +281,33 @@ class WeTrakrSignedOut(requests.HTTPError):
 _DAY_SCALE_ERROR_CODES = {"QUOTA_EXCEEDED", "APP_QUOTA_EXCEEDED", "APP_USER_QUOTA_EXCEEDED"}
 
 
-def _request(method, path, access_token, client_id, on_request=None, **kwargs):
+class WeTrakrJournalExpired(requests.HTTPError):
+    """GET /sync/journal answered 400 JOURNAL_EXPIRED: the mark is older than
+    the journal keeps (30 days). The caller does one full read instead."""
+
+
+_LIMIT_HEADERS = {
+    "user_limit": "X-Quota-Limit", "user_remaining": "X-Quota-Remaining", "user_reset": "X-Quota-Reset",
+    "app_limit": "X-App-Quota-Limit", "app_remaining": "X-App-Quota-Remaining",
+    "app_user_limit": "X-App-User-Quota-Limit", "app_user_remaining": "X-App-User-Quota-Remaining",
+    "minute_limit": "RateLimit-Limit", "minute_remaining": "RateLimit-Remaining", "minute_reset": "RateLimit-Reset",
+}
+
+
+def limits_from_headers(headers):
+    """The limit headers of one answer as ints, {} keys only for the ones
+    that came back (and parse)."""
+    limits = {}
+    for key, header in _LIMIT_HEADERS.items():
+        value = headers.get(header)
+        try:
+            limits[key] = int(float(value))
+        except (TypeError, ValueError):
+            continue
+    return limits
+
+
+def _request(method, path, access_token, client_id, on_request=None, on_response=None, **kwargs):
     """requests.request against API_BASE + path, aware of WeTrakr's 429
     error codes. CONCURRENCY_LIMIT (or any 429 without a recognized
     day-scale code) sleeps for Retry-After (default/parse-failure: 1s,
@@ -302,6 +334,8 @@ def _request(method, path, access_token, client_id, on_request=None, **kwargs):
     resp = requests.request(method, url, headers=headers, timeout=15, **kwargs)
     if on_request:
         on_request()
+    if on_response:
+        on_response(resp)
     if resp.status_code == 429:
         error_code = None
         try:
@@ -320,6 +354,8 @@ def _request(method, path, access_token, client_id, on_request=None, **kwargs):
         resp = requests.request(method, url, headers=headers, timeout=15, **kwargs)
         if on_request:
             on_request()
+        if on_response:
+            on_response(resp)
         if resp.status_code == 429:
             error_code = None
             try:
@@ -331,7 +367,7 @@ def _request(method, path, access_token, client_id, on_request=None, **kwargs):
     return resp
 
 
-def get_plan_usage(access_token, client_id, on_request=None):
+def get_plan_usage(access_token, client_id, on_request=None, on_response=None):
     """GET /plan-usage - {"plan": "free"|"vip"|"patron", "tier": ...,
     "tiers": [...], "features": [...]}. Requires the user's own bearer
     token (per WeTrakr's docs, this is an "oauth"-scoped endpoint, not a
@@ -339,51 +375,67 @@ def get_plan_usage(access_token, client_id, on_request=None):
     tasks._check_wetrakr_plan) so Spool knows the account's real daily
     budget before starting a potentially-large pull, not just after
     discovering it via a 429. on_request: see _request's own docstring."""
-    resp = _request("GET", "/plan-usage", access_token, client_id, on_request=on_request)
+    resp = _request("GET", "/plan-usage", access_token, client_id, on_request=on_request, on_response=on_response)
     return resp.json()
 
 
-def post_tracking(access_token, client_id, body, on_request=None):
+def post_tracking(access_token, client_id, body, on_request=None, on_response=None):
     """POST /sync/tracking - save watched movies/shows/episodes (many at once,
     up to 5,000 items a call) and return WeTrakr's Tracking Update object:
     {"added": {...}, "removed": {...}, "notFound": {...}, "errored": {...}}.
     on_request: see _request's own docstring. Callers send allow_rewatch=false
     so re-sending a library never inflates counters - see
     tracker/wetrakr_push.py."""
-    resp = _request("POST", "/sync/tracking", access_token, client_id, on_request=on_request, json=body)
+    resp = _request("POST", "/sync/tracking", access_token, client_id, on_request=on_request, on_response=on_response, json=body)
     return resp.json()
 
 
-def post_ratings(access_token, client_id, body, on_request=None):
+def post_scrobble(access_token, client_id, action, body, min_progress=None, on_request=None, on_response=None):
+    """POST /scrobble/{start,pause,stop} (SPL-67) - one player event as it
+    happens. min_progress: the percent at which WeTrakr counts the title as
+    watched (its default is 80); sent on start and stop. Returns (HTTP
+    status, answer): a stop answers 201 when it logged the play, 200 when it
+    was kept paused. A title WeTrakr can't place answers 404 (raised)."""
+    params = {"min_progress": int(min_progress)} if min_progress else None
+    resp = _request("POST", f"/scrobble/{action}", access_token, client_id, on_request=on_request,
+                    on_response=on_response, json=body, params=params)
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    return resp.status_code, data
+
+
+def post_ratings(access_token, client_id, body, on_request=None, on_response=None):
     """POST /sync/ratings - rate movies, shows (and, nested in a show by
     number, its seasons and episodes), many at once. Ratings are 0 to 10; rating
     again replaces the earlier value, so a repeat is harmless. Answers with the
     same counts-plus-notFound/errored shape as a Tracking Update."""
-    resp = _request("POST", "/sync/ratings", access_token, client_id, on_request=on_request, json=body)
+    resp = _request("POST", "/sync/ratings", access_token, client_id, on_request=on_request, on_response=on_response, json=body)
     return resp.json()
 
 
-def get_lists(access_token, client_id, on_request=None):
+def get_lists(access_token, client_id, on_request=None, on_response=None):
     """GET /sync/lists - every list the account owns (each with its id and
     name)."""
-    resp = _request("GET", "/sync/lists", access_token, client_id, on_request=on_request)
+    resp = _request("GET", "/sync/lists", access_token, client_id, on_request=on_request, on_response=on_response)
     return resp.json()
 
 
-def create_list(access_token, client_id, body, on_request=None):
+def create_list(access_token, client_id, body, on_request=None, on_response=None):
     """POST /sync/lists - create an empty list ({"name", "description",
     "privacy"}); answers with the new list, including its id. A free account
     can own 5 lists (a 420 PLAN_LIMIT_REACHED beyond that)."""
-    resp = _request("POST", "/sync/lists", access_token, client_id, on_request=on_request, json=body)
+    resp = _request("POST", "/sync/lists", access_token, client_id, on_request=on_request, on_response=on_response, json=body)
     return resp.json()
 
 
-def add_list_items(access_token, client_id, list_id, body, on_request=None):
+def add_list_items(access_token, client_id, list_id, body, on_request=None, on_response=None):
     """POST /sync/lists/{id}/items - add movies/shows ({"movies": [...],
     "shows": [...]}, each by id or ids) to a list. A free account's list holds
     250 items (a 420 PLAN_LIMIT_REACHED beyond that). Answers with counts plus
     notFound/errored."""
-    resp = _request("POST", f"/sync/lists/{list_id}/items", access_token, client_id, on_request=on_request, json=body)
+    resp = _request("POST", f"/sync/lists/{list_id}/items", access_token, client_id, on_request=on_request, on_response=on_response, json=body)
     return resp.json()
 
 
@@ -394,7 +446,8 @@ def _parse_watched_at(item):
 
 
 def fetch_history_page(
-    access_token, client_id, cursor=None, limit=HISTORY_PAGE_SIZE, start_at=None, on_request=None
+    access_token, client_id, cursor=None, limit=HISTORY_PAGE_SIZE, start_at=None, on_request=None,
+    on_response=None,
 ):
     """One page of watched history, from either of WeTrakr's two
     target-scoped endpoints (GET /sync/tracking/watched/history/movies
@@ -427,7 +480,14 @@ def fetch_history_page(
     this function's own retry, is counted the same way.
 
     Paged with the documented X-Pagination-Page-Count response header
-    (the maximum page size is 100; a larger limit is capped, not rejected)."""
+    (the maximum page size is 100; a larger limit is capped, not rejected).
+
+    A cursor starting with COMPACT_CURSOR_PREFIX ("compact:movies:<after>")
+    reads compact pages instead (SPL-64, used by a first full scan): up to
+    5,000 plays a request, turned back into the same item shape as a normal
+    page (see _compact_page), so nothing downstream changes."""
+    if cursor is not None and cursor.startswith(COMPACT_CURSOR_PREFIX):
+        return _compact_page(access_token, client_id, cursor, on_request=on_request, on_response=on_response)
     if cursor is None:
         target, page = _HISTORY_TARGETS[0], 1
     else:
@@ -442,7 +502,7 @@ def fetch_history_page(
 
     resp = _request(
         "GET", f"/sync/tracking/watched/history/{target}", access_token, client_id,
-        on_request=on_request, params=params,
+        on_request=on_request, on_response=on_response, params=params,
     )
     batch = resp.json()
     item_type = "movie" if target == "movies" else "episode"
@@ -459,18 +519,258 @@ def fetch_history_page(
     return items, None
 
 
-def compact_rows(access_token, client_id, target, after=None, on_request=None):
-    """One raw compact page of the watch history (GET
-    .../watched/history/{target}?compact=true, up to 5,000 plays: ids,
-    play_id and the date, no names): (rows, next `after` or None)."""
+def first_compact_cursor():
+    return f"{COMPACT_CURSOR_PREFIX}{_HISTORY_TARGETS[0]}:"
+
+
+# At most this many plays per compact page are looked up one by one when
+# neither Spool nor TMDB can name their title (see _compact_page).
+COMPACT_LOOKUP_LIMIT = 50
+
+
+def compact_rows(access_token, client_id, target, after=None, on_request=None, on_response=None):
+    """One raw compact page of the watch history (up to 5,000 plays: ids,
+    play_id and the date, no names): (rows, next `after` or None). For
+    matching play ids to Spool's watches (SPL-68), where names aren't needed."""
     params = {"compact": "true", "limit": COMPACT_PAGE_SIZE}
     if after:
         params["after"] = after
     resp = _request(
         "GET", f"/sync/tracking/watched/history/{target}", access_token, client_id,
-        on_request=on_request, params=params,
+        on_request=on_request, on_response=on_response, params=params,
     )
-    return resp.json(), resp.headers.get("X-Pagination-Next") or None
+    return resp.json() or [], resp.headers.get("X-Pagination-Next") or None
+
+
+def _compact_page(access_token, client_id, cursor, on_request=None, on_response=None):
+    """One compact page (GET .../watched/history/{target}?compact=true, up
+    to 5,000 plays, walked with the `after` cursor that X-Pagination-Next
+    gives). Compact rows carry ids and a date but no title, so each title is
+    named the cheapest way that costs no WeTrakr request: a Title Spool
+    already has (by WeTrakr id, then TMDB id), else TMDB's own details for
+    its TMDB id. A play whose title stays nameless is fetched in full by its
+    own moment (watched_from = watched_to = its watched_at, one request),
+    at most COMPACT_LOOKUP_LIMIT a page; past that, the target is read again
+    in normal pages (tasks._scan_wetrakr_session drops plays it already
+    has), so the result is always what a normal read gives. Returns (items, next_cursor) like
+    fetch_history_page."""
+    target, _, after = cursor[len(COMPACT_CURSOR_PREFIX):].partition(":")
+    params = {"compact": "true", "limit": COMPACT_PAGE_SIZE}
+    if after:
+        params["after"] = after
+    resp = _request(
+        "GET", f"/sync/tracking/watched/history/{target}", access_token, client_id,
+        on_request=on_request, on_response=on_response, params=params,
+    )
+    rows = resp.json() or []
+    next_after = resp.headers.get("X-Pagination-Next") or ""
+
+    names = _name_compact_titles(rows, target)
+    nameless = [row for row in rows if _compact_title_id(row, target) not in names]
+    if len(nameless) > COMPACT_LOOKUP_LIMIT:
+        # Too many to look up one by one: read this target again in normal
+        # pages (the scan drops the plays it already has from earlier pages).
+        return [], f"{target}:1"
+
+    items = []
+    lookups = 0
+    for row in rows:
+        named = names.get(_compact_title_id(row, target))
+        if named is not None:
+            items.append(_compact_item(row, target, named))
+            continue
+        looked_up = None
+        if lookups < COMPACT_LOOKUP_LIMIT:
+            lookups += 1
+            looked_up = _lookup_full_play(
+                access_token, client_id, target, row, on_request=on_request, on_response=on_response,
+            )
+        items.append(looked_up or _compact_item(row, target, None))
+
+    if rows and next_after:
+        return items, f"{COMPACT_CURSOR_PREFIX}{target}:{next_after}"
+    next_target_index = _HISTORY_TARGETS.index(target) + 1
+    if next_target_index < len(_HISTORY_TARGETS):
+        return items, f"{COMPACT_CURSOR_PREFIX}{_HISTORY_TARGETS[next_target_index]}:"
+    return items, None
+
+
+def _compact_title_id(row, target):
+    return row.get("id") if target == "movies" else row.get("show_id")
+
+
+def _name_compact_titles(rows, target):
+    """{wetrakr title id: (name, year)} for every title of these compact rows
+    that Spool or TMDB can name."""
+    from tracker.integrations import tmdb as tmdb_integration
+    from tracker.models import Title, external_ids_q
+
+    kind = "movie" if target == "movies" else "tv"
+    names = {}
+    tmdb_ids = {}
+    for row in rows:
+        title_id = _compact_title_id(row, target)
+        if title_id is None or title_id in names or title_id in tmdb_ids:
+            continue
+        ids = (row.get("ids") if target == "movies" else row.get("show_ids")) or {}
+        known = Title.objects.filter(external_ids_q({"wetrakr": str(title_id)})).first()
+        if known is None and ids.get("tmdb"):
+            known = Title.objects.filter(external_ids_q({"tmdb": str(ids["tmdb"]), "tmdb_kind": kind})).first()
+        if known is not None:
+            names[title_id] = (known.name, known.year)
+        elif ids.get("tmdb"):
+            tmdb_ids[title_id] = ids["tmdb"]
+    for title_id, tmdb_id in tmdb_ids.items():
+        try:
+            details = tmdb_integration.get_full_details(kind, tmdb_id)
+        except Exception:
+            logger.warning("WeTrakr compact sync: TMDB could not name %s %s", kind, tmdb_id, exc_info=True)
+            details = None
+        if details and details.get("name"):
+            names[title_id] = (details["name"], details.get("year"))
+    return names
+
+
+def _compact_item(row, target, named):
+    """A compact row in the shape of a normal history item. named is
+    (name, year) or None (the title then reaches the review as nameless)."""
+    name, year = named or (None, None)
+    date = str(year) if year else None
+    item = {"id": row.get("play_id"), "watched_at": row.get("watched_at")}
+    if named is None:
+        item["nameless"] = True
+    if row.get("watched_at_unknown"):
+        item["watched_at_unknown"] = True
+    if target == "movies":
+        item["type"] = "movie"
+        item["movie"] = {"id": row.get("id"), "title": name, "ids": row.get("ids") or {}, "release_date": date}
+    else:
+        item["type"] = "episode"
+        item["episode"] = {
+            "id": row.get("id"), "season_number": row.get("season_number"), "number": row.get("number"),
+            "show": {"id": row.get("show_id"), "title": name, "ids": row.get("show_ids") or {}, "first_air_date": date},
+        }
+    return item
+
+
+def _lookup_full_play(access_token, client_id, target, row, on_request=None, on_response=None):
+    """The full row of one play, read by its own moment. None when it is not
+    there (deleted in between)."""
+    watched_at = row.get("watched_at")
+    if not watched_at:
+        return None
+    resp = _request(
+        "GET", f"/sync/tracking/watched/history/{target}", access_token, client_id,
+        on_request=on_request, on_response=on_response,
+        params={"watched_from": watched_at, "watched_to": watched_at, "limit": HISTORY_PAGE_SIZE},
+    )
+    item_type = "movie" if target == "movies" else "episode"
+    for raw in resp.json() or []:
+        if str(raw.get("id")) == str(row.get("play_id")):
+            return {**raw, "type": item_type}
+    return None
+
+
+class WeTrakrListLocked(requests.HTTPError):
+    """GET /sync/lists/{id}/items answered 420: the list is locked because
+    the account is over its free plan's list quota. Nothing is lost on
+    WeTrakr; it can't be read until the account is under the limit again."""
+
+
+def get_page(access_token, client_id, path, params=None, on_request=None, on_response=None):
+    """One page of any paged GET: (data, page_count). page_count comes from
+    X-Pagination-Page-Count (1 when absent). A 420 raises WeTrakrListLocked."""
+    try:
+        resp = _request(
+            "GET", path, access_token, client_id, on_request=on_request, on_response=on_response, params=params or {},
+        )
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 420:
+            raise WeTrakrListLocked("LIST_LOCKED", response=e.response) from e
+        raise
+    try:
+        page_count = int(resp.headers.get("X-Pagination-Page-Count", 1))
+    except (TypeError, ValueError):
+        page_count = 1
+    return resp.json(), page_count
+
+
+def get_last_activities(access_token, client_id, on_request=None, on_response=None):
+    """GET /sync/last_activities - when each part of the account last
+    changed. One request; a sync stops here when nothing it reads moved."""
+    resp = _request(
+        "GET", "/sync/last_activities", access_token, client_id, on_request=on_request, on_response=on_response,
+    )
+    return resp.json() or {}
+
+
+def fetch_journal_page(access_token, client_id, from_date, page=1, categories=("watched",),
+                       on_request=None, on_response=None):
+    """One page of GET /sync/journal: every change after from_date, oldest
+    first. Returns (entries, visible_until, has_more). A mark older than the
+    journal keeps raises WeTrakrJournalExpired."""
+    params = {"from_date": from_date, "category": ",".join(categories), "limit": JOURNAL_PAGE_SIZE, "page": page}
+    try:
+        resp = _request(
+            "GET", "/sync/journal", access_token, client_id, on_request=on_request, on_response=on_response,
+            params=params,
+        )
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 400:
+            try:
+                code = (e.response.json() or {}).get("error")
+            except ValueError:
+                code = None
+            if code == "JOURNAL_EXPIRED":
+                raise WeTrakrJournalExpired("JOURNAL_EXPIRED", response=e.response) from e
+        raise
+    data = resp.json() or {}
+    journal = data.get("journal") if isinstance(data, dict) else ()
+    if not isinstance(journal, (list, type(None))) or not all(isinstance(e, dict) for e in journal or []):
+        raise ValueError("WeTrakr journal: unexpected answer")
+    try:
+        page_count = int(resp.headers.get("X-Pagination-Page-Count", page))
+    except (TypeError, ValueError):
+        page_count = page
+    return data.get("journal") or [], data.get("visible_until"), page < page_count
+
+
+def journal_entry_to_item(entry, known_titles):
+    """A `watched` journal entry (a play added or re-dated) in the shape of a
+    history item, for a title Spool already has. known_titles maps
+    ("movie"|"show", wetrakr id) -> Title. None for anything else (removed
+    plays, show/season rows, titles Spool doesn't have yet)."""
+    if entry.get("category") != "watched" or entry.get("status") not in ("added", "updated"):
+        return None
+    if not entry.get("play_id") or not entry.get("watched_at"):
+        return None
+    if entry.get("type") == "movie":
+        title = known_titles.get(("movie", entry.get("id")))
+        if title is None:
+            return None
+        return {
+            "id": entry["play_id"], "watched_at": entry["watched_at"], "type": "movie",
+            "movie": {
+                "id": entry.get("id"), "title": title.name, "ids": entry.get("ids") or {},
+                "release_date": str(title.year) if title.year else None,
+            },
+        }
+    if entry.get("type") == "episode":
+        title = known_titles.get(("show", entry.get("media_id")))
+        if title is None:
+            return None
+        return {
+            "id": entry["play_id"], "watched_at": entry["watched_at"], "type": "episode",
+            "episode": {
+                "id": entry.get("id"), "title": entry.get("title") or "",
+                "season_number": entry.get("season_number"), "number": entry.get("number"),
+                "show": {
+                    "id": entry.get("media_id"), "title": title.name, "ids": {},
+                    "first_air_date": str(title.year) if title.year else None,
+                },
+            },
+        }
+    return None
 
 
 def _get_or_create_title(media_type, name, year, wetrakr_id, tmdb_id=None, imdb_id=None):
@@ -502,6 +802,8 @@ def _extract_play(item):
     with its `show` nested in it (see the module docstring)."""
     from tracker.models import MediaType
 
+    if item.get("nameless"):
+        return None, "WeTrakr did not give this title's name"
     if item.get("type") == "movie":
         movie = item.get("movie") or {}
         if movie.get("id") is None:
@@ -523,6 +825,28 @@ def _extract_play(item):
             "episode_name": episode.get("title") or "", "ids": show.get("ids") or {},
         }, None
     return None, f"unrecognized item type {item.get('type')!r}"
+
+
+_SAME_PLAY = datetime.timedelta(seconds=1)
+# SPL-67: a watch Spool passed on live (a finished scrobble). WeTrakr logs
+# that play at its own clock, so it comes back a little away from Spool's
+# watch: within SAME_SCROBBLE it is the same one (as nuvio.ADDON_SAME_WATCH).
+SCROBBLED_DETAIL = "sent live (scrobble)"
+SAME_SCROBBLE = datetime.timedelta(hours=6)
+
+
+def _scrobbled_watch(profile, title, episode, watched_at):
+    """The watch Spool passed on live that this play of WeTrakr's is, or None.
+    Only watches Spool scrobbled itself: every other play keeps the exact
+    match above."""
+    from tracker.models import PushRecord, WatchEvent
+
+    near = WatchEvent.objects.filter(
+        profile=profile, title=title, episode=episode, wetrakr_play_id="",
+        watched_at__gt=watched_at - SAME_SCROBBLE, watched_at__lt=watched_at + SAME_SCROBBLE,
+        id__in=PushRecord.objects.filter(provider="wetrakr", detail=SCROBBLED_DETAIL).values("watch_event_id"),
+    )
+    return min(near, key=lambda e: abs(e.watched_at - watched_at), default=None)
 
 
 def upsert_history_items(profile, items, labels_out=None):
@@ -563,21 +887,37 @@ def upsert_history_items(profile, items, labels_out=None):
             )
             touched_shows.add(title.id)
 
-        existing = WatchEvent.objects.filter(
-            profile=profile, title=title, episode=episode, watched_at=watched_at
-        ).first()
+        play_id = str(item.get("id") or "")[:40]  # WeTrakr's play id (SPL-68)
+        # Within the same second, not exactly: WeTrakr keeps a time to the
+        # millisecond and Spool to the microsecond, so a watch Spool sent
+        # (Both ways) comes back a little different and must not become a
+        # second watch. The closest one wins.
+        nearby = WatchEvent.objects.filter(
+            profile=profile, title=title, episode=episode,
+            watched_at__gt=watched_at - _SAME_PLAY, watched_at__lt=watched_at + _SAME_PLAY,
+        )
+        existing = min(nearby, key=lambda e: abs(e.watched_at - watched_at), default=None)
+        if existing is None and play_id:
+            existing = _scrobbled_watch(profile, title, episode, watched_at)
         if existing is None:
             WatchEvent.objects.create(
                 profile=profile, title=title, episode=episode, watched_at=watched_at,
-                source=WatchEvent.Source.WETRAKR,
+                source=WatchEvent.Source.WETRAKR, wetrakr_play_id=play_id,
             )
             created += 1
             if labels_out is not None:
                 labels_out.append(title.name if episode is None else f"{title.name} S{episode.season}E{episode.episode}")
             touched_watch_keys.add((title.id, episode.id if episode else None))
-        elif not existing.source:
-            existing.source = WatchEvent.Source.WETRAKR
-            existing.save(update_fields=["source"])
+        else:
+            fields = []
+            if not existing.source:
+                existing.source = WatchEvent.Source.WETRAKR
+                fields.append("source")
+            if play_id and not existing.wetrakr_play_id:
+                existing.wetrakr_play_id = play_id
+                fields.append("wetrakr_play_id")
+            if fields:
+                existing.save(update_fields=fields)
 
     for title_id, episode_id in touched_watch_keys:
         rewatches.recompute_is_rewatch(
@@ -633,3 +973,57 @@ def _history_item_error(source_row, reason):
         "episode": None, "watched_at": None, "rating": None, "source_external_ids": {},
         "source_row": source_row, "error": reason,
     }
+
+
+# SPL-69: the community rating on title pages. A short wait and one try: the
+# fetch runs in the background, and a slow WeTrakr only means no score yet.
+CATALOG_TIMEOUT = 8
+# WeTrakr's docs give no address for a title's page on wetrakr.com, so the
+# credit links to the site itself. Its brand rules ask for a link to the
+# title's own page; that waits for a documented address.
+SITE_URL = "https://wetrakr.com"
+
+
+def get_catalog(client_id, path, params=None, on_request=None):
+    """One public catalog read with only the app key - no user token, so it
+    never spends anyone's own daily requests. (status, json or None)."""
+    resp = requests.get(_url(path), headers=_headers(None, client_id), params=params or {}, timeout=CATALOG_TIMEOUT)
+    if on_request:
+        on_request()
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    return resp.status_code, data
+
+
+def community_score(media):
+    """(rating 0-10, votes) of the WeTrakr community score in a title object:
+    ratings.wetrakr.audience, with the raw rating, votes, base (10 or 100) and
+    normalized_rating on a 10 scale (Model objects; absent when nobody has
+    rated). A flat { rating, votes } is read too. Never the plain rating
+    field, which averages several sources. None when the object carries no
+    ratings."""
+    if not isinstance(media, dict) or not isinstance(media.get("ratings"), dict):
+        return None
+    block = media["ratings"].get("wetrakr")
+    if not isinstance(block, dict):
+        return (None, 0)
+    if isinstance(block.get("audience"), dict):
+        block = block["audience"]
+    try:
+        if block.get("normalized_rating") is not None:
+            rating = float(block["normalized_rating"])
+        elif block.get("rating") is not None:
+            rating = float(block["rating"]) * 10 / float(block.get("base") or 10)
+        else:
+            rating = None
+    except (TypeError, ValueError, ZeroDivisionError):
+        rating = None
+    try:
+        votes = int(block.get("votes") or 0)
+    except (TypeError, ValueError):
+        votes = 0
+    if rating is None or not 0 <= rating <= 10:
+        return (None, 0)
+    return (rating, max(votes, 0))

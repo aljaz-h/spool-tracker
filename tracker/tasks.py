@@ -1,5 +1,8 @@
 import os
+import time
+from collections.abc import Mapping
 from datetime import date, timedelta
+from datetime import timezone as dt_timezone
 from io import StringIO
 from types import SimpleNamespace
 
@@ -8,6 +11,7 @@ from celery import shared_task
 from celery.utils.log import get_task_logger
 from django.conf import settings as django_settings
 from django.core.management import call_command
+from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
@@ -29,7 +33,11 @@ from . import (
     version,
     watching,
     web_push,
+    wetrakr_pull,
     wetrakr_push,
+    wetrakr_removed,
+    wetrakr_progress,
+    wetrakr_statuses,
 )
 from .integrations import animelist, fanart, mdblist, myanimelist, nuvio, simkl, tmdb, tmdb_account, trakt, tvmaze, wetrakr
 from .models import (
@@ -511,29 +519,687 @@ def sync_wetrakr_history(profile_id):
     created = 0
     if pulls:
         created = _pull_wetrakr(account, profile_id)
+        _note_wetrakr_removals(account)
+        _pull_wetrakr_extras(account)
     if pushes:
         _push_wetrakr(account)
+    _sync_wetrakr_statuses(account)  # after the plays: they can move a show to watching on WeTrakr
+    _sync_wetrakr_progress(account)
     return created
 
 
-def _pull_wetrakr(account, profile_id):
-    """The incremental import half of sync_wetrakr_history."""
-    sync_start = timezone.now()
+def _wetrakr_getter(account, client_id, client_secret):
+    """get(path, params) -> (data, page_count): a budget-checked, counted
+    WeTrakr GET, for tracker/wetrakr_pull.py."""
+    def get(path, params):
+        return _wetrakr_call(account, client_id, client_secret, wetrakr.get_page, path, params)
+
+    return get
+
+
+# SPL-65: keep-in-sync reads only what moved since the last run, from a little
+# before it (adds are "if not there yet", so the overlap adds nothing twice).
+_WETRAKR_PULL_OVERLAP = timedelta(minutes=10)
+
+
+def _wetrakr_pull_stamps(activities):
+    """The last_activities stamps each Get option watches."""
+    def stamp(section, field="all"):
+        return (activities.get(section) or {}).get(field) or ""
+
+    return {
+        "ratings": stamp("ratings"),
+        "watchlist": max(stamp("movies", "last_tracking_planning_at"), stamp("shows", "last_tracking_planning_at")),
+        "lists": stamp("lists"),
+    }
+
+
+def _note_wetrakr_removals(account):
+    """SPL-68: turns plays removed on WeTrakr into questions (never deletes).
+    Only with "Ask about watches removed on WeTrakr" on; the one-time play id
+    match runs first if it hasn't finished yet."""
+    if not account.wetrakr_ask_removed:
+        return 0
+    if not (account.wetrakr_sync_state or {}).get("play_ids_mapped"):
+        _map_wetrakr_play_ids(account)
+    return wetrakr_removed.note_removed(account.profile, getattr(account, "_wetrakr_journal_removed", None) or [])
+
+
+def _map_wetrakr_play_ids(account):
+    """The one-time match of WeTrakr play ids to the watches synced before
+    (compact history, 5,000 plays a request). A daily limit leaves it for
+    the next sync."""
     client_id, client_secret = instance_config.get_wetrakr_credentials()
 
-    def fetch_and_upsert():
+    def fetch_rows(target, after):
+        return _wetrakr_call(account, client_id, client_secret, wetrakr.compact_rows, target, after)
+
+    try:
+        mapped = wetrakr_removed.map_play_ids(account.profile, fetch_rows)
+    except wetrakr.WeTrakrQuotaError:
+        return 0
+    account.refresh_from_db(fields=["wetrakr_sync_state"])
+    account.wetrakr_sync_state = {
+        **(account.wetrakr_sync_state or {}), "play_ids_mapped": timezone.now().isoformat(),
+    }
+    account.save(update_fields=["wetrakr_sync_state"])
+    logger.info("wetrakr play ids: profile %s, %d watches matched", account.profile_id, mapped)
+    return mapped
+
+
+@shared_task
+def wetrakr_map_play_ids(profile_id):
+    """Run when "Ask about watches removed on WeTrakr" is switched on."""
+    account = ExternalAccount.objects.select_related("profile").filter(
+        profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR,
+    ).first()
+    if account is None or not account.wetrakr_ask_removed or not instance_config.key_is_set("wetrakr"):
+        return 0
+    return _map_wetrakr_play_ids(account)
+
+
+def _wetrakr_status_directions(account):
+    """(get, send) for SPL-66's show statuses: each its own reviewed switch,
+    and only while the card syncs that way. Getting them carries on only
+    with Keep in sync; Once is the confirm itself."""
+    can_get = (
+        sync_direction.allows_pull(account) and account.wetrakr_pull_keep
+        and "statuses" in wetrakr_pull.confirmed(account)
+    )
+    can_send = (
+        sync_direction.allows_push(account) and account.push_confirmed_at is not None
+        and "statuses" in wetrakr_push.active_options(account)
+    )
+    return bool(can_get), bool(can_send)
+
+
+def _sync_wetrakr_statuses(account):
+    """SPL-66: On hold / Dropped / picked up again, both ways as switched on
+    (tracker/wetrakr_statuses.py). Reads WeTrakr's two status lists only when
+    they moved there or Spool has something to send; nothing at all when
+    both switches are off. Returns how many statuses changed."""
+    can_get, can_send = _wetrakr_status_directions(account)
+    if not (can_get or can_send) or not instance_config.key_is_set("wetrakr"):
+        return 0
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    profile = account.profile
+    sent_titles = getattr(account, "_wetrakr_sent_titles", None) or set()
+    state = dict((account.wetrakr_sync_state or {}).get("statuses") or {})
+    try:
+        activities = getattr(account, "_wetrakr_activities", None) or _wetrakr_call(
+            account, client_id, client_secret, wetrakr.get_last_activities,
+        )
+        current = wetrakr_statuses.stamps(activities)
+        if not wetrakr_statuses.needs_read(profile, state.get("stamps"), current, can_send, sent_titles):
+            return 0
+        rows = wetrakr_statuses.read_remote(_wetrakr_getter(account, client_id, client_secret))
+    except wetrakr.WeTrakrQuotaError:
+        return 0
+    result = wetrakr_statuses.plan(profile, rows, current.get("last_tracking_removed_at"), sent_titles)
+    wetrakr_statuses.record_agreed(profile, result["agree"])
+    to_spool = result["to_spool"] if can_get else []
+    to_wetrakr = result["to_wetrakr"] if can_send else []
+
+    if to_spool or to_wetrakr:
+        writes = []
+
+        def spend():
+            if writes:
+                time.sleep(wetrakr_push.SECONDS_BETWEEN_WRITES)
+            writes.append(1)
+            return True
+
+        def post(body):
+            return _wetrakr_call(account, client_id, client_secret, wetrakr.post_tracking, {**body, "allow_rewatch": False})
+
+        def run():
+            labels = wetrakr_statuses.apply_to_spool(profile, to_spool)
+            labels += wetrakr_statuses.send(profile, to_wetrakr, post, spend)
+            return len(labels), labels
+
+        try:
+            changed = _run_sync(
+                profile, ExternalAccount.Provider.WETRAKR, run, direction="push" if to_wetrakr else "pull",
+            )
+        except wetrakr.WeTrakrQuotaError:
+            return 0
+    else:
+        changed = 0
+    account.refresh_from_db(fields=["wetrakr_sync_state"])
+    account.wetrakr_sync_state = {**(account.wetrakr_sync_state or {}), "statuses": {"stamps": current}}
+    account.save(update_fields=["wetrakr_sync_state"])
+    return changed
+
+
+def _wetrakr_progress_directions(account):
+    """(get, send) for SPL-67's Continue watching, the same way as statuses."""
+    can_get = (
+        sync_direction.allows_pull(account) and account.wetrakr_pull_keep
+        and "progress" in wetrakr_pull.confirmed(account)
+    )
+    can_send = (
+        sync_direction.allows_push(account) and account.push_confirmed_at is not None
+        and "progress" in wetrakr_push.active_options(account)
+    )
+    return bool(can_get), bool(can_send)
+
+
+def _sync_wetrakr_progress(account):
+    """SPL-67: Continue watching positions, both ways as switched on
+    (tracker/wetrakr_progress.py). Reads WeTrakr's playing list only when it
+    moved there (last_playback_at); sends only positions that moved in Spool,
+    all in one request per 100 titles - however often a title was paused.
+    Nothing at all when both switches are off. Returns how many moved."""
+    can_get, can_send = _wetrakr_progress_directions(account)
+    if not (can_get or can_send) or not instance_config.key_is_set("wetrakr"):
+        return 0
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    profile = account.profile
+    state = dict((account.wetrakr_sync_state or {}).get("progress") or {})
+    current = state.get("stamps")
+    rows = None
+    try:
+        if can_get:
+            activities = getattr(account, "_wetrakr_activities", None) or _wetrakr_call(
+                account, client_id, client_secret, wetrakr.get_last_activities,
+            )
+            current = wetrakr_progress.stamps(activities)
+            if wetrakr_progress.needs_read(state.get("stamps"), current):
+                rows = wetrakr_progress.read_remote(_wetrakr_getter(account, client_id, client_secret))
+    except wetrakr.WeTrakrQuotaError:
+        return 0
+    result = wetrakr_progress.plan(profile, rows)
+    wetrakr_progress.record_agreed(profile, result["agree"])
+    to_spool = result["to_spool"] if can_get else []
+    to_wetrakr = result["to_wetrakr"] if can_send else []
+
+    moved = 0
+    if to_spool or to_wetrakr:
+        writes = []
+
+        def spend():
+            if writes:
+                time.sleep(wetrakr_push.SECONDS_BETWEEN_WRITES)
+            writes.append(1)
+            return True
+
+        def post(body):
+            return _wetrakr_call(account, client_id, client_secret, wetrakr.post_tracking, body)
+
+        def run():
+            labels = wetrakr_progress.apply_to_spool(profile, to_spool)
+            labels += wetrakr_progress.send(profile, to_wetrakr, post, spend)
+            return len(labels), labels
+
+        try:
+            moved = _run_sync(
+                profile, ExternalAccount.Provider.WETRAKR, run, direction="push" if to_wetrakr else "pull",
+            )
+        except wetrakr.WeTrakrQuotaError:
+            return 0
+    if rows is not None or (can_get and current):
+        account.refresh_from_db(fields=["wetrakr_sync_state"])
+        account.wetrakr_sync_state = {**(account.wetrakr_sync_state or {}), "progress": {"stamps": current}}
+        account.save(update_fields=["wetrakr_sync_state"])
+    return moved
+
+
+def _wetrakr_live_budget_ok(account):
+    """Start and pause stop a little before the daily limit Spool keeps for
+    itself (wetrakr_live.LIVE_RESERVE), so stops and the sync still go out."""
+    from . import wetrakr_live
+
+    _roll_wetrakr_account_quota(account)
+    if not _wetrakr_account_budget_ok(account):
+        return False
+    if account.wetrakr_plan in ("vip", "patron"):
+        return True
+    return account.wetrakr_quota_count < django_settings.WETRAKR_FREE_QUOTA_PAUSE_AT - wetrakr_live.LIVE_RESERVE
+
+
+def _wetrakr_live_lease(account_pk, take):
+    """take=True: holds the live queue for one flush (False if another flush
+    holds it). take=False: lets it go - only when nothing is ready to send,
+    checked in the same step, so an event queued meanwhile is never left."""
+    from . import wetrakr_live
+
+    with transaction.atomic():
+        account = ExternalAccount.objects.select_for_update().get(pk=account_pk)
+        state = dict(account.wetrakr_live_state or {})
+        now = timezone.now().timestamp()
+        if take:
+            if state.get("lease", 0) > now:
+                return False
+            state["lease"] = now + wetrakr_live.LEASE
+        else:
+            step, _event = wetrakr_live.next_step(state.get("queue") or [], state.get("sent"), now)
+            if step in ("send", "skip"):
+                return False  # more to do: keep it
+            state.pop("lease", None)
+        ExternalAccount.objects.filter(pk=account_pk).update(wetrakr_live_state=state)
+        return True
+
+
+def _wetrakr_live_pop(account_pk):
+    """(step, event): takes the queue's next event off under the lock."""
+    from . import wetrakr_live
+
+    with transaction.atomic():
+        account = ExternalAccount.objects.select_for_update().get(pk=account_pk)
+        state = dict(account.wetrakr_live_state or {})
+        queue = list(state.get("queue") or [])
+        step, event = wetrakr_live.next_step(queue, state.get("sent"), timezone.now().timestamp())
+        if step in ("send", "skip"):
+            state["queue"] = queue[1:]
+            ExternalAccount.objects.filter(pk=account_pk).update(wetrakr_live_state=state)
+        return step, event
+
+
+def _wetrakr_live_sent(account_pk, event):
+    from . import wetrakr_live
+
+    with transaction.atomic():
+        account = ExternalAccount.objects.select_for_update().get(pk=account_pk)
+        state = wetrakr_live.after_send(dict(account.wetrakr_live_state or {}), event)
+        ExternalAccount.objects.filter(pk=account_pk).update(wetrakr_live_state=state)
+
+
+@shared_task
+def fetch_wetrakr_score(title_id):
+    """SPL-69: WeTrakr's community rating of one title, for its page
+    (tracker/wetrakr_score.py). Started only when someone with the option on
+    opens the title."""
+    from . import wetrakr_score
+
+    wetrakr_score.fetch(title_id)
+
+
+@shared_task
+def wetrakr_live_flush(profile_id):
+    """SPL-67: passes the queued player events on to WeTrakr, one after
+    another and in order (tracker/wetrakr_live.py). Returns how many went."""
+    from . import wetrakr_live
+
+    account = ExternalAccount.objects.select_related("profile").filter(
+        profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR,
+    ).first()
+    if account is None or not _wetrakr_live_lease(account.pk, take=True):
+        return 0
+    sent = 0
+    try:
+        for _round in range(wetrakr_live.QUEUE_MAX * 2):
+            account.refresh_from_db()
+            if not account.wetrakr_live or not sync_direction.allows_push(account):
+                # Switched off meanwhile: what is queued is dropped.
+                ExternalAccount.objects.filter(pk=account.pk).update(wetrakr_live_state={})
+                return sent
+            step, event = _wetrakr_live_pop(account.pk)
+            if step in ("wait", "done"):
+                if _wetrakr_live_lease(account.pk, take=False):
+                    return sent
+                continue
+            if step == "skip":
+                continue
+            title = Title.objects.filter(pk=event["title_id"]).first()
+            body = wetrakr_live.body_for(event, title) if title else None
+            if body is None:
+                continue
+            if event["action"] != "stop" and not _wetrakr_live_budget_ok(account):
+                account.save(update_fields=["wetrakr_quota_date", "wetrakr_quota_count"])
+                continue
+            client_id, client_secret = instance_config.get_wetrakr_credentials()
+            min_progress = wetrakr_live.MIN_PROGRESS if event["action"] in ("start", "stop") else None
+            try:
+                status, answer = _wetrakr_call(
+                    account, client_id, client_secret, wetrakr.post_scrobble, event["action"], body, min_progress,
+                )
+            except wetrakr.WeTrakrQuotaError:
+                # A stop that can't go out leaves its watch unsent: the
+                # history send takes it later. Nothing else is retried.
+                continue
+            except requests.RequestException as exc:
+                logger.info("wetrakr live: %s not passed on (%s)", event["action"], type(exc).__name__)
+                continue
+            _wetrakr_live_sent(account.pk, event)
+            sent += 1
+            finished = event["action"] == "stop" and (status == 201 or (answer or {}).get("action") == "scrobble")
+            if finished and event.get("event_id"):
+                wetrakr_live.mark_scrobbled(account.profile, event["event_id"])
+            elif not finished and event["action"] in ("pause", "stop"):
+                wetrakr_live.remember_position(account.profile, event)
+    finally:
+        with transaction.atomic():
+            locked = ExternalAccount.objects.select_for_update().filter(pk=account.pk).first()
+            if locked is not None and (locked.wetrakr_live_state or {}).get("lease"):
+                state = dict(locked.wetrakr_live_state)
+                state.pop("lease", None)
+                ExternalAccount.objects.filter(pk=account.pk).update(wetrakr_live_state=state)
+    return sent
+
+
+def _save_pull_state(account, pull_state):
+    account.refresh_from_db(fields=["wetrakr_sync_state"])
+    account.wetrakr_sync_state = {**(account.wetrakr_sync_state or {}), "pull": pull_state}
+    account.save(update_fields=["wetrakr_sync_state"])
+
+
+def _pull_wetrakr_extras(account):
+    """Keep in sync (SPL-65): ratings, Watchlist and lists from WeTrakr on
+    every sync, once confirmed - only the options whose last_activities stamp
+    moved, and only what changed since the last run. Only adds (see
+    tracker/wetrakr_pull.py). A quota pause leaves everything for next time."""
+    from . import wetrakr_pull
+
+    options = wetrakr_pull.confirmed(account)
+    pull_state = dict((account.wetrakr_sync_state or {}).get("pull") or {})
+    # SPL-66/67: _sync_wetrakr_statuses and _sync_wetrakr_progress
+    options = [o for o in options if o not in ("statuses", "progress")]
+    if not options or not account.wetrakr_pull_keep or not pull_state.get("since"):
+        return 0
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    try:
+        activities = getattr(account, "_wetrakr_activities", None) or _wetrakr_call(
+            account, client_id, client_secret, wetrakr.get_last_activities,
+        )
+    except wetrakr.WeTrakrQuotaError:
+        return 0
+    stamps = _wetrakr_pull_stamps(activities)
+    moved = [o for o in options if stamps.get(o) and stamps[o] != pull_state.get(o)]
+    if not moved:
+        return 0
+    run_start = timezone.now()
+    since = _wetrakr_parse(pull_state["since"])
+
+    def fetch_and_apply():
+        data = wetrakr_pull.fetch(
+            _wetrakr_getter(account, client_id, client_secret), moved, since=_wetrakr_iso(since - _WETRAKR_PULL_OVERLAP),
+        )
         labels = []
+        result = wetrakr_pull.apply(account.profile, data, labels_out=labels)
+        account.wetrakr_pull_result = result
+        account.save(update_fields=["wetrakr_pull_result"])
+        return result["ratings"] + result["watchlist"] + result["list_items"] + result.get("statuses", 0) + result.get(
+            "progress", 0), labels
+
+    try:
+        added = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, fetch_and_apply)
+    except wetrakr.WeTrakrQuotaError:
+        return 0
+    pull_state.update({o: stamps[o] for o in moved}, since=_wetrakr_iso(run_start))
+    _save_pull_state(account, pull_state)
+    return added
+
+
+@shared_task
+def wetrakr_pull_check(profile_id):
+    """Builds the Get-from-WeTrakr preview (SPL-65): reads what the switched-on
+    options need and says what would be added, already is in Spool, or
+    wasn't found. Writes nothing but the preview itself."""
+    from . import wetrakr_pull
+
+    account = ExternalAccount.objects.select_related("profile").filter(
+        profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR,
+    ).first()
+    if account is None:
+        return
+    options = wetrakr_pull.wanted(account)
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    started = timezone.now()
+    try:
+        data = wetrakr_pull.fetch(_wetrakr_getter(account, client_id, client_secret), options)
+        preview = {
+            "status": "ready", "options": options, "built_at": _wetrakr_iso(started),
+            "preview": wetrakr_pull.classify(account.profile, data), "data": data,
+        }
+    except wetrakr.WeTrakrQuotaError:
+        preview = {"status": "paused", "options": options}
+    except Exception:
+        logger.exception("wetrakr_pull_check: profile %s", profile_id)
+        preview = {"status": "error", "options": options}
+    account.wetrakr_pull_preview = preview
+    account.save(update_fields=["wetrakr_pull_preview"])
+
+
+@shared_task
+def wetrakr_pull_apply(profile_id):
+    """Adds what the confirmed preview showed (SPL-65), checking each entry
+    again first. Keep in sync then carries on from the preview's moment."""
+    from . import wetrakr_pull
+
+    account = ExternalAccount.objects.select_related("profile").filter(
+        profile_id=profile_id, provider=ExternalAccount.Provider.WETRAKR,
+    ).first()
+    if account is None:
+        return 0
+    preview = dict(account.wetrakr_pull_preview or {})
+    confirmed_options = wetrakr_pull.confirmed(account)
+    data = {k: v for k, v in (preview.get("data") or {}).items() if k in confirmed_options or k == "episode_ratings"}
+    # "applying" is set by the Confirm view so the page polls until this ends.
+    if preview.get("status") not in ("ready", "applying") or not confirmed_options:
+        if preview.get("status") == "applying":
+            # Nothing it can add: never leave the page waiting.
+            account.wetrakr_pull_preview = {**preview, "status": "error"}
+            account.save(update_fields=["wetrakr_pull_preview"])
+        return 0
+
+    def run():
+        labels = []
+        result = wetrakr_pull.apply(account.profile, data, labels_out=labels)
+        account.wetrakr_pull_result = result
+        account.save(update_fields=["wetrakr_pull_result"])
+        return result["ratings"] + result["watchlist"] + result["list_items"] + result.get("statuses", 0) + result.get(
+            "progress", 0), labels
+
+    try:
+        added = _run_sync(account.profile, ExternalAccount.Provider.WETRAKR, run)
+    except Exception:
+        # Never leave the page polling: a failed apply asks for a new check.
+        preview.pop("data", None)
+        preview["status"] = "error"
+        account.wetrakr_pull_preview = preview
+        account.save(update_fields=["wetrakr_pull_preview"])
+        raise
+    preview.pop("data", None)
+    preview["status"] = "applied"
+    account.wetrakr_pull_preview = preview
+    account.save(update_fields=["wetrakr_pull_preview"])
+    built = _wetrakr_parse(preview.get("built_at")) or timezone.now()
+    _save_pull_state(account, {"since": _wetrakr_iso(built)})
+    return added
+
+
+# The journal is re-read from a little before the stored mark (entries can
+# share a moment; a play applied twice is a no-op, upsert_history_items
+# dedupes). The first mark after the update starts further back, to cover a
+# clock difference between this server and WeTrakr.
+_WETRAKR_JOURNAL_OVERLAP = timedelta(seconds=5)
+# wetrakr_sync_state keys the history sync doesn't own.
+_WETRAKR_STATE_KEPT = ("quota_low_on", "pull", "statuses", "progress", "play_ids_mapped")
+_WETRAKR_FIRST_MARK_OVERLAP = timedelta(minutes=10)
+_WETRAKR_JOURNAL_MAX_PAGES = 100
+# Plays/entries remembered so the journal's overlap never re-applies them.
+_WETRAKR_REMEMBERED_MAX = 2000
+# A title Spool doesn't have yet is read from this long before its journal entry.
+_WETRAKR_UNRESOLVED_LEEWAY = timedelta(minutes=1)
+_WETRAKR_PLAY_TARGETS = ("movies", "episodes")
+
+
+def _pull_wetrakr(account, profile_id):
+    """The import half of sync_wetrakr_history. Asks what changed first
+    (SPL-64), so a day without new plays costs one request:
+
+    - The first run after the update (no journal mark stored yet) is the
+      read every earlier version did: plays added or moved since
+      last_synced_at, both targets, page by page. It then stores a journal
+      mark, so people already connected notice nothing.
+    - Every later run reads GET /sync/last_activities first. When neither
+      movies' nor episodes' last_tracking_watched_at moved, it stops there.
+    - Otherwise it reads the journal (watched only) from a little before the
+      mark, skipping entries it already applied (seen_entries) and plays the
+      old read already brought (old_read_plays), so a play deleted in Spool
+      never comes back. Plays of titles Spool already has are applied straight
+      from it. The journal names no show and has no year, so plays of a title
+      Spool doesn't have yet are read as full rows instead: that target's
+      history from just before the first such entry, keeping only those
+      plays. JOURNAL_EXPIRED (a mark older than 30 days) reads the old way,
+      since last_synced_at.
+    - Removed plays are left alone, as before.
+
+    On a quota pause nothing is stored (marks, last_synced_at), so the next
+    run reads the same changes again."""
+    sync_start = timezone.now()
+    client_id, client_secret = instance_config.get_wetrakr_credentials()
+    state = dict(account.wetrakr_sync_state or {})
+    since = account.last_synced_at
+    new_state = {}
+
+    def read_history(cursor, stop_after_target=None, start_at=None):
         items = []
-        cursor = None
         pages_fetched = 0
         while pages_fetched < _WETRAKR_SYNC_MAX_PAGES:
             page_items, cursor = _fetch_wetrakr_page_quota_checked(
-                account, client_id, client_secret, cursor, start_at=account.last_synced_at,
+                account, client_id, client_secret, cursor, start_at=start_at or since,
             )
             items.extend(page_items)
             pages_fetched += 1
-            if cursor is None:
+            if cursor is None or (stop_after_target and not cursor.startswith(f"{stop_after_target}:")):
                 break
+        return items
+
+    def read_targets(targets, start_at=None):
+        items = []
+        for target in _WETRAKR_PLAY_TARGETS:
+            if target in targets:
+                items.extend(read_history(f"{target}:1", stop_after_target=target, start_at=start_at))
+        return items
+
+    def old_read(targets=None):
+        """The read every earlier version did. Its plays are remembered until
+        the journal has moved past it, so the journal's overlap with it never
+        brings back a play deleted in Spool meanwhile."""
+        items = read_history(None) if targets is None else read_targets(targets)
+        new_state["journal_mark"] = _wetrakr_iso(sync_start - _WETRAKR_FIRST_MARK_OVERLAP)
+        new_state["old_read_until"] = _wetrakr_iso(sync_start)
+        new_state["old_read_plays"] = [str(i["id"]) for i in items if i.get("id")][:_WETRAKR_REMEMBERED_MAX]
+        new_state["seen_entries"] = []
+        return items
+
+    def gather():
+        if since is None or not state.get("journal_mark"):
+            new_state.update(state)
+            return old_read()
+
+        new_state.update(state)
+        try:
+            activities = _wetrakr_call(account, client_id, client_secret, wetrakr.get_last_activities)
+            if not isinstance(activities, dict):
+                raise ValueError("last_activities: not an object")
+            visible = _wetrakr_parse(activities.get("journal_visible_until"))
+            stamps = {t: (activities.get(t) or {}).get("last_tracking_watched_at") for t in _WETRAKR_PLAY_TARGETS}
+        except Exception as exc:  # noqa: BLE001 - any doubt: the full read instead
+            if _wetrakr_must_stop(exc):
+                raise
+            logger.warning("WeTrakr last activities unusable for profile %s (%s) - reading the old way", profile_id, exc)
+            return old_read()
+        account._wetrakr_activities = activities  # reused by _pull_wetrakr_extras, no second request
+        moved = {t for t, stamp in stamps.items() if stamp and stamp != state.get(t)}
+
+        def keep_stamps(bound):
+            # A stamp newer than what the journal shows yet is read again
+            # next time, not stored as seen (WeTrakr's docs).
+            for target, stamp in stamps.items():
+                parsed = _wetrakr_parse(stamp)
+                if parsed and (bound is None or parsed <= bound):
+                    new_state[target] = stamp
+
+        if not moved:
+            keep_stamps(visible)
+            return []
+
+        mark = _wetrakr_parse(state["journal_mark"])
+        entries, visible_until, page = [], None, 1
+        try:
+            while page <= _WETRAKR_JOURNAL_MAX_PAGES:
+                page_entries, visible_until, more = _wetrakr_call(
+                    account, client_id, client_secret, wetrakr.fetch_journal_page,
+                    _wetrakr_iso(mark - _WETRAKR_JOURNAL_OVERLAP), page=page,
+                )
+                entries.extend(page_entries)
+                if not more:
+                    break
+                page += 1
+        except wetrakr.WeTrakrJournalExpired:
+            keep_stamps(visible)
+            return old_read(moved)
+        except Exception as exc:  # noqa: BLE001 - an error or an odd answer: the full read instead
+            if _wetrakr_must_stop(exc):
+                raise
+            logger.warning("WeTrakr journal unusable for profile %s (%s) - reading the old way", profile_id, exc)
+            keep_stamps(visible)
+            return old_read(moved)
+        journal_visible = _wetrakr_parse(visible_until)
+        bound = min(v for v in (visible, journal_visible) if v) if (visible or journal_visible) else None
+        keep_stamps(bound)
+        if not entries and any(
+            (parsed := _wetrakr_parse(stamps[t])) is None or bound is None or parsed <= bound for t in moved
+        ):
+            # Plays changed in a part the journal already shows, yet it
+            # answered nothing: not trusted.
+            logger.warning("WeTrakr journal empty though plays changed for profile %s - reading the old way", profile_id)
+            return old_read(moved)
+
+        seen = set(state.get("seen_entries") or [])
+        old_plays = set(state.get("old_read_plays") or [])
+        old_until = _wetrakr_parse(state.get("old_read_until"))
+
+        def already_applied(entry):
+            if entry.get("entry_id") in seen:
+                return True
+            at = _wetrakr_parse(entry.get("action_at"))
+            return bool(old_until and at and at <= old_until and str(entry.get("play_id")) in old_plays)
+
+        known = _wetrakr_known_titles(entries)
+        items, unresolved = [], {}
+        for entry in entries:
+            if entry.get("category") != "watched" or entry.get("status") not in ("added", "updated"):
+                continue
+            target = {"movie": "movies", "episode": "episodes"}.get(entry.get("type"))
+            if target is None or not entry.get("play_id") or already_applied(entry):
+                continue
+            item = wetrakr.journal_entry_to_item(entry, known)
+            if item is None:
+                unresolved.setdefault(target, []).append(entry)
+            else:
+                items.append(item)
+        # SPL-68: plays removed on WeTrakr, for "Ask about watches removed".
+        account._wetrakr_journal_removed = [
+            e for e in entries
+            if e.get("category") == "watched" and e.get("status") == "removed" and not already_applied(e)
+        ]
+        for target, pending in unresolved.items():
+            # Titles Spool doesn't have yet: their full rows, read from just
+            # before the first of them, and only those plays.
+            first = min(_wetrakr_parse(e["action_at"]) for e in pending)
+            wanted = {str(e["play_id"]) for e in pending}
+            rows = read_targets({target}, start_at=first - _WETRAKR_UNRESOLVED_LEEWAY)
+            items.extend(row for row in rows if str(row.get("id")) in wanted)
+
+        marks = [m for m in (_wetrakr_parse(e.get("action_at")) for e in entries) if m]
+        new_mark = max(marks) if marks else (journal_visible or mark)
+        new_state["journal_mark"] = _wetrakr_iso(new_mark)
+        window = new_mark - _WETRAKR_JOURNAL_OVERLAP
+        new_state["seen_entries"] = [
+            e["entry_id"] for e in entries
+            if e.get("entry_id") and (_wetrakr_parse(e.get("action_at")) or new_mark) >= window
+        ][-_WETRAKR_REMEMBERED_MAX:]
+        if old_until and new_mark - _WETRAKR_JOURNAL_OVERLAP > old_until:
+            new_state.pop("old_read_until", None)
+            new_state.pop("old_read_plays", None)
+        return items
+
+    def fetch_and_upsert():
+        labels = []
+        items = gather()
         created = wetrakr.upsert_history_items(account.profile, items, labels_out=labels)
         return created, labels
 
@@ -543,7 +1209,14 @@ def _pull_wetrakr(account, profile_id):
         logger.info("sync_wetrakr_history: profile %s paused on quota, last_synced_at unchanged", profile_id)
         return 0
     account.last_synced_at = sync_start
-    account.save(update_fields=["last_synced_at"])
+    account.refresh_from_db(fields=["wetrakr_sync_state"])
+    fresh = account.wetrakr_sync_state or {}
+    # Keys other parts write while this sync runs (the daily-limit note, Get
+    # from WeTrakr's mark) are kept as they are now, not as they were at start.
+    kept = {key: fresh[key] for key in _WETRAKR_STATE_KEPT if key in fresh}
+    new_state = {key: value for key, value in new_state.items() if key not in _WETRAKR_STATE_KEPT}
+    account.wetrakr_sync_state = {**new_state, **kept}
+    account.save(update_fields=["last_synced_at", "wetrakr_sync_state"])
     logger.info("sync_wetrakr_history: profile %s, %d new watch events", profile_id, created)
     return created
 
@@ -562,7 +1235,8 @@ def _push_wetrakr(account):
 
         def call():
             return fn(
-                account.get_access_token(), client_id, *args, on_request=lambda: _record_wetrakr_request(account, cfg)
+                account.get_access_token(), client_id, *args, on_request=lambda: _record_wetrakr_request(account, cfg),
+                on_response=lambda resp: _note_wetrakr_limits(account, cfg, resp),
             )
 
         return _call_with_refresh(account, wetrakr, client_id, client_secret, call)
@@ -586,6 +1260,7 @@ def _push_wetrakr(account):
     def send():
         totals = wetrakr_push.run(account.profile, post, options=options, api=api, read_page=read_page,
                                   new_since=account.last_pushed_at)
+        account._wetrakr_sent_titles = totals.get("show_titles", set())
         extra = sum(totals["extras"].values())
         note = ""
         if totals.get("rewatch_already"):
@@ -760,7 +1435,10 @@ def push_wetrakr_history(profile_id):
     if not sync_direction.allows_push(account) or account.push_confirmed_at is None:
         logger.info("push_wetrakr_history: profile %s has not confirmed sending to WeTrakr", profile_id)
         return 0
-    return _push_wetrakr(account)
+    sent = _push_wetrakr(account)
+    _sync_wetrakr_statuses(account)
+    _sync_wetrakr_progress(account)
+    return sent
 
 
 @shared_task
@@ -1008,7 +1686,9 @@ def _scan_wetrakr_session(session):
     client_id, client_secret = instance_config.get_wetrakr_credentials()
 
     resuming = "wetrakr_cursor" in session.source_metadata or "wetrakr_raw_items" in session.source_metadata
-    cursor = session.source_metadata.get("wetrakr_cursor")
+    # A fresh scan reads compact pages (up to 5,000 plays a request, SPL-64);
+    # a scan paused before that update carries on with its own cursor.
+    cursor = session.source_metadata.get("wetrakr_cursor") if resuming else wetrakr.first_compact_cursor()
     raw_items = session.source_metadata.get("wetrakr_raw_items", [])
 
     _call_with_refresh(
@@ -1054,6 +1734,17 @@ def _scan_wetrakr_session(session):
             break
 
     session.source_metadata.pop("wetrakr_pause", None)
+    # A compact read that went back to normal pages part way (see
+    # wetrakr._compact_page) has some plays twice: keep each play once.
+    unique, seen_plays = [], set()
+    for item in raw_items:
+        key = (item.get("type"), str(item["id"])) if item.get("id") is not None else None
+        if key is not None and key in seen_plays:
+            continue
+        if key is not None:
+            seen_plays.add(key)
+        unique.append(item)
+    raw_items = unique
     normalized = [wetrakr.normalize_history_item(item, i) for i, item in enumerate(raw_items, start=1)]
     import_pipeline.scan_normalized_items(session, normalized)
 
@@ -2341,6 +3032,8 @@ def _wetrakr_account_budget_ok(account):
     a free-plan account (whose 1000/day WeTrakr does publish) gets
     self-paced, and with a safety margin (WETRAKR_FREE_QUOTA_PAUSE_AT)
     below that, not the exact number."""
+    if (account.wetrakr_sync_state or {}).get("quota_low_on") == timezone.now().date().isoformat():
+        return False
     if account.wetrakr_plan in ("vip", "patron"):
         return True
     return account.wetrakr_quota_count < django_settings.WETRAKR_FREE_QUOTA_PAUSE_AT
@@ -2362,6 +3055,44 @@ def _record_wetrakr_request(account, cfg):
     account.save(update_fields=["wetrakr_quota_date", "wetrakr_quota_count"])
     cfg.wetrakr_app_quota_count += 1
     cfg.save(update_fields=["wetrakr_app_quota_date", "wetrakr_app_quota_count"])
+
+
+# A per-minute window this close to empty waits for its reset (capped) before
+# the next request, instead of running into a 429 (SPL-64).
+_WETRAKR_MINUTE_LOW = 2
+_WETRAKR_MINUTE_WAIT_CAP = 30
+
+
+def _note_wetrakr_limits(account, cfg, resp):
+    """Reads the limits WeTrakr sends back with every answer (see
+    wetrakr.limits_from_headers) and slows down before they run out: the
+    account's own day (X-Quota-Remaining, X-App-User-Quota-Remaining) at or
+    under WETRAKR_QUOTA_HEADROOM pauses this account's WeTrakr syncs until the
+    next UTC day, whatever its plan; the app key's day (X-App-Quota-Remaining)
+    pauses every account, like a live APP_QUOTA_EXCEEDED; an almost empty
+    per-minute window (RateLimit-Remaining) waits for RateLimit-Reset."""
+    headers = getattr(resp, "headers", None)
+    if not isinstance(headers, Mapping):
+        return
+    limits = wetrakr.limits_from_headers(headers)
+    if not limits:
+        return
+    headroom = django_settings.WETRAKR_QUOTA_HEADROOM
+    own = [limits[k] for k in ("user_remaining", "app_user_remaining") if k in limits]
+    if own and min(own) <= headroom:
+        state = dict(account.wetrakr_sync_state or {})
+        today = timezone.now().date().isoformat()
+        if state.get("quota_low_on") != today:
+            state["quota_low_on"] = today
+            account.wetrakr_sync_state = state
+            account.save(update_fields=["wetrakr_sync_state"])
+    if limits.get("app_remaining") is not None and limits["app_remaining"] <= headroom:
+        _saturate_wetrakr_app_quota(cfg)
+    if limits.get("minute_remaining") is not None and limits["minute_remaining"] <= _WETRAKR_MINUTE_LOW:
+        wait = min(max(limits.get("minute_reset", 1), 0), _WETRAKR_MINUTE_WAIT_CAP)
+        if wait:
+            logger.info("WeTrakr: per-minute window nearly used, waiting %ss", wait)
+            time.sleep(wait)
 
 
 def _saturate_wetrakr_app_quota(cfg):
@@ -2408,9 +3139,79 @@ def _fetch_wetrakr_page_quota_checked(account, client_id, client_secret, cursor,
         return wetrakr.fetch_history_page(
             account.get_access_token(), client_id, cursor=cursor, start_at=start_at,
             on_request=lambda: _record_wetrakr_request(account, cfg),
+            on_response=lambda resp: _note_wetrakr_limits(account, cfg, resp),
         )
 
     return _call_with_refresh(account, wetrakr, client_id, client_secret, fetch)
+
+
+def _wetrakr_call(account, client_id, client_secret, fn, *args, **kwargs):
+    """Any other WeTrakr read, budget-checked, counted and limit-aware like
+    _fetch_wetrakr_page_quota_checked."""
+    cfg = InstanceConfig.load()
+    _ensure_wetrakr_budget(account, cfg)
+
+    def call():
+        return fn(
+            account.get_access_token(), client_id, *args,
+            on_request=lambda: _record_wetrakr_request(account, cfg),
+            on_response=lambda resp: _note_wetrakr_limits(account, cfg, resp),
+            **kwargs,
+        )
+
+    return _call_with_refresh(account, wetrakr, client_id, client_secret, call)
+
+
+def _wetrakr_must_stop(exc):
+    """A WeTrakr error the lighter sync must not turn into a full read: a
+    used-up limit (the sync pauses and carries on later) or a sign-in
+    problem."""
+    if isinstance(exc, wetrakr.WeTrakrQuotaError):
+        return True
+    response = getattr(exc, "response", None)
+    return isinstance(exc, requests.HTTPError) and response is not None and response.status_code in (401, 403)
+
+
+def _wetrakr_parse(value):
+    from django.utils.dateparse import parse_datetime
+
+    if not value:
+        return None
+    try:
+        parsed = parse_datetime(str(value))
+    except ValueError:
+        return None
+    if parsed is not None and timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, dt_timezone.utc)
+    return parsed
+
+
+def _wetrakr_iso(moment):
+    return moment.astimezone(dt_timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+
+def _wetrakr_known_titles(entries):
+    """{("movie"|"show", wetrakr id): Title} for the journal entries' titles
+    Spool already has (a movie also by its TMDB id; an episode entry names
+    only its show's WeTrakr id)."""
+    from .models import Title, external_ids_q
+
+    known = {}
+    for entry in entries:
+        if entry.get("type") == "movie":
+            key, tmdb_id = ("movie", entry.get("id")), (entry.get("ids") or {}).get("tmdb")
+        elif entry.get("type") == "episode":
+            key, tmdb_id = ("show", entry.get("media_id")), None
+        else:
+            continue
+        if key[1] is None or key in known:
+            continue
+        title = Title.objects.filter(external_ids_q({"wetrakr": str(key[1])})).first()
+        if title is None and tmdb_id:
+            title = Title.objects.filter(external_ids_q({"tmdb": str(tmdb_id), "tmdb_kind": "movie"})).first()
+        if title is not None:
+            known[key] = title
+    return known
 
 
 def _check_wetrakr_plan(account, client_id, force=False):
@@ -2428,6 +3229,7 @@ def _check_wetrakr_plan(account, client_id, force=False):
     _ensure_wetrakr_budget(account, cfg)
     usage = wetrakr.get_plan_usage(
         account.get_access_token(), client_id, on_request=lambda: _record_wetrakr_request(account, cfg),
+        on_response=lambda resp: _note_wetrakr_limits(account, cfg, resp),
     )
     account.wetrakr_plan = usage.get("plan") or ""
     account.wetrakr_plan_checked_at = timezone.now()

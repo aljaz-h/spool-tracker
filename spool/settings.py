@@ -425,10 +425,15 @@ MDBLIST_QUOTA_PAUSE_AT = env.int("MDBLIST_QUOTA_PAUSE_AT", default=950)
 # ceiling is per app key and shared by every connected account on this
 # instance: a develop key is small (1,000-2,000/day, whichever the app's
 # settings page on WeTrakr shows), a production key gets 300 per connected
-# user (minimum 2,000) - raise WETRAKR_APP_QUOTA_PAUSE_AT to match once you
-# have one. The default keeps a develop key safe.
+# user (minimum 4,000 per WeTrakr's docs, API 1.0.12) - raise
+# WETRAKR_APP_QUOTA_PAUSE_AT to match once you have one. The default keeps a
+# develop key safe.
 WETRAKR_FREE_QUOTA_PAUSE_AT = env.int("WETRAKR_FREE_QUOTA_PAUSE_AT", default=900)
 WETRAKR_APP_QUOTA_PAUSE_AT = env.int("WETRAKR_APP_QUOTA_PAUSE_AT", default=900)
+# Every WeTrakr answer says how many requests are left (X-Quota-Remaining for
+# the account, X-App-Quota-Remaining for the app key). A sync pauses until the
+# next UTC day once either is at or below this, any plan (SPL-64).
+WETRAKR_QUOTA_HEADROOM = env.int("WETRAKR_QUOTA_HEADROOM", default=50)
 
 
 # Transport security - all opt-in via env var, defaulting to Django's own
