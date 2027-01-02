@@ -1089,12 +1089,20 @@ def _pull_wetrakr(account, profile_id):
             new_state.update(state)
             return old_read()
 
-        activities = _wetrakr_call(account, client_id, client_secret, wetrakr.get_last_activities)
-        account._wetrakr_activities = activities  # reused by _pull_wetrakr_extras, no second request
-        visible = _wetrakr_parse(activities.get("journal_visible_until"))
-        stamps = {t: (activities.get(t) or {}).get("last_tracking_watched_at") for t in _WETRAKR_PLAY_TARGETS}
-        moved = {t for t, stamp in stamps.items() if stamp and stamp != state.get(t)}
         new_state.update(state)
+        try:
+            activities = _wetrakr_call(account, client_id, client_secret, wetrakr.get_last_activities)
+            if not isinstance(activities, dict):
+                raise ValueError("last_activities: not an object")
+            visible = _wetrakr_parse(activities.get("journal_visible_until"))
+            stamps = {t: (activities.get(t) or {}).get("last_tracking_watched_at") for t in _WETRAKR_PLAY_TARGETS}
+        except Exception as exc:  # noqa: BLE001 - any doubt: the full read instead
+            if _wetrakr_must_stop(exc):
+                raise
+            logger.warning("WeTrakr last activities unusable for profile %s (%s) - reading the old way", profile_id, exc)
+            return old_read()
+        account._wetrakr_activities = activities  # reused by _pull_wetrakr_extras, no second request
+        moved = {t for t, stamp in stamps.items() if stamp and stamp != state.get(t)}
 
         def keep_stamps(bound):
             # A stamp newer than what the journal shows yet is read again
@@ -1123,8 +1131,22 @@ def _pull_wetrakr(account, profile_id):
         except wetrakr.WeTrakrJournalExpired:
             keep_stamps(visible)
             return old_read(moved)
+        except Exception as exc:  # noqa: BLE001 - an error or an odd answer: the full read instead
+            if _wetrakr_must_stop(exc):
+                raise
+            logger.warning("WeTrakr journal unusable for profile %s (%s) - reading the old way", profile_id, exc)
+            keep_stamps(visible)
+            return old_read(moved)
         journal_visible = _wetrakr_parse(visible_until)
-        keep_stamps(min(v for v in (visible, journal_visible) if v) if (visible or journal_visible) else None)
+        bound = min(v for v in (visible, journal_visible) if v) if (visible or journal_visible) else None
+        keep_stamps(bound)
+        if not entries and any(
+            (parsed := _wetrakr_parse(stamps[t])) is None or bound is None or parsed <= bound for t in moved
+        ):
+            # Plays changed in a part the journal already shows, yet it
+            # answered nothing: not trusted.
+            logger.warning("WeTrakr journal empty though plays changed for profile %s - reading the old way", profile_id)
+            return old_read(moved)
 
         seen = set(state.get("seen_entries") or [])
         old_plays = set(state.get("old_read_plays") or [])
@@ -3138,6 +3160,16 @@ def _wetrakr_call(account, client_id, client_secret, fn, *args, **kwargs):
         )
 
     return _call_with_refresh(account, wetrakr, client_id, client_secret, call)
+
+
+def _wetrakr_must_stop(exc):
+    """A WeTrakr error the lighter sync must not turn into a full read: a
+    used-up limit (the sync pauses and carries on later) or a sign-in
+    problem."""
+    if isinstance(exc, wetrakr.WeTrakrQuotaError):
+        return True
+    response = getattr(exc, "response", None)
+    return isinstance(exc, requests.HTTPError) and response is not None and response.status_code in (401, 403)
 
 
 def _wetrakr_parse(value):

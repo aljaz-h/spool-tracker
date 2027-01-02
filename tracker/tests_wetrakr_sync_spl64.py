@@ -189,6 +189,69 @@ class AskFirstTests(WeTrakrSyncBase):
         self.sync()
         self.assertEqual(self.plays(), [("Severance", 1, 1, "2026-10-06T20:00:00+00:00")])
 
+    def _a_new_play_then_sync_with(self, journal=None, activities=None):
+        """A known title, one quiet run, a new play, then a sync whose
+        journal (or last_activities) answer is replaced; returns its paths."""
+        self.fake.add_movie_play(movie_id=11, title="Arrival", watched_at="2026-10-01T20:00:00.000Z")
+        self.later()
+        self.sync()
+        self.later()
+        self.sync()
+        self.later(600)
+        self.fake.add_movie_play(movie_id=11, title="Arrival", watched_at="2026-10-05T20:00:00.000Z")
+        self.later(60)
+        patches = []
+        if journal is not None:
+            patches.append(mock.patch("tracker.integrations.wetrakr.fetch_journal_page", side_effect=journal))
+        if activities is not None:
+            patches.append(mock.patch("tracker.integrations.wetrakr.get_last_activities", side_effect=activities))
+        for p in patches:
+            p.start()
+        try:
+            return [path for _, path in self.sync()]
+        finally:
+            for p in patches:
+                p.stop()
+
+    def test_a_journal_error_reads_the_old_way(self):
+        import requests
+
+        def fail(*a, **k):
+            response = requests.Response()
+            response.status_code = 500
+            raise requests.HTTPError("500", response=response)
+
+        calls = self._a_new_play_then_sync_with(journal=fail)
+        self.assertIn("/sync/tracking/watched/history/movies", calls)
+        self.assertEqual(len(self.plays()), 2)
+        self.assertEqual(SyncLog.objects.filter(profile=self.profile).first().status, SyncLog.Status.SUCCESS)
+
+    def test_a_journal_in_an_unexpected_shape_reads_the_old_way(self):
+        from requests import Response
+
+        real_fetch = wetrakr.fetch_journal_page
+
+        def shaped(*a, **k):
+            response = Response()
+            response.status_code = 200
+            response._content = b'{"journal": "nope"}'
+            with mock.patch("tracker.integrations.wetrakr._request", return_value=response):
+                return real_fetch(*a, **k)
+
+        calls = self._a_new_play_then_sync_with(journal=shaped)
+        self.assertIn("/sync/tracking/watched/history/movies", calls)
+        self.assertEqual(len(self.plays()), 2)
+
+    def test_an_empty_journal_while_plays_changed_reads_the_old_way(self):
+        calls = self._a_new_play_then_sync_with(journal=lambda *a, **k: ([], None, False))
+        self.assertIn("/sync/tracking/watched/history/movies", calls)
+        self.assertEqual(len(self.plays()), 2)
+
+    def test_last_activities_in_an_unexpected_shape_reads_the_old_way(self):
+        calls = self._a_new_play_then_sync_with(activities=lambda *a, **k: ["not", "an", "object"])
+        self.assertIn("/sync/tracking/watched/history/movies", calls)
+        self.assertEqual(len(self.plays()), 2)
+
     def test_an_expired_journal_mark_reads_the_old_way_once(self):
         self.fake.add_movie_play(movie_id=11, title="Arrival", watched_at="2026-10-01T20:00:00.000Z")
         self.later()

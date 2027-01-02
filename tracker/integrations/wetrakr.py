@@ -725,6 +725,9 @@ def fetch_journal_page(access_token, client_id, from_date, page=1, categories=("
                 raise WeTrakrJournalExpired("JOURNAL_EXPIRED", response=e.response) from e
         raise
     data = resp.json() or {}
+    journal = data.get("journal") if isinstance(data, dict) else ()
+    if not isinstance(journal, (list, type(None))) or not all(isinstance(e, dict) for e in journal or []):
+        raise ValueError("WeTrakr journal: unexpected answer")
     try:
         page_count = int(resp.headers.get("X-Pagination-Page-Count", page))
     except (TypeError, ValueError):

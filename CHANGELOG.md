@@ -51,7 +51,9 @@ it on. Where something comes in, a preview comes first.
   notice nothing. A first import reads much larger pages. WeTrakr's
   daily and per-minute limits are read on every answer: nearly out for
   the day pauses until the next day (`WETRAKR_QUOTA_HEADROOM`, default
-  50).
+  50). If the "what changed" answer is an error, in an unexpected
+  shape, or empty although plays changed, that sync reads the old way
+  instead. A used-up limit or a 429 still pauses and carries on later.
 
 ### Fixed
 - A watch sent in Both ways could come back from WeTrakr a fraction of a
