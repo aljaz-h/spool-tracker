@@ -400,11 +400,19 @@ def _nuvio_changes(access_token, connection, kind, cursor, read_all):
             now_at = nuvio.fetch_delta_cursor(access_token, profile_id, kind)
             if now_at < cursor:
                 raise nuvio.DeltaUnusable(f"{kind} feed went back from {cursor} to {now_at}")
-            return nuvio.fetch_changes(access_token, profile_id, kind, cursor)
+            rows, new_cursor = nuvio.fetch_changes(access_token, profile_id, kind, cursor)
+            if new_cursor == cursor and now_at > cursor:
+                # The feed moved on but the answer was empty: not trusted.
+                raise nuvio.DeltaUnusable(f"{kind} changes: empty, though the feed is at {now_at}")
+            return rows, new_cursor
+        except nuvio.NuvioRateLimited:
+            raise  # a 429 pauses the sync (0.220.1); it never turns into a full read
         except Exception as exc:  # noqa: BLE001 - any doubt: read everything instead
             logger.warning("Nuvio %s changes unusable for profile %s (%s) - reading everything", kind, connection.profile_id, exc)
     try:
         start = nuvio.fetch_delta_cursor(access_token, profile_id, kind)
+    except nuvio.NuvioRateLimited:
+        raise
     except Exception as exc:  # noqa: BLE001 - no position: the next sync reads everything again
         logger.warning("Nuvio %s feed position unavailable for profile %s (%s)", kind, connection.profile_id, exc)
         start = None

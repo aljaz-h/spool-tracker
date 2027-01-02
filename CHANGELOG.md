@@ -75,7 +75,7 @@ it on. Where something comes in, a preview comes first.
   new switches (all off) and a shared table for community scores.
   Existing data isn't changed.
 
-## [0.222.0] - 2027-01-01
+## [0.222.0] - 2027-01-02
 
 ### Added
 - **Live watching add-on for Nuvio** (SPL-62), optional, per person: the
@@ -91,11 +91,13 @@ it on. Where something comes in, a preview comes first.
 - **The Nuvio sync reads only what changed** (SPL-61). After the first
   sync, Spool reads Nuvio's change feeds for watch history and Continue
   Watching instead of everything. Anything that looks wrong (an error, a
-  feed that went back, events out of order) falls back to a full read,
+  feed that went back, events out of order, an empty answer while the
+  feed moved on, an answer in an unexpected shape) falls back to a full read,
   and the place is kept only after a sync succeeds, so a failed sync
   loses nothing. Removals in Nuvio never delete anything in Spool.
   Signing in again starts with a full read. Like every other Nuvio read,
-  the change feeds pause briefly between pages.
+  the change feeds pause briefly between pages. A 429 from a change feed
+  pauses the sync as in 0.220.1; it never turns into a full read.
 - Sentry performance traces go through the same redaction as errors.
 
 ### Tests
@@ -108,7 +110,7 @@ it on. Where something comes in, a preview comes first.
 - Add-only: 0114 (`NuvioConnection.watched_cursor`, `progress_cursor`)
   and 0115 (a new table for the add-on link). Existing data isn't changed.
 
-## [0.221.0] - 2027-01-01
+## [0.221.0] - 2027-01-02
 
 ### Added
 - **On hold** for shows (SPL-60): "Put on hold" in a show's status menu
